@@ -268,7 +268,11 @@ function parse(src) {
   const primary = () => {
     const t = toks[i++];
     if (t.kind === "int" || t.kind === "double" || t.kind === "string") return { k: "lit", t: t.kind, v: t.v, pos: t.pos };
-    if (t.kind === "ident") return { k: "name", name: t.text, pos: t.pos };
+    if (t.kind === "ident") {
+      // f(a, b) is the same call as a.f(b).
+      if (isOp(peek(), "(")) return { k: "call", obj: null, name: t.text, args: callArgs(), pos: t.pos };
+      return { k: "name", name: t.text, pos: t.pos };
+    }
     if (t.kind === "kw" && (t.text === "true" || t.text === "false")) return { k: "lit", t: "bool", v: t.text === "true", pos: t.pos };
     if (isOp(t, "(")) {
       const e = expr();
@@ -345,7 +349,11 @@ class Checker {
       case "binary": return this.resolve("binary", a.op, [a.l, a.r], scope, a.pos);
       case "unary": return this.resolve("unary", a.op, [a.arg], scope, a.pos);
       case "index": return this.resolve("index", "[]", [a.obj, a.index], scope, a.pos);
-      case "call": return this.resolve("method", a.name, [a.obj, ...a.args], scope, a.pos);
+      case "call": {
+        const args = a.obj ? [a.obj, ...a.args] : a.args;
+        if (args.length === 0) throw new JetError(`'${a.name}' needs at least one argument`, a.pos);
+        return this.resolve("method", a.name, args, scope, a.pos);
+      }
     }
     throw new JetError(`unexpected ${a.k}`, a.pos);
   }

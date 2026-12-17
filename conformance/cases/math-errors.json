@@ -1,0 +1,68 @@
+{
+  "name": "Math runtime errors",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "i": "int",
+      "mode": "int"
+    },
+    "steps": {
+      "r": "if mode == 1 then sqrt(-1.0) else if mode == 2 then double(pow(i, -1)) else if mode == 3 then double(clamp(1, 5, 0)) else if mode == 4 then double(floor(1e300)) else if mode == 5 then round(1.0, 20) else 0.0"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ok",
+      "inputs": {
+        "i": 2,
+        "mode": 0
+      },
+      "outputs": {
+        "r": 0
+      }
+    },
+    {
+      "name": "sqrt negative",
+      "inputs": {
+        "i": 2,
+        "mode": 1
+      },
+      "error": true
+    },
+    {
+      "name": "negative int exponent",
+      "inputs": {
+        "i": 2,
+        "mode": 2
+      },
+      "error": true
+    },
+    {
+      "name": "clamp lo > hi",
+      "inputs": {
+        "i": 2,
+        "mode": 3
+      },
+      "error": true
+    },
+    {
+      "name": "floor out of range",
+      "inputs": {
+        "i": 2,
+        "mode": 4
+      },
+      "error": true
+    },
+    {
+      "name": "round digits out of range",
+      "inputs": {
+        "i": 2,
+        "mode": 5
+      },
+      "error": true
+    }
+  ]
+}

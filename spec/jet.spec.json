@@ -1,5 +1,5 @@
 {
-  "$comment": "Single source of truth for Jet's operators and methods. The generator turns this, plus a language pack in langs/<lang>/, into a runtime for that language. Signature syntax: 'A, B -> R'. Type variables are single capital letters (T, U). fn<A, R> is a lambda taking A and returning R. Types: bool, int, double, string, json (any JSON value), list<T>, records. Overloads are tried in order; an int argument may be promoted to double.",
+  "$comment": "Single source of truth for Jet's operators and methods. The generator turns this, plus a language pack in langs/<lang>/, into a runtime for that language. Signature syntax: 'A, B -> R'. Type variables are single capital letters (T, U). fn<A, R> is a lambda taking A and returning R. Types: bool, int, double, string, json (any JSON value), list<T>, records. Overloads are tried in order; an int argument may be promoted to double. Methods can also be called as functions: f(a, b) is the same as a.f(b).",
   "language": "jet",
   "version": "0.1",
   "keywords": [
@@ -518,6 +518,217 @@
           "errors": [
             "not an array"
           ]
+        }
+      ]
+    },
+    {
+      "name": "abs",
+      "overloads": [
+        {
+          "id": "abs_int",
+          "sig": "int -> int",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "abs_double",
+          "sig": "double -> double"
+        }
+      ]
+    },
+    {
+      "name": "min",
+      "overloads": [
+        {
+          "id": "min_int",
+          "sig": "int, int -> int"
+        },
+        {
+          "id": "min_double",
+          "sig": "double, double -> double"
+        }
+      ]
+    },
+    {
+      "name": "max",
+      "overloads": [
+        {
+          "id": "max_int",
+          "sig": "int, int -> int"
+        },
+        {
+          "id": "max_double",
+          "sig": "double, double -> double"
+        }
+      ]
+    },
+    {
+      "name": "clamp",
+      "overloads": [
+        {
+          "id": "clamp_int",
+          "sig": "int, int, int -> int",
+          "doc": "Limit x to [lo, hi].",
+          "errors": [
+            "lo > hi"
+          ]
+        },
+        {
+          "id": "clamp_double",
+          "sig": "double, double, double -> double",
+          "doc": "Limit x to [lo, hi].",
+          "errors": [
+            "lo > hi"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "floor",
+      "overloads": [
+        {
+          "id": "floor_to_int",
+          "sig": "double -> int",
+          "doc": "Largest int <= x.",
+          "errors": [
+            "not finite or out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "ceil",
+      "overloads": [
+        {
+          "id": "ceil_to_int",
+          "sig": "double -> int",
+          "doc": "Smallest int >= x.",
+          "errors": [
+            "not finite or out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "round",
+      "overloads": [
+        {
+          "id": "round_to_int",
+          "sig": "double -> int",
+          "doc": "Nearest int; halves round away from zero (2.5 -> 3, -2.5 -> -3).",
+          "errors": [
+            "not finite or out of range"
+          ]
+        },
+        {
+          "id": "round_digits",
+          "sig": "double, int -> double",
+          "doc": "Round to n decimal places (n in -15..15), halves away from zero: round(2.345, 2). Computed as round(x * 10^n) / 10^n in binary floating point, so results match across runtimes but can differ from decimal arithmetic.",
+          "errors": [
+            "n out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "pow",
+      "overloads": [
+        {
+          "id": "pow_int",
+          "sig": "int, int -> int",
+          "doc": "Integer power; the exponent must be >= 0.",
+          "errors": [
+            "negative exponent",
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "pow_double",
+          "sig": "double, double -> double",
+          "doc": "Like C pow."
+        }
+      ]
+    },
+    {
+      "name": "sqrt",
+      "overloads": [
+        {
+          "id": "sqrt_double",
+          "sig": "double -> double",
+          "errors": [
+            "negative argument"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "int",
+      "overloads": [
+        {
+          "id": "int_of_int",
+          "sig": "int -> int"
+        },
+        {
+          "id": "int_of_double",
+          "sig": "double -> int",
+          "doc": "Truncates toward zero.",
+          "errors": [
+            "not finite or out of range"
+          ]
+        },
+        {
+          "id": "int_of_string",
+          "sig": "string -> int",
+          "doc": "Decimal digits with an optional sign, e.g. '-42'. No spaces.",
+          "errors": [
+            "not an integer",
+            "out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "double",
+      "overloads": [
+        {
+          "id": "double_of_double",
+          "sig": "double -> double",
+          "doc": "Also converts int to double."
+        },
+        {
+          "id": "double_of_string",
+          "sig": "string -> double",
+          "doc": "Decimal number such as '3.5', '-2', '1e3'. No spaces.",
+          "errors": [
+            "not a number"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "string",
+      "overloads": [
+        {
+          "id": "string_of_bool",
+          "sig": "bool -> string",
+          "doc": "'true' or 'false'."
+        },
+        {
+          "id": "string_of_int",
+          "sig": "int -> string"
+        },
+        {
+          "id": "string_of_double",
+          "sig": "double -> string",
+          "doc": "Shortest text that reads back as the same double, formatted like JavaScript's Number#toString: 3.0 -> '3', 0.1 -> '0.1', 1e21 -> '1e+21'.",
+          "errors": [
+            "not finite"
+          ]
+        },
+        {
+          "id": "string_of_string",
+          "sig": "string -> string"
         }
       ]
     }

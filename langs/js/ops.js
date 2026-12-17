@@ -224,3 +224,108 @@ function json_as_string(j) { return typeof j === "string" ? j : fail(`json as_st
 
 // jet:op json_as_list
 function json_as_list(j) { return Array.isArray(j) ? j : fail(`json as_list(): got ${kind(j)}`); }
+
+// ---------------------------------------------------------------- math
+
+/** A double that must become an int: finite and within the exact int range. */
+function toInt(d, what) {
+  if (!Number.isFinite(d) || !Number.isSafeInteger(d)) fail(`${what}: ${d} is out of range for int`);
+  return d === 0 ? 0 : d;
+}
+
+// jet:op abs_int
+function abs_int(a) { return checkInt(Math.abs(a)); }
+// jet:op abs_double
+function abs_double(a) { return Math.abs(a); }
+
+// jet:op min_int
+function min_int(a, b) { return Math.min(a, b); }
+// jet:op min_double
+function min_double(a, b) { return Math.min(a, b); }
+// jet:op max_int
+function max_int(a, b) { return Math.max(a, b); }
+// jet:op max_double
+function max_double(a, b) { return Math.max(a, b); }
+
+// jet:op clamp_int
+function clamp_int(x, lo, hi) {
+  if (lo > hi) fail(`clamp: lo (${lo}) is greater than hi (${hi})`);
+  return Math.min(Math.max(x, lo), hi);
+}
+// jet:op clamp_double
+function clamp_double(x, lo, hi) {
+  if (lo > hi) fail(`clamp: lo (${lo}) is greater than hi (${hi})`);
+  return Math.min(Math.max(x, lo), hi);
+}
+
+/** Round half away from zero (Math.round rounds -2.5 to -2, the spec wants -3). */
+const roundHalfAway = (x) => Math.sign(x) * Math.round(Math.abs(x));
+
+// jet:op floor_to_int
+function floor_to_int(x) { return toInt(Math.floor(x), "floor"); }
+// jet:op ceil_to_int
+function ceil_to_int(x) { return toInt(Math.ceil(x), "ceil"); }
+// jet:op round_to_int
+function round_to_int(x) { return toInt(roundHalfAway(x), "round"); }
+// jet:op round_digits
+function round_digits(x, n) {
+  if (n < -15 || n > 15) fail(`round: ${n} decimal places is out of range (-15..15)`);
+  const f = Math.pow(10, Math.abs(n));
+  const r = n >= 0 ? roundHalfAway(x * f) / f : roundHalfAway(x / f) * f;
+  return r === 0 ? 0 : r;
+}
+
+// jet:op pow_int
+function pow_int(a, b) {
+  if (b < 0) fail(`pow: negative exponent ${b} for int; use a double, e.g. pow(${a}.0, ${b})`);
+  let r = 1;
+  for (let base = a, e = b; e > 0; e = Math.floor(e / 2)) {
+    if (e % 2 === 1) r = checkInt(r * base);
+    if (e > 1) base = checkInt(base * base);
+  }
+  return r;
+}
+// jet:op pow_double
+function pow_double(a, b) { return Math.pow(a, b); }
+
+// jet:op sqrt_double
+function sqrt_double(a) {
+  if (a < 0) fail(`sqrt of negative number ${a}`);
+  return Math.sqrt(a);
+}
+
+// ---------------------------------------------------------------- conversions
+
+// jet:op int_of_int
+function int_of_int(a) { return a; }
+// jet:op int_of_double
+function int_of_double(d) { return toInt(Math.trunc(d), "int"); }
+// jet:op int_of_string
+function int_of_string(s) {
+  if (!/^[+-]?[0-9]+$/.test(s)) fail(`int: '${s}' is not an integer`);
+  const v = Number(s);
+  if (!Number.isSafeInteger(v)) fail(`int: '${s}' is out of range`);
+  return v === 0 ? 0 : v;
+}
+
+// jet:op double_of_double
+function double_of_double(d) { return d; }
+// jet:op double_of_string
+function double_of_string(s) {
+  if (!/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(s)) fail(`double: '${s}' is not a number`);
+  const v = Number(s);
+  if (!Number.isFinite(v)) fail(`double: '${s}' is out of range`);
+  return v;
+}
+
+// jet:op string_of_bool
+function string_of_bool(b) { return b ? "true" : "false"; }
+// jet:op string_of_int
+function string_of_int(i) { return String(i); }
+// jet:op string_of_double
+function string_of_double(d) {
+  if (!Number.isFinite(d)) fail(`string: cannot convert ${d} to string`);
+  return String(d);
+}
+// jet:op string_of_string
+function string_of_string(s) { return s; }

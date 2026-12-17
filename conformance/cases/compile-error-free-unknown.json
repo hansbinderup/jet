@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: free-unknown",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "frobnicate(1)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "unknown method 'frobnicate'"
+}

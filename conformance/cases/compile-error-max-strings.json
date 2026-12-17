@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: max-strings",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "max('a', 'b')"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "no 'max' method for string with (string)"
+}

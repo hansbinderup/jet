@@ -2,7 +2,7 @@
   "name": "Host functions registered by the app",
   "functions": [
     "matches",
-    "clamp",
+    "limit",
     "total_qty",
     "point"
   ],
@@ -25,7 +25,7 @@
     },
     "steps": {
       "valid": "email.matches('^[^@]+@[^@]+$')",
-      "clamped": "n.clamp(0, 10)",
+      "clamped": "n.limit(0, 10)",
       "qty": "items.total_qty()",
       "p": "n.point(2)",
       "px_plus_one": "n.point(2).x + 1",

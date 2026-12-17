@@ -2,14 +2,15 @@
 // it is also a normal header so that ops.hpp can be edited with full IDE help.
 // jet:ide-only:begin
 #pragma once
+// jet:ide-only:end
 #include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <variant>
 #include <vector>
+
 #include <nlohmann/json.hpp>
-// jet:ide-only:end
 
 namespace jet {
 

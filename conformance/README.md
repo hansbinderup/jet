@@ -23,7 +23,7 @@ loading the program. Every runner implements these test functions:
 | Name | Signature | Behaviour |
 |------|-----------|-----------|
 | `matches` | `string, string -> bool` | regex search (ECMAScript syntax) of argument 1 in argument 0 |
-| `clamp` | `double, double, double -> double` | `min(max(a0, a1), a2)` |
+| `limit` | `double, double, double -> double` | `min(max(a0, a1), a2)` |
 | `total_qty` | `list<Item> -> int` | sum of `qty` over the items |
 | `point` | `int, int -> Point` | returns `{"x": a0, "y": a1}` |
 | `bad_result` | `int -> int` | returns the string `"oops"` (must be rejected) |
