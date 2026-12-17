@@ -38,16 +38,17 @@ A program is a JSON object, conventionally stored as `*.jet.json`:
 | `jet`     | yes      | Language version. Must be `"0.1"`. |
 | `types`   | no       | Named record types: name to `{ field: type }`. |
 | `inputs`  | no       | Input name to type string, optionally `type = default`. |
-| `steps`   | yes      | Step name to expression string. Evaluated in declaration order. |
+| `steps`   | yes      | Step name to expression string. |
 | `outputs` | yes      | Names of inputs or steps to return. |
 
 Rules:
 
 * Names match `[A-Za-z_][A-Za-z0-9_]*` and must not be a keyword.
 * Input, step and type names share one namespace with no duplicates.
-* A step may refer to inputs and to steps declared **before** it. There is no
-  recursion and no forward reference, so evaluation order is the declaration
-  order and every program terminates.
+* A step may refer to any input and any other step, in any order. JSON
+  objects are unordered, so runtimes evaluate steps in dependency order. A
+  circular reference (including a step referring to itself) is a load error,
+  so every program terminates.
 * A default value is a literal expression (`false`, `0`, `'DK'`, `[]`, ...) of
   the input's type. An input without a default is required.
 
@@ -93,8 +94,8 @@ literal     = INT | DOUBLE | STRING | "true" | "false" ;
 
 Lexical rules:
 
-* `INT`: decimal digits, e.g. `42`. In v0.1 an integer literal must not
-  exceed 2^53 - 1 so that it is exact on every target. `DOUBLE`: digits with a fraction and/or
+* `INT`: decimal digits, e.g. `42`, with no leading zero. In v0.1 an integer
+  literal must not exceed 2^53 - 1 so that it is exact on every target. `DOUBLE`: digits with a fraction and/or
   exponent, e.g. `1.5`, `2e3`, `0.25`.
 * `STRING`: single or double quoted. Escapes: `\\ \' \" \n \t \r \u{XXXX}`.
 * Whitespace is insignificant. There are no comments inside expressions.
@@ -148,70 +149,44 @@ cannot be stored or returned.
 
 ## 6. Errors
 
-* **Compile errors** (syntax, unknown name, type mismatch) are reported by
-  the compiler with the step name and the column in the expression.
+* **Load errors** (syntax, unknown name, type mismatch, circular reference)
+  are reported when a runtime loads the program, before anything is
+  evaluated. The message names the location and the column in the
+  expression, e.g. `steps.total, column 12: unknown name 'qty'`.
 * **Runtime errors** (division by zero, index out of range, invalid input)
   abort the whole evaluation. Generated code and runtimes throw or return an
   error; they never return partial outputs.
 
-## 7. Intermediate representation (IR)
+## 7. How operators are defined
 
-The compiler is the only component that parses Jet. It emits a typed IR as
-JSON that generators and runtimes consume. All names are resolved, all types
-are explicit, and int-to-double promotion is an explicit node, so a runtime
-never needs to infer anything.
-
-### 7.1 Types in IR
+Every operator and method is defined once, in
+[`spec/jet.spec.json`](spec/jet.spec.json), as a list of overloads:
 
 ```json
-"bool" | "int" | "double" | "string"
-{ "list": <type> }
-{ "record": "Order" }
+{ "token": "+", "prec": 4,
+  "overloads": [
+    { "id": "add_int",       "sig": "int, int -> int" },
+    { "id": "add_double",    "sig": "double, double -> double" },
+    { "id": "concat_string", "sig": "string, string -> string" },
+    { "id": "concat_list",   "sig": "list<T>, list<T> -> list<T>" } ] }
 ```
 
-### 7.2 Program
+* `prec` is the binding strength of a binary operator (higher binds
+  tighter). Unary operators bind tighter than every binary operator, and
+  `.`, `[]` and calls bind tightest. `"assoc": "none"` forbids chaining
+  (`a < b < c`), and `"lazy": true` evaluates the right side only when needed.
+* `sig` lists parameter types and the result type. `T` and `U` are type
+  variables. `fn<A, R>` is a lambda argument taking `A` and returning `R`.
+* Overloads are tried in order and the first one that accepts the argument
+  types wins. An `int` argument may be promoted to `double`.
 
-```json
-{
-  "jet_ir": 1,
-  "records": { "Order": [ { "name": "price", "type": "double" }, { "name": "qty", "type": "int" } ] },
-  "inputs":  [ { "name": "is_member", "type": "bool", "default": <expr> } ],
-  "steps":   [ { "name": "total", "type": "double", "expr": <expr> } ],
-  "outputs": [ { "name": "fee", "type": "int" } ]
-}
-```
-
-`default` is omitted for required inputs.
-
-### 7.3 Expressions
-
-Every node is an object with `k` (kind) and `t` (its type).
-
-| `k` | Fields | Meaning |
-|-----|--------|---------|
-| `lit` | `v` | literal bool, int, double or string |
-| `list` | `items` | list literal |
-| `input` | `name` | read an input |
-| `step` | `name` | read an earlier step |
-| `local` | `name` | read a lambda parameter |
-| `field` | `obj`, `name` | record field |
-| `index` | `obj`, `index` | list element |
-| `to_double` | `arg` | int to double promotion |
-| `unary` | `op`, `arg` | `op` is `!` or `neg` |
-| `binary` | `op`, `l`, `r` | `op` is one of `+ - * / % < <= > >= == !=`; both operands have the same type, `+` on strings/lists is concatenation |
-| `and`, `or` | `l`, `r` | short-circuit logic |
-| `cond` | `c`, `a`, `b` | if/then/else |
-| `in` | `l`, `r` | membership |
-| `map`, `filter`, `all`, `any` | `src`, `var`, `body` | list iteration |
-| `sum`, `size` | `src` | list aggregation |
-
-The IR is stable within a major `jet_ir` version. Runtimes must reject an IR
-with an unknown major version.
+Each runtime resolves overloads when it loads a program, so evaluation never
+looks at types.
 
 ## 8. Inputs and outputs at the boundary
 
-Generated code and runtimes take inputs as a JSON object and return outputs as
-a JSON object keyed by output name. Inputs are validated against their types
+Runtimes take inputs as a JSON object and return outputs as a JSON object
+keyed by output name. Inputs are validated against their types
 before evaluation: a missing required input or a value of the wrong type is a
 runtime error. Unknown input keys and unknown record fields are ignored, so a
 caller can send more data than a rule needs. An `int` input must be a whole
@@ -232,6 +207,6 @@ number (`3` and `3.0` are both accepted); a `double` input accepts any number.
 }
 ```
 
-or, for programs that must not compile, `"compile_error": "substring of the
-message"` instead of `cases`. Every generator and every runtime must pass
-every case. Numbers compare by value, so `3` equals `3.0`.
+or, for programs that must fail to load, `"compile_error": "substring of the
+message"` instead of `cases`. Every runtime must pass every case. Numbers
+compare by value, so `3` equals `3.0`.
