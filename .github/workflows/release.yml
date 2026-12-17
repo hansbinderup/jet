@@ -23,12 +23,14 @@ jobs:
         run: |
           npm run test:js
           npm run test:cpp
+          npm run demo
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp dist/cpp/include/jet/jet.hpp jet.hpp
           cp dist/js/jet.js jet.js
-          gh release create "$GITHUB_REF_NAME" jet.hpp jet.js \
+          cp dist/demo/jet-sandbox.html jet-sandbox.html
+          gh release create "$GITHUB_REF_NAME" jet.hpp jet.js jet-sandbox.html \
             --title "Jet $GITHUB_REF_NAME" \
-            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies)."
+            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies). jet-sandbox.html: try Jet in the browser, open it straight from disk."
