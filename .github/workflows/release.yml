@@ -1,9 +1,23 @@
-# Push a tag like v0.1.0 to publish a release with the generated runtimes attached.
+# Publishes a release with the generated runtimes attached. Two ways to start it:
+#   * push a tag like v0.1.0, or
+#   * run it by hand: Actions > Release > Run workflow, and enter a version such as
+#     0.1.0. That tags the chosen branch's latest commit as v0.1.0 and releases it.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 0.1.0 (tagged as v0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as a pre-release"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -12,7 +26,32 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
+      - name: Work out the tag
+        id: tag
+        env:
+          EVENT: ${{ github.event_name }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            v="${VERSION#v}"
+            if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::version must look like 1.2.3 or 1.2.3-rc.1, got '$VERSION'"
+              exit 1
+            fi
+            echo "name=v$v" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@v4
+      - name: Check the tag is new
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "::error::tag $TAG already exists"
+            exit 1
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
@@ -27,10 +66,14 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.name }}
+          PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
         run: |
           cp dist/cpp/include/jet/jet.hpp jet.hpp
           cp dist/js/jet.js jet.js
           cp dist/demo/jet-sandbox.html jet-sandbox.html
-          gh release create "$GITHUB_REF_NAME" jet.hpp jet.js jet-sandbox.html \
-            --title "Jet $GITHUB_REF_NAME" \
+          # --target creates the tag on the tested commit when it doesn't exist yet (manual runs).
+          gh release create "$TAG" jet.hpp jet.js jet-sandbox.html $PRERELEASE \
+            --target "$GITHUB_SHA" \
+            --title "Jet $TAG" \
             --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies). jet-sandbox.html: try Jet in the browser, open it straight from disk."
