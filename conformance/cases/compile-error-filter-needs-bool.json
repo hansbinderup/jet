@@ -12,5 +12,5 @@
       "a"
     ]
   },
-  "compile_error": "needs a bool"
+  "compile_error": "no 'filter' method for list<int>"
 }

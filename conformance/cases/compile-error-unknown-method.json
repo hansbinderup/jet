@@ -12,5 +12,5 @@
       "a"
     ]
   },
-  "compile_error": "unknown list method"
+  "compile_error": "unknown method 'reduce'"
 }

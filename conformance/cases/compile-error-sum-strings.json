@@ -12,5 +12,5 @@
       "a"
     ]
   },
-  "compile_error": "list of numbers"
+  "compile_error": "no 'sum' method for list<string>"
 }
