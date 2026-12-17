@@ -1,0 +1,62 @@
+{
+  "name": "Integer and double arithmetic",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int"
+    },
+    "steps": {
+      "add": "1 + 2 * 3",
+      "paren": "(1 + 2) * 3",
+      "sub": "10 - 3 - 2",
+      "neg": "-a + 1",
+      "idiv": "7 / 2",
+      "idiv_neg": "-7 / 2",
+      "imod": "7 % 3",
+      "imod_neg": "-7 % 3",
+      "ddiv": "7.0 / 2",
+      "promote": "a + 0.5",
+      "dmul": "1.5 * 4",
+      "exp": "2e3 + 1",
+      "double_neg": "-(-a)"
+    },
+    "outputs": [
+      "add",
+      "paren",
+      "sub",
+      "neg",
+      "idiv",
+      "idiv_neg",
+      "imod",
+      "imod_neg",
+      "ddiv",
+      "promote",
+      "dmul",
+      "exp",
+      "double_neg"
+    ]
+  },
+  "cases": [
+    {
+      "name": "basic",
+      "inputs": {
+        "a": 5
+      },
+      "outputs": {
+        "add": 7,
+        "paren": 9,
+        "sub": 5,
+        "neg": -4,
+        "idiv": 3,
+        "idiv_neg": -3,
+        "imod": 1,
+        "imod_neg": -1,
+        "ddiv": 3.5,
+        "promote": 5.5,
+        "dmul": 6.0,
+        "exp": 2001.0,
+        "double_neg": 5
+      }
+    }
+  ]
+}

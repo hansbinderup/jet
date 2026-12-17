@@ -1,0 +1,39 @@
+{
+  "name": "all/any stop at the first deciding element",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "all": "xs.all(x => x != 0 && 10 / x > 1)",
+      "any": "xs.any(x => x == 0 || 10 / x > 100)",
+      "stops": "xs.any(x => x == 0) || xs.all(x => 10 / x > 0)",
+      "stop_all": "xs.all(x => x > 0 && 100 / x > 0)"
+    },
+    "outputs": [
+      "all",
+      "any",
+      "stops",
+      "stop_all"
+    ]
+  },
+  "cases": [
+    {
+      "name": "zero in the middle",
+      "inputs": {
+        "xs": [
+          1,
+          0,
+          2
+        ]
+      },
+      "outputs": {
+        "all": false,
+        "any": true,
+        "stops": true,
+        "stop_all": false
+      }
+    }
+  ]
+}

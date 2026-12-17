@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: if-condition",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "if 1 then 1 else 2"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "condition must be bool"
+}

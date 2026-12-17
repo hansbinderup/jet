@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: default-wrong-type",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "x": "int = 'a'"
+    },
+    "steps": {
+      "a": "x"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "expected int"
+}

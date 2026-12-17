@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: shadowing",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.map(xs => 1)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "shadows"
+}

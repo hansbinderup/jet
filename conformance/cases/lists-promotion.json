@@ -1,0 +1,51 @@
+{
+  "name": "int lists widen to double lists where needed",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>",
+      "ds": "list<double>",
+      "flag": "bool"
+    },
+    "steps": {
+      "mixed": "[1, 2.5]",
+      "joined": "ds + xs",
+      "member": "2 in ds",
+      "pick": "if flag then xs else ds"
+    },
+    "outputs": [
+      "mixed",
+      "joined",
+      "member",
+      "pick"
+    ]
+  },
+  "cases": [
+    {
+      "name": "case",
+      "inputs": {
+        "xs": [
+          1
+        ],
+        "ds": [
+          2.0
+        ],
+        "flag": true
+      },
+      "outputs": {
+        "mixed": [
+          1,
+          2.5
+        ],
+        "joined": [
+          2,
+          1
+        ],
+        "member": true,
+        "pick": [
+          1
+        ]
+      }
+    }
+  ]
+}

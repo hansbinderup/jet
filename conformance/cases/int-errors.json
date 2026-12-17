@@ -1,0 +1,39 @@
+{
+  "name": "Integer runtime errors",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int",
+      "b": "int"
+    },
+    "steps": {
+      "q": "a / b",
+      "r": "a % b"
+    },
+    "outputs": [
+      "q",
+      "r"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ok",
+      "inputs": {
+        "a": 9,
+        "b": 4
+      },
+      "outputs": {
+        "q": 2,
+        "r": 1
+      }
+    },
+    {
+      "name": "division by zero",
+      "inputs": {
+        "a": 1,
+        "b": 0
+      },
+      "error": true
+    }
+  ]
+}

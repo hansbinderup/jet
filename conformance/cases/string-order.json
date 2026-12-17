@@ -1,0 +1,38 @@
+{
+  "name": "Strings compare by code point",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "string",
+      "b": "string"
+    },
+    "steps": {
+      "lt": "a < b"
+    },
+    "outputs": [
+      "lt"
+    ]
+  },
+  "cases": [
+    {
+      "name": "astral above BMP private use",
+      "inputs": {
+        "a": "｡",
+        "b": "😀"
+      },
+      "outputs": {
+        "lt": true
+      }
+    },
+    {
+      "name": "case",
+      "inputs": {
+        "a": "B",
+        "b": "a"
+      },
+      "outputs": {
+        "lt": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "&& and || do not evaluate the right side when decided",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int",
+      "b": "int"
+    },
+    "steps": {
+      "safe_and": "b != 0 && a / b > 1",
+      "safe_or": "b == 0 || a / b > 1"
+    },
+    "outputs": [
+      "safe_and",
+      "safe_or"
+    ]
+  },
+  "cases": [
+    {
+      "name": "b is zero",
+      "inputs": {
+        "a": 5,
+        "b": 0
+      },
+      "outputs": {
+        "safe_and": false,
+        "safe_or": true
+      }
+    },
+    {
+      "name": "b is two",
+      "inputs": {
+        "a": 5,
+        "b": 2
+      },
+      "outputs": {
+        "safe_and": true,
+        "safe_or": true
+      }
+    }
+  ]
+}

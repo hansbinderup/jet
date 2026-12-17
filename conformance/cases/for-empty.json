@@ -1,0 +1,45 @@
+{
+  "name": "List methods on empty lists",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>",
+      "ds": "list<double> = []"
+    },
+    "steps": {
+      "doubled": "xs.map(x => x * 2)",
+      "all": "xs.all(x => x > 0)",
+      "any": "xs.any(x => x > 0)",
+      "total": "xs.sum()",
+      "dtotal": "ds.sum()",
+      "count": "xs.size()",
+      "with_default": "if xs.size() == 0 then [] else xs"
+    },
+    "outputs": [
+      "doubled",
+      "all",
+      "any",
+      "total",
+      "dtotal",
+      "count",
+      "with_default"
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty",
+      "inputs": {
+        "xs": []
+      },
+      "outputs": {
+        "doubled": [],
+        "all": true,
+        "any": false,
+        "total": 0,
+        "dtotal": 0,
+        "count": 0,
+        "with_default": []
+      }
+    }
+  ]
+}

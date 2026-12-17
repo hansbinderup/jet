@@ -1,0 +1,72 @@
+{
+  "name": "if/then/else and ternary",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "free": "bool",
+      "domestic": "bool",
+      "n": "int"
+    },
+    "steps": {
+      "fee": "if free then 0 else if domestic then 39 else 99",
+      "tern": "domestic ? 'home' : 'abroad'",
+      "promoted": "if free then 0 else 4.5",
+      "lazy": "if n == 0 then 0 else 100 / n",
+      "nested": "if free then (if domestic then 1 else 2) else 3"
+    },
+    "outputs": [
+      "fee",
+      "tern",
+      "promoted",
+      "lazy",
+      "nested"
+    ]
+  },
+  "cases": [
+    {
+      "name": "free",
+      "inputs": {
+        "free": true,
+        "domestic": false,
+        "n": 0
+      },
+      "outputs": {
+        "fee": 0,
+        "tern": "abroad",
+        "promoted": 0.0,
+        "lazy": 0,
+        "nested": 2
+      }
+    },
+    {
+      "name": "domestic",
+      "inputs": {
+        "free": false,
+        "domestic": true,
+        "n": 3
+      },
+      "outputs": {
+        "fee": 39,
+        "tern": "home",
+        "promoted": 4.5,
+        "lazy": 33,
+        "nested": 3
+      }
+    },
+    {
+      "name": "abroad",
+      "inputs": {
+        "free": false,
+        "domestic": false,
+        "n": -4
+      },
+      "outputs": {
+        "fee": 99,
+        "tern": "abroad",
+        "promoted": 4.5,
+        "lazy": -25,
+        "nested": 3
+      }
+    }
+  ]
+}
