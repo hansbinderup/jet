@@ -1,0 +1,58 @@
+// Runs the conformance suite against the generated JavaScript runtime.
+// Usage: node conformance/run-js.mjs [path/to/jet.js] [filter]
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const root = resolve(import.meta.dirname, "..");
+const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
+const filter = process.argv[3];
+const { Program, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
+
+/** Deep equality where numbers compare by value (3 == 3.0). */
+function same(a, b) {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]));
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    const ka = Object.keys(a), kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => same(a[k], b[k]));
+  }
+  return a === b;
+}
+
+let passed = 0;
+const failures = [];
+const dir = join(root, "conformance/cases");
+for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filter || f.includes(filter))).sort()) {
+  const suite = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  let program;
+  try {
+    program = new Program(suite.program);
+  } catch (e) {
+    if (suite.compile_error && e instanceof JetError && e.message.includes(suite.compile_error)) passed++;
+    else failures.push(`${file}: load: ${e.name}: ${e.message}`);
+    continue;
+  }
+  if (suite.compile_error) {
+    failures.push(`${file}: expected load error containing '${suite.compile_error}'`);
+    continue;
+  }
+  for (const c of suite.cases) {
+    const where = `${file} [${c.name}]`;
+    let out;
+    try {
+      out = program.evaluate(structuredClone(c.inputs));
+    } catch (e) {
+      if (c.error && e instanceof JetRuntimeError) passed++;
+      else failures.push(`${where}: threw ${e.name}: ${e.message}`);
+      continue;
+    }
+    if (c.error) failures.push(`${where}: expected an error, got ${JSON.stringify(out)}`);
+    else if (!same(out, c.outputs)) failures.push(`${where}: expected ${JSON.stringify(c.outputs)}, got ${JSON.stringify(out)}`);
+    else passed++;
+  }
+}
+for (const f of failures) console.log(`FAIL ${f}`);
+console.log(`js: ${passed} passed, ${failures.length} failed`);
+process.exit(failures.length ? 1 : 0);

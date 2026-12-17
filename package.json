@@ -1,0 +1,11 @@
+{
+  "name": "jet-lang",
+  "version": "0.1.0",
+  "description": "Jet (JSON Expression Transpiler): a readable, CEL-like logic language in JSON",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "python3 generator/generate.py",
+    "test:js": "python3 generator/generate.py js && node conformance/run-js.mjs"
+  }
+}

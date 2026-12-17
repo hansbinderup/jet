@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: syntax",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "1 +"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "unexpected end"
+}

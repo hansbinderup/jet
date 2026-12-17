@@ -1,0 +1,28 @@
+{
+  "name": "An input can be an output",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "x": "int"
+    },
+    "steps": {
+      "twice": "x * 2"
+    },
+    "outputs": [
+      "x",
+      "twice"
+    ]
+  },
+  "cases": [
+    {
+      "name": "echo",
+      "inputs": {
+        "x": 21
+      },
+      "outputs": {
+        "x": 21,
+        "twice": 42
+      }
+    }
+  ]
+}

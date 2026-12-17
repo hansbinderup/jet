@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: chained-compare",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "1 < 2 < 3"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "do not chain"
+}

@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: unknown-method",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.reduce(x => x)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "unknown method 'reduce'"
+}

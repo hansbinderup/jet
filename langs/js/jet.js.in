@@ -1,0 +1,654 @@
+@@NOTICE@@
+//
+// Jet runtime for JavaScript. Loads a Jet program (the hand-written JSON),
+// checks it once, and evaluates it against input objects. No dependencies.
+//
+//   import { Program } from "./jet.js";
+//   const program = new Program(rulesJson);      // throws JetError if the rules are invalid
+//   const outputs = program.evaluate(inputs);    // throws JetRuntimeError
+
+export const VERSION = @@VERSION@@;
+
+/** The program is invalid (syntax, unknown name, type mismatch, ...). */
+export class JetError extends Error {
+  constructor(message, pos) {
+    super(message);
+    this.name = "JetError";
+    this.pos = pos;
+  }
+}
+
+/** Evaluation failed (invalid input, division by zero, index out of range, ...). */
+export class JetRuntimeError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "JetRuntimeError";
+  }
+}
+
+const fail = (msg) => { throw new JetRuntimeError(msg); };
+const KEYWORDS = new Set([@@KEYWORDS@@]);
+const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// [kind, token, prec, lazy, nonassoc, signature] per overload; the row index is the op id.
+const OVERLOADS = [
+@@OVERLOADS@@
+];
+
+// ------------------------------------------------------------------ types
+
+const T_BOOL = { k: "bool" }, T_INT = { k: "int" }, T_DOUBLE = { k: "double" }, T_STRING = { k: "string" };
+const T_UNKNOWN = { k: "?" };
+const PRIMS = { bool: T_BOOL, int: T_INT, double: T_DOUBLE, string: T_STRING };
+const list = (el) => ({ k: "list", el });
+
+function typeName(t) {
+  switch (t.k) {
+    case "list": return `list<${typeName(t.el)}>`;
+    case "record": return t.name;
+    case "var": return t.name;
+    case "fn": return `fn<${typeName(t.param)}, ${typeName(t.ret)}>`;
+    default: return t.k;
+  }
+}
+
+/** Parse a type string. `records` is a Set of record names; `vars` allows T/U and fn<> (signatures). */
+function parseType(src, records, vars = false) {
+  const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|<|>|,|\S/g) ?? [];
+  let i = 0;
+  const bad = () => new JetError(`invalid type '${src.trim()}'`);
+  const one = () => {
+    const name = toks[i++];
+    if (name === undefined || !NAME.test(name)) throw bad();
+    if (name === "list" || (vars && name === "fn")) {
+      if (toks[i++] !== "<") throw bad();
+      const a = one();
+      if (name === "fn") {
+        if (toks[i++] !== ",") throw bad();
+        const r = one();
+        if (toks[i++] !== ">") throw bad();
+        return { k: "fn", param: a, ret: r };
+      }
+      if (toks[i++] !== ">") throw bad();
+      return list(a);
+    }
+    if (PRIMS[name]) return PRIMS[name];
+    if (vars && /^[A-Z]$/.test(name)) return { k: "var", name };
+    if (records && records.has(name)) return { k: "record", name };
+    throw new JetError(`unknown type '${name}'`);
+  };
+  const t = one();
+  if (i !== toks.length) throw bad();
+  return t;
+}
+
+function parseSig(sig) {
+  const arrow = sig.lastIndexOf("->");
+  const ps = [];
+  let depth = 0, cur = "";
+  for (const c of sig.slice(0, arrow)) {
+    if (c === "<") depth++;
+    if (c === ">") depth--;
+    if (c === "," && depth === 0) { ps.push(cur); cur = ""; } else cur += c;
+  }
+  ps.push(cur);
+  return { params: ps.map((p) => parseType(p, null, true)), ret: parseType(sig.slice(arrow + 2), null, true) };
+}
+
+const same = (a, b) =>
+  a.k === b.k && (a.k === "list" ? same(a.el, b.el) : a.k === "record" ? a.name === b.name : true);
+
+const hasUnknown = (t) => t.k === "?" || (t.k === "list" && hasUnknown(t.el));
+
+/** Can a value of type `from` be used where `to` is expected (int promotes to double; [] fits any list)? */
+function assignable(from, to) {
+  if (from.k === "?" || same(from, to)) return true;
+  if (from.k === "int" && to.k === "double") return true;
+  if (from.k === "list" && to.k === "list") return assignable(from.el, to.el);
+  return false;
+}
+
+/** Smallest type both `a` and `b` are assignable to, or undefined. */
+function join(a, b) {
+  if (assignable(a, b)) return b.k === "?" ? a : b;
+  if (assignable(b, a)) return a;
+  if (a.k === "list" && b.k === "list") {
+    const el = join(a.el, b.el);
+    return el && list(el);
+  }
+  return undefined;
+}
+
+/** Match a signature type against an actual type, binding type variables in `env`. */
+function match(p, actual, env) {
+  if (p.k === "var") {
+    const bound = env.get(p.name);
+    if (!bound) { env.set(p.name, actual); return true; }
+    const j = join(bound, actual);
+    if (!j) return false;
+    env.set(p.name, j);
+    return true;
+  }
+  if (p.k === "list") {
+    if (actual.k === "?") return true;
+    return actual.k === "list" && match(p.el, actual.el, env);
+  }
+  return assignable(actual, p);
+}
+
+function subst(t, env) {
+  if (t.k === "var") return env.get(t.name) ?? T_UNKNOWN;
+  if (t.k === "list") return list(subst(t.el, env));
+  return t;
+}
+
+// ------------------------------------------------------------------ lexer
+
+const STRUCTURAL = ["=>", "(", ")", "[", "]", ",", ".", "?", ":"];
+const PUNCT = [...new Set([...STRUCTURAL, ...OVERLOADS.filter((o) => !/^[a-z\[]/.test(o[1])).map((o) => o[1])])]
+  .sort((a, b) => b.length - a.length);
+
+function tokenize(src) {
+  const toks = [];
+  let i = 0;
+  while (i < src.length) {
+    const c = src[i];
+    if (/\s/.test(c)) { i++; continue; }
+    const start = i;
+    if (/[0-9]/.test(c)) {
+      while (/[0-9]/.test(src[i] ?? "")) i++;
+      let dbl = false;
+      if (src[i] === "." && /[0-9]/.test(src[i + 1] ?? "")) {
+        dbl = true;
+        i++;
+        while (/[0-9]/.test(src[i] ?? "")) i++;
+      }
+      if (src[i] === "e" || src[i] === "E") {
+        let j = i + 1;
+        if (src[j] === "+" || src[j] === "-") j++;
+        if (/[0-9]/.test(src[j] ?? "")) {
+          dbl = true;
+          i = j;
+          while (/[0-9]/.test(src[i] ?? "")) i++;
+        }
+      }
+      const text = src.slice(start, i);
+      if (/[A-Za-z_]/.test(src[i] ?? "")) throw new JetError(`invalid number '${text}${src[i]}'`, start);
+      const v = Number(text);
+      if (dbl && !Number.isFinite(v)) throw new JetError(`double literal out of range: ${text}`, start);
+      if (!dbl && !Number.isSafeInteger(v)) throw new JetError(`integer literal out of range: ${text}`, start);
+      toks.push({ kind: dbl ? "double" : "int", text, v, pos: start });
+      continue;
+    }
+    if (/[A-Za-z_]/.test(c)) {
+      while (/[A-Za-z0-9_]/.test(src[i] ?? "")) i++;
+      const text = src.slice(start, i);
+      toks.push({ kind: KEYWORDS.has(text) ? "kw" : "ident", text, pos: start });
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      i++;
+      let s = "";
+      for (;;) {
+        if (i >= src.length) throw new JetError("unterminated string", start);
+        const ch = src[i];
+        if (ch === c) { i++; break; }
+        if (ch !== "\\") { s += ch; i++; continue; }
+        const e = src[i + 1];
+        i += 2;
+        if (e === "\\" || e === "'" || e === '"') s += e;
+        else if (e === "n") s += "\n";
+        else if (e === "t") s += "\t";
+        else if (e === "r") s += "\r";
+        else if (e === "u") {
+          const m = /^\{([0-9A-Fa-f]{1,6})\}/.exec(src.slice(i));
+          const cp = m ? parseInt(m[1], 16) : -1;
+          if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw new JetError("invalid \\u escape, expected \\u{XXXX}", i - 2);
+          s += String.fromCodePoint(cp);
+          i += m[0].length;
+        } else throw new JetError(`invalid escape '\\${e ?? ""}'`, i - 2);
+      }
+      toks.push({ kind: "string", text: src.slice(start, i), v: s, pos: start });
+      continue;
+    }
+    const p = PUNCT.find((x) => src.startsWith(x, i));
+    if (!p) throw new JetError(`unexpected character '${c}'`, start);
+    toks.push({ kind: "punct", text: p, pos: start });
+    i += p.length;
+  }
+  toks.push({ kind: "eof", text: "end of expression", pos: src.length });
+  return toks;
+}
+
+// ------------------------------------------------------------------ parser (precedence climbing)
+
+const BINARY = new Map(), UNARY = new Set();
+for (const [kind, token, prec, , nonassoc] of OVERLOADS) {
+  if (kind === "binary") BINARY.set(token, { prec, nonassoc });
+  if (kind === "unary") UNARY.add(token);
+}
+
+function parse(src) {
+  const toks = tokenize(src);
+  let i = 0;
+  const peek = () => toks[i];
+  const isOp = (t, text) => (t.kind === "punct" || t.kind === "kw") && t.text === text;
+  const accept = (text) => (isOp(peek(), text) ? (i++, true) : false);
+  const expect = (text) => {
+    if (!accept(text)) throw new JetError(`expected '${text}' but found '${peek().text}'`, peek().pos);
+  };
+  const binInfo = (t) => (t.kind === "punct" || t.kind === "kw" ? BINARY.get(t.text) : undefined);
+
+  const expr = () => {
+    const t = peek();
+    if (accept("if")) {
+      const c = expr();
+      expect("then");
+      const a = expr();
+      expect("else");
+      return { k: "cond", c, a, b: expr(), pos: t.pos };
+    }
+    const c = binary(1);
+    if (accept("?")) {
+      const a = expr();
+      expect(":");
+      return { k: "cond", c, a, b: expr(), pos: c.pos };
+    }
+    return c;
+  };
+
+  const binary = (min) => {
+    let l = unary();
+    for (;;) {
+      const t = peek(), info = binInfo(t);
+      if (!info || info.prec < min) return l;
+      i++;
+      const r = binary(info.prec + 1);
+      l = { k: "binary", op: t.text, l, r, pos: t.pos };
+      const next = binInfo(peek());
+      if (info.nonassoc && next && next.prec === info.prec) {
+        throw new JetError(`'${t.text}' and '${peek().text}' do not chain; use parentheses or &&`, peek().pos);
+      }
+    }
+  };
+
+  const unary = () => {
+    const t = peek();
+    if ((t.kind === "punct" || t.kind === "kw") && UNARY.has(t.text)) {
+      i++;
+      return { k: "unary", op: t.text, arg: unary(), pos: t.pos };
+    }
+    return postfix();
+  };
+
+  const postfix = () => {
+    let e = primary();
+    for (;;) {
+      const t = peek();
+      if (accept(".")) {
+        const name = toks[i++];
+        if (name.kind !== "ident") throw new JetError(`expected a name after '.' but found '${name.text}'`, name.pos);
+        if (isOp(peek(), "(")) e = { k: "call", obj: e, name: name.text, args: callArgs(), pos: name.pos };
+        else e = { k: "field", obj: e, name: name.text, pos: name.pos };
+      } else if (accept("[")) {
+        const index = expr();
+        expect("]");
+        e = { k: "index", obj: e, index, pos: t.pos };
+      } else return e;
+    }
+  };
+
+  const callArgs = () => {
+    expect("(");
+    const args = [];
+    if (accept(")")) return args;
+    do {
+      const t = peek();
+      if (t.kind === "ident" && isOp(toks[i + 1], "=>")) {
+        i += 2;
+        args.push({ k: "lambda", param: t.text, body: expr(), pos: t.pos });
+      } else args.push(expr());
+    } while (accept(","));
+    expect(")");
+    return args;
+  };
+
+  const primary = () => {
+    const t = toks[i++];
+    if (t.kind === "int" || t.kind === "double" || t.kind === "string") return { k: "lit", t: t.kind, v: t.v, pos: t.pos };
+    if (t.kind === "ident") return { k: "name", name: t.text, pos: t.pos };
+    if (t.kind === "kw" && (t.text === "true" || t.text === "false")) return { k: "lit", t: "bool", v: t.text === "true", pos: t.pos };
+    if (isOp(t, "(")) {
+      const e = expr();
+      expect(")");
+      return e;
+    }
+    if (isOp(t, "[")) {
+      const items = [];
+      if (!accept("]")) {
+        do items.push(expr()); while (accept(","));
+        expect("]");
+      }
+      return { k: "list", items, pos: t.pos };
+    }
+    throw new JetError(t.kind === "eof" ? "unexpected end of expression" : `unexpected '${t.text}'`, t.pos);
+  };
+
+  const e = expr();
+  if (peek().kind !== "eof") throw new JetError(`unexpected '${peek().text}'`, peek().pos);
+  return e;
+}
+
+// ------------------------------------------------------------------ checker: AST -> typed nodes
+
+const SIGS = OVERLOADS.map((o) => parseSig(o[5]));
+
+class Checker {
+  constructor(records, globals) {
+    this.records = records;   // name -> [{ name, type }]
+    this.globals = globals;   // name -> { slot, type }
+    this.locals = 0;          // number of lambda slots allocated
+    this.constant = false;    // true while checking an input default
+  }
+
+  check(a, scope) {
+    switch (a.k) {
+      case "lit": return { k: "lit", v: a.v, t: PRIMS[a.t] };
+      case "list": {
+        const items = a.items.map((x) => this.check(x, scope));
+        let t = T_UNKNOWN;
+        items.forEach((x, n) => {
+          const j = join(t, x.t);
+          if (!j) throw new JetError(`list items have different types: ${typeName(t)} and ${typeName(x.t)}`, a.items[n].pos);
+          t = j;
+        });
+        return { k: "list", items, t: list(t) };
+      }
+      case "name": {
+        if (this.constant) throw new JetError(`a default value must be a literal, but uses '${a.name}'`, a.pos);
+        const local = scope.get(a.name);
+        if (local) return { k: "local", slot: local.slot, t: local.type };
+        const g = this.globals.get(a.name);
+        if (g) return { k: "global", slot: g.slot, t: g.type };
+        throw new JetError(`unknown name '${a.name}'`, a.pos);
+      }
+      case "field": {
+        const obj = this.check(a.obj, scope);
+        const fields = obj.t.k === "record" ? this.records.get(obj.t.name) : undefined;
+        const f = fields?.find((x) => x.name === a.name);
+        if (!f) throw new JetError(`${typeName(obj.t)} has no field '${a.name}'`, a.pos);
+        return { k: "field", obj, name: a.name, index: fields.indexOf(f), t: f.type };
+      }
+      case "cond": {
+        const c = this.check(a.c, scope);
+        if (c.t.k !== "bool") throw new JetError(`condition must be bool, got ${typeName(c.t)}`, a.c.pos);
+        const x = this.check(a.a, scope), y = this.check(a.b, scope);
+        const t = join(x.t, y.t);
+        if (!t) throw new JetError(`'then' and 'else' have different types: ${typeName(x.t)} and ${typeName(y.t)}`, a.pos);
+        return { k: "cond", c, a: x, b: y, t };
+      }
+      case "binary": return this.resolve("binary", a.op, [a.l, a.r], scope, a.pos);
+      case "unary": return this.resolve("unary", a.op, [a.arg], scope, a.pos);
+      case "index": return this.resolve("index", "[]", [a.obj, a.index], scope, a.pos);
+      case "call": return this.resolve("method", a.name, [a.obj, ...a.args], scope, a.pos);
+    }
+    throw new JetError(`unexpected ${a.k}`, a.pos);
+  }
+
+  /** Pick the first overload whose signature accepts the arguments. */
+  resolve(kind, token, argAsts, scope, pos) {
+    const cands = [];
+    OVERLOADS.forEach((o, op) => { if (o[0] === kind && o[1] === token) cands.push(op); });
+    if (!cands.length) {
+      throw new JetError(kind === "method" ? `unknown method '${token}'` : `unknown operator '${token}'`, pos);
+    }
+    const args = argAsts.map((x) => (x.k === "lambda" ? x : this.check(x, scope)));
+    for (const op of cands) {
+      const sig = SIGS[op];
+      if (sig.params.length !== args.length) continue;
+      const env = new Map();
+      const out = [];
+      let ok = true;
+      for (let n = 0; ok && n < args.length; n++) {
+        const p = sig.params[n], x = args[n];
+        if (p.k === "fn") {
+          if (x.k !== "lambda") { ok = false; break; }
+          const param = subst(p.param, env);
+          if (hasUnknown(param)) throw new JetError(`cannot infer the element type of '[]' here`, pos);
+          if (scope.has(x.param) || this.globals.has(x.param)) {
+            throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos);
+          }
+          const slot = this.locals++;
+          const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
+          ok = match(p.ret, body.t, env);
+          out.push({ k: "lambda", slot, body });
+        } else {
+          ok = x.k !== "lambda" && match(p, x.t, env);
+          out.push(x);
+        }
+      }
+      if (ok) return { k: "op", op, args: out, t: subst(sig.ret, env) };
+    }
+    const shown = args.map((x) => (x.k === "lambda" ? "lambda" : typeName(x.t)));
+    if (kind === "method") {
+      throw new JetError(`no '${token}' method for ${shown[0]}${shown.length > 1 ? ` with (${shown.slice(1).join(", ")})` : ""}`, pos);
+    }
+    throw new JetError(`cannot apply '${token}' to ${shown.join(" and ")}`, pos);
+  }
+}
+
+// ------------------------------------------------------------------ evaluator
+
+function cmpStr(a, b) {
+  // Code point order (not UTF-16 unit order), as the spec requires.
+  const x = [...a], y = [...b], n = Math.min(x.length, y.length);
+  for (let i = 0; i < n; i++) {
+    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
+    if (d !== 0) return d;
+  }
+  return x.length - y.length;
+}
+
+function checkInt(v) {
+  if (!Number.isSafeInteger(v)) fail("integer overflow");
+  return v === 0 ? 0 : v; // no -0
+}
+
+function lambda(l, env, locals) {
+  return (x) => {
+    locals[l.slot] = x;
+    return ev(l.body, env, locals);
+  };
+}
+
+function ev(n, env, locals) {
+  switch (n.k) {
+    case "lit": return n.v;
+    case "list": return n.items.map((x) => ev(x, env, locals));
+    case "global": return env[n.slot];
+    case "local": return locals[n.slot];
+    case "field": return ev(n.obj, env, locals)[n.name];
+    case "cond": return ev(n.c, env, locals) ? ev(n.a, env, locals) : ev(n.b, env, locals);
+    case "op": return evOp(n, env, locals);
+  }
+  throw new Error(`unreachable: ${n.k}`);
+}
+
+function evOp(n, env, locals) {
+  switch (n.op) {
+@@EVAL_CASES@@
+  }
+  throw new Error(`unreachable: op ${n.op}`);
+}
+
+// ------------------------------------------------------------------ inputs
+
+function validate(t, v, path, records) {
+  switch (t.k) {
+    case "bool": if (typeof v !== "boolean") fail(`${path}: expected bool`); return v;
+    case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
+    case "double": if (typeof v !== "number") fail(`${path}: expected double`); return v;
+    case "string": if (typeof v !== "string") fail(`${path}: expected string`); return v;
+    case "list":
+      if (!Array.isArray(v)) fail(`${path}: expected list`);
+      return v.map((x, i) => validate(t.el, x, `${path}[${i}]`, records));
+    case "record": {
+      if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t.name}`);
+      const out = {};
+      for (const f of records.get(t.name)) {
+        if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
+        out[f.name] = validate(f.type, v[f.name], `${path}.${f.name}`, records);
+      }
+      return out;
+    }
+  }
+  throw new Error(`unreachable: ${t.k}`);
+}
+
+// ------------------------------------------------------------------ program
+
+const TOP_KEYS = new Set(["jet", "description", "types", "inputs", "steps", "outputs"]);
+
+function isObject(v) {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** A loaded, checked Jet program. Load once, evaluate many times. */
+export class Program {
+  /** @param source Jet program as a parsed object or a JSON string. Throws JetError if invalid. */
+  constructor(source) {
+    const p = typeof source === "string" ? JSON.parse(source) : source;
+    const at = (where, f) => {
+      try { return f(); } catch (e) {
+        if (e instanceof JetError && !e.where) {
+          e.where = where;
+          e.message = `${where}${e.pos !== undefined ? `, column ${e.pos + 1}` : ""}: ${e.message}`;
+        }
+        throw e;
+      }
+    };
+    at("program", () => {
+      if (!isObject(p)) throw new JetError("expected an object");
+      for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw new JetError(`unknown key '${k}'`);
+      if (p.jet !== VERSION) throw new JetError(`expected "jet": "${VERSION}"`);
+    });
+
+    const names = new Set();
+    const declare = (name, where) => at(where, () => {
+      if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`invalid name '${name}'`);
+      if (names.has(name)) throw new JetError(`'${name}' is declared more than once`);
+      names.add(name);
+    });
+    const obj = (v, where) => at(where, () => {
+      if (!isObject(v)) throw new JetError("expected an object");
+      return v;
+    });
+
+    // Records
+    const types = p.types === undefined ? {} : obj(p.types, "types");
+    const recordNames = new Set(Object.keys(types));
+    for (const name of recordNames) declare(name, `types.${name}`);
+    this.records = new Map();
+    for (const [name, fields] of Object.entries(types)) {
+      this.records.set(name, Object.entries(obj(fields, `types.${name}`)).map(([f, ts]) => at(`types.${name}.${f}`, () => {
+        if (!NAME.test(f) || KEYWORDS.has(f)) throw new JetError(`invalid field name '${f}'`);
+        if (typeof ts !== "string") throw new JetError("expected a type string");
+        return { name: f, type: parseType(ts, recordNames) };
+      })));
+    }
+    const state = new Map();
+    const visit = (name, path) => {
+      if (state.get(name) === 2) return;
+      if (state.get(name) === 1) {
+        throw new JetError(`types.${name}: record cycle: ${[...path, name].join(" -> ")}`);
+      }
+      state.set(name, 1);
+      for (const f of this.records.get(name)) {
+        // A record directly containing itself could never be built; list<Self> is fine.
+        if (f.type.k === "record") visit(f.type.name, [...path, name]);
+      }
+      state.set(name, 2);
+    };
+    for (const name of recordNames) visit(name, []);
+
+    const globals = new Map();
+    const checker = new Checker(this.records, globals);
+
+    // Inputs
+    this.inputs = [];
+    for (const [name, spec] of Object.entries(p.inputs === undefined ? {} : obj(p.inputs, "inputs"))) {
+      const where = `inputs.${name}`;
+      declare(name, where);
+      const input = at(where, () => {
+        if (typeof spec !== "string") throw new JetError('expected a type string, e.g. "int" or "bool = false"');
+        const eq = spec.indexOf("=");
+        const type = parseType(eq < 0 ? spec : spec.slice(0, eq), recordNames);
+        let fallback;
+        if (eq >= 0) {
+          try {
+            checker.constant = true;
+            fallback = checker.check(parse(spec.slice(eq + 1)), new Map());
+          } catch (e) {
+            if (e instanceof JetError && e.pos !== undefined) e.pos += eq + 1;
+            throw e;
+          } finally {
+            checker.constant = false;
+          }
+          if (!assignable(fallback.t, type)) {
+            throw new JetError(`expected ${typeName(type)} but got ${typeName(fallback.t)}`, eq + 1);
+          }
+        }
+        return { name, type, fallback };
+      });
+      globals.set(name, { slot: globals.size, type: input.type });
+      this.inputs.push(input);
+    }
+
+    // Steps
+    this.steps = [];
+    for (const [name, src] of Object.entries(obj(p.steps, "steps"))) {
+      const where = `steps.${name}`;
+      declare(name, where);
+      const node = at(where, () => {
+        if (typeof src !== "string") throw new JetError("expected an expression string");
+        const n = checker.check(parse(src), new Map());
+        if (hasUnknown(n.t)) throw new JetError("cannot infer the element type of '[]' here", 0);
+        return n;
+      });
+      globals.set(name, { slot: globals.size, type: node.t });
+      this.steps.push(node);
+    }
+
+    // Outputs
+    this.outputs = at("outputs", () => {
+      if (!Array.isArray(p.outputs)) throw new JetError("expected a list of names");
+      const seen = new Set();
+      return p.outputs.map((o, i) => at(`outputs[${i}]`, () => {
+        if (typeof o !== "string") throw new JetError("expected a name");
+        if (seen.has(o)) throw new JetError(`'${o}' is listed twice`);
+        seen.add(o);
+        const g = globals.get(o);
+        if (!g) throw new JetError(`unknown name '${o}'`);
+        return { name: o, slot: g.slot, type: g.type };
+      }));
+    });
+    this.localCount = checker.locals;
+  }
+
+  /** Evaluate with an inputs object. Returns the outputs object. Throws JetRuntimeError. */
+  evaluate(inputs) {
+    if (!isObject(inputs)) fail("inputs must be an object");
+    const env = [];
+    const locals = new Array(this.localCount);
+    for (const inp of this.inputs) {
+      const v = Object.prototype.hasOwnProperty.call(inputs, inp.name) ? inputs[inp.name] : undefined;
+      if (v !== undefined) env.push(validate(inp.type, v, inp.name, this.records));
+      else if (inp.fallback) env.push(ev(inp.fallback, env, locals));
+      else fail(`missing input '${inp.name}'`);
+    }
+    for (const s of this.steps) env.push(ev(s, env, locals));
+    const out = {};
+    for (const o of this.outputs) out[o.name] = env[o.slot];
+    return out;
+  }
+}

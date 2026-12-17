@@ -1,0 +1,9 @@
+{
+  "name": "Compile error: wrong-version",
+  "program": {
+    "jet": "9",
+    "steps": {},
+    "outputs": []
+  },
+  "compile_error": "expected \"jet\""
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Compile error: default-not-literal",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "y": "int",
+      "x": "int = y"
+    },
+    "steps": {
+      "a": "x"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "must be a literal"
+}

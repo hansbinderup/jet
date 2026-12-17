@@ -1,0 +1,47 @@
+{
+  "name": "Strings",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "name": "string"
+    },
+    "steps": {
+      "greeting": "'Hej ' + name + \"!\"",
+      "escapes": "'a\\'b\\n\\u{1F600}'",
+      "empty": "''",
+      "in_list": "name in ['Hans', 'Ole']"
+    },
+    "outputs": [
+      "greeting",
+      "escapes",
+      "empty",
+      "in_list"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Hans",
+      "inputs": {
+        "name": "Hans"
+      },
+      "outputs": {
+        "greeting": "Hej Hans!",
+        "escapes": "a'b\n😀",
+        "empty": "",
+        "in_list": true
+      }
+    },
+    {
+      "name": "unicode",
+      "inputs": {
+        "name": "Søren"
+      },
+      "outputs": {
+        "greeting": "Hej Søren!",
+        "escapes": "a'b\n😀",
+        "empty": "",
+        "in_list": false
+      }
+    }
+  ]
+}

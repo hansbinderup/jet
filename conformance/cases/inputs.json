@@ -1,0 +1,120 @@
+{
+  "name": "Input validation and defaults",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int",
+      "d": "double",
+      "flag": "bool = true",
+      "neg": "int = -5",
+      "names": "list<string> = ['x']"
+    },
+    "steps": {
+      "a2": "a",
+      "d2": "d",
+      "flag2": "flag",
+      "neg2": "neg",
+      "names2": "names"
+    },
+    "outputs": [
+      "a2",
+      "d2",
+      "flag2",
+      "neg2",
+      "names2"
+    ]
+  },
+  "cases": [
+    {
+      "name": "defaults",
+      "inputs": {
+        "a": 1,
+        "d": 2
+      },
+      "outputs": {
+        "a2": 1,
+        "d2": 2,
+        "flag2": true,
+        "neg2": -5,
+        "names2": [
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "overrides",
+      "inputs": {
+        "a": 1,
+        "d": 2.5,
+        "flag": false,
+        "neg": 3,
+        "names": []
+      },
+      "outputs": {
+        "a2": 1,
+        "d2": 2.5,
+        "flag2": false,
+        "neg2": 3,
+        "names2": []
+      }
+    },
+    {
+      "name": "whole double accepted as int",
+      "inputs": {
+        "a": 4.0,
+        "d": 1
+      },
+      "outputs": {
+        "a2": 4,
+        "d2": 1,
+        "flag2": true,
+        "neg2": -5,
+        "names2": [
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "missing required",
+      "inputs": {
+        "d": 2
+      },
+      "error": true
+    },
+    {
+      "name": "fractional int",
+      "inputs": {
+        "a": 1.5,
+        "d": 2
+      },
+      "error": true
+    },
+    {
+      "name": "string for int",
+      "inputs": {
+        "a": "1",
+        "d": 2
+      },
+      "error": true
+    },
+    {
+      "name": "wrong list item",
+      "inputs": {
+        "a": 1,
+        "d": 2,
+        "names": [
+          1
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "null",
+      "inputs": {
+        "a": null,
+        "d": 2
+      },
+      "error": true
+    }
+  ]
+}

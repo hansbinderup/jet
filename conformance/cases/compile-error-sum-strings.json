@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: sum-strings",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<string>"
+    },
+    "steps": {
+      "a": "xs.sum()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "no 'sum' method for list<string>"
+}

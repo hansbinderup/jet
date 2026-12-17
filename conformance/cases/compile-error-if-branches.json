@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: if-branches",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "if true then 1 else 'x'"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "different types"
+}

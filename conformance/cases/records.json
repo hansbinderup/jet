@@ -1,0 +1,129 @@
+{
+  "name": "Records and the shipping example",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": {
+        "price": "double",
+        "qty": "int",
+        "tags": "list<string>"
+      },
+      "Customer": {
+        "country": "string",
+        "orders": "list<Order>"
+      }
+    },
+    "inputs": {
+      "customer": "Customer",
+      "is_member": "bool = false"
+    },
+    "steps": {
+      "total": "customer.orders.map(o => o.price * o.qty).sum()",
+      "is_domestic": "customer.country in ['DK', 'SE', 'NO']",
+      "free_ship": "is_member || total >= 500",
+      "fee": "if free_ship then 0 else if is_domestic then 39 else 99",
+      "gifts": "customer.orders.filter(o => 'gift' in o.tags).size()"
+    },
+    "outputs": [
+      "fee",
+      "total",
+      "gifts"
+    ]
+  },
+  "cases": [
+    {
+      "name": "domestic",
+      "inputs": {
+        "customer": {
+          "country": "DK",
+          "orders": [
+            {
+              "price": 100.5,
+              "qty": 2,
+              "tags": []
+            },
+            {
+              "price": 10,
+              "qty": 1,
+              "tags": [
+                "gift"
+              ]
+            }
+          ]
+        }
+      },
+      "outputs": {
+        "fee": 39,
+        "total": 211.0,
+        "gifts": 1
+      }
+    },
+    {
+      "name": "member",
+      "inputs": {
+        "is_member": true,
+        "customer": {
+          "country": "US",
+          "orders": []
+        }
+      },
+      "outputs": {
+        "fee": 0,
+        "total": 0,
+        "gifts": 0
+      }
+    },
+    {
+      "name": "abroad, extra fields ignored",
+      "inputs": {
+        "extra": 1,
+        "customer": {
+          "country": "US",
+          "vip": true,
+          "orders": [
+            {
+              "price": 1,
+              "qty": 1,
+              "tags": [],
+              "note": "x"
+            }
+          ]
+        }
+      },
+      "outputs": {
+        "fee": 99,
+        "total": 1,
+        "gifts": 0
+      }
+    },
+    {
+      "name": "large order",
+      "inputs": {
+        "customer": {
+          "country": "US",
+          "orders": [
+            {
+              "price": 250,
+              "qty": 2,
+              "tags": []
+            }
+          ]
+        }
+      },
+      "outputs": {
+        "fee": 0,
+        "total": 500,
+        "gifts": 0
+      }
+    },
+    {
+      "name": "missing field",
+      "inputs": {
+        "customer": {
+          "country": "US"
+        }
+      },
+      "error": true
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Compile error: record-cycle",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "A": {
+        "b": "B"
+      },
+      "B": {
+        "a": "A"
+      }
+    },
+    "steps": {},
+    "outputs": []
+  },
+  "compile_error": "record cycle"
+}

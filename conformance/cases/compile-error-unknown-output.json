@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: unknown-output",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "1"
+    },
+    "outputs": [
+      "b"
+    ]
+  },
+  "compile_error": "unknown name 'b'"
+}

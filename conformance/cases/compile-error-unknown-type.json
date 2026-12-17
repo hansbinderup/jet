@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: unknown-type",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "x": "Foo"
+    },
+    "steps": {
+      "a": "1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "unknown type 'Foo'"
+}

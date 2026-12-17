@@ -1,0 +1,53 @@
+{
+  "name": "List indexing",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<string>",
+      "i": "int"
+    },
+    "steps": {
+      "x": "xs[i]"
+    },
+    "outputs": [
+      "x"
+    ]
+  },
+  "cases": [
+    {
+      "name": "in range",
+      "inputs": {
+        "xs": [
+          "a",
+          "b"
+        ],
+        "i": 1
+      },
+      "outputs": {
+        "x": "b"
+      }
+    },
+    {
+      "name": "too large",
+      "inputs": {
+        "xs": [
+          "a",
+          "b"
+        ],
+        "i": 2
+      },
+      "error": true
+    },
+    {
+      "name": "negative",
+      "inputs": {
+        "xs": [
+          "a",
+          "b"
+        ],
+        "i": -1
+      },
+      "error": true
+    }
+  ]
+}

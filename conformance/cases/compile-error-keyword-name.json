@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: keyword-name",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "if": "1"
+    },
+    "outputs": [
+      "if"
+    ]
+  },
+  "compile_error": "invalid name"
+}

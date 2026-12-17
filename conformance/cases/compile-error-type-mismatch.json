@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: type-mismatch",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "'x' + 1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "cannot apply '+'"
+}

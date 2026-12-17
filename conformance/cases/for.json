@@ -1,0 +1,101 @@
+{
+  "name": "List iteration: map, filter, all, any, sum, size",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>",
+      "offset": "int = 1000"
+    },
+    "steps": {
+      "doubled": "xs.map(x => x * 2)",
+      "evens": "xs.filter(x => x % 2 == 0)",
+      "all_pos": "xs.all(x => x > 0)",
+      "any_big": "xs.any(x => x > 10)",
+      "total": "xs.sum()",
+      "count": "xs.size()",
+      "chain": "xs.filter(x => x > 1).map(x => x * 10).sum()",
+      "nested": "xs.map(x => xs.filter(y => y < x).size())",
+      "uses_outer": "xs.map(x => x + offset)",
+      "halves": "xs.map(x => x / 2.0)",
+      "first": "xs[0]",
+      "concat": "xs + [100]"
+    },
+    "outputs": [
+      "doubled",
+      "evens",
+      "all_pos",
+      "any_big",
+      "total",
+      "count",
+      "chain",
+      "nested",
+      "uses_outer",
+      "halves",
+      "first",
+      "concat"
+    ]
+  },
+  "cases": [
+    {
+      "name": "1..4",
+      "inputs": {
+        "xs": [
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      "outputs": {
+        "doubled": [
+          2,
+          4,
+          6,
+          8
+        ],
+        "evens": [
+          2,
+          4
+        ],
+        "all_pos": true,
+        "any_big": false,
+        "total": 10,
+        "count": 4,
+        "chain": 90,
+        "nested": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "uses_outer": [
+          1001,
+          1002,
+          1003,
+          1004
+        ],
+        "halves": [
+          0.5,
+          1,
+          1.5,
+          2
+        ],
+        "first": 1,
+        "concat": [
+          1,
+          2,
+          3,
+          4,
+          100
+        ]
+      }
+    },
+    {
+      "name": "empty list",
+      "inputs": {
+        "xs": []
+      },
+      "error": true
+    }
+  ]
+}

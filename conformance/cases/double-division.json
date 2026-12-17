@@ -1,0 +1,39 @@
+{
+  "name": "Double division follows IEEE",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "double",
+      "b": "double"
+    },
+    "steps": {
+      "q": "a / b",
+      "is_big": "q > 1000000.0"
+    },
+    "outputs": [
+      "is_big"
+    ]
+  },
+  "cases": [
+    {
+      "name": "by zero gives infinity",
+      "inputs": {
+        "a": 1.0,
+        "b": 0.0
+      },
+      "outputs": {
+        "is_big": true
+      }
+    },
+    {
+      "name": "normal",
+      "inputs": {
+        "a": 1,
+        "b": 4
+      },
+      "outputs": {
+        "is_big": false
+      }
+    }
+  ]
+}

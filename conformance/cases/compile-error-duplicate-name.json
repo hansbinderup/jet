@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: duplicate-name",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int"
+    },
+    "steps": {
+      "a": "1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "declared more than once"
+}

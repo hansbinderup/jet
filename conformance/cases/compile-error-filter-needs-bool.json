@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: filter-needs-bool",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.filter(x => x)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "no 'filter' method for list<int>"
+}
