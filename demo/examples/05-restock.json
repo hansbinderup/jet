@@ -1,0 +1,33 @@
+{
+  "title": "Inventory restock",
+  "category": "Commerce",
+  "summary": "Find the items that are below their reorder point and work out how many to order of each.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "sku": "string",
+        "stock": "int",
+        "reorder_at": "int",
+        "batch": "int"
+      }
+    },
+    "inputs": { "items": "list<Item>" },
+    "steps": {
+      "low": "items.filter(i => i.stock <= i.reorder_at)",
+      "skus_to_order": "low.map(i => i.sku)",
+      "batches": "low.map(i => (i.reorder_at - i.stock) / i.batch + 1)",
+      "units_to_order": "low.map(i => ((i.reorder_at - i.stock) / i.batch + 1) * i.batch).sum()",
+      "out_of_stock": "items.any(i => i.stock == 0)",
+      "status": "if out_of_stock then 'urgent' else if low.size() > 0 then 'reorder' else 'ok'"
+    },
+    "outputs": ["status", "skus_to_order", "batches", "units_to_order"]
+  },
+  "inputs": {
+    "items": [
+      { "sku": "BOLT-M6", "stock": 140, "reorder_at": 200, "batch": 100 },
+      { "sku": "NUT-M6", "stock": 900, "reorder_at": 200, "batch": 100 },
+      { "sku": "WASHER-6", "stock": 0, "reorder_at": 50, "batch": 25 }
+    ]
+  }
+}

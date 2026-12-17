@@ -1,0 +1,25 @@
+{
+  "title": "Untyped input",
+  "category": "Host functions",
+  "summary": "An input can also be json, for payloads whose shape the rule doesn't declare. Try deleting a key to see the runtime error.",
+  "program": {
+    "jet": "0.1",
+    "inputs": { "event": "json" },
+    "steps": {
+      "kind": "event.type.as_string()",
+      "tags": "event.get('tags').is_null() ? [] : event.tags.as_list().map(t => t.as_string())",
+      "is_vip": "'vip' in tags",
+      "amount": "event.payload.amount.as_double()",
+      "flag": "kind == 'payment' && (amount > 1000 || is_vip)",
+      "fields": "event.payload.keys()"
+    },
+    "outputs": ["kind", "tags", "amount", "flag", "fields"]
+  },
+  "inputs": {
+    "event": {
+      "type": "payment",
+      "tags": ["web", "vip"],
+      "payload": { "amount": 249.0, "currency": "DKK", "card": "visa" }
+    }
+  }
+}

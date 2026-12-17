@@ -1,0 +1,29 @@
+{
+  "title": "Untyped API response",
+  "category": "Host functions",
+  "summary": "A host function returns json (here a canned weather forecast). Rules pick it apart with .field, get, has and as_* conversions.",
+  "functions": ["fetch"],
+  "program": {
+    "jet": "0.1",
+    "inputs": { "city": "string" },
+    "steps": {
+      "resp": "('https://weather.example/forecast?city=' + city).fetch()",
+      "ok": "!resp.has('error')",
+      "days": "if ok then resp.daily.as_list() else []",
+      "max_temps": "days.map(d => d.max_c.as_double())",
+      "rainy_days": "days.filter(d => d.rain_mm.as_double() > 1.0).map(d => d.date.as_string())",
+      "warmest": "max_temps.filter(t => max_temps.all(u => u <= t))",
+      "bring_umbrella": "rainy_days.size() > 0",
+      "source": "resp.get('source').is_null() ? 'unknown' : resp.source.as_string()"
+    },
+    "outputs": [
+      "ok",
+      "max_temps",
+      "warmest",
+      "rainy_days",
+      "bring_umbrella",
+      "source"
+    ]
+  },
+  "inputs": { "city": "Aarhus" }
+}

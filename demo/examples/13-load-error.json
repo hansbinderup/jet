@@ -1,0 +1,15 @@
+{
+  "title": "Load error",
+  "category": "Errors",
+  "summary": "Rules are type-checked when loaded, so a bad upload fails right away and points at the step and column.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": { "price": "double", "qty": "int" }
+    },
+    "inputs": { "orders": "list<Order>" },
+    "steps": { "total": "orders.map(o => o.price * o.quantity).sum()" },
+    "outputs": ["total"]
+  },
+  "inputs": { "orders": [{"price": 10, "qty": 2}] }
+}

@@ -1,0 +1,15 @@
+{
+  "title": "Runtime error",
+  "category": "Errors",
+  "summary": "A rule that loads fine can still fail on some inputs, e.g. integer division by zero or an index out of range. Set per_box to 0.",
+  "program": {
+    "jet": "0.1",
+    "inputs": { "items": "int", "per_box": "int", "box_names": "list<string>" },
+    "steps": {
+      "boxes": "(items + per_box - 1) / per_box",
+      "last_box": "box_names[boxes - 1]"
+    },
+    "outputs": ["boxes", "last_box"]
+  },
+  "inputs": { "items": 25, "per_box": 0, "box_names": ["A", "B", "C"] }
+}
