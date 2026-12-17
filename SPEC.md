@@ -147,6 +147,29 @@ cannot be stored or returned.
 
 `all` and `any` stop at the first deciding element.
 
+## 5a. Host functions
+
+An application can register its own functions, which rules call like
+methods on their first argument:
+
+```json
+"valid_email": "email.matches('^[^@]+@[^@]+$')"
+```
+
+Each host function is registered with a name and a signature written in the
+same type syntax as inputs, e.g. `"string, string -> bool"` or
+`"list<Item> -> int"` (record names refer to the program's `types`).
+
+* A program that calls a function that isn't registered, or calls it with
+  arguments that don't fit the signature, fails to **load**. Lambdas cannot
+  be passed to host functions. `int` arguments promote to `double` as usual.
+* Host functions cannot replace built-in methods.
+* At evaluation the function receives its arguments as a JSON array and must
+  return a JSON value of the declared result type. A wrong result type, or
+  an exception from the function, is a runtime error.
+* Host functions should be pure. Jet does not guarantee how often or in
+  which order they are called beyond left-to-right argument evaluation.
+
 ## 6. Errors
 
 * **Load errors** (syntax, unknown name, type mismatch, circular reference)

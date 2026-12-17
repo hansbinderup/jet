@@ -5,6 +5,8 @@
 #include <jet/jet.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <regex>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -32,6 +34,37 @@ static bool same(const json& a, const json& b) {
     return a == b;
 }
 
+// Test host functions; see conformance/README.md.
+static jet::Functions test_functions(const json& names) {
+    jet::Functions fns;
+    for (const auto& n : names) {
+        const std::string name = n.get<std::string>();
+        if (name == "matches")
+            fns.add(name, "string, string -> bool", [](const json& a) -> json {
+                return std::regex_search(a[0].get<std::string>(), std::regex(a[1].get<std::string>()));
+            });
+        else if (name == "clamp")
+            fns.add(name, "double, double, double -> double", [](const json& a) -> json {
+                return std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>());
+            });
+        else if (name == "total_qty")
+            fns.add(name, "list<Item> -> int", [](const json& a) -> json {
+                std::int64_t s = 0;
+                for (const auto& item : a[0]) s += item["qty"].get<std::int64_t>();
+                return s;
+            });
+        else if (name == "point")
+            fns.add(name, "int, int -> Point", [](const json& a) -> json { return {{"x", a[0]}, {"y", a[1]}}; });
+        else if (name == "bad_result")
+            fns.add(name, "int -> int", [](const json&) -> json { return "oops"; });
+        else if (name == "boom")
+            fns.add(name, "int -> int", [](const json&) -> json { throw std::runtime_error("boom"); });
+        else
+            throw std::runtime_error("unknown test function " + name);
+    }
+    return fns;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "usage: run-cpp <cases dir> [filter]\n";
@@ -52,7 +85,7 @@ int main(int argc, char** argv) {
         const json suite = json::parse(in);
         std::optional<jet::Program> program;
         try {
-            program.emplace(suite["program"]);
+            program.emplace(suite["program"], test_functions(suite.value("functions", json::array())));
         } catch (const jet::Error& e) {
             const std::string msg = e.what();
             if (suite.contains("compile_error") && msg.find(suite["compile_error"].get<std::string>()) != std::string::npos)

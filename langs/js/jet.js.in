@@ -294,9 +294,10 @@ function parse(src) {
 // ------------------------------------------------------------------ checker: AST -> typed nodes
 
 class Checker {
-  constructor(records, globals) {
+  constructor(records, globals, customs) {
     this.records = records;   // name -> [{ name, type }]
     this.globals = globals;   // name -> { slot, type }
+    this.customs = customs;   // name -> { params, ret, fn } registered by the host
     this.locals = 0;          // number of lambda slots allocated
     this.constant = false;    // true while checking an input default
   }
@@ -344,9 +345,27 @@ class Checker {
     throw new JetError(`unexpected ${a.k}`, a.pos);
   }
 
+  /** A call to a function registered by the host: arguments must fit its declared signature. */
+  custom(name, custom, argAsts, scope, pos) {
+    const lambda = argAsts.find((x) => x.k === "lambda");
+    if (lambda) throw new JetError(`'${name}' is a host function and cannot take a lambda`, lambda.pos);
+    const args = argAsts.map((x) => this.check(x, scope));
+    const ok = args.length === custom.params.length && args.every((x, i) => assignable(x.t, custom.params[i]));
+    if (!ok) {
+      const got = args.map((x) => x.t);
+      throw new JetError(`no '${name}' method for ${got[0]}${got.length > 1 ? ` with (${got.slice(1).join(", ")})` : ""}; ` +
+        `expected ${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`, pos);
+    }
+    return { k: "custom", name, fn: custom.fn, records: this.records, args, t: custom.ret };
+  }
+
   /** Look the call up in the generated RESOLVE table and apply its result rule. */
   resolve(kind, token, argAsts, scope, pos) {
-    if (kind === "method" && !METHODS.has(token)) throw new JetError(`unknown method '${token}'`, pos);
+    if (kind === "method" && !METHODS.has(token)) {
+      const custom = this.customs.get(token);
+      if (!custom) throw new JetError(`unknown method '${token}'`, pos);
+      return this.custom(token, custom, argAsts, scope, pos);
+    }
     const args = argAsts.map((x) => (x.k === "lambda" ? x : this.check(x, scope)));
     const types = args.map((x) => (x.k === "lambda" ? "fn" : x.t));
     const hit = RESOLVE.get(`${kind}:${token}(${types.map((t) => (t === "fn" ? t : shape(t))).join(",")})`);
@@ -385,6 +404,48 @@ class Checker {
   }
 }
 
+// ------------------------------------------------------------------ host functions
+
+/** Parse a host function signature such as "string, string -> bool". */
+function parseCustomSig(name, sig, records) {
+  const where = `function '${name}'`;
+  if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`${where}: invalid name`);
+  if (METHODS.has(name)) throw new JetError(`${where}: '${name}' is a built-in method and cannot be replaced`);
+  if (typeof sig !== "string" || !sig.includes("->")) throw new JetError(`${where}: expected a signature like "string, string -> bool"`);
+  const arrow = sig.lastIndexOf("->");
+  const ps = [];
+  let depth = 0, cur = "";
+  for (const c of sig.slice(0, arrow)) {
+    if (c === "<") depth++;
+    if (c === ">") depth--;
+    if (c === "," && depth === 0) { ps.push(cur); cur = ""; } else cur += c;
+  }
+  ps.push(cur);
+  try {
+    const params = ps.filter((p) => p.trim() !== "").map((p) => parseType(p, records));
+    if (params.length === 0) throw new JetError("needs at least one parameter (the value it is called on)");
+    return { params, ret: parseType(sig.slice(arrow + 2), records) };
+  } catch (e) {
+    if (e instanceof JetError) e.message = `${where}: ${e.message}`;
+    throw e;
+  }
+}
+
+function callCustom(n, env, locals) {
+  const args = n.args.map((a) => {
+    const v = ev(a, env, locals);
+    return typeof v === "object" ? structuredClone(v) : v;
+  });
+  let result;
+  try {
+    result = n.fn(args);
+  } catch (e) {
+    if (e instanceof JetRuntimeError) throw e;
+    fail(`${n.name}() failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return validate(n.t, result, `${n.name}() result`, n.records);
+}
+
 // ------------------------------------------------------------------ evaluator
 
 function lambda(l, env, locals) {
@@ -403,6 +464,7 @@ function ev(n, env, locals) {
     case "field": return ev(n.obj, env, locals)[n.name];
     case "cond": return ev(n.c, env, locals) ? ev(n.a, env, locals) : ev(n.b, env, locals);
     case "op": return evOp(n, env, locals);
+    case "custom": return callCustom(n, env, locals);
   }
   throw new Error(`unreachable: ${n.k}`);
 }
@@ -446,8 +508,13 @@ function isObject(v) {
 
 /** A loaded, checked Jet program. Load once, evaluate many times. */
 export class Program {
-  /** @param source Jet program as a parsed object or a JSON string. Throws JetError if invalid. */
-  constructor(source) {
+  /**
+   * @param source Jet program as a parsed object or a JSON string. Throws JetError if invalid.
+   * @param options.functions host functions callable from the rules as methods, e.g.
+   *   { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } }.
+   *   `fn` receives the arguments as an array of JSON values and returns a JSON value.
+   */
+  constructor(source, options = {}) {
     const p = typeof source === "string" ? JSON.parse(source) : source;
     const at = (where, f) => {
       try { return f(); } catch (e) {
@@ -503,7 +570,12 @@ export class Program {
     for (const name of recordNames) visit(name, []);
 
     const globals = new Map();
-    const checker = new Checker(this.records, globals);
+    const customs = new Map();
+    for (const [name, def] of Object.entries(options.functions ?? {})) {
+      if (!def || typeof def.fn !== "function") throw new JetError(`function '${name}': expected { sig, fn }`);
+      customs.set(name, { ...parseCustomSig(name, def.sig, recordNames), fn: def.fn });
+    }
+    const checker = new Checker(this.records, globals, customs);
 
     // Inputs
     this.inputs = [];

@@ -504,11 +504,11 @@ private:
 // ------------------------------------------------------------------ checked nodes
 
 struct Node {
-    enum Kind { Lit, ListLit, Global, Local, Field, Cond, Op, Lambda } k;
+    enum Kind { Lit, ListLit, Global, Local, Field, Cond, Op, Lambda, Host } k;
     Node(Kind k_, Ty t_, Value lit_ = Value(), std::size_t index_ = 0) : k(k_), t(std::move(t_)), lit(std::move(lit_)), index(index_) {}
     Ty t;
     Value lit;
-    std::size_t index;  // Global/Local/Lambda: slot; Field: field index; Op: evaluator case
+    std::size_t index;  // Global/Local/Lambda: slot; Field: field index; Op: evaluator case; Host: function
     std::vector<Node> args;
 };
 
@@ -524,9 +524,18 @@ struct Local {
 };
 using Scope = std::map<std::string, Local>;
 
+/** A host function as seen by the checker and evaluator. */
+struct HostFn {
+    std::string name;
+    std::vector<Ty> params;
+    Ty ret;
+    std::function<json(const json&)> fn;
+};
+
 class Checker {
 public:
-    Checker(const Records& records, const std::map<std::string, Local>& globals) : records_(records), globals_(globals) {}
+    Checker(const Records& records, const std::map<std::string, Local>& globals, const std::vector<HostFn>& hosts)
+        : records_(records), globals_(globals), hosts_(hosts) {}
 
     std::size_t locals = 0;
     bool constant = false;
@@ -590,10 +599,40 @@ public:
 private:
     const Records& records_;
     const std::map<std::string, Local>& globals_;
+    const std::vector<HostFn>& hosts_;
+
+    /** A call to a function registered by the host: arguments must fit its declared signature. */
+    Node host(const HostFn& h, std::size_t index, const std::vector<Ast>& asts, const Scope& scope, int pos) {
+        Node out(Node::Host, h.ret, Value(), index);
+        std::vector<Ty> got;
+        for (const auto& a : asts) {
+            if (a.k == Ast::Lambda) throw Error("'" + h.name + "' is a host function and cannot take a lambda", a.pos);
+            out.args.push_back(check(a, scope));
+            got.push_back(out.args.back().t);
+        }
+        bool ok = got.size() == h.params.size();
+        for (std::size_t i = 0; ok && i < got.size(); ++i) ok = assignable(got[i], h.params[i]);
+        if (!ok) {
+            std::string msg = "no '" + h.name + "' method for " + got[0];
+            if (got.size() > 1) {
+                msg += " with (";
+                for (std::size_t i = 1; i < got.size(); ++i) msg += (i > 1 ? ", " : "") + got[i];
+                msg += ")";
+            }
+            msg += "; expected " + h.params[0] + "." + h.name + "(";
+            for (std::size_t i = 1; i < h.params.size(); ++i) msg += (i > 1 ? ", " : "") + h.params[i];
+            throw Error(msg + ")", pos);
+        }
+        return out;
+    }
 
     /** Look the call up in the generated resolve table and apply its result rule. */
     Node resolve(const std::string& kind, const std::string& token, const std::vector<Ast>& asts, const Scope& scope, int pos) {
-        if (kind == "method" && !methods().count(token)) throw Error("unknown method '" + token + "'", pos);
+        if (kind == "method" && !methods().count(token)) {
+            for (std::size_t i = 0; i < hosts_.size(); ++i)
+                if (hosts_[i].name == token) return host(hosts_[i], i, asts, scope, pos);
+            throw Error("unknown method '" + token + "'", pos);
+        }
 
         std::vector<std::optional<Node>> args;
         std::vector<Ty> types;
@@ -665,9 +704,14 @@ private:
 
 // ------------------------------------------------------------------ evaluator
 
+inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records);
+inline json to_json(const Ty& t, const Value& v, const Records& records);
+
 struct Context {
     std::vector<Value>& env;
     std::vector<Value>& locals;
+    const std::vector<HostFn>& hosts;
+    const Records& records;
 };
 
 inline Value eval(const Node& n, Context& c);
@@ -703,6 +747,20 @@ inline Value eval(const Node& n, Context& c) {
     case Node::Field: return eval(n.args[0], c).as_list()[n.index];
     case Node::Cond: return eval(n.args[0], c).as_bool() ? eval(n.args[1], c) : eval(n.args[2], c);
     case Node::Op: return eval_op(n, c);
+    case Node::Host: {
+        const HostFn& h = c.hosts[n.index];
+        json args = json::array();
+        for (std::size_t i = 0; i < n.args.size(); ++i) args.push_back(to_json(h.params[i], eval(n.args[i], c), c.records));
+        json result;
+        try {
+            result = h.fn(args);
+        } catch (const RuntimeError&) {
+            throw;
+        } catch (const std::exception& e) {
+            fail(h.name + "() failed: " + e.what());
+        }
+        return from_json(h.ret, result, h.name + "() result", c.records);
+    }
     case Node::Lambda: break;
     }
     throw std::logic_error("jet: unexpected lambda");
@@ -772,11 +830,42 @@ inline json to_json(const Ty& t, const Value& v, const Records& records) {
 
 }  // namespace detail
 
+/**
+ * Functions the host app makes callable from rules, as methods on their first argument:
+ *
+ *   jet::Functions fns;
+ *   fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> nlohmann::json {
+ *       return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
+ *   });
+ *   auto rules = jet::Program::parse(text, fns);   // rules can now say: email.matches('^.+@')
+ *
+ * Arguments arrive as a JSON array converted from their declared types; the result must be
+ * JSON of the declared result type. A function that throws makes evaluate() throw RuntimeError.
+ */
+class Functions {
+public:
+    using Fn = std::function<json(const json& args)>;
+
+    Functions& add(std::string name, std::string signature, Fn fn) {
+        entries_.push_back(Entry{std::move(name), std::move(signature), std::move(fn)});
+        return *this;
+    }
+
+private:
+    friend class Program;
+    struct Entry {
+        std::string name;
+        std::string signature;
+        Fn fn;
+    };
+    std::vector<Entry> entries_;
+};
+
 /** A loaded, checked Jet program. Load once, evaluate many times. */
 class Program {
 public:
     /** Load a Jet program from parsed JSON. Throws jet::Error if the program is invalid. */
-    explicit Program(const json& p) {
+    explicit Program(const json& p, const Functions& functions = {}) {
         using namespace detail;
         auto at = [](const std::string& where, auto&& f) -> decltype(f()) {
             try {
@@ -787,18 +876,18 @@ public:
                 throw Error(where + col + ": " + e.what(), e.pos, true);
             }
         };
-        load(p, at);
+        load(p, functions, at);
     }
 
     /** Load a Jet program from JSON text. */
-    static Program parse(const std::string& text) {
+    static Program parse(const std::string& text, const Functions& functions = {}) {
         json p;
         try {
             p = json::parse(text);
         } catch (const json::parse_error& e) {
             throw Error(std::string("program is not valid JSON: ") + e.what());
         }
-        return Program(p);
+        return Program(p, functions);
     }
 
     /** Evaluate with an inputs object. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
@@ -808,7 +897,7 @@ public:
         std::vector<Value> env;
         env.reserve(inputs_.size() + steps_.size());
         std::vector<Value> locals(local_count_);
-        Context c{env, locals};
+        Context c{env, locals, hosts_, records_};
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
             if (it != inputs.end() && !it->is_null()) env.push_back(from_json(in.type, *it, in.name, records_));
@@ -838,9 +927,43 @@ private:
     std::vector<detail::Node> steps_;
     std::vector<Output> outputs_;
     std::size_t local_count_ = 0;
+    std::vector<detail::HostFn> hosts_;
+
+    /** Parse a host function signature such as "string, string -> bool". */
+    static detail::HostFn host_fn(const Functions::Entry& f, const std::set<std::string>& records) {
+        using namespace detail;
+        const std::string where = "function '" + f.name + "': ";
+        if (!valid_name(f.name) || keywords().count(f.name)) throw Error(where + "invalid name");
+        if (methods().count(f.name)) throw Error(where + "'" + f.name + "' is a built-in method and cannot be replaced");
+        if (!f.fn) throw Error(where + "no function given");
+        const auto arrow = f.signature.rfind("->");
+        if (arrow == std::string::npos) throw Error(where + "expected a signature like \"string, string -> bool\"");
+        HostFn h{f.name, {}, {}, f.fn};
+        try {
+            int depth = 0;
+            std::string cur;
+            auto flush = [&] {
+                if (cur.find_first_not_of(" \t") != std::string::npos) h.params.push_back(parse_type(cur, records));
+                cur.clear();
+            };
+            for (std::size_t i = 0; i < arrow; ++i) {
+                const char ch = f.signature[i];
+                if (ch == '<') ++depth;
+                if (ch == '>') --depth;
+                if (ch == ',' && depth == 0) flush();
+                else cur += ch;
+            }
+            flush();
+            if (h.params.empty()) throw Error("needs at least one parameter (the value it is called on)");
+            h.ret = parse_type(f.signature.substr(arrow + 2), records);
+        } catch (const Error& e) {
+            throw Error(where + e.what());
+        }
+        return h;
+    }
 
     template <class At>
-    void load(const json& p, At at) {
+    void load(const json& p, const Functions& functions, At at) {
         using namespace detail;
         at("program", [&] {
             if (!p.is_object()) throw Error("expected an object");
@@ -902,7 +1025,8 @@ private:
         for (const auto& name : record_names) visit(name, {});
 
         std::map<std::string, Local> globals;
-        Checker checker(records_, globals);
+        for (const auto& f : functions.entries_) hosts_.push_back(host_fn(f, record_names));
+        Checker checker(records_, globals, hosts_);
 
         // Inputs
         const json& ins = p.contains("inputs") ? object(p["inputs"], "inputs") : empty;

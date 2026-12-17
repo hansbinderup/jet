@@ -9,6 +9,16 @@ const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
 const filter = process.argv[3];
 const { Program, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
 
+// Test host functions; see conformance/README.md.
+const TEST_FUNCTIONS = {
+  matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
+  clamp: { sig: "double, double, double -> double", fn: ([x, lo, hi]) => Math.min(Math.max(x, lo), hi) },
+  total_qty: { sig: "list<Item> -> int", fn: ([items]) => items.reduce((s, i) => s + i.qty, 0) },
+  point: { sig: "int, int -> Point", fn: ([x, y]) => ({ x, y }) },
+  bad_result: { sig: "int -> int", fn: () => "oops" },
+  boom: { sig: "int -> int", fn: () => { throw new Error("boom"); } },
+};
+
 /** Deep equality where numbers compare by value (3 == 3.0). */
 function same(a, b) {
   if (Array.isArray(a) || Array.isArray(b)) {
@@ -28,7 +38,8 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
   const suite = JSON.parse(readFileSync(join(dir, file), "utf8"));
   let program;
   try {
-    program = new Program(suite.program);
+    const functions = Object.fromEntries((suite.functions ?? []).map((f) => [f, TEST_FUNCTIONS[f]]));
+    program = new Program(suite.program, { functions });
   } catch (e) {
     if (suite.compile_error && e instanceof JetError && e.message.includes(suite.compile_error)) passed++;
     else failures.push(`${file}: load: ${e.name}: ${e.message}`);

@@ -1,0 +1,17 @@
+{
+  "name": "Compile error: host-unregistered",
+  "functions": [],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string"
+    },
+    "steps": {
+      "a": "s.matches('x')"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "unknown method 'matches'"
+}

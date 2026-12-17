@@ -1,0 +1,27 @@
+{
+  "name": "A host function that throws is a runtime error",
+  "functions": [
+    "boom"
+  ],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "n": "int"
+    },
+    "steps": {
+      "a": "n.boom()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "cases": [
+    {
+      "name": "throws",
+      "inputs": {
+        "n": 1
+      },
+      "error": true
+    }
+  ]
+}
