@@ -60,6 +60,7 @@ Rules:
 | `int`       | 64-bit signed integer | JS target: exact up to 2^53. |
 | `double`    | IEEE-754 binary64 | |
 | `string`    | UTF-8 text | |
+| `json`      | any JSON value, including `null` | untyped data; see 5b |
 | `list<T>`   | ordered list of `T` | |
 | `Name`      | record declared in `types` | fields are read-only |
 
@@ -169,6 +170,33 @@ same type syntax as inputs, e.g. `"string, string -> bool"` or
   an exception from the function, is a runtime error.
 * Host functions should be pure. Jet does not guarantee how often or in
   which order they are called beyond left-to-right argument evaluation.
+
+## 5b. The `json` type
+
+`json` holds any JSON value, for data whose shape a program doesn't declare,
+typically from a host function such as `fetch(url)`:
+
+```json
+"price": "fetch(url).data.items[0].price.as_double()"
+```
+
+| Expression | Result | Meaning |
+|------------|--------|---------|
+| `j.key`, `j['key']` | json | object member; error if `j` is not an object or has no such key |
+| `j[i]` | json | array element; error if `j` is not an array or `i` is out of range |
+| `j.get('key')` | json | object member, or `null` if missing; error if `j` is not an object |
+| `j.has('key')` | bool | true if `j` is an object with that key |
+| `j.is_null()` | bool | |
+| `j.keys()` | list<string> | object keys, sorted by code point |
+| `j.size()` | int | number of array elements or object members |
+| `j.as_bool()`, `j.as_int()`, `j.as_double()`, `j.as_string()` | typed | error if the value has another kind (`as_int` accepts whole numbers like `3.0`) |
+| `j.as_list()` | list<json> | array elements, so `map`, `filter`, ... work |
+
+Everything else stays typed: `j + 1` does not load, but `j.as_int() + 1`
+does. `json` inputs and outputs pass JSON through unchanged, and `null` is a
+valid `json` input. Any value may be passed to a host function parameter
+declared as `json`. Built-in type names (`bool`, `int`, `double`, `string`,
+`json`, `list`) cannot be used as record names.
 
 ## 6. Errors
 

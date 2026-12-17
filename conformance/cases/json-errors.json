@@ -1,0 +1,102 @@
+{
+  "name": "json access errors are runtime errors",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json",
+      "mode": "int"
+    },
+    "steps": {
+      "key": "if mode == 1 then j.nope.as_int() else 0",
+      "as_int": "if mode == 2 then j.as_int() else 0",
+      "index_obj": "if mode == 3 then j[0].as_int() else 0",
+      "frac": "if mode == 4 then j.as_int() else 0",
+      "get_non_object": "if mode == 5 then j.get('x').as_int() else 0"
+    },
+    "outputs": [
+      "key",
+      "as_int",
+      "index_obj",
+      "frac",
+      "get_non_object"
+    ]
+  },
+  "cases": [
+    {
+      "name": "no error",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "mode": 0
+      },
+      "outputs": {
+        "key": 0,
+        "as_int": 0,
+        "index_obj": 0,
+        "frac": 0,
+        "get_non_object": 0
+      }
+    },
+    {
+      "name": "missing key",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "mode": 1
+      },
+      "error": true
+    },
+    {
+      "name": "as_int on string",
+      "inputs": {
+        "j": "x",
+        "mode": 2
+      },
+      "error": true
+    },
+    {
+      "name": "index on object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "mode": 3
+      },
+      "error": true
+    },
+    {
+      "name": "as_int on fraction",
+      "inputs": {
+        "j": 2.5,
+        "mode": 4
+      },
+      "error": true
+    },
+    {
+      "name": "get on array",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "mode": 5
+      },
+      "error": true
+    },
+    {
+      "name": "whole double is an int",
+      "inputs": {
+        "j": 3.0,
+        "mode": 2
+      },
+      "outputs": {
+        "key": 0,
+        "as_int": 3,
+        "index_obj": 0,
+        "frac": 0,
+        "get_non_object": 0
+      }
+    }
+  ]
+}

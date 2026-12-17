@@ -5,6 +5,7 @@
 // one tagged function and calls it with the arguments in signature order:
 //
 //   bool -> boolean   int, double -> number   string -> string   list<T> -> array
+//   json -> any JSON value (null, boolean, number, string, array, object)
 //   lazy right-hand side -> a function returning the value
 //   fn<T, R> -> a function taking one element
 //
@@ -165,3 +166,61 @@ function filter(xs, f) { return xs.filter(f); }
 function all(xs, f) { return xs.every(f); }
 // jet:op any
 function any(xs, f) { return xs.some(f); }
+
+// ---------------------------------------------------------------- json
+
+const isObject = (j) => typeof j === "object" && j !== null && !Array.isArray(j);
+const kind = (j) => (j === null ? "null" : Array.isArray(j) ? "array" : typeof j === "object" ? "object" : typeof j);
+
+// jet:op json_at
+function json_at(j, i) {
+  if (!Array.isArray(j)) fail(`json [${i}]: expected an array, got ${kind(j)}`);
+  return index(j, i);
+}
+
+// jet:op json_key
+function json_key(j, k) {
+  if (!isObject(j)) fail(`json .${k}: expected an object, got ${kind(j)}`);
+  if (!Object.prototype.hasOwnProperty.call(j, k)) fail(`json has no key '${k}'`);
+  return j[k];
+}
+
+// jet:op size_json
+function size_json(j) {
+  if (Array.isArray(j)) return j.length;
+  if (isObject(j)) return Object.keys(j).length;
+  return fail(`json size(): expected an array or object, got ${kind(j)}`);
+}
+
+// jet:op json_get
+function json_get(j, k) {
+  if (!isObject(j)) fail(`json get('${k}'): expected an object, got ${kind(j)}`);
+  return Object.prototype.hasOwnProperty.call(j, k) ? j[k] : null;
+}
+
+// jet:op json_has
+function json_has(j, k) { return isObject(j) && Object.prototype.hasOwnProperty.call(j, k); }
+
+// jet:op json_keys
+function json_keys(j) {
+  if (!isObject(j)) fail(`json keys(): expected an object, got ${kind(j)}`);
+  return Object.keys(j).sort(cmpStr);
+}
+
+// jet:op json_is_null
+function json_is_null(j) { return j === null; }
+
+// jet:op json_as_bool
+function json_as_bool(j) { return typeof j === "boolean" ? j : fail(`json as_bool(): got ${kind(j)}`); }
+
+// jet:op json_as_int
+function json_as_int(j) { return Number.isSafeInteger(j) ? j : fail(`json as_int(): got ${typeof j === "number" ? j : kind(j)}`); }
+
+// jet:op json_as_double
+function json_as_double(j) { return typeof j === "number" ? j : fail(`json as_double(): got ${kind(j)}`); }
+
+// jet:op json_as_string
+function json_as_string(j) { return typeof j === "string" ? j : fail(`json as_string(): got ${kind(j)}`); }
+
+// jet:op json_as_list
+function json_as_list(j) { return Array.isArray(j) ? j : fail(`json as_list(): got ${kind(j)}`); }

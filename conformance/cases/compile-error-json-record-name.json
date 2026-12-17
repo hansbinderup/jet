@@ -1,0 +1,14 @@
+{
+  "name": "Compile error: json-record-name",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "json": {
+        "a": "int"
+      }
+    },
+    "steps": {},
+    "outputs": []
+  },
+  "compile_error": "'json' is a built-in type"
+}

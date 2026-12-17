@@ -24,6 +24,7 @@
     "double": "{v}.as_double()",
     "string": "{v}.as_string()",
     "list": "{v}.as_list()",
-    "any": "{v}"
+    "any": "{v}",
+    "json": "{v}.as_json()"
   }
 }

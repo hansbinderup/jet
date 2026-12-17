@@ -8,6 +8,7 @@
 #include <string>
 #include <variant>
 #include <vector>
+#include <nlohmann/json.hpp>
 // jet:ide-only:end
 
 namespace jet {
@@ -19,6 +20,8 @@ public:
 };
 
 namespace detail {
+
+using json = nlohmann::json;
 
 [[noreturn]] inline void fail(const std::string& msg) { throw RuntimeError(msg); }
 
@@ -34,6 +37,7 @@ public:
     Value(double d) : v_(d) {}
     Value(std::string s) : v_(std::move(s)) {}
     Value(List l) : v_(std::make_shared<const List>(std::move(l))) {}
+    explicit Value(json j) : v_(std::make_shared<const json>(std::move(j))) {}
 
     bool as_bool() const { return std::get<bool>(v_); }
     std::int64_t as_int() const { return std::get<std::int64_t>(v_); }
@@ -44,9 +48,10 @@ public:
     }
     const std::string& as_string() const { return std::get<std::string>(v_); }
     const List& as_list() const { return *std::get<std::shared_ptr<const List>>(v_); }
+    const json& as_json() const { return *std::get<std::shared_ptr<const json>>(v_); }
 
 private:
-    std::variant<bool, std::int64_t, double, std::string, std::shared_ptr<const List>> v_;
+    std::variant<bool, std::int64_t, double, std::string, std::shared_ptr<const List>, std::shared_ptr<const json>> v_;
 };
 
 }  // namespace detail

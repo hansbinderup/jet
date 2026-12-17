@@ -47,12 +47,12 @@ public:
 namespace detail {
 
 // ------------------------------------------------------------------ types
-// Types are canonical strings: "bool", "int", "double", "string", "list<T>", a record
+// Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
 // name, or "?" for the element type of an empty list literal.
 
 using Ty = std::string;
 
-inline bool is_prim(const Ty& t) { return t == "bool" || t == "int" || t == "double" || t == "string"; }
+inline bool is_prim(const Ty& t) { return t == "bool" || t == "int" || t == "double" || t == "string" || t == "json"; }
 inline bool is_list(const Ty& t) { return t.rfind("list<", 0) == 0; }
 inline Ty el(const Ty& t) { return is_list(t) ? t.substr(5, t.size() - 6) : Ty("?"); }
 inline Ty list_of(const Ty& t) { return "list<" + t + ">"; }
@@ -563,6 +563,14 @@ public:
         }
         case Ast::Field: {
             Node obj = check(a.kids[0], scope);
+            if (obj.t == "json") {
+                // j.key is sugar for j['key'].
+                const Resolved& r = resolve_table().at("index:[](json,string)");
+                Node n(Node::Op, r.rule, Value(), r.op);
+                n.args.push_back(std::move(obj));
+                n.args.push_back(Node(Node::Lit, "string", Value(a.name)));
+                return n;
+            }
             if (auto rec = records_.find(obj.t); rec != records_.end()) {
                 for (std::size_t i = 0; i < rec->second.size(); ++i) {
                     if (rec->second[i].name == a.name) {
@@ -611,7 +619,8 @@ private:
             got.push_back(out.args.back().t);
         }
         bool ok = got.size() == h.params.size();
-        for (std::size_t i = 0; ok && i < got.size(); ++i) ok = assignable(got[i], h.params[i]);
+        // Any value can be handed to a json parameter.
+        for (std::size_t i = 0; ok && i < got.size(); ++i) ok = h.params[i] == "json" || assignable(got[i], h.params[i]);
         if (!ok) {
             std::string msg = "no '" + h.name + "' method for " + got[0];
             if (got.size() > 1) {
@@ -750,7 +759,10 @@ inline Value eval(const Node& n, Context& c) {
     case Node::Host: {
         const HostFn& h = c.hosts[n.index];
         json args = json::array();
-        for (std::size_t i = 0; i < n.args.size(); ++i) args.push_back(to_json(h.params[i], eval(n.args[i], c), c.records));
+        for (std::size_t i = 0; i < n.args.size(); ++i) {
+            const Ty& t = h.params[i] == "json" ? n.args[i].t : h.params[i];
+            args.push_back(to_json(t, eval(n.args[i], c), c.records));
+        }
         json result;
         try {
             result = h.fn(args);
@@ -792,6 +804,7 @@ inline Value from_json(const Ty& t, const json& v, const std::string& path, cons
         if (!v.is_string()) fail(path + ": expected string");
         return Value(v.get<std::string>());
     }
+    if (t == "json") return Value(v);
     if (is_list(t)) {
         if (!v.is_array()) fail(path + ": expected list");
         const Ty e = el(t);
@@ -815,6 +828,7 @@ inline json to_json(const Ty& t, const Value& v, const Records& records) {
     if (t == "int") return v.as_int();
     if (t == "double") return v.as_double();
     if (t == "string") return v.as_string();
+    if (t == "json") return v.as_json();
     if (is_list(t)) {
         const Ty e = el(t);
         json out = json::array();
@@ -900,7 +914,7 @@ public:
         Context c{env, locals, hosts_, records_};
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
-            if (it != inputs.end() && !it->is_null()) env.push_back(from_json(in.type, *it, in.name, records_));
+            if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(in.type, *it, in.name, records_));
             else if (it != inputs.end()) fail(in.name + ": expected " + in.type);
             else if (in.fallback) env.push_back(eval(*in.fallback, c));
             else fail("missing input '" + in.name + "'");
@@ -992,6 +1006,7 @@ private:
         const json& types = p.contains("types") ? object(p["types"], "types") : empty;
         std::set<std::string> record_names;
         for (const auto& [name, _] : types.items()) {
+            if (is_prim(name) || name == "list") throw Error("types." + name + ": '" + name + "' is a built-in type", -1, true);
             declare(name, "types." + name);
             record_names.insert(name);
         }

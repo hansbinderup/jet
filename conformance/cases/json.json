@@ -1,0 +1,164 @@
+{
+  "name": "json values: access, conversion and host functions",
+  "functions": [
+    "fetch",
+    "count_keys"
+  ],
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "sku": "string",
+        "extra": "json"
+      }
+    },
+    "inputs": {
+      "payload": "json",
+      "rows": "list<json>",
+      "item": "Item"
+    },
+    "steps": {
+      "resp": "'https://api.example/items'.fetch()",
+      "first_name": "resp.data.items[0].name.as_string()",
+      "first_name_brackets": "resp['data']['items'][0]['name'].as_string()",
+      "total": "resp.data.items.as_list().map(i => i.price.as_double()).sum()",
+      "count": "resp.data.count.as_int()",
+      "has_next": "!resp.data.next.is_null()",
+      "keys": "resp.data.keys()",
+      "tagged": "resp.data.items.as_list().filter(i => i.tags.size() > 0).size()",
+      "missing_is_null": "resp.data.get('missing').is_null()",
+      "status": "if resp.has('error') then 'error' else 'ok'",
+      "ids": "rows.map(r => r.id.as_int())",
+      "record_keys": "item.count_keys()",
+      "extra_flag": "item.extra.flag.as_bool()",
+      "echo": "payload"
+    },
+    "outputs": [
+      "first_name",
+      "first_name_brackets",
+      "total",
+      "count",
+      "has_next",
+      "keys",
+      "tagged",
+      "missing_is_null",
+      "status",
+      "ids",
+      "record_keys",
+      "extra_flag",
+      "echo"
+    ]
+  },
+  "cases": [
+    {
+      "name": "canned response",
+      "inputs": {
+        "payload": {
+          "a": [
+            1,
+            "two",
+            null,
+            {
+              "b": true
+            }
+          ]
+        },
+        "rows": [
+          {
+            "id": 1
+          },
+          {
+            "id": 2.0
+          }
+        ],
+        "item": {
+          "sku": "x",
+          "extra": {
+            "flag": true
+          }
+        }
+      },
+      "outputs": {
+        "first_name": "apple",
+        "first_name_brackets": "apple",
+        "total": 12.5,
+        "count": 2,
+        "has_next": false,
+        "keys": [
+          "count",
+          "items",
+          "next"
+        ],
+        "tagged": 1,
+        "missing_is_null": true,
+        "status": "ok",
+        "ids": [
+          1,
+          2
+        ],
+        "record_keys": 2,
+        "extra_flag": true,
+        "echo": {
+          "a": [
+            1,
+            "two",
+            null,
+            {
+              "b": true
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "json input may be null",
+      "inputs": {
+        "payload": null,
+        "rows": [],
+        "item": {
+          "sku": "x",
+          "extra": {
+            "flag": false
+          }
+        }
+      },
+      "outputs": {
+        "first_name": "apple",
+        "first_name_brackets": "apple",
+        "total": 12.5,
+        "count": 2,
+        "has_next": false,
+        "keys": [
+          "count",
+          "items",
+          "next"
+        ],
+        "tagged": 1,
+        "missing_is_null": true,
+        "status": "ok",
+        "ids": [],
+        "record_keys": 2,
+        "extra_flag": false,
+        "echo": null
+      }
+    },
+    {
+      "name": "bad row",
+      "inputs": {
+        "payload": 1,
+        "rows": [
+          {
+            "id": "1"
+          }
+        ],
+        "item": {
+          "sku": "x",
+          "extra": {
+            "flag": true
+          }
+        }
+      },
+      "error": true
+    }
+  ]
+}

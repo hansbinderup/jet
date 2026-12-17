@@ -44,10 +44,10 @@ const RESOLVE = new Map([
 ].map(([key, op, rule, fnret]) => [key, { op, rule, fnret }]));
 
 // ------------------------------------------------------------------ types
-// Types are canonical strings: "bool", "int", "double", "string", "list<T>", a record
+// Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
 // name, or "?" for the element type of an empty list literal.
 
-const PRIMS = new Set(["bool", "int", "double", "string"]);
+const PRIMS = new Set(["bool", "int", "double", "string", "json"]);
 const isList = (t) => t.startsWith("list<");
 const el = (t) => (isList(t) ? t.slice(5, -1) : "?");
 const listOf = (t) => `list<${t}>`;
@@ -325,6 +325,11 @@ class Checker {
       }
       case "field": {
         const obj = this.check(a.obj, scope);
+        if (obj.t === "json") {
+          // j.key is sugar for j['key'].
+          const hit = RESOLVE.get("index:[](json,string)");
+          return { k: "op", op: hit.op, args: [obj, { k: "lit", v: a.name, t: "string" }], t: hit.rule };
+        }
         const f = this.records.get(obj.t)?.find((x) => x.name === a.name);
         if (!f) throw new JetError(`${obj.t} has no field '${a.name}'`, a.pos);
         return { k: "field", obj, name: a.name, t: f.type };
@@ -350,7 +355,9 @@ class Checker {
     const lambda = argAsts.find((x) => x.k === "lambda");
     if (lambda) throw new JetError(`'${name}' is a host function and cannot take a lambda`, lambda.pos);
     const args = argAsts.map((x) => this.check(x, scope));
-    const ok = args.length === custom.params.length && args.every((x, i) => assignable(x.t, custom.params[i]));
+    // Any value can be handed to a json parameter.
+    const ok = args.length === custom.params.length &&
+      args.every((x, i) => custom.params[i] === "json" || assignable(x.t, custom.params[i]));
     if (!ok) {
       const got = args.map((x) => x.t);
       throw new JetError(`no '${name}' method for ${got[0]}${got.length > 1 ? ` with (${got.slice(1).join(", ")})` : ""}; ` +
@@ -484,6 +491,7 @@ function validate(t, v, path, records) {
     case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
     case "double": if (typeof v !== "number") fail(`${path}: expected double`); return v;
     case "string": if (typeof v !== "string") fail(`${path}: expected string`); return v;
+    case "json": return v;
   }
   if (isList(t)) {
     if (!Array.isArray(v)) fail(`${path}: expected list`);
@@ -545,7 +553,10 @@ export class Program {
     // Records
     const types = p.types === undefined ? {} : obj(p.types, "types");
     const recordNames = new Set(Object.keys(types));
-    for (const name of recordNames) declare(name, `types.${name}`);
+    for (const name of recordNames) {
+      if (PRIMS.has(name) || name === "list") throw new JetError(`types.${name}: '${name}' is a built-in type`);
+      declare(name, `types.${name}`);
+    }
     this.records = new Map();
     for (const [name, fields] of Object.entries(types)) {
       this.records.set(name, Object.entries(obj(fields, `types.${name}`)).map(([f, ts]) => at(`types.${name}.${f}`, () => {

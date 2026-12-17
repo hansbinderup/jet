@@ -28,5 +28,7 @@ loading the program. Every runner implements these test functions:
 | `point` | `int, int -> Point` | returns `{"x": a0, "y": a1}` |
 | `bad_result` | `int -> int` | returns the string `"oops"` (must be rejected) |
 | `boom` | `int -> int` | throws an error |
+| `fetch` | `string -> json` | for `"https://api.example/items"` returns `{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}`, otherwise `{"error": "not found"}` |
+| `count_keys` | `json -> int` | number of members (object) or elements (array) |
 
 Runners: `run-js.mjs` (JavaScript), `cpp/` (C++).

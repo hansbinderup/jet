@@ -1,108 +1,525 @@
 {
-  "$comment": "Single source of truth for Jet's operators and methods. The generator turns this, plus a language pack in langs/<lang>/, into a runtime for that language. Signature syntax: 'A, B -> R'. Type variables are single capital letters (T, U). fn<A, R> is a lambda taking A and returning R. Overloads are tried in order; an int argument may be promoted to double.",
+  "$comment": "Single source of truth for Jet's operators and methods. The generator turns this, plus a language pack in langs/<lang>/, into a runtime for that language. Signature syntax: 'A, B -> R'. Type variables are single capital letters (T, U). fn<A, R> is a lambda taking A and returning R. Types: bool, int, double, string, json (any JSON value), list<T>, records. Overloads are tried in order; an int argument may be promoted to double.",
   "language": "jet",
   "version": "0.1",
-  "keywords": ["if", "then", "else", "true", "false", "in"],
-
+  "keywords": [
+    "if",
+    "then",
+    "else",
+    "true",
+    "false",
+    "in"
+  ],
   "binary": [
-    { "token": "||", "prec": 1, "lazy": true,
-      "overloads": [ { "id": "logical_or", "sig": "bool, bool -> bool", "doc": "Logical or; the right side is only evaluated when the left is false." } ] },
-
-    { "token": "&&", "prec": 2, "lazy": true,
-      "overloads": [ { "id": "logical_and", "sig": "bool, bool -> bool", "doc": "Logical and; the right side is only evaluated when the left is true." } ] },
-
-    { "token": "==", "prec": 3, "assoc": "none",
+    {
+      "token": "||",
+      "prec": 1,
+      "lazy": true,
       "overloads": [
-        { "id": "eq_bool", "sig": "bool, bool -> bool" },
-        { "id": "eq_int", "sig": "int, int -> bool" },
-        { "id": "eq_double", "sig": "double, double -> bool" },
-        { "id": "eq_string", "sig": "string, string -> bool" } ] },
-
-    { "token": "!=", "prec": 3, "assoc": "none",
+        {
+          "id": "logical_or",
+          "sig": "bool, bool -> bool",
+          "doc": "Logical or; the right side is only evaluated when the left is false."
+        }
+      ]
+    },
+    {
+      "token": "&&",
+      "prec": 2,
+      "lazy": true,
       "overloads": [
-        { "id": "ne_bool", "sig": "bool, bool -> bool" },
-        { "id": "ne_int", "sig": "int, int -> bool" },
-        { "id": "ne_double", "sig": "double, double -> bool" },
-        { "id": "ne_string", "sig": "string, string -> bool" } ] },
-
-    { "token": "<", "prec": 3, "assoc": "none",
+        {
+          "id": "logical_and",
+          "sig": "bool, bool -> bool",
+          "doc": "Logical and; the right side is only evaluated when the left is true."
+        }
+      ]
+    },
+    {
+      "token": "==",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "lt_int", "sig": "int, int -> bool" },
-        { "id": "lt_double", "sig": "double, double -> bool" },
-        { "id": "lt_string", "sig": "string, string -> bool", "doc": "Strings compare by Unicode code point." } ] },
-
-    { "token": "<=", "prec": 3, "assoc": "none",
+        {
+          "id": "eq_bool",
+          "sig": "bool, bool -> bool"
+        },
+        {
+          "id": "eq_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "eq_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "eq_string",
+          "sig": "string, string -> bool"
+        }
+      ]
+    },
+    {
+      "token": "!=",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "le_int", "sig": "int, int -> bool" },
-        { "id": "le_double", "sig": "double, double -> bool" },
-        { "id": "le_string", "sig": "string, string -> bool" } ] },
-
-    { "token": ">", "prec": 3, "assoc": "none",
+        {
+          "id": "ne_bool",
+          "sig": "bool, bool -> bool"
+        },
+        {
+          "id": "ne_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "ne_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "ne_string",
+          "sig": "string, string -> bool"
+        }
+      ]
+    },
+    {
+      "token": "<",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "gt_int", "sig": "int, int -> bool" },
-        { "id": "gt_double", "sig": "double, double -> bool" },
-        { "id": "gt_string", "sig": "string, string -> bool" } ] },
-
-    { "token": ">=", "prec": 3, "assoc": "none",
+        {
+          "id": "lt_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "lt_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "lt_string",
+          "sig": "string, string -> bool",
+          "doc": "Strings compare by Unicode code point."
+        }
+      ]
+    },
+    {
+      "token": "<=",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "ge_int", "sig": "int, int -> bool" },
-        { "id": "ge_double", "sig": "double, double -> bool" },
-        { "id": "ge_string", "sig": "string, string -> bool" } ] },
-
-    { "token": "in", "prec": 3, "assoc": "none",
+        {
+          "id": "le_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "le_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "le_string",
+          "sig": "string, string -> bool"
+        }
+      ]
+    },
+    {
+      "token": ">",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "in_bool", "sig": "bool, list<bool> -> bool", "doc": "Membership by ==." },
-        { "id": "in_int", "sig": "int, list<int> -> bool" },
-        { "id": "in_double", "sig": "double, list<double> -> bool" },
-        { "id": "in_string", "sig": "string, list<string> -> bool" } ] },
-
-    { "token": "+", "prec": 4,
+        {
+          "id": "gt_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "gt_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "gt_string",
+          "sig": "string, string -> bool"
+        }
+      ]
+    },
+    {
+      "token": ">=",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "add_int", "sig": "int, int -> int", "errors": ["integer overflow"] },
-        { "id": "add_double", "sig": "double, double -> double" },
-        { "id": "concat_string", "sig": "string, string -> string" },
-        { "id": "concat_list", "sig": "list<T>, list<T> -> list<T>" } ] },
-
-    { "token": "-", "prec": 4,
+        {
+          "id": "ge_int",
+          "sig": "int, int -> bool"
+        },
+        {
+          "id": "ge_double",
+          "sig": "double, double -> bool"
+        },
+        {
+          "id": "ge_string",
+          "sig": "string, string -> bool"
+        }
+      ]
+    },
+    {
+      "token": "in",
+      "prec": 3,
+      "assoc": "none",
       "overloads": [
-        { "id": "sub_int", "sig": "int, int -> int", "errors": ["integer overflow"] },
-        { "id": "sub_double", "sig": "double, double -> double" } ] },
-
-    { "token": "*", "prec": 5,
+        {
+          "id": "in_bool",
+          "sig": "bool, list<bool> -> bool",
+          "doc": "Membership by ==."
+        },
+        {
+          "id": "in_int",
+          "sig": "int, list<int> -> bool"
+        },
+        {
+          "id": "in_double",
+          "sig": "double, list<double> -> bool"
+        },
+        {
+          "id": "in_string",
+          "sig": "string, list<string> -> bool"
+        }
+      ]
+    },
+    {
+      "token": "+",
+      "prec": 4,
       "overloads": [
-        { "id": "mul_int", "sig": "int, int -> int", "errors": ["integer overflow"] },
-        { "id": "mul_double", "sig": "double, double -> double" } ] },
-
-    { "token": "/", "prec": 5,
+        {
+          "id": "add_int",
+          "sig": "int, int -> int",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "add_double",
+          "sig": "double, double -> double"
+        },
+        {
+          "id": "concat_string",
+          "sig": "string, string -> string"
+        },
+        {
+          "id": "concat_list",
+          "sig": "list<T>, list<T> -> list<T>"
+        }
+      ]
+    },
+    {
+      "token": "-",
+      "prec": 4,
       "overloads": [
-        { "id": "div_int", "sig": "int, int -> int", "doc": "Truncates toward zero.", "errors": ["division by zero"] },
-        { "id": "div_double", "sig": "double, double -> double", "doc": "IEEE-754; may produce infinity or NaN." } ] },
-
-    { "token": "%", "prec": 5,
+        {
+          "id": "sub_int",
+          "sig": "int, int -> int",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "sub_double",
+          "sig": "double, double -> double"
+        }
+      ]
+    },
+    {
+      "token": "*",
+      "prec": 5,
       "overloads": [
-        { "id": "mod_int", "sig": "int, int -> int", "doc": "Result has the sign of the left operand.", "errors": ["modulo by zero"] },
-        { "id": "mod_double", "sig": "double, double -> double", "doc": "Like C fmod." } ] }
+        {
+          "id": "mul_int",
+          "sig": "int, int -> int",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "mul_double",
+          "sig": "double, double -> double"
+        }
+      ]
+    },
+    {
+      "token": "/",
+      "prec": 5,
+      "overloads": [
+        {
+          "id": "div_int",
+          "sig": "int, int -> int",
+          "doc": "Truncates toward zero.",
+          "errors": [
+            "division by zero"
+          ]
+        },
+        {
+          "id": "div_double",
+          "sig": "double, double -> double",
+          "doc": "IEEE-754; may produce infinity or NaN."
+        }
+      ]
+    },
+    {
+      "token": "%",
+      "prec": 5,
+      "overloads": [
+        {
+          "id": "mod_int",
+          "sig": "int, int -> int",
+          "doc": "Result has the sign of the left operand.",
+          "errors": [
+            "modulo by zero"
+          ]
+        },
+        {
+          "id": "mod_double",
+          "sig": "double, double -> double",
+          "doc": "Like C fmod."
+        }
+      ]
+    }
   ],
-
   "unary": [
-    { "token": "!", "overloads": [ { "id": "logical_not", "sig": "bool -> bool" } ] },
-    { "token": "-", "overloads": [
-        { "id": "neg_int", "sig": "int -> int", "errors": ["integer overflow"] },
-        { "id": "neg_double", "sig": "double -> double" } ] }
+    {
+      "token": "!",
+      "overloads": [
+        {
+          "id": "logical_not",
+          "sig": "bool -> bool"
+        }
+      ]
+    },
+    {
+      "token": "-",
+      "overloads": [
+        {
+          "id": "neg_int",
+          "sig": "int -> int",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "neg_double",
+          "sig": "double -> double"
+        }
+      ]
+    }
   ],
-
   "index": {
-    "overloads": [ { "id": "index", "sig": "list<T>, int -> T", "doc": "Zero-based element access.", "errors": ["index out of range"] } ]
+    "overloads": [
+      {
+        "id": "index",
+        "sig": "list<T>, int -> T",
+        "doc": "Zero-based element access.",
+        "errors": [
+          "index out of range"
+        ]
+      },
+      {
+        "id": "json_at",
+        "sig": "json, int -> json",
+        "doc": "Element of a JSON array.",
+        "errors": [
+          "not an array",
+          "index out of range"
+        ]
+      },
+      {
+        "id": "json_key",
+        "sig": "json, string -> json",
+        "doc": "Member of a JSON object; j.key is the same as j['key'].",
+        "errors": [
+          "not an object",
+          "missing key"
+        ]
+      }
+    ]
   },
-
   "methods": [
-    { "name": "size", "overloads": [ { "id": "size", "sig": "list<T> -> int", "doc": "Number of elements." } ] },
-    { "name": "sum", "overloads": [
-        { "id": "sum_int", "sig": "list<int> -> int", "doc": "Sum; 0 for an empty list.", "errors": ["integer overflow"] },
-        { "id": "sum_double", "sig": "list<double> -> double", "doc": "Sum, left to right; 0 for an empty list." } ] },
-    { "name": "map", "overloads": [ { "id": "map", "sig": "list<T>, fn<T, U> -> list<U>", "doc": "Transform each element." } ] },
-    { "name": "filter", "overloads": [ { "id": "filter", "sig": "list<T>, fn<T, bool> -> list<T>", "doc": "Keep elements where the lambda is true." } ] },
-    { "name": "all", "overloads": [ { "id": "all", "sig": "list<T>, fn<T, bool> -> bool", "doc": "True if the lambda holds for every element; stops at the first false." } ] },
-    { "name": "any", "overloads": [ { "id": "any", "sig": "list<T>, fn<T, bool> -> bool", "doc": "True if the lambda holds for some element; stops at the first true." } ] }
+    {
+      "name": "size",
+      "overloads": [
+        {
+          "id": "size",
+          "sig": "list<T> -> int",
+          "doc": "Number of elements."
+        },
+        {
+          "id": "size_json",
+          "sig": "json -> int",
+          "doc": "Number of elements of a JSON array or members of a JSON object.",
+          "errors": [
+            "not an array or object"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "sum",
+      "overloads": [
+        {
+          "id": "sum_int",
+          "sig": "list<int> -> int",
+          "doc": "Sum; 0 for an empty list.",
+          "errors": [
+            "integer overflow"
+          ]
+        },
+        {
+          "id": "sum_double",
+          "sig": "list<double> -> double",
+          "doc": "Sum, left to right; 0 for an empty list."
+        }
+      ]
+    },
+    {
+      "name": "map",
+      "overloads": [
+        {
+          "id": "map",
+          "sig": "list<T>, fn<T, U> -> list<U>",
+          "doc": "Transform each element."
+        }
+      ]
+    },
+    {
+      "name": "filter",
+      "overloads": [
+        {
+          "id": "filter",
+          "sig": "list<T>, fn<T, bool> -> list<T>",
+          "doc": "Keep elements where the lambda is true."
+        }
+      ]
+    },
+    {
+      "name": "all",
+      "overloads": [
+        {
+          "id": "all",
+          "sig": "list<T>, fn<T, bool> -> bool",
+          "doc": "True if the lambda holds for every element; stops at the first false."
+        }
+      ]
+    },
+    {
+      "name": "any",
+      "overloads": [
+        {
+          "id": "any",
+          "sig": "list<T>, fn<T, bool> -> bool",
+          "doc": "True if the lambda holds for some element; stops at the first true."
+        }
+      ]
+    },
+    {
+      "name": "get",
+      "overloads": [
+        {
+          "id": "json_get",
+          "sig": "json, string -> json",
+          "doc": "Member of a JSON object, or null if it is missing.",
+          "errors": [
+            "not an object"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "has",
+      "overloads": [
+        {
+          "id": "json_has",
+          "sig": "json, string -> bool",
+          "doc": "True if a JSON object has the key (false for non-objects)."
+        }
+      ]
+    },
+    {
+      "name": "keys",
+      "overloads": [
+        {
+          "id": "json_keys",
+          "sig": "json -> list<string>",
+          "doc": "Keys of a JSON object, sorted by code point.",
+          "errors": [
+            "not an object"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "is_null",
+      "overloads": [
+        {
+          "id": "json_is_null",
+          "sig": "json -> bool"
+        }
+      ]
+    },
+    {
+      "name": "as_bool",
+      "overloads": [
+        {
+          "id": "json_as_bool",
+          "sig": "json -> bool",
+          "errors": [
+            "not a bool"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "as_int",
+      "overloads": [
+        {
+          "id": "json_as_int",
+          "sig": "json -> int",
+          "doc": "Whole numbers only (3 and 3.0 are fine).",
+          "errors": [
+            "not an int"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "as_double",
+      "overloads": [
+        {
+          "id": "json_as_double",
+          "sig": "json -> double",
+          "errors": [
+            "not a number"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "as_string",
+      "overloads": [
+        {
+          "id": "json_as_string",
+          "sig": "json -> string",
+          "errors": [
+            "not a string"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "as_list",
+      "overloads": [
+        {
+          "id": "json_as_list",
+          "sig": "json -> list<json>",
+          "doc": "Elements of a JSON array, so map/filter/... work.",
+          "errors": [
+            "not an array"
+          ]
+        }
+      ]
+    }
   ]
 }

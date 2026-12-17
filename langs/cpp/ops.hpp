@@ -7,6 +7,7 @@
 //
 //   bool -> bool          int -> std::int64_t     double -> double
 //   string -> const std::string&                  list<T> -> const List&
+//   json -> const nlohmann::json&
 //   T (type variable) -> const Value&
 //   lazy right-hand side -> a callable returning the value
 //   fn<T, R> -> a callable taking const Value& and returning Value
@@ -228,6 +229,102 @@ bool any(const List& xs, F f) {
     for (const auto& x : xs)
         if (f(x).as_bool()) return true;
     return false;
+}
+
+// ---------------------------------------------------------------- json
+
+inline std::string kind(const json& j) {
+    switch (j.type()) {
+    case json::value_t::null: return "null";
+    case json::value_t::boolean: return "boolean";
+    case json::value_t::string: return "string";
+    case json::value_t::array: return "array";
+    case json::value_t::object: return "object";
+    default: return "number";
+    }
+}
+
+// jet:op json_at
+inline Value json_at(const json& j, std::int64_t i) {
+    if (!j.is_array()) fail("json [" + std::to_string(i) + "]: expected an array, got " + kind(j));
+    if (i < 0 || static_cast<std::uint64_t>(i) >= j.size())
+        fail("index " + std::to_string(i) + " out of range for list of size " + std::to_string(j.size()));
+    return Value(j[static_cast<std::size_t>(i)]);
+}
+
+// jet:op json_key
+inline Value json_key(const json& j, const std::string& k) {
+    if (!j.is_object()) fail("json ." + k + ": expected an object, got " + kind(j));
+    auto it = j.find(k);
+    if (it == j.end()) fail("json has no key '" + k + "'");
+    return Value(*it);
+}
+
+// jet:op size_json
+inline std::int64_t size_json(const json& j) {
+    if (!j.is_array() && !j.is_object()) fail("json size(): expected an array or object, got " + kind(j));
+    return static_cast<std::int64_t>(j.size());
+}
+
+// jet:op json_get
+inline Value json_get(const json& j, const std::string& k) {
+    if (!j.is_object()) fail("json get('" + k + "'): expected an object, got " + kind(j));
+    auto it = j.find(k);
+    return Value(it == j.end() ? json(nullptr) : *it);
+}
+
+// jet:op json_has
+inline bool json_has(const json& j, const std::string& k) { return j.is_object() && j.contains(k); }
+
+// jet:op json_keys
+inline List json_keys(const json& j) {
+    if (!j.is_object()) fail("json keys(): expected an object, got " + kind(j));
+    List out;
+    for (const auto& item : j.items()) out.push_back(Value(item.key()));
+    return out;
+}
+
+// jet:op json_is_null
+inline bool json_is_null(const json& j) { return j.is_null(); }
+
+// jet:op json_as_bool
+inline bool json_as_bool(const json& j) {
+    if (!j.is_boolean()) fail("json as_bool(): got " + kind(j));
+    return j.get<bool>();
+}
+
+// jet:op json_as_int
+inline std::int64_t json_as_int(const json& j) {
+    if (j.is_number_integer() && !(j.is_number_unsigned() && j.get<std::uint64_t>() > static_cast<std::uint64_t>(INT_MAX64)))
+        return j.get<std::int64_t>();
+    if (j.is_number_float()) {
+        const double d = j.get<double>();
+        if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
+            return static_cast<std::int64_t>(d);
+        fail("json as_int(): got " + j.dump());
+    }
+    fail("json as_int(): got " + kind(j));
+}
+
+// jet:op json_as_double
+inline double json_as_double(const json& j) {
+    if (!j.is_number()) fail("json as_double(): got " + kind(j));
+    return j.get<double>();
+}
+
+// jet:op json_as_string
+inline std::string json_as_string(const json& j) {
+    if (!j.is_string()) fail("json as_string(): got " + kind(j));
+    return j.get<std::string>();
+}
+
+// jet:op json_as_list
+inline List json_as_list(const json& j) {
+    if (!j.is_array()) fail("json as_list(): got " + kind(j));
+    List out;
+    out.reserve(j.size());
+    for (const auto& x : j) out.push_back(Value(x));
+    return out;
 }
 
 }  // namespace jet::detail::ops

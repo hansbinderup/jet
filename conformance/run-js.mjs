@@ -9,6 +9,15 @@ const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
 const filter = process.argv[3];
 const { Program, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
 
+const FETCH_URL = "https://api.example/items";
+const FETCH_RESPONSE = {
+  data: {
+    items: [{ name: "apple", price: 10.5, tags: ["fruit"] }, { name: "bread", price: 2, tags: [] }],
+    count: 2,
+    next: null,
+  },
+};
+
 // Test host functions; see conformance/README.md.
 const TEST_FUNCTIONS = {
   matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
@@ -17,6 +26,8 @@ const TEST_FUNCTIONS = {
   point: { sig: "int, int -> Point", fn: ([x, y]) => ({ x, y }) },
   bad_result: { sig: "int -> int", fn: () => "oops" },
   boom: { sig: "int -> int", fn: () => { throw new Error("boom"); } },
+  fetch: { sig: "string -> json", fn: ([url]) => (url === FETCH_URL ? structuredClone(FETCH_RESPONSE) : { error: "not found" }) },
+  count_keys: { sig: "json -> int", fn: ([j]) => (Array.isArray(j) ? j.length : Object.keys(j).length) },
 };
 
 /** Deep equality where numbers compare by value (3 == 3.0). */

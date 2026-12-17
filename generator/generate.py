@@ -23,7 +23,7 @@ from pathlib import Path
 import resolve
 
 ROOT = Path(__file__).resolve().parent.parent
-PARAM_KINDS = ("bool", "int", "double", "string")
+PARAM_KINDS = ("bool", "int", "double", "string", "json")
 
 
 class GenError(Exception):

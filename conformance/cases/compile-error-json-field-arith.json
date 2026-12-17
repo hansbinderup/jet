@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: json-field-arith",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json"
+    },
+    "steps": {
+      "a": "j.price * 2"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "cannot apply '*' to json and int"
+}
