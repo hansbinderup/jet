@@ -1,0 +1,25 @@
+{
+  "title": "Feature rollout",
+  "category": "Product rules",
+  "summary": "Roll a feature out gradually: by country, minimum app build and a stable percentage bucket per user.",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "user_id": "int",
+      "country": "string",
+      "app_build": "int",
+      "beta_tester": "bool = false",
+      "rollout_pct": "int = 25"
+    },
+    "steps": {
+      "bucket": "user_id * 7919 % 100",
+      "in_market": "country in ['DK', 'SE', 'NO', 'FI']",
+      "new_enough": "app_build >= 4200",
+      "in_rollout": "bucket < rollout_pct",
+      "enabled": "new_enough && (beta_tester || in_market && in_rollout)",
+      "reason": "if !new_enough then 'update the app' else if beta_tester then 'beta tester' else if !in_market then 'not in this market yet' else if in_rollout then 'in rollout' else 'waiting for rollout'"
+    },
+    "outputs": ["enabled", "reason", "bucket"]
+  },
+  "inputs": { "user_id": 1043, "country": "DK", "app_build": 4310 }
+}

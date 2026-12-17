@@ -1,0 +1,32 @@
+{
+  "title": "Values and operators",
+  "category": "Getting started",
+  "summary": "A tour of the basics: arithmetic, int to double promotion, string concatenation, comparisons and both forms of if.",
+  "program": {
+    "jet": "0.1",
+    "inputs": { "name": "string", "a": "int", "b": "int" },
+    "steps": {
+      "greeting": "'Hello, ' + name + '!'",
+      "sum": "a + b",
+      "int_division": "a / b",
+      "remainder": "a % b",
+      "real_division": "a / (b * 1.0)",
+      "bigger": "if a > b then 'a' else 'b'",
+      "same_as_ternary": "a > b ? 'a' : 'b'",
+      "alphabetical": "name < 'M'",
+      "not_zero": "!(b == 0)"
+    },
+    "outputs": [
+      "greeting",
+      "sum",
+      "int_division",
+      "remainder",
+      "real_division",
+      "bigger",
+      "same_as_ternary",
+      "alphabetical",
+      "not_zero"
+    ]
+  },
+  "inputs": { "name": "Ada", "a": 17, "b": 5 }
+}

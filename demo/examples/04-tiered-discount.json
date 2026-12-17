@@ -1,0 +1,44 @@
+{
+  "title": "Tiered discount",
+  "category": "Commerce",
+  "summary": "Volume tiers, a member bonus and a coupon, capped at a maximum discount. Change the cart to see the tier move. round() is a sandbox host function.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Line": {
+        "sku": "string",
+        "unit_price": "double",
+        "qty": "int",
+        "on_sale": "bool"
+      }
+    },
+    "inputs": {
+      "cart": "list<Line>",
+      "tier": "string = 'basic'",
+      "coupon": "string = ''"
+    },
+    "steps": {
+      "subtotal": "cart.map(l => l.unit_price * l.qty).sum()",
+      "eligible": "cart.filter(l => !l.on_sale).map(l => l.unit_price * l.qty).sum()",
+      "units": "cart.map(l => l.qty).sum()",
+      "volume_pct": "if units >= 20 then 10 else if units >= 10 then 5 else 0",
+      "member_pct": "if tier == 'gold' then 7 else if tier == 'silver' then 3 else 0",
+      "coupon_pct": "if coupon in ['WELCOME10', 'JET10'] then 10 else 0",
+      "raw_pct": "volume_pct + member_pct + coupon_pct",
+      "discount_pct": "if raw_pct > 20 then 20 else raw_pct",
+      "discount": "eligible * discount_pct / 100",
+      "to_pay": "(subtotal - discount).round(2)"
+    },
+    "outputs": ["subtotal", "units", "discount_pct", "discount", "to_pay"]
+  },
+  "inputs": {
+    "cart": [
+      { "sku": "MUG-01", "unit_price": 89.0, "qty": 6, "on_sale": false },
+      { "sku": "TEA-12", "unit_price": 45.5, "qty": 5, "on_sale": false },
+      { "sku": "SPOON-3", "unit_price": 19.0, "qty": 4, "on_sale": true }
+    ],
+    "tier": "silver",
+    "coupon": "JET10"
+  },
+  "functions": ["round"]
+}

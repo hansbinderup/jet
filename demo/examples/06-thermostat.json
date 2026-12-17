@@ -1,0 +1,24 @@
+{
+  "title": "Thermostat",
+  "category": "Devices",
+  "summary": "A rule a device could run every minute: average the recent readings, then decide whether to heat, cool or idle.",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "readings": "list<double>",
+      "target": "double = 21.0",
+      "hysteresis": "double = 0.5",
+      "mode": "string = 'auto'",
+      "window_open": "bool = false"
+    },
+    "steps": {
+      "avg": "readings.sum() / readings.size()",
+      "too_cold": "avg < target - hysteresis",
+      "too_hot": "avg > target + hysteresis",
+      "action": "if window_open || mode == 'off' then 'idle' else if too_cold && mode != 'cool' then 'heat' else if too_hot && mode != 'heat' then 'cool' else 'idle'",
+      "fan_speed": "if action == 'idle' then 0 else if (avg - target) * (avg - target) > 4.0 then 3 else 1"
+    },
+    "outputs": ["avg", "action", "fan_speed"]
+  },
+  "inputs": { "readings": [19.2, 19.4, 19.1, 19.3], "target": 21.5 }
+}
