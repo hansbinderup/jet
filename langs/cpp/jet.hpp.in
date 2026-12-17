@@ -27,6 +27,8 @@
 
 #include <nlohmann/json.hpp>
 
+@@INCLUDE:value.hpp@@
+@@OPS@@
 namespace jet {
 
 using json = nlohmann::json;
@@ -42,76 +44,7 @@ public:
     bool located;  // message already says where (e.g. "steps.total, column 3: ...")
 };
 
-/** Evaluation failed (invalid input, division by zero, index out of range, ...). */
-class RuntimeError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
 namespace detail {
-
-[[noreturn]] inline void fail(const std::string& msg) { throw RuntimeError(msg); }
-
-// ------------------------------------------------------------------ values
-
-class Value;
-using List = std::vector<Value>;
-
-/** A runtime value. Records are stored as a List of their fields in declaration order. */
-class Value {
-public:
-    Value() : v_(false) {}
-    Value(bool b) : v_(b) {}
-    Value(std::int64_t i) : v_(i) {}
-    Value(double d) : v_(d) {}
-    Value(std::string s) : v_(std::move(s)) {}
-    Value(List l) : v_(std::make_shared<const List>(std::move(l))) {}
-
-    bool as_bool() const { return std::get<bool>(v_); }
-    std::int64_t as_int() const { return std::get<std::int64_t>(v_); }
-    /** Accepts int too: int values are promoted to double wherever a double is expected. */
-    double as_double() const {
-        if (auto i = std::get_if<std::int64_t>(&v_)) return static_cast<double>(*i);
-        return std::get<double>(v_);
-    }
-    const std::string& as_string() const { return std::get<std::string>(v_); }
-    const List& as_list() const { return *std::get<std::shared_ptr<const List>>(v_); }
-
-private:
-    std::variant<bool, std::int64_t, double, std::string, std::shared_ptr<const List>> v_;
-};
-
-// ------------------------------------------------------------------ checked integer math
-
-constexpr std::int64_t INT_MAX64 = std::numeric_limits<std::int64_t>::max();
-constexpr std::int64_t INT_MIN64 = std::numeric_limits<std::int64_t>::min();
-
-inline std::int64_t checked_add(std::int64_t a, std::int64_t b) {
-    if ((b > 0 && a > INT_MAX64 - b) || (b < 0 && a < INT_MIN64 - b)) fail("integer overflow");
-    return a + b;
-}
-inline std::int64_t checked_sub(std::int64_t a, std::int64_t b) {
-    if ((b < 0 && a > INT_MAX64 + b) || (b > 0 && a < INT_MIN64 + b)) fail("integer overflow");
-    return a - b;
-}
-inline std::int64_t checked_mul(std::int64_t a, std::int64_t b) {
-    if (a > 0) {
-        if (b > 0 ? a > INT_MAX64 / b : b < INT_MIN64 / a) fail("integer overflow");
-    } else if (a < 0) {
-        if (b > 0 ? a < INT_MIN64 / b : b < INT_MAX64 / a) fail("integer overflow");
-    }
-    return a * b;
-}
-inline std::int64_t checked_div(std::int64_t a, std::int64_t b) {
-    if (b == 0) fail("division by zero");
-    if (a == INT_MIN64 && b == -1) fail("integer overflow");
-    return a / b;  // truncates toward zero
-}
-inline std::int64_t checked_mod(std::int64_t a, std::int64_t b) {
-    if (b == 0) fail("modulo by zero");
-    if (b == -1) return 0;
-    return a % b;  // sign of a
-}
 
 // ------------------------------------------------------------------ types
 // Types are canonical strings: "bool", "int", "double", "string", "list<T>", a record
@@ -739,7 +672,7 @@ struct Context {
 
 inline Value eval(const Node& n, Context& c);
 
-/** A lambda argument, callable with one element. */
+/** A lambda argument as passed to ops: callable with one element. */
 struct Fn {
     const Node& lambda;
     Context& c;
@@ -748,55 +681,6 @@ struct Fn {
         return eval(lambda.args[0], c);
     }
 };
-
-template <class Pred>
-bool contains(const List& xs, Pred pred) {
-    for (const auto& y : xs)
-        if (pred(y)) return true;
-    return false;
-}
-inline List concat(const List& a, const List& b) {
-    List out = a;
-    out.insert(out.end(), b.begin(), b.end());
-    return out;
-}
-inline Value at(const List& xs, std::int64_t i) {
-    if (i < 0 || static_cast<std::uint64_t>(i) >= xs.size())
-        fail("index " + std::to_string(i) + " out of range for list of size " + std::to_string(xs.size()));
-    return xs[static_cast<std::size_t>(i)];
-}
-inline std::int64_t sum_int(const List& xs) {
-    std::int64_t s = 0;
-    for (const auto& x : xs) s = checked_add(s, x.as_int());
-    return s;
-}
-inline double sum_double(const List& xs) {
-    double s = 0;
-    for (const auto& x : xs) s += x.as_double();
-    return s;
-}
-inline List map(const List& xs, const Fn& f) {
-    List out;
-    out.reserve(xs.size());
-    for (const auto& x : xs) out.push_back(f(x));
-    return out;
-}
-inline List filter(const List& xs, const Fn& f) {
-    List out;
-    for (const auto& x : xs)
-        if (f(x).as_bool()) out.push_back(x);
-    return out;
-}
-inline bool all(const List& xs, const Fn& f) {
-    for (const auto& x : xs)
-        if (!f(x).as_bool()) return false;
-    return true;
-}
-inline bool any(const List& xs, const Fn& f) {
-    for (const auto& x : xs)
-        if (f(x).as_bool()) return true;
-    return false;
-}
 
 inline Value eval_op(const Node& n, Context& c) {
     switch (n.index) {
@@ -833,7 +717,7 @@ inline Value from_json(const Ty& t, const json& v, const std::string& path, cons
     }
     if (t == "int") {
         if (v.is_number_integer()) {
-            if (!(v.is_number_unsigned() && v.get<std::uint64_t>() > static_cast<std::uint64_t>(INT_MAX64)))
+            if (!(v.is_number_unsigned() && v.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
                 return Value(v.get<std::int64_t>());
         } else if (v.is_number_float()) {
             double d = v.get<double>();

@@ -50,28 +50,24 @@ After that, `evaluate` can run as often as you like.
 
 ## How the runtimes are made
 
-The runtimes are generated. Nobody edits `jet.hpp` or `jet.js` by hand.
+The runtimes are generated. Nobody edits `jet.hpp` or `jet.js` directly.
 
 ```
-spec/jet.spec.json        every operator and method: token, precedence, type signatures
-langs/<lang>/pack.json    how <lang> implements each overload, one line each
-langs/<lang>/*.in         the core of that runtime: parser loop, type checker, evaluator skeleton
-generator/generate.py     combines the spec and a pack into dist/<lang>/...
-generator/resolve.py      precomputes overload resolution (type checking) into a lookup table
-conformance/cases/        shared test cases every runtime must pass
+spec/jet.spec.json      every operator and method: token, precedence, type signatures
+langs/<lang>/ops.*      one ordinary, tagged function per operator, e.g. `// jet:op add_int`
+langs/<lang>/*.in       the rest of that runtime: parser, type checker, evaluator, JSON in/out
+generator/              checks every spec entry is implemented in every language, then assembles dist/<lang>/...
+conformance/cases/      shared test cases every runtime must pass
 ```
 
-Type checking is mostly done by the generator. It enumerates every
-operator and argument shape, applies the promotion rules, and emits a lookup
-table such as `binary:+(int,double) -> add_double, double`. A runtime only
-builds the key, looks it up and applies one of five small result rules, so
-cores contain no type unification.
+The generator also precomputes type checking (`generator/resolve.py`), so
+the runtimes only look calls up in a table.
 
-* **Adding an operator** means one entry in `spec/jet.spec.json` plus one
-  line in each `langs/*/pack.json`. The generator refuses to run if a pack is
-  missing an implementation.
-* **Adding a language** means a new `langs/<lang>/` with a core template and
-  a `pack.json`. Then add a conformance runner for it.
+* **Adding an operator** means one entry in the spec and one tagged function
+  per language.
+* **Adding a language** means a new `langs/<lang>/` plus a conformance runner.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) walks through both.
 
 ## Development
 

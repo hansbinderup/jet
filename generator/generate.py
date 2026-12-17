@@ -122,18 +122,13 @@ def string_literal(s: str) -> str:
     return json.dumps(s)
 
 
-def generate(spec: dict, pack: dict, pack_dir: Path, lang: str) -> str:
+def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives: bool = False) -> str:
     all_rows = rows(spec)
-    impl: dict = pack["impl"]
     fmt: dict = pack["formats"]
 
-    missing = [r.op["id"] for r in all_rows if r.op["id"] not in impl]
-    if missing:
-        raise GenError(f"langs/{lang}: no implementation for {', '.join(missing)}")
-    ids = {r.op["id"] for r in all_rows}
-    unknown = [k for k in impl if k not in ids]
-    if unknown:
-        raise GenError(f"langs/{lang}: implementation for unknown overload {', '.join(unknown)}")
+    ops_file = pack["ops"]
+    ops_text = (pack_dir / ops_file).read_text(encoding="utf-8")
+    check_tags(ops_text, all_rows, f"langs/{lang}/{ops_file}")
 
     try:
         table = resolve.build(all_rows)
@@ -165,22 +160,18 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str) -> str:
                 args.append(fill(fmt["arg_lambda"], i=i))
                 continue
             if r.lazy and i > 0:
-                ref = fill(fmt["arg_lazy"], i=i)
+                # Lazy operands are passed as a callable that evaluates the operand on demand.
+                value = pack["extract"][kind].replace("{v}", fill(fmt["arg_lazy"], i=i))
+                args.append(fill(fmt["thunk"], expr=value))
             else:
                 binds.append(fill(fmt["arg_bind"], i=i))
-                ref = fill(fmt["arg_ref"], i=i)
-            args.append(pack["extract"][kind].replace("{v}", ref))
+                args.append(pack["extract"][kind].replace("{v}", fill(fmt["arg_ref"], i=i)))
 
-        def arg(m: re.Match, r=r, args=args) -> str:
-            n = int(m.group(1))
-            if n >= len(args):
-                raise GenError(f"langs/{lang}: '{r.op['id']}' uses {{{n}}} but has {len(args)} parameters")
-            return args[n]
-
-        result = re.sub(r"\{(\d+)\}", arg, impl[r.op["id"]])
-        cases.append(fill(fmt["eval_case"], index=r.index, id=r.op["id"], bind=" ".join(binds), result=result))
+        call = fill(fmt["call"], id=r.op["id"], args=", ".join(args))
+        cases.append(fill(fmt["eval_case"], index=r.index, id=r.op["id"], bind=" ".join(binds), result=call))
 
     c = pack["comment"]
+    directive = pack.get("line_directive") if line_directives else None
     slots = {
         "NOTICE": f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit.",
         "VERSION": string_literal(spec["version"]),
@@ -190,22 +181,90 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str) -> str:
         "METHODS": fmt.get("method_sep", ", ").join(methods),
         "RESOLVE": resolve_rows,
         "RESOLVE_COUNT": str(len(table)),
+        "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive),
+        "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
         "EVAL_CASES": "\n".join(cases),
     }
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
 
+    template_name = f"langs/{lang}/{pack['template']}"
+
     def slot(m: re.Match) -> str:
-        name = m.group(1)
+        name, include = m.group(1), m.group(2)
+        if name == "INCLUDE":
+            return splice((pack_dir / include).read_text(encoding="utf-8"), f"langs/{lang}/{include}", directive)
         if name not in slots:
-            raise GenError(f"langs/{lang}/{pack['template']}: unknown slot @@{name}@@")
+            raise GenError(f"{template_name}: unknown slot @@{name}@@")
         return slots[name]
 
-    return re.sub(r"@@([A-Z_]+)@@", slot, template)
+    out: list[str] = []
+    for n, line in enumerate(template.split("\n")):
+        replaced = re.sub(r"@@([A-Z_]+)(?::([\w.\-/]+))?@@", slot, line)
+        out.append(replaced)
+        # With line directives on (development builds), compiler errors point at the
+        # template or the pack file you edit instead of the generated output.
+        if directive and replaced != line and "\n" in replaced:
+            out.append(fill(directive, line=n + 2, file=template_name))
+    if directive:
+        out.insert(1, fill(directive, line=2, file=template_name))
+    return "\n".join(out)
+
+
+TAG = re.compile(r"jet:op\s+([A-Za-z_][A-Za-z0-9_]*)")
+IDE_BEGIN, IDE_END = "jet:ide-only:begin", "jet:ide-only:end"
+
+
+def check_tags(text: str, all_rows: list[Row], where: str) -> None:
+    """Every overload in the spec must have exactly one tagged implementation, and nothing else may be tagged."""
+    lines = text.split("\n")
+    found: dict[str, int] = {}
+    for n, line in enumerate(lines):
+        m = TAG.search(line)
+        if not m:
+            continue
+        op = m.group(1)
+        if op in found:
+            raise GenError(f"{where}:{n + 1}: '{op}' is tagged twice (also line {found[op]})")
+        found[op] = n + 1
+        following = "\n".join(lines[n + 1:n + 4])
+        if not re.search(rf"\b{re.escape(op)}\s*[(<]", following):
+            raise GenError(f"{where}:{n + 1}: the tag 'jet:op {op}' must be followed by a function named '{op}'")
+    ids = [r.op["id"] for r in all_rows]
+    missing = [i for i in ids if i not in found]
+    if missing:
+        raise GenError(f"{where}: no implementation tagged for {', '.join(missing)}")
+    unknown = [i for i in found if i not in ids]
+    if unknown:
+        raise GenError(f"{where}: tagged '{unknown[0]}' (line {found[unknown[0]]}) is not in spec/jet.spec.json")
+
+
+def splice(text: str, where: str, directive: str | None) -> str:
+    """Drop IDE-only blocks; with a line directive format, map lines back to the source file."""
+    out: list[str] = []
+    skipping = False
+    if directive:
+        out.append(fill(directive, line=1, file=where))
+    for n, line in enumerate(text.rstrip("\n").split("\n")):
+        if IDE_BEGIN in line:
+            skipping = True
+            continue
+        if IDE_END in line:
+            skipping = False
+            if directive:
+                out.append(fill(directive, line=n + 2, file=where))
+            continue
+        if not skipping:
+            out.append(line)
+    if skipping:
+        raise GenError(f"{where}: '{IDE_BEGIN}' without '{IDE_END}'")
+    return "\n".join(out)
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("langs", nargs="*", help="language packs to generate (default: all)")
+    ap.add_argument("--line-directives", action="store_true",
+                    help="map compiler errors back to langs/ files (development builds; not for releases)")
     ap.add_argument("--out", type=Path, default=ROOT / "dist", help="output directory (default: dist/)")
     args = ap.parse_args(argv)
 
@@ -221,7 +280,7 @@ def main(argv: list[str]) -> int:
             pack = json.loads((pack_dir / "pack.json").read_text(encoding="utf-8"))
             out = args.out / pack["output"]
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(generate(spec, pack, pack_dir, lang), encoding="utf-8")
+            out.write_text(generate(spec, pack, pack_dir, lang, args.line_directives), encoding="utf-8")
             print(f"{lang}: wrote {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
     except GenError as e:
         print(f"error: {e}", file=sys.stderr)
