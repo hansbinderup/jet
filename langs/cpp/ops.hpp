@@ -13,10 +13,14 @@
 //   fn<T, R> -> a callable taking const Value& and returning Value
 //
 // The return value is wrapped in a Value. Untagged helpers are fine.
-// jet:ide-only:begin
-#pragma once
+#include <charconv>
 #include <cmath>
 #include <limits>
+#include <locale>
+#include <sstream>
+#include <string>
+// jet:ide-only:begin
+#pragma once
 #include "value.hpp"
 // jet:ide-only:end
 
@@ -326,5 +330,186 @@ inline List json_as_list(const json& j) {
     for (const auto& x : j) out.push_back(Value(x));
     return out;
 }
+
+// ---------------------------------------------------------------- math
+
+// Ints in Jet are exact only up to 2^53 on every runtime (JS numbers are doubles), so
+// conversions from double reject anything outside that range.
+constexpr double MAX_EXACT = 9007199254740991.0;  // 2^53 - 1
+
+inline std::int64_t to_int(double d, const char* what) {
+    if (!std::isfinite(d) || d > MAX_EXACT || d < -MAX_EXACT) {
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os << what << ": " << d << " is out of range for int";
+        fail(os.str());
+    }
+    return static_cast<std::int64_t>(d);
+}
+
+// jet:op abs_int
+inline std::int64_t abs_int(std::int64_t a) { return a < 0 ? checked_sub(0, a) : a; }
+// jet:op abs_double
+inline double abs_double(double a) { return std::fabs(a); }
+
+// jet:op min_int
+inline std::int64_t min_int(std::int64_t a, std::int64_t b) { return a < b ? a : b; }
+// jet:op min_double
+inline double min_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (a < b ? a : b); }
+// jet:op max_int
+inline std::int64_t max_int(std::int64_t a, std::int64_t b) { return a > b ? a : b; }
+// jet:op max_double
+inline double max_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (a > b ? a : b); }
+
+// jet:op clamp_int
+inline std::int64_t clamp_int(std::int64_t x, std::int64_t lo, std::int64_t hi) {
+    if (lo > hi) fail("clamp: lo (" + std::to_string(lo) + ") is greater than hi (" + std::to_string(hi) + ")");
+    return x < lo ? lo : x > hi ? hi : x;
+}
+// jet:op clamp_double
+inline double clamp_double(double x, double lo, double hi) {
+    if (lo > hi) fail("clamp: lo is greater than hi");
+    return max_double(lo, min_double(x, hi));
+}
+
+// jet:op floor_to_int
+inline std::int64_t floor_to_int(double x) { return to_int(std::floor(x), "floor"); }
+// jet:op ceil_to_int
+inline std::int64_t ceil_to_int(double x) { return to_int(std::ceil(x), "ceil"); }
+// jet:op round_to_int
+inline std::int64_t round_to_int(double x) { return to_int(std::round(x), "round"); }  // halves away from zero
+// jet:op round_digits
+inline double round_digits(double x, std::int64_t n) {
+    if (n < -15 || n > 15) fail("round: " + std::to_string(n) + " decimal places is out of range (-15..15)");
+    const double f = std::pow(10.0, static_cast<double>(n < 0 ? -n : n));
+    const double r = n >= 0 ? std::round(x * f) / f : std::round(x / f) * f;
+    return r == 0 ? 0.0 : r;
+}
+
+// jet:op pow_int
+inline std::int64_t pow_int(std::int64_t a, std::int64_t b) {
+    if (b < 0) fail("pow: negative exponent " + std::to_string(b) + " for int; use a double");
+    std::int64_t r = 1;
+    for (std::int64_t base = a, e = b; e > 0; e /= 2) {
+        if (e % 2 == 1) r = mul_int(r, base);
+        if (e > 1) base = mul_int(base, base);
+    }
+    if (r > static_cast<std::int64_t>(MAX_EXACT) || r < -static_cast<std::int64_t>(MAX_EXACT)) fail("integer overflow");
+    return r;
+}
+// jet:op pow_double
+inline double pow_double(double a, double b) { return std::pow(a, b); }
+
+// jet:op sqrt_double
+inline double sqrt_double(double a) {
+    if (a < 0) fail("sqrt of negative number");
+    return std::sqrt(a);
+}
+
+// ---------------------------------------------------------------- conversions
+
+// jet:op int_of_int
+inline std::int64_t int_of_int(std::int64_t a) { return a; }
+// jet:op int_of_double
+inline std::int64_t int_of_double(double d) { return to_int(std::trunc(d), "int"); }
+// jet:op int_of_string
+inline std::int64_t int_of_string(const std::string& s) {
+    std::size_t i = (!s.empty() && (s[0] == '+' || s[0] == '-')) ? 1 : 0;
+    if (i == s.size()) fail("int: '" + s + "' is not an integer");
+    for (std::size_t j = i; j < s.size(); ++j)
+        if (s[j] < '0' || s[j] > '9') fail("int: '" + s + "' is not an integer");
+    std::int64_t v = 0;
+    for (std::size_t j = i; j < s.size(); ++j) {
+        v = v * 10 + (s[j] - '0');
+        if (v > static_cast<std::int64_t>(MAX_EXACT)) fail("int: '" + s + "' is out of range");
+    }
+    return s[0] == '-' ? -v : v;
+}
+
+// jet:op double_of_double
+inline double double_of_double(double d) { return d; }
+// jet:op double_of_string
+inline double double_of_string(const std::string& s) {
+    // [+-]? (digits [. digits?] | . digits) ([eE] [+-]? digits)?
+    std::size_t i = 0, n = s.size();
+    auto digits = [&] {
+        std::size_t start = i;
+        while (i < n && s[i] >= '0' && s[i] <= '9') ++i;
+        return i > start;
+    };
+    if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
+    bool mantissa = digits();
+    if (i < n && s[i] == '.') {
+        ++i;
+        mantissa = digits() || mantissa;
+    }
+    bool ok = mantissa;
+    if (ok && i < n && (s[i] == 'e' || s[i] == 'E')) {
+        ++i;
+        if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
+        ok = digits();
+    }
+    if (!ok || i != n) fail("double: '" + s + "' is not a number");
+    std::istringstream in(s[0] == '+' ? s.substr(1) : s);
+    in.imbue(std::locale::classic());  // never a ',' decimal point, whatever the app's locale
+    double v = 0;
+    in >> v;
+    if (!std::isfinite(v) || in.fail()) fail("double: '" + s + "' is out of range");
+    return v;
+}
+
+// jet:op string_of_bool
+inline std::string string_of_bool(bool b) { return b ? "true" : "false"; }
+// jet:op string_of_int
+inline std::string string_of_int(std::int64_t i) { return std::to_string(i); }
+
+/** Shortest round-trip digits of d, formatted like JavaScript's Number#toString. */
+// jet:op string_of_double
+inline std::string string_of_double(double d) {
+    if (!std::isfinite(d)) fail("string: cannot convert a non-finite double to string");
+    if (d == 0) return "0";
+    // Shortest round-trip digits in scientific form, e.g. "1.2345e+02".
+    std::string sci;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::scientific);
+    sci.assign(buf, res.ptr);
+#else
+    for (int prec = 1; prec <= 17; ++prec) {
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os.precision(prec - 1);
+        os << std::scientific << d;
+        double back = 0;
+        std::istringstream in(os.str());
+        in.imbue(std::locale::classic());
+        in >> back;
+        if (back == d) { sci = os.str(); break; }
+    }
+#endif
+    std::string out = d < 0 ? "-" : "";
+    std::size_t p = d < 0 ? 1 : 0;
+    const std::size_t e = sci.find('e');
+    std::string digits;
+    for (std::size_t i = p; i < e; ++i)
+        if (sci[i] != '.') digits += sci[i];
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    const int k = static_cast<int>(digits.size());
+    const int n = std::stoi(sci.substr(e + 1)) + 1;  // value = 0.digits * 10^n
+    if (k <= n && n <= 21) {
+        out += digits + std::string(static_cast<std::size_t>(n - k), '0');
+    } else if (0 < n && n <= 21) {
+        out += digits.substr(0, static_cast<std::size_t>(n)) + "." + digits.substr(static_cast<std::size_t>(n));
+    } else if (-6 < n && n <= 0) {
+        out += "0." + std::string(static_cast<std::size_t>(-n), '0') + digits;
+    } else {
+        out += digits.substr(0, 1);
+        if (k > 1) out += "." + digits.substr(1);
+        out += (n - 1 > 0 ? "e+" : "e-") + std::to_string(std::abs(n - 1));
+    }
+    return out;
+}
+// jet:op string_of_string
+inline std::string string_of_string(const std::string& s) { return s; }
 
 }  // namespace jet::detail::ops

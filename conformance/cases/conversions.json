@@ -1,0 +1,93 @@
+{
+  "name": "int(), double() and string() conversions",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "i": "int",
+      "d": "double",
+      "s": "string"
+    },
+    "steps": {
+      "i_from_d": "int(d)",
+      "i_from_s": "int(s)",
+      "d_from_i": "double(i)",
+      "d_from_s": "double('2.5e1')",
+      "d_from_s2": "double('.5')",
+      "s_from_i": "string(i)",
+      "s_from_b": "string(i > 0)",
+      "s_whole": "string(3.0)",
+      "s_frac": "string(0.1 + 0.2)",
+      "s_big": "string(1e21)",
+      "s_bigint": "string(123456789012.0)",
+      "s_small": "string(0.000001)",
+      "s_tiny": "string(1.5e-7)",
+      "s_neg": "string(-2.5)",
+      "s_join": "'Total: ' + string(round(d * 2, 2))",
+      "method_style": "d.int()"
+    },
+    "outputs": [
+      "i_from_d",
+      "i_from_s",
+      "d_from_i",
+      "d_from_s",
+      "d_from_s2",
+      "s_from_i",
+      "s_from_b",
+      "s_whole",
+      "s_frac",
+      "s_big",
+      "s_bigint",
+      "s_small",
+      "s_tiny",
+      "s_neg",
+      "s_join",
+      "method_style"
+    ]
+  },
+  "cases": [
+    {
+      "name": "basic",
+      "inputs": {
+        "i": -42,
+        "d": -3.99,
+        "s": "+17"
+      },
+      "outputs": {
+        "i_from_d": -3,
+        "i_from_s": 17,
+        "d_from_i": -42,
+        "d_from_s": 25,
+        "d_from_s2": 0.5,
+        "s_from_i": "-42",
+        "s_from_b": "false",
+        "s_whole": "3",
+        "s_frac": "0.30000000000000004",
+        "s_big": "1e+21",
+        "s_bigint": "123456789012",
+        "s_small": "0.000001",
+        "s_tiny": "1.5e-7",
+        "s_neg": "-2.5",
+        "s_join": "Total: -7.98",
+        "method_style": -3
+      }
+    },
+    {
+      "name": "bad int string",
+      "inputs": {
+        "i": 1,
+        "d": 1,
+        "s": "12a"
+      },
+      "error": true
+    },
+    {
+      "name": "int string with spaces",
+      "inputs": {
+        "i": 1,
+        "d": 1,
+        "s": " 12"
+      },
+      "error": true
+    }
+  ]
+}

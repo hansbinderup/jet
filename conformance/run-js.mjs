@@ -21,7 +21,7 @@ const FETCH_RESPONSE = {
 // Test host functions; see conformance/README.md.
 const TEST_FUNCTIONS = {
   matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
-  clamp: { sig: "double, double, double -> double", fn: ([x, lo, hi]) => Math.min(Math.max(x, lo), hi) },
+  limit: { sig: "double, double, double -> double", fn: ([x, lo, hi]) => Math.min(Math.max(x, lo), hi) },
   total_qty: { sig: "list<Item> -> int", fn: ([items]) => items.reduce((s, i) => s + i.qty, 0) },
   point: { sig: "int, int -> Point", fn: ([x, y]) => ({ x, y }) },
   bad_result: { sig: "int -> int", fn: () => "oops" },

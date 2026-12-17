@@ -43,7 +43,7 @@ static jet::Functions test_functions(const json& names) {
             fns.add(name, "string, string -> bool", [](const json& a) -> json {
                 return std::regex_search(a[0].get<std::string>(), std::regex(a[1].get<std::string>()));
             });
-        else if (name == "clamp")
+        else if (name == "limit")
             fns.add(name, "double, double, double -> double", [](const json& a) -> json {
                 return std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>());
             });

@@ -1,0 +1,54 @@
+{
+  "name": "double() rejects non-numbers",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string"
+    },
+    "steps": {
+      "d": "double(s)"
+    },
+    "outputs": [
+      "d"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ok exp",
+      "inputs": {
+        "s": "-1E-2"
+      },
+      "outputs": {
+        "d": -0.01
+      }
+    },
+    {
+      "name": "empty",
+      "inputs": {
+        "s": ""
+      },
+      "error": true
+    },
+    {
+      "name": "dot only",
+      "inputs": {
+        "s": "."
+      },
+      "error": true
+    },
+    {
+      "name": "comma decimal",
+      "inputs": {
+        "s": "1,5"
+      },
+      "error": true
+    },
+    {
+      "name": "text",
+      "inputs": {
+        "s": "abc"
+      },
+      "error": true
+    }
+  ]
+}

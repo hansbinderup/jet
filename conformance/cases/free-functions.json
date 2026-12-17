@@ -1,0 +1,53 @@
+{
+  "name": "f(a, b) is the same call as a.f(b)",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int",
+      "b": "int",
+      "xs": "list<int>"
+    },
+    "steps": {
+      "m1": "max(a, b)",
+      "m2": "a.max(b)",
+      "nested": "min(max(a, 0), 10)",
+      "sz": "size(xs)",
+      "mapped": "map(xs, x => x * 2)",
+      "chain": "sum(filter(xs, x => x > 1))"
+    },
+    "outputs": [
+      "m1",
+      "m2",
+      "nested",
+      "sz",
+      "mapped",
+      "chain"
+    ]
+  },
+  "cases": [
+    {
+      "name": "basic",
+      "inputs": {
+        "a": 3,
+        "b": 7,
+        "xs": [
+          1,
+          2,
+          3
+        ]
+      },
+      "outputs": {
+        "m1": 7,
+        "m2": 7,
+        "nested": 3,
+        "sz": 3,
+        "mapped": [
+          2,
+          4,
+          6
+        ],
+        "chain": 5
+      }
+    }
+  ]
+}

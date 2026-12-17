@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: free-no-args",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "max()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "'max' needs at least one argument"
+}

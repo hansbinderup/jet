@@ -86,10 +86,11 @@ add_expr    = mul_expr { ( "+" | "-" ) mul_expr } ;
 mul_expr    = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "!" | "-" ) unary | postfix ;
 postfix     = primary { "." IDENT [ call_args ] | "[" expr "]" } ;
+call        = IDENT call_args ;            (* f(a, b) means a.f(b) *)
 call_args   = "(" [ arg { "," arg } ] ")" ;
 arg         = lambda | expr ;
 lambda      = IDENT "=>" expr ;
-primary     = literal | IDENT | "(" expr ")" | "[" [ expr { "," expr } ] "]" ;
+primary     = literal | call | IDENT | "(" expr ")" | "[" [ expr { "," expr } ] "]" ;
 literal     = INT | DOUBLE | STRING | "true" | "false" ;
 ```
 
@@ -147,6 +148,29 @@ cannot be stored or returned.
 | `xs.size()` | int | number of elements |
 
 `all` and `any` stop at the first deciding element.
+
+## 5.1 Function-call syntax, math and conversions
+
+Every method can also be called as a function with the receiver as the first
+argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
+`map(xs, x => x * 2)` is `xs.map(x => x * 2)`. Use whichever reads better.
+
+| Function | Result | Notes |
+|----------|--------|-------|
+| `abs(x)` | int or double | |
+| `min(a, b)`, `max(a, b)` | int or double | an int and a double give a double |
+| `clamp(x, lo, hi)` | int or double | error if `lo > hi` |
+| `floor(x)`, `ceil(x)` | int | error if not finite or beyond 2^53 |
+| `round(x)` | int | halves away from zero: `round(2.5) = 3`, `round(-2.5) = -3` |
+| `round(x, n)` | double | `n` decimal places (-15..15), computed as `round(x * 10^n) / 10^n` |
+| `pow(a, b)` | int or double | int version needs `b >= 0` |
+| `sqrt(x)` | double | error if negative |
+| `int(x)` | int | from double (truncates) or string (`'-42'`, no spaces) |
+| `double(x)` | double | from int or string (`'3.5'`, `'1e3'`, `'.5'`) |
+| `string(x)` | string | from bool, int or double; doubles use the shortest text that reads back exactly, formatted like JavaScript (`3.0 -> '3'`, `1e21 -> '1e+21'`) |
+
+The full list of overloads, with error conditions, is in
+[`spec/jet.spec.json`](spec/jet.spec.json).
 
 ## 5a. Host functions
 

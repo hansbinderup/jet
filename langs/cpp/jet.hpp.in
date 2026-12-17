@@ -471,7 +471,15 @@ private:
         case Token::Int: a.lit_type = "int"; a.lit = Value(t.i); return a;
         case Token::Double: a.lit_type = "double"; a.lit = Value(t.d); return a;
         case Token::Str: a.lit_type = "string"; a.lit = Value(t.s); return a;
-        case Token::Ident: return node(Ast::Name, t.pos, t.text);
+        case Token::Ident:
+            if (is_op(peek(), "(")) {
+                // f(a, b) is the same call as a.f(b).
+                std::vector<Ast> kids;
+                call_args(kids);
+                if (kids.empty()) throw Error("'" + t.text + "' needs at least one argument", t.pos);
+                return node(Ast::Call, t.pos, t.text, std::move(kids));
+            }
+            return node(Ast::Name, t.pos, t.text);
         case Token::Keyword:
             if (t.text == "true" || t.text == "false") {
                 a.lit_type = "bool";

@@ -102,5 +102,8 @@ npm run test:cpp                       # generate + build + run the conformance 
 
 ## Status
 
-v0.1 covers the basics: values, arithmetic, comparisons, `if` and list
-iteration (`map`, `filter`, `all`, `any`, `sum`, `size`).
+v0.1 covers values, arithmetic, comparisons, `if`, list iteration (`map`,
+`filter`, `all`, `any`, `sum`, `size`), math (`abs`, `min`, `max`, `clamp`,
+`floor`, `ceil`, `round`, `pow`, `sqrt`), conversions (`int`, `double`,
+`string`), a `json` type for untyped data, and host functions. Methods can be
+called either way: `max(a, b)` or `a.max(b)`.
