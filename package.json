@@ -1,0 +1,21 @@
+{
+  "name": "jet-lang",
+  "version": "0.1.0",
+  "description": "Jet (JSON Expression Transpiler): a readable, CEL-like logic language in JSON",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "jet": "./compiler/src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "test": "node conformance/run-js.ts",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
