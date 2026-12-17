@@ -1,0 +1,46 @@
+{
+  "name": "Steps may refer to each other in any order",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "fee": "if big then 0 else 49",
+      "big": "total > 100",
+      "total": "xs.sum()"
+    },
+    "outputs": [
+      "fee",
+      "total"
+    ]
+  },
+  "cases": [
+    {
+      "name": "small",
+      "inputs": {
+        "xs": [
+          10,
+          20
+        ]
+      },
+      "outputs": {
+        "fee": 49,
+        "total": 30
+      }
+    },
+    {
+      "name": "big",
+      "inputs": {
+        "xs": [
+          100,
+          20
+        ]
+      },
+      "outputs": {
+        "fee": 0,
+        "total": 120
+      }
+    }
+  ]
+}

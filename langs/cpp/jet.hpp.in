@@ -1,0 +1,1205 @@
+@@NOTICE@@
+//
+// Jet runtime for C++17. Single header; depends only on nlohmann/json.
+// Loads a Jet program (the hand-written JSON), checks it once, and evaluates
+// it against input JSON.
+//
+//   jet::Program program(nlohmann::json::parse(rules_text));  // throws jet::Error if invalid
+//   nlohmann::json outputs = program.evaluate(inputs);         // throws jet::RuntimeError
+//
+// A Program is immutable after loading and safe to evaluate from several
+// threads at once.
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+namespace jet {
+
+using json = nlohmann::json;
+
+inline constexpr const char* VERSION = @@VERSION@@;
+
+/** The program is invalid (syntax, unknown name, type mismatch, ...). */
+class Error : public std::runtime_error {
+public:
+    explicit Error(const std::string& message, int pos_ = -1, bool located_ = false)
+        : std::runtime_error(message), pos(pos_), located(located_) {}
+    int pos;       // 0-based column in the expression, or -1
+    bool located;  // message already says where (e.g. "steps.total, column 3: ...")
+};
+
+/** Evaluation failed (invalid input, division by zero, index out of range, ...). */
+class RuntimeError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+namespace detail {
+
+[[noreturn]] inline void fail(const std::string& msg) { throw RuntimeError(msg); }
+
+// ------------------------------------------------------------------ values
+
+class Value;
+using List = std::vector<Value>;
+
+/** A runtime value. Records are stored as a List of their fields in declaration order. */
+class Value {
+public:
+    Value() : v_(false) {}
+    Value(bool b) : v_(b) {}
+    Value(std::int64_t i) : v_(i) {}
+    Value(double d) : v_(d) {}
+    Value(std::string s) : v_(std::move(s)) {}
+    Value(List l) : v_(std::make_shared<const List>(std::move(l))) {}
+
+    bool as_bool() const { return std::get<bool>(v_); }
+    std::int64_t as_int() const { return std::get<std::int64_t>(v_); }
+    /** Accepts int too: int values are promoted to double wherever a double is expected. */
+    double as_double() const {
+        if (auto i = std::get_if<std::int64_t>(&v_)) return static_cast<double>(*i);
+        return std::get<double>(v_);
+    }
+    const std::string& as_string() const { return std::get<std::string>(v_); }
+    const List& as_list() const { return *std::get<std::shared_ptr<const List>>(v_); }
+
+private:
+    std::variant<bool, std::int64_t, double, std::string, std::shared_ptr<const List>> v_;
+};
+
+// ------------------------------------------------------------------ checked integer math
+
+constexpr std::int64_t INT_MAX64 = std::numeric_limits<std::int64_t>::max();
+constexpr std::int64_t INT_MIN64 = std::numeric_limits<std::int64_t>::min();
+
+inline std::int64_t checked_add(std::int64_t a, std::int64_t b) {
+    if ((b > 0 && a > INT_MAX64 - b) || (b < 0 && a < INT_MIN64 - b)) fail("integer overflow");
+    return a + b;
+}
+inline std::int64_t checked_sub(std::int64_t a, std::int64_t b) {
+    if ((b < 0 && a > INT_MAX64 + b) || (b > 0 && a < INT_MIN64 + b)) fail("integer overflow");
+    return a - b;
+}
+inline std::int64_t checked_mul(std::int64_t a, std::int64_t b) {
+    if (a > 0) {
+        if (b > 0 ? a > INT_MAX64 / b : b < INT_MIN64 / a) fail("integer overflow");
+    } else if (a < 0) {
+        if (b > 0 ? a < INT_MIN64 / b : b < INT_MAX64 / a) fail("integer overflow");
+    }
+    return a * b;
+}
+inline std::int64_t checked_div(std::int64_t a, std::int64_t b) {
+    if (b == 0) fail("division by zero");
+    if (a == INT_MIN64 && b == -1) fail("integer overflow");
+    return a / b;  // truncates toward zero
+}
+inline std::int64_t checked_mod(std::int64_t a, std::int64_t b) {
+    if (b == 0) fail("modulo by zero");
+    if (b == -1) return 0;
+    return a % b;  // sign of a
+}
+
+// ------------------------------------------------------------------ types
+
+struct Type;
+using TypeP = std::shared_ptr<const Type>;
+
+struct Type {
+    enum Kind { Bool, Int, Double, String, ListOf, Record, Var, Fn, Unknown } k;
+    TypeP a;           // ListOf: element; Fn: parameter
+    TypeP b;           // Fn: result
+    std::string name;  // Record, Var
+};
+
+inline TypeP mk(Type::Kind k, TypeP a = nullptr, TypeP b = nullptr, std::string name = {}) {
+    return std::make_shared<const Type>(Type{k, std::move(a), std::move(b), std::move(name)});
+}
+inline const TypeP T_BOOL = mk(Type::Bool), T_INT = mk(Type::Int), T_DOUBLE = mk(Type::Double),
+                   T_STRING = mk(Type::String), T_UNKNOWN = mk(Type::Unknown);
+inline TypeP list_of(TypeP el) { return mk(Type::ListOf, std::move(el)); }
+
+inline std::string type_name(const Type& t) {
+    switch (t.k) {
+    case Type::Bool: return "bool";
+    case Type::Int: return "int";
+    case Type::Double: return "double";
+    case Type::String: return "string";
+    case Type::ListOf: return "list<" + type_name(*t.a) + ">";
+    case Type::Record:
+    case Type::Var: return t.name;
+    case Type::Fn: return "fn<" + type_name(*t.a) + ", " + type_name(*t.b) + ">";
+    case Type::Unknown: return "?";
+    }
+    return "?";
+}
+
+inline bool is_name_start(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+inline bool is_digit(char c) { return c >= '0' && c <= '9'; }
+inline bool is_name_char(char c) { return is_name_start(c) || is_digit(c); }
+inline bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+inline bool valid_name(const std::string& s) {
+    if (s.empty() || !is_name_start(s[0])) return false;
+    for (char c : s)
+        if (!is_name_char(c)) return false;
+    return true;
+}
+
+/** Parse a type string. `records` may be null; `vars` allows T/U and fn<> (signatures). */
+inline TypeP parse_type(const std::string& src, const std::set<std::string>* records, bool vars = false) {
+    std::vector<std::string> toks;
+    for (std::size_t i = 0; i < src.size();) {
+        if (is_space(src[i])) { ++i; continue; }
+        if (is_name_start(src[i])) {
+            std::size_t j = i;
+            while (j < src.size() && is_name_char(src[j])) ++j;
+            toks.push_back(src.substr(i, j - i));
+            i = j;
+        } else {
+            toks.push_back(std::string(1, src[i++]));
+        }
+    }
+    std::size_t i = 0;
+    std::string trimmed = src;
+    while (!trimmed.empty() && is_space(trimmed.back())) trimmed.pop_back();
+    while (!trimmed.empty() && is_space(trimmed.front())) trimmed.erase(0, 1);
+    auto bad = [&]() { return Error("invalid type '" + trimmed + "'"); };
+    auto next = [&]() -> std::string { return i < toks.size() ? toks[i++] : std::string(); };
+    std::function<TypeP()> one = [&]() -> TypeP {
+        std::string name = next();
+        if (!valid_name(name)) throw bad();
+        if (name == "list" || (vars && name == "fn")) {
+            if (next() != "<") throw bad();
+            TypeP a = one();
+            if (name == "fn") {
+                if (next() != ",") throw bad();
+                TypeP r = one();
+                if (next() != ">") throw bad();
+                return mk(Type::Fn, a, r);
+            }
+            if (next() != ">") throw bad();
+            return list_of(a);
+        }
+        if (name == "bool") return T_BOOL;
+        if (name == "int") return T_INT;
+        if (name == "double") return T_DOUBLE;
+        if (name == "string") return T_STRING;
+        if (vars && name.size() == 1 && name[0] >= 'A' && name[0] <= 'Z') return mk(Type::Var, nullptr, nullptr, name);
+        if (records && records->count(name)) return mk(Type::Record, nullptr, nullptr, name);
+        throw Error("unknown type '" + name + "'");
+    };
+    TypeP t = one();
+    if (i != toks.size()) throw bad();
+    return t;
+}
+
+inline bool same(const Type& a, const Type& b) {
+    if (a.k != b.k) return false;
+    if (a.k == Type::ListOf) return same(*a.a, *b.a);
+    if (a.k == Type::Record) return a.name == b.name;
+    return true;
+}
+
+inline bool has_unknown(const Type& t) { return t.k == Type::Unknown || (t.k == Type::ListOf && has_unknown(*t.a)); }
+
+/** Can a value of type `from` be used where `to` is expected (int promotes to double; [] fits any list)? */
+inline bool assignable(const Type& from, const Type& to) {
+    if (from.k == Type::Unknown || same(from, to)) return true;
+    if (from.k == Type::Int && to.k == Type::Double) return true;
+    if (from.k == Type::ListOf && to.k == Type::ListOf) return assignable(*from.a, *to.a);
+    return false;
+}
+
+/** Smallest type both `a` and `b` are assignable to, or null. */
+inline TypeP join(const TypeP& a, const TypeP& b) {
+    if (assignable(*a, *b)) return b->k == Type::Unknown ? a : b;
+    if (assignable(*b, *a)) return a;
+    if (a->k == Type::ListOf && b->k == Type::ListOf) {
+        TypeP el = join(a->a, b->a);
+        return el ? list_of(el) : nullptr;
+    }
+    return nullptr;
+}
+
+using Bindings = std::map<std::string, TypeP>;
+
+inline bool match(const TypeP& p, const TypeP& actual, Bindings& env) {
+    if (p->k == Type::Var) {
+        auto it = env.find(p->name);
+        if (it == env.end()) {
+            env[p->name] = actual;
+            return true;
+        }
+        TypeP j = join(it->second, actual);
+        if (!j) return false;
+        it->second = j;
+        return true;
+    }
+    if (p->k == Type::ListOf) {
+        if (actual->k == Type::Unknown) return true;
+        return actual->k == Type::ListOf && match(p->a, actual->a, env);
+    }
+    return assignable(*actual, *p);
+}
+
+inline TypeP subst(const TypeP& t, const Bindings& env) {
+    if (t->k == Type::Var) {
+        auto it = env.find(t->name);
+        return it == env.end() ? T_UNKNOWN : it->second;
+    }
+    if (t->k == Type::ListOf) return list_of(subst(t->a, env));
+    return t;
+}
+
+// ------------------------------------------------------------------ overload table (generated)
+
+struct Overload {
+    const char* kind;
+    const char* token;
+    int prec;
+    bool lazy;
+    bool nonassoc;
+    const char* sig;
+};
+
+// The row index is the op id used by the evaluator.
+inline const Overload OVERLOADS[] = {
+@@OVERLOADS@@
+};
+inline constexpr std::size_t OVERLOAD_COUNT = sizeof(OVERLOADS) / sizeof(OVERLOADS[0]);
+
+struct Sig {
+    std::vector<TypeP> params;
+    TypeP ret;
+};
+
+inline const std::vector<Sig>& sigs() {
+    static const std::vector<Sig> table = [] {
+        std::vector<Sig> out;
+        for (const auto& o : OVERLOADS) {
+            std::string s = o.sig;
+            auto arrow = s.rfind("->");
+            Sig sig;
+            int depth = 0;
+            std::string cur;
+            for (std::size_t i = 0; i < arrow; ++i) {
+                char c = s[i];
+                if (c == '<') ++depth;
+                if (c == '>') --depth;
+                if (c == ',' && depth == 0) {
+                    sig.params.push_back(parse_type(cur, nullptr, true));
+                    cur.clear();
+                } else {
+                    cur += c;
+                }
+            }
+            sig.params.push_back(parse_type(cur, nullptr, true));
+            sig.ret = parse_type(s.substr(arrow + 2), nullptr, true);
+            out.push_back(std::move(sig));
+        }
+        return out;
+    }();
+    return table;
+}
+
+inline const std::set<std::string>& keywords() {
+    static const std::set<std::string> k = {@@KEYWORDS@@};
+    return k;
+}
+
+// ------------------------------------------------------------------ lexer
+
+struct Token {
+    enum Kind { Int, Double, Str, Ident, Keyword, Punct, Eof } kind;
+    Token(Kind kind_, std::string text_, int pos_) : kind(kind_), text(std::move(text_)), pos(pos_) {}
+    std::string text;
+    int pos;
+    std::int64_t i = 0;
+    double d = 0;
+    std::string s;
+};
+
+inline const std::vector<std::string>& punctuation() {
+    static const std::vector<std::string> p = [] {
+        std::vector<std::string> out = {"=>", "(", ")", "[", "]", ",", ".", "?", ":"};
+        for (const auto& o : OVERLOADS) {
+            std::string t = o.token;
+            if (is_name_start(t[0]) || t == "[]") continue;
+            bool have = false;
+            for (const auto& x : out) have = have || x == t;
+            if (!have) out.push_back(t);
+        }
+        std::stable_sort(out.begin(), out.end(), [](const std::string& a, const std::string& b) { return a.size() > b.size(); });
+        return out;
+    }();
+    return p;
+}
+
+inline void append_utf8(std::string& out, std::uint32_t cp) {
+    if (cp < 0x80) {
+        out += static_cast<char>(cp);
+    } else if (cp < 0x800) {
+        out += static_cast<char>(0xC0 | (cp >> 6));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += static_cast<char>(0xE0 | (cp >> 12));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    } else {
+        out += static_cast<char>(0xF0 | (cp >> 18));
+        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (cp & 0x3F));
+    }
+}
+
+inline std::vector<Token> tokenize(const std::string& src) {
+    std::vector<Token> toks;
+    const std::size_t n = src.size();
+    std::size_t i = 0;
+    auto at = [&](std::size_t k) { return k < n ? src[k] : '\0'; };
+    while (i < n) {
+        char c = src[i];
+        if (is_space(c)) { ++i; continue; }
+        int start = static_cast<int>(i);
+        if (is_digit(c)) {
+            while (is_digit(at(i))) ++i;
+            bool dbl = false;
+            if (at(i) == '.' && is_digit(at(i + 1))) {
+                dbl = true;
+                ++i;
+                while (is_digit(at(i))) ++i;
+            }
+            if (at(i) == 'e' || at(i) == 'E') {
+                std::size_t j = i + 1;
+                if (at(j) == '+' || at(j) == '-') ++j;
+                if (is_digit(at(j))) {
+                    dbl = true;
+                    i = j;
+                    while (is_digit(at(i))) ++i;
+                }
+            }
+            std::string text = src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start));
+            if (is_name_start(at(i))) throw Error("invalid number '" + text + at(i) + "'", start);
+            if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw Error("invalid number '" + text + "' (leading zero)", start);
+            Token t{dbl ? Token::Double : Token::Int, text, start};
+            if (dbl) {
+                // nlohmann's number parser is locale-independent.
+                t.d = json::parse(text).get<double>();
+                if (!std::isfinite(t.d)) throw Error("double literal out of range: " + text, start);
+            } else {
+                constexpr std::int64_t max_literal = (std::int64_t{1} << 53) - 1;
+                std::int64_t v = 0;
+                for (char ch : text) {
+                    v = v * 10 + (ch - '0');
+                    if (v > max_literal) throw Error("integer literal out of range: " + text, start);
+                }
+                t.i = v;
+            }
+            toks.push_back(std::move(t));
+            continue;
+        }
+        if (is_name_start(c)) {
+            while (is_name_char(at(i))) ++i;
+            std::string text = src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start));
+            toks.push_back(Token{keywords().count(text) ? Token::Keyword : Token::Ident, text, start});
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            ++i;
+            std::string s;
+            for (;;) {
+                if (i >= n) throw Error("unterminated string", start);
+                char ch = src[i];
+                if (ch == c) { ++i; break; }
+                if (ch != '\\') { s += ch; ++i; continue; }
+                char e = at(i + 1);
+                int epos = static_cast<int>(i);
+                i += 2;
+                if (e == '\\' || e == '\'' || e == '"') s += e;
+                else if (e == 'n') s += '\n';
+                else if (e == 't') s += '\t';
+                else if (e == 'r') s += '\r';
+                else if (e == 'u') {
+                    std::size_t j = i;
+                    std::uint32_t cp = 0;
+                    bool ok = at(j) == '{';
+                    int digits = 0;
+                    if (ok) {
+                        ++j;
+                        while (digits < 7 && std::isxdigit(static_cast<unsigned char>(at(j)))) {
+                            char h = at(j++);
+                            cp = cp * 16 + static_cast<std::uint32_t>(is_digit(h) ? h - '0' : (h | 0x20) - 'a' + 10);
+                            ++digits;
+                        }
+                        ok = digits >= 1 && digits <= 6 && at(j) == '}' && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
+                    }
+                    if (!ok) throw Error("invalid \\u escape, expected \\u{XXXX}", epos);
+                    append_utf8(s, cp);
+                    i = j + 1;
+                } else {
+                    throw Error(std::string("invalid escape '\\") + (e ? std::string(1, e) : std::string()) + "'", epos);
+                }
+            }
+            Token t{Token::Str, src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start)), start};
+            t.s = std::move(s);
+            toks.push_back(std::move(t));
+            continue;
+        }
+        bool found = false;
+        for (const auto& p : punctuation()) {
+            if (src.compare(i, p.size(), p) == 0) {
+                toks.push_back(Token{Token::Punct, p, start});
+                i += p.size();
+                found = true;
+                break;
+            }
+        }
+        if (!found) throw Error(std::string("unexpected character '") + c + "'", start);
+    }
+    toks.push_back(Token{Token::Eof, "end of expression", static_cast<int>(n)});
+    return toks;
+}
+
+// ------------------------------------------------------------------ parser (precedence climbing)
+
+struct Ast {
+    enum Kind { Lit, ListLit, Name, Field, Call, Index, Unary, Binary, Cond, Lambda } k;
+    int pos = 0;
+    std::string name;  // Name, Field, Call (method), Unary/Binary (operator), Lambda (parameter)
+    TypeP lit_type;    // Lit
+    Value lit;         // Lit
+    std::vector<Ast> kids;
+};
+
+class Parser {
+public:
+    explicit Parser(const std::string& src) : toks_(tokenize(src)) {}
+
+    Ast parse_all() {
+        Ast e = expr();
+        if (peek().kind != Token::Eof) throw Error("unexpected '" + peek().text + "'", peek().pos);
+        return e;
+    }
+
+private:
+    std::vector<Token> toks_;
+    std::size_t i_ = 0;
+
+    const Token& peek(std::size_t off = 0) const { return toks_[std::min(i_ + off, toks_.size() - 1)]; }
+    static bool is_op(const Token& t, const std::string& text) {
+        return (t.kind == Token::Punct || t.kind == Token::Keyword) && t.text == text;
+    }
+    bool accept(const std::string& text) {
+        if (!is_op(peek(), text)) return false;
+        ++i_;
+        return true;
+    }
+    void expect(const std::string& text) {
+        if (!accept(text)) throw Error("expected '" + text + "' but found '" + peek().text + "'", peek().pos);
+    }
+    static const Overload* binary_info(const Token& t) {
+        if (t.kind != Token::Punct && t.kind != Token::Keyword) return nullptr;
+        for (const auto& o : OVERLOADS)
+            if (std::string(o.kind) == "binary" && t.text == o.token) return &o;
+        return nullptr;
+    }
+    static bool is_unary(const Token& t) {
+        if (t.kind != Token::Punct && t.kind != Token::Keyword) return false;
+        for (const auto& o : OVERLOADS)
+            if (std::string(o.kind) == "unary" && t.text == o.token) return true;
+        return false;
+    }
+    static Ast node(Ast::Kind k, int pos, std::string name = {}, std::vector<Ast> kids = {}) {
+        Ast a{k, pos, std::move(name), nullptr, Value(), std::move(kids)};
+        return a;
+    }
+
+    Ast expr() {
+        const Token t = peek();
+        if (accept("if")) {
+            Ast c = expr();
+            expect("then");
+            Ast a = expr();
+            expect("else");
+            Ast b = expr();
+            return node(Ast::Cond, t.pos, {}, {std::move(c), std::move(a), std::move(b)});
+        }
+        Ast c = binary(1);
+        if (accept("?")) {
+            Ast a = expr();
+            expect(":");
+            Ast b = expr();
+            int pos = c.pos;
+            return node(Ast::Cond, pos, {}, {std::move(c), std::move(a), std::move(b)});
+        }
+        return c;
+    }
+
+    Ast binary(int min) {
+        Ast l = unary();
+        for (;;) {
+            const Token t = peek();
+            const Overload* info = binary_info(t);
+            if (!info || info->prec < min) return l;
+            ++i_;
+            Ast r = binary(info->prec + 1);
+            l = node(Ast::Binary, t.pos, t.text, {std::move(l), std::move(r)});
+            const Overload* next = binary_info(peek());
+            if (info->nonassoc && next && next->prec == info->prec)
+                throw Error("'" + t.text + "' and '" + peek().text + "' do not chain; use parentheses or &&", peek().pos);
+        }
+    }
+
+    Ast unary() {
+        const Token t = peek();
+        if (is_unary(t)) {
+            ++i_;
+            return node(Ast::Unary, t.pos, t.text, {unary()});
+        }
+        return postfix();
+    }
+
+    Ast postfix() {
+        Ast e = primary();
+        for (;;) {
+            const Token t = peek();
+            if (accept(".")) {
+                const Token name = toks_[i_++];
+                if (name.kind != Token::Ident)
+                    throw Error("expected a name after '.' but found '" + name.text + "'", name.pos);
+                if (is_op(peek(), "(")) {
+                    std::vector<Ast> kids;
+                    kids.push_back(std::move(e));
+                    call_args(kids);
+                    e = node(Ast::Call, name.pos, name.text, std::move(kids));
+                } else {
+                    e = node(Ast::Field, name.pos, name.text, {std::move(e)});
+                }
+            } else if (accept("[")) {
+                Ast index = expr();
+                expect("]");
+                e = node(Ast::Index, t.pos, {}, {std::move(e), std::move(index)});
+            } else {
+                return e;
+            }
+        }
+    }
+
+    void call_args(std::vector<Ast>& out) {
+        expect("(");
+        if (accept(")")) return;
+        do {
+            const Token t = peek();
+            if (t.kind == Token::Ident && is_op(peek(1), "=>")) {
+                i_ += 2;
+                out.push_back(node(Ast::Lambda, t.pos, t.text, {expr()}));
+            } else {
+                out.push_back(expr());
+            }
+        } while (accept(","));
+        expect(")");
+    }
+
+    Ast primary() {
+        const Token t = toks_[i_++];
+        Ast a = node(Ast::Lit, t.pos);
+        switch (t.kind) {
+        case Token::Int: a.lit_type = T_INT; a.lit = Value(t.i); return a;
+        case Token::Double: a.lit_type = T_DOUBLE; a.lit = Value(t.d); return a;
+        case Token::Str: a.lit_type = T_STRING; a.lit = Value(t.s); return a;
+        case Token::Ident: return node(Ast::Name, t.pos, t.text);
+        case Token::Keyword:
+            if (t.text == "true" || t.text == "false") {
+                a.lit_type = T_BOOL;
+                a.lit = Value(t.text == "true");
+                return a;
+            }
+            break;
+        case Token::Punct:
+            if (t.text == "(") {
+                Ast e = expr();
+                expect(")");
+                return e;
+            }
+            if (t.text == "[") {
+                Ast l = node(Ast::ListLit, t.pos);
+                if (!accept("]")) {
+                    do l.kids.push_back(expr());
+                    while (accept(","));
+                    expect("]");
+                }
+                return l;
+            }
+            break;
+        default: break;
+        }
+        throw Error(t.kind == Token::Eof ? "unexpected end of expression" : "unexpected '" + t.text + "'", t.pos);
+    }
+};
+
+// ------------------------------------------------------------------ checked nodes
+
+struct Node {
+    enum Kind { Lit, ListLit, Global, Local, Field, Cond, Op, Lambda } k;
+    Node(Kind k_, TypeP t_, Value lit_ = Value(), std::size_t index_ = 0) : k(k_), t(std::move(t_)), lit(std::move(lit_)), index(index_) {}
+    TypeP t;
+    Value lit;
+    std::size_t index;  // Global/Local/Lambda: slot; Field: field index; Op: overload row
+    std::vector<Node> args;
+};
+
+struct FieldDef {
+    std::string name;
+    TypeP type;
+};
+using Records = std::map<std::string, std::vector<FieldDef>>;
+
+struct Local {
+    std::size_t slot;
+    TypeP type;
+};
+using Scope = std::map<std::string, Local>;
+
+class Checker {
+public:
+    Checker(const Records& records, const std::map<std::string, Local>& globals) : records_(records), globals_(globals) {}
+
+    std::size_t locals = 0;
+    bool constant = false;
+
+    Node check(const Ast& a, const Scope& scope) {
+        switch (a.k) {
+        case Ast::Lit: return Node{Node::Lit, a.lit_type, a.lit};
+        case Ast::ListLit: {
+            Node n{Node::ListLit, nullptr};
+            TypeP t = T_UNKNOWN;
+            for (const auto& item : a.kids) {
+                n.args.push_back(check(item, scope));
+                TypeP j = join(t, n.args.back().t);
+                if (!j)
+                    throw Error("list items have different types: " + type_name(*t) + " and " + type_name(*n.args.back().t), item.pos);
+                t = j;
+            }
+            n.t = list_of(t);
+            return n;
+        }
+        case Ast::Name: {
+            if (constant) throw Error("a default value must be a literal, but uses '" + a.name + "'", a.pos);
+            if (auto it = scope.find(a.name); it != scope.end()) return Node{Node::Local, it->second.type, Value(), it->second.slot};
+            if (auto it = globals_.find(a.name); it != globals_.end()) return Node{Node::Global, it->second.type, Value(), it->second.slot};
+            throw Error("unknown name '" + a.name + "'", a.pos);
+        }
+        case Ast::Field: {
+            Node obj = check(a.kids[0], scope);
+            if (obj.t->k == Type::Record) {
+                const auto& fields = records_.at(obj.t->name);
+                for (std::size_t i = 0; i < fields.size(); ++i) {
+                    if (fields[i].name == a.name) {
+                        Node n{Node::Field, fields[i].type, Value(), i};
+                        n.args.push_back(std::move(obj));
+                        return n;
+                    }
+                }
+            }
+            throw Error(type_name(*obj.t) + " has no field '" + a.name + "'", a.pos);
+        }
+        case Ast::Cond: {
+            Node c = check(a.kids[0], scope);
+            if (c.t->k != Type::Bool) throw Error("condition must be bool, got " + type_name(*c.t), a.kids[0].pos);
+            Node x = check(a.kids[1], scope);
+            Node y = check(a.kids[2], scope);
+            TypeP t = join(x.t, y.t);
+            if (!t) throw Error("'then' and 'else' have different types: " + type_name(*x.t) + " and " + type_name(*y.t), a.pos);
+            Node n{Node::Cond, t};
+            n.args.push_back(std::move(c));
+            n.args.push_back(std::move(x));
+            n.args.push_back(std::move(y));
+            return n;
+        }
+        case Ast::Binary: return resolve("binary", a.name, a.kids, scope, a.pos);
+        case Ast::Unary: return resolve("unary", a.name, a.kids, scope, a.pos);
+        case Ast::Index: return resolve("index", "[]", a.kids, scope, a.pos);
+        case Ast::Call: return resolve("method", a.name, a.kids, scope, a.pos);
+        case Ast::Lambda: break;
+        }
+        throw Error("unexpected lambda", a.pos);
+    }
+
+private:
+    const Records& records_;
+    const std::map<std::string, Local>& globals_;
+
+    /** Pick the first overload whose signature accepts the arguments. */
+    Node resolve(const std::string& kind, const std::string& token, const std::vector<Ast>& asts, const Scope& scope, int pos) {
+        std::vector<std::size_t> cands;
+        for (std::size_t op = 0; op < OVERLOAD_COUNT; ++op)
+            if (kind == OVERLOADS[op].kind && token == OVERLOADS[op].token) cands.push_back(op);
+        if (cands.empty()) throw Error((kind == "method" ? "unknown method '" : "unknown operator '") + token + "'", pos);
+
+        std::vector<std::optional<Node>> args;
+        for (const auto& x : asts) {
+            if (x.k == Ast::Lambda) args.emplace_back();
+            else args.emplace_back(check(x, scope));
+        }
+        for (std::size_t op : cands) {
+            const Sig& sig = sigs()[op];
+            if (sig.params.size() != args.size()) continue;
+            Bindings env;
+            Node out{Node::Op, nullptr, Value(), op};
+            bool ok = true;
+            for (std::size_t i = 0; ok && i < args.size(); ++i) {
+                const TypeP& p = sig.params[i];
+                if (p->k == Type::Fn) {
+                    if (args[i]) { ok = false; break; }
+                    const Ast& lam = asts[i];
+                    TypeP param = subst(p->a, env);
+                    if (has_unknown(*param)) throw Error("cannot infer the element type of '[]' here", pos);
+                    if (scope.count(lam.name) || globals_.count(lam.name))
+                        throw Error("lambda parameter '" + lam.name + "' shadows an existing name", lam.pos);
+                    std::size_t slot = locals++;
+                    Scope inner = scope;
+                    inner[lam.name] = Local{slot, param};
+                    Node body = check(lam.kids[0], inner);
+                    ok = match(p->b, body.t, env);
+                    Node l{Node::Lambda, nullptr, Value(), slot};
+                    l.args.push_back(std::move(body));
+                    out.args.push_back(std::move(l));
+                } else {
+                    ok = args[i].has_value() && match(p, args[i]->t, env);
+                    if (ok) out.args.push_back(*args[i]);
+                }
+            }
+            if (ok) {
+                out.t = subst(sig.ret, env);
+                return out;
+            }
+        }
+        std::vector<std::string> shown;
+        for (const auto& x : args) shown.push_back(x ? type_name(*x->t) : "lambda");
+        if (kind == "method") {
+            std::string msg = "no '" + token + "' method for " + shown[0];
+            if (shown.size() > 1) {
+                msg += " with (";
+                for (std::size_t i = 1; i < shown.size(); ++i) msg += (i > 1 ? ", " : "") + shown[i];
+                msg += ")";
+            }
+            throw Error(msg, pos);
+        }
+        std::string msg = "cannot apply '" + token + "' to " + shown[0];
+        for (std::size_t i = 1; i < shown.size(); ++i) msg += " and " + shown[i];
+        throw Error(msg, pos);
+    }
+};
+
+// ------------------------------------------------------------------ evaluator
+
+struct Context {
+    std::vector<Value>& env;
+    std::vector<Value>& locals;
+};
+
+inline Value eval(const Node& n, Context& c);
+
+/** A lambda argument, callable with one element. */
+struct Fn {
+    const Node& lambda;
+    Context& c;
+    Value operator()(const Value& x) const {
+        c.locals[lambda.index] = x;
+        return eval(lambda.args[0], c);
+    }
+};
+
+template <class Pred>
+bool contains(const List& xs, Pred pred) {
+    for (const auto& y : xs)
+        if (pred(y)) return true;
+    return false;
+}
+inline List concat(const List& a, const List& b) {
+    List out = a;
+    out.insert(out.end(), b.begin(), b.end());
+    return out;
+}
+inline Value at(const List& xs, std::int64_t i) {
+    if (i < 0 || static_cast<std::uint64_t>(i) >= xs.size())
+        fail("index " + std::to_string(i) + " out of range for list of size " + std::to_string(xs.size()));
+    return xs[static_cast<std::size_t>(i)];
+}
+inline std::int64_t sum_int(const List& xs) {
+    std::int64_t s = 0;
+    for (const auto& x : xs) s = checked_add(s, x.as_int());
+    return s;
+}
+inline double sum_double(const List& xs) {
+    double s = 0;
+    for (const auto& x : xs) s += x.as_double();
+    return s;
+}
+inline List map(const List& xs, const Fn& f) {
+    List out;
+    out.reserve(xs.size());
+    for (const auto& x : xs) out.push_back(f(x));
+    return out;
+}
+inline List filter(const List& xs, const Fn& f) {
+    List out;
+    for (const auto& x : xs)
+        if (f(x).as_bool()) out.push_back(x);
+    return out;
+}
+inline bool all(const List& xs, const Fn& f) {
+    for (const auto& x : xs)
+        if (!f(x).as_bool()) return false;
+    return true;
+}
+inline bool any(const List& xs, const Fn& f) {
+    for (const auto& x : xs)
+        if (f(x).as_bool()) return true;
+    return false;
+}
+
+inline Value eval_op(const Node& n, Context& c) {
+    switch (n.index) {
+@@EVAL_CASES@@
+    }
+    throw std::logic_error("jet: unknown op");
+}
+
+inline Value eval(const Node& n, Context& c) {
+    switch (n.k) {
+    case Node::Lit: return n.lit;
+    case Node::ListLit: {
+        List out;
+        out.reserve(n.args.size());
+        for (const auto& x : n.args) out.push_back(eval(x, c));
+        return Value(std::move(out));
+    }
+    case Node::Global: return c.env[n.index];
+    case Node::Local: return c.locals[n.index];
+    case Node::Field: return eval(n.args[0], c).as_list()[n.index];
+    case Node::Cond: return eval(n.args[0], c).as_bool() ? eval(n.args[1], c) : eval(n.args[2], c);
+    case Node::Op: return eval_op(n, c);
+    case Node::Lambda: break;
+    }
+    throw std::logic_error("jet: unexpected lambda");
+}
+
+// ------------------------------------------------------------------ JSON boundary
+
+inline Value from_json(const Type& t, const json& v, const std::string& path, const Records& records) {
+    switch (t.k) {
+    case Type::Bool:
+        if (!v.is_boolean()) fail(path + ": expected bool");
+        return Value(v.get<bool>());
+    case Type::Int:
+        if (v.is_number_integer()) {
+            if (v.is_number_unsigned() && v.get<std::uint64_t>() > static_cast<std::uint64_t>(INT_MAX64)) break;
+            return Value(v.get<std::int64_t>());
+        }
+        if (v.is_number_float()) {
+            double d = v.get<double>();
+            if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
+                return Value(static_cast<std::int64_t>(d));
+        }
+        break;
+    case Type::Double:
+        if (!v.is_number()) fail(path + ": expected double");
+        return Value(v.get<double>());
+    case Type::String:
+        if (!v.is_string()) fail(path + ": expected string");
+        return Value(v.get<std::string>());
+    case Type::ListOf: {
+        if (!v.is_array()) fail(path + ": expected list");
+        List out;
+        out.reserve(v.size());
+        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(*t.a, v[i], path + "[" + std::to_string(i) + "]", records));
+        return Value(std::move(out));
+    }
+    case Type::Record: {
+        if (!v.is_object()) fail(path + ": expected " + t.name);
+        List out;
+        for (const auto& f : records.at(t.name)) {
+            auto it = v.find(f.name);
+            if (it == v.end()) fail(path + ": missing field '" + f.name + "'");
+            out.push_back(from_json(*f.type, *it, path + "." + f.name, records));
+        }
+        return Value(std::move(out));
+    }
+    default: break;
+    }
+    fail(path + ": expected " + type_name(t));
+}
+
+inline json to_json(const Type& t, const Value& v, const Records& records) {
+    switch (t.k) {
+    case Type::Bool: return v.as_bool();
+    case Type::Int: return v.as_int();
+    case Type::Double: return v.as_double();
+    case Type::String: return v.as_string();
+    case Type::ListOf: {
+        json out = json::array();
+        for (const auto& x : v.as_list()) out.push_back(to_json(*t.a, x, records));
+        return out;
+    }
+    case Type::Record: {
+        json out = json::object();
+        const auto& fields = records.at(t.name);
+        const auto& xs = v.as_list();
+        for (std::size_t i = 0; i < fields.size(); ++i) out[fields[i].name] = to_json(*fields[i].type, xs[i], records);
+        return out;
+    }
+    default: break;
+    }
+    throw std::logic_error("jet: unexpected type in output");
+}
+
+}  // namespace detail
+
+/** A loaded, checked Jet program. Load once, evaluate many times. */
+class Program {
+public:
+    /** Load a Jet program from parsed JSON. Throws jet::Error if the program is invalid. */
+    explicit Program(const json& p) {
+        using namespace detail;
+        auto at = [](const std::string& where, auto&& f) -> decltype(f()) {
+            try {
+                return f();
+            } catch (const Error& e) {
+                if (e.located) throw;
+                std::string col = e.pos >= 0 ? ", column " + std::to_string(e.pos + 1) : "";
+                throw Error(where + col + ": " + e.what(), e.pos, true);
+            }
+        };
+        load(p, at);
+    }
+
+    /** Load a Jet program from JSON text. */
+    static Program parse(const std::string& text) {
+        json p;
+        try {
+            p = json::parse(text);
+        } catch (const json::parse_error& e) {
+            throw Error(std::string("program is not valid JSON: ") + e.what());
+        }
+        return Program(p);
+    }
+
+    /** Evaluate with an inputs object. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
+    json evaluate(const json& inputs) const {
+        using namespace detail;
+        if (!inputs.is_object()) fail("inputs must be an object");
+        std::vector<Value> env;
+        env.reserve(inputs_.size() + steps_.size());
+        std::vector<Value> locals(local_count_);
+        Context c{env, locals};
+        for (const auto& in : inputs_) {
+            auto it = inputs.find(in.name);
+            if (it != inputs.end() && !it->is_null()) env.push_back(from_json(*in.type, *it, in.name, records_));
+            else if (it != inputs.end()) fail(in.name + ": expected " + type_name(*in.type));
+            else if (in.fallback) env.push_back(eval(*in.fallback, c));
+            else fail("missing input '" + in.name + "'");
+        }
+        for (const auto& s : steps_) env.push_back(eval(s, c));
+        json out = json::object();
+        for (const auto& o : outputs_) out[o.name] = to_json(*o.type, env[o.slot], records_);
+        return out;
+    }
+
+private:
+    struct Input {
+        std::string name;
+        detail::TypeP type;
+        std::optional<detail::Node> fallback;
+    };
+    struct Output {
+        std::string name;
+        std::size_t slot;
+        detail::TypeP type;
+    };
+    detail::Records records_;
+    std::vector<Input> inputs_;
+    std::vector<detail::Node> steps_;
+    std::vector<Output> outputs_;
+    std::size_t local_count_ = 0;
+
+    template <class At>
+    void load(const json& p, At at) {
+        using namespace detail;
+        at("program", [&] {
+            if (!p.is_object()) throw Error("expected an object");
+            static const std::set<std::string> top = {"jet", "description", "types", "inputs", "steps", "outputs"};
+            for (const auto& [k, _] : p.items())
+                if (!top.count(k)) throw Error("unknown key '" + k + "'");
+            if (!p.contains("jet") || p["jet"] != VERSION) throw Error(std::string("expected \"jet\": \"") + VERSION + "\"");
+        });
+
+        std::set<std::string> names;
+        auto declare = [&](const std::string& name, const std::string& where) {
+            at(where, [&] {
+                if (!valid_name(name) || keywords().count(name)) throw Error("invalid name '" + name + "'");
+                if (!names.insert(name).second) throw Error("'" + name + "' is declared more than once");
+            });
+        };
+        auto object = [&](const json& v, const std::string& where) -> const json& {
+            at(where, [&] {
+                if (!v.is_object()) throw Error("expected an object");
+            });
+            return v;
+        };
+
+        // Records
+        static const json empty = json::object();
+        const json& types = p.contains("types") ? object(p["types"], "types") : empty;
+        std::set<std::string> record_names;
+        for (const auto& [name, _] : types.items()) {
+            declare(name, "types." + name);
+            record_names.insert(name);
+        }
+        for (const auto& [name, fields] : types.items()) {
+            auto& out = records_[name];
+            for (const auto& field : object(fields, "types." + name).items()) {
+                const std::string f = field.key();
+                const json& ts = field.value();
+                at("types." + name + "." + f, [&] {
+                    if (!valid_name(f) || keywords().count(f)) throw Error("invalid field name '" + f + "'");
+                    if (!ts.is_string()) throw Error("expected a type string");
+                    out.push_back(FieldDef{f, parse_type(ts.template get<std::string>(), &record_names)});
+                });
+            }
+        }
+        std::map<std::string, int> state;
+        std::function<void(const std::string&, std::vector<std::string>)> visit = [&](const std::string& name, std::vector<std::string> path) {
+            if (state[name] == 2) return;
+            if (state[name] == 1) {
+                std::string cycle;
+                for (const auto& x : path) cycle += x + " -> ";
+                throw Error("types." + name + ": record cycle: " + cycle + name, -1, true);
+            }
+            state[name] = 1;
+            path.push_back(name);
+            // A record directly containing itself could never be built; list<Self> is fine.
+            for (const auto& f : records_[name])
+                if (f.type->k == Type::Record) visit(f.type->name, path);
+            state[name] = 2;
+        };
+        for (const auto& name : record_names) visit(name, {});
+
+        std::map<std::string, Local> globals;
+        Checker checker(records_, globals);
+
+        // Inputs
+        const json& ins = p.contains("inputs") ? object(p["inputs"], "inputs") : empty;
+        for (const auto& item : ins.items()) {
+            const std::string name = item.key();
+            const json& spec = item.value();
+            std::string where = "inputs." + name;
+            declare(name, where);
+            Input input = at(where, [&] {
+                if (!spec.is_string()) throw Error("expected a type string, e.g. \"int\" or \"bool = false\"");
+                const std::string s = spec.template get<std::string>();
+                auto eq = s.find('=');
+                Input in{name, parse_type(eq == std::string::npos ? s : s.substr(0, eq), &record_names), std::nullopt};
+                if (eq != std::string::npos) {
+                    const int offset = static_cast<int>(eq) + 1;
+                    try {
+                        checker.constant = true;
+                        in.fallback = checker.check(Parser(s.substr(eq + 1)).parse_all(), {});
+                        checker.constant = false;
+                    } catch (const Error& e) {
+                        checker.constant = false;
+                        throw Error(e.what(), e.pos >= 0 ? e.pos + offset : -1);
+                    }
+                    if (!assignable(*in.fallback->t, *in.type))
+                        throw Error("expected " + type_name(*in.type) + " but got " + type_name(*in.fallback->t), offset);
+                }
+                return in;
+            });
+            globals[name] = Local{globals.size(), input.type};
+            inputs_.push_back(std::move(input));
+        }
+
+        // Steps: parse all of them, then check and evaluate in dependency order.
+        // (JSON objects are unordered, so declaration order means nothing.)
+        if (!p.contains("steps")) at("steps", [] { throw Error("expected an object"); });
+        std::map<std::string, Ast> asts;
+        for (const auto& item : object(p["steps"], "steps").items()) {
+            const std::string name = item.key();
+            const json& src = item.value();
+            declare(name, "steps." + name);
+            asts.emplace(name, at("steps." + name, [&] {
+                if (!src.is_string()) throw Error("expected an expression string");
+                return Parser(src.template get<std::string>()).parse_all();
+            }));
+        }
+        std::function<void(const Ast&, std::set<std::string>&)> refs = [&](const Ast& a, std::set<std::string>& out) {
+            if (a.k == Ast::Name && asts.count(a.name)) out.insert(a.name);
+            for (const auto& k : a.kids) refs(k, out);
+        };
+        std::map<std::string, int> step_state;
+        std::function<void(const std::string&, std::vector<std::string>&)> add_step = [&](const std::string& name, std::vector<std::string>& path) {
+            if (step_state[name] == 2) return;
+            if (step_state[name] == 1) {
+                std::string cycle;
+                bool on = false;
+                for (const auto& x : path) {
+                    on = on || x == name;
+                    if (on) cycle += x + " -> ";
+                }
+                throw Error("steps." + name + ": circular reference: " + cycle + name, -1, true);
+            }
+            step_state[name] = 1;
+            path.push_back(name);
+            std::set<std::string> deps;
+            refs(asts.at(name), deps);
+            for (const auto& d : deps) add_step(d, path);
+            path.pop_back();
+            Node n = at("steps." + name, [&] {
+                Node node = checker.check(asts.at(name), {});
+                if (has_unknown(*node.t)) throw Error("cannot infer the element type of '[]' here", 0);
+                return node;
+            });
+            globals[name] = Local{globals.size(), n.t};
+            steps_.push_back(std::move(n));
+            step_state[name] = 2;
+        };
+        for (const auto& [name, _] : asts) {
+            std::vector<std::string> path;
+            add_step(name, path);
+        }
+
+        // Outputs
+        at("outputs", [&] {
+            if (!p.contains("outputs") || !p["outputs"].is_array()) throw Error("expected a list of names");
+        });
+        std::set<std::string> seen;
+        std::size_t i = 0;
+        for (const auto& o : p["outputs"]) {
+            at("outputs[" + std::to_string(i++) + "]", [&] {
+                if (!o.is_string()) throw Error("expected a name");
+                std::string name = o.template get<std::string>();
+                if (!seen.insert(name).second) throw Error("'" + name + "' is listed twice");
+                auto it = globals.find(name);
+                if (it == globals.end()) throw Error("unknown name '" + name + "'");
+                outputs_.push_back(Output{name, it->second.slot, it->second.type});
+            });
+        }
+        local_count_ = checker.locals;
+    }
+};
+
+}  // namespace jet

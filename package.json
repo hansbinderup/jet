@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "generate": "python3 generator/generate.py",
-    "test:js": "python3 generator/generate.py js && node conformance/run-js.mjs"
+    "test:js": "python3 generator/generate.py js && node conformance/run-js.mjs",
+    "test:cpp": "python3 generator/generate.py cpp && cmake -S conformance/cpp -B build/cpp && cmake --build build/cpp && ctest --test-dir build/cpp --output-on-failure"
   }
 }
