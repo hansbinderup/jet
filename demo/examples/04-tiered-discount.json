@@ -1,7 +1,7 @@
 {
   "title": "Tiered discount",
   "category": "Commerce",
-  "summary": "Volume tiers, a member bonus and a coupon, capped at a maximum discount. Change the cart to see the tier move. round() is a sandbox host function.",
+  "summary": "Volume tiers, a member bonus and a coupon, capped at a maximum discount. Change the cart to see the tier move.",
   "program": {
     "jet": "0.1",
     "types": {
@@ -27,7 +27,7 @@
       "raw_pct": "volume_pct + member_pct + coupon_pct",
       "discount_pct": "if raw_pct > 20 then 20 else raw_pct",
       "discount": "eligible * discount_pct / 100",
-      "to_pay": "(subtotal - discount).round(2)"
+      "to_pay": "round(subtotal - discount, 2)"
     },
     "outputs": ["subtotal", "units", "discount_pct", "discount", "to_pay"]
   },
@@ -39,6 +39,5 @@
     ],
     "tier": "silver",
     "coupon": "JET10"
-  },
-  "functions": ["round"]
+  }
 }

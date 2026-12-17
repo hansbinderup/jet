@@ -1,0 +1,29 @@
+{
+  "title": "Math and conversions",
+  "category": "Getting started",
+  "summary": "Built-in math (abs, min, max, clamp, round, pow, sqrt) and conversions (int, double, string). Every method can also be called as a function: max(a, b) is a.max(b).",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "double",
+      "b": "double",
+      "qty_text": "string",
+      "label": "string = 'Total'"
+    },
+    "steps": {
+      "distance": "sqrt(pow(a, 2.0) + pow(b, 2.0))",
+      "rounded": "round(distance, 2)",
+      "nearest": "round(distance)",
+      "bounds": "[floor(a), ceil(a)]",
+      "smaller": "min(a, b)",
+      "spread": "abs(a - b)",
+      "percent": "clamp(a / b * 100, 0.0, 100.0)",
+      "qty": "int(qty_text)",
+      "price_each": "double('12.5')",
+      "line": "label + ': ' + string(qty * price_each)",
+      "method_style": "a.max(b).round(1)"
+    },
+    "outputs": ["distance", "rounded", "nearest", "bounds", "smaller", "spread", "percent", "qty", "line", "method_style"]
+  },
+  "inputs": { "a": 3.7, "b": 5.2, "qty_text": "4" }
+}

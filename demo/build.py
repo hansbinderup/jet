@@ -40,7 +40,7 @@ def main() -> int:
         for key in ("title", "category", "summary", "program"):
             if key not in ex:
                 raise SystemExit(f"{path.relative_to(ROOT)}: missing '{key}'")
-        ex["id"] = re.sub(r"^\d+-", "", path.stem)
+        ex["id"] = re.sub(r"^\d+[a-z]?-", "", path.stem)
         examples.append(ex)
 
     page = (DEMO / "sandbox.html").read_text(encoding="utf-8")
