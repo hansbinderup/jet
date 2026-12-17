@@ -1,0 +1,13 @@
+{
+  "name": "Compile error: self-reference",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "a + 1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "circular reference: a -> a"
+}

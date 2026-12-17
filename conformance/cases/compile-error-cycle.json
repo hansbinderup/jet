@@ -1,0 +1,17 @@
+{
+  "name": "Compile error: cycle",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "b + 1",
+      "b": "c",
+      "c": "a"
+    },
+    "outputs": [
+      "a",
+      "b",
+      "c"
+    ]
+  },
+  "compile_error": "circular reference: a -> b -> c -> a"
+}
