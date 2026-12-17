@@ -18,15 +18,15 @@ export class JetError extends Error {
   }
 }
 
-/** Evaluation failed (invalid input, division by zero, index out of range, ...). */
-export class JetRuntimeError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = "JetRuntimeError";
-  }
-}
+@@INCLUDE:support.js@@
 
-const fail = (msg) => { throw new JetRuntimeError(msg); };
+// Operator implementations from langs/js/ops.js, private to this module.
+const ops = (() => {
+@@OPS@@
+
+  return { @@OP_NAMES@@ };
+})();
+
 const KEYWORDS = new Set([@@KEYWORDS@@]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -386,21 +386,6 @@ class Checker {
 }
 
 // ------------------------------------------------------------------ evaluator
-
-function cmpStr(a, b) {
-  // Code point order (not UTF-16 unit order), as the spec requires.
-  const x = [...a], y = [...b], n = Math.min(x.length, y.length);
-  for (let i = 0; i < n; i++) {
-    const d = x[i].codePointAt(0) - y[i].codePointAt(0);
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
-
-function checkInt(v) {
-  if (!Number.isSafeInteger(v)) fail("integer overflow");
-  return v === 0 ? 0 : v; // no -0
-}
 
 function lambda(l, env, locals) {
   return (x) => {
