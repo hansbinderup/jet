@@ -1,0 +1,32 @@
+{
+  "title": "Working with lists",
+  "category": "Getting started",
+  "summary": "The for family: map, filter, all, any, sum and size. Lambdas can read every name in scope, including other steps.",
+  "program": {
+    "jet": "0.1",
+    "inputs": { "scores": "list<int>", "pass_mark": "int = 50" },
+    "steps": {
+      "passed": "scores.filter(s => s >= pass_mark)",
+      "pass_rate": "passed.size() * 100.0 / scores.size()",
+      "curved": "scores.map(s => if s + 5 > 100 then 100 else s + 5)",
+      "average": "scores.sum() / (scores.size() * 1.0)",
+      "everyone_passed": "scores.all(s => s >= pass_mark)",
+      "any_perfect": "scores.any(s => s == 100)",
+      "above_average": "scores.filter(s => s > average).size()",
+      "top_three_cut": "scores.filter(s => scores.filter(t => t > s).size() < 3)",
+      "first_and_last": "[scores[0], scores[scores.size() - 1]]"
+    },
+    "outputs": [
+      "passed",
+      "pass_rate",
+      "curved",
+      "average",
+      "everyone_passed",
+      "any_perfect",
+      "above_average",
+      "top_three_cut",
+      "first_and_last"
+    ]
+  },
+  "inputs": { "scores": [72, 45, 100, 88, 39, 64, 91] }
+}

@@ -1,0 +1,38 @@
+{
+  "title": "Loan pre-check",
+  "category": "Product rules",
+  "summary": "Debt-to-income ratio, age and payment history combine into a decision with a list of reasons.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Debt": { "kind": "string", "monthly": "double" }
+    },
+    "inputs": {
+      "age": "int",
+      "monthly_income": "double",
+      "debts": "list<Debt>",
+      "late_payments": "int = 0",
+      "requested_monthly": "double"
+    },
+    "steps": {
+      "current_debt": "debts.map(d => d.monthly).sum()",
+      "dti": "(current_debt + requested_monthly) / monthly_income",
+      "adult": "age >= 18",
+      "dti_ok": "dti <= 0.4",
+      "history_ok": "late_payments <= 1",
+      "reasons": "(if adult then [] else ['must be 18 or older']) + (if dti_ok then [] else ['debt-to-income above 40%']) + (if history_ok then [] else ['too many late payments'])",
+      "decision": "if reasons.size() == 0 then 'approve' else if adult && reasons.size() == 1 then 'manual review' else 'decline'"
+    },
+    "outputs": ["decision", "reasons", "dti"]
+  },
+  "inputs": {
+    "age": 34,
+    "monthly_income": 42000,
+    "debts": [
+      { "kind": "car", "monthly": 3200 },
+      { "kind": "card", "monthly": 900 }
+    ],
+    "late_payments": 2,
+    "requested_monthly": 9500
+  }
+}

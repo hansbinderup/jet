@@ -1,0 +1,36 @@
+{
+  "title": "Sensor alerts",
+  "category": "Devices",
+  "summary": "Decide the alert level for a fleet of sensors: offline units, readings over the limit and low batteries.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Sensor": {
+        "id": "string",
+        "online": "bool",
+        "value": "double",
+        "battery": "int"
+      }
+    },
+    "inputs": {
+      "sensors": "list<Sensor>",
+      "limit": "double = 80.0",
+      "low_battery": "int = 15"
+    },
+    "steps": {
+      "online": "sensors.filter(s => s.online)",
+      "offline_ids": "sensors.filter(s => !s.online).map(s => s.id)",
+      "over_limit_ids": "online.filter(s => s.value > limit).map(s => s.id)",
+      "battery_ids": "sensors.filter(s => s.battery < low_battery).map(s => s.id)",
+      "level": "if over_limit_ids.size() > 0 then 'critical' else if offline_ids.size() > 0 then 'warning' else if battery_ids.size() > 0 then 'info' else 'ok'"
+    },
+    "outputs": ["level", "offline_ids", "over_limit_ids", "battery_ids"]
+  },
+  "inputs": {
+    "sensors": [
+      { "id": "boiler-1", "online": true, "value": 72.4, "battery": 88 },
+      { "id": "boiler-2", "online": true, "value": 84.9, "battery": 12 },
+      { "id": "pump-7", "online": false, "value": 0.0, "battery": 40 }
+    ]
+  }
+}
