@@ -353,7 +353,7 @@ function fmt(v, ind = 0, key = "") {
 
 // ---------- syntax highlighting ----------
 const JSON_TOKEN = /("(?:[^"\\\n]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}\[\],:])/g;
-const EXPR_TOKEN = /('(?:[^'\\]|\\.)*'|\\"(?:[^"\\]|\\[^"])*?\\")|\b(if|then|else|true|false|in)\b|(\.)([A-Za-z_]\w*)(?=\()|(=>|&&|\|\||[=!<>]=|[<>?:!+\-*\/%])|(\b\d+(?:\.\d+)?\b)/g;
+const EXPR_TOKEN = /('(?:[^'\\]|\\.)*'|\\"(?:[^"\\]|\\[^"])*?\\")|\b(if|then|else|true|false|in)\b|(\.?)([A-Za-z_]\w*)(?=\()|(=>|&&|\|\||[=!<>]=|[<>?:!+\-*\/%])|(\b\d+(?:\.\d+)?\b)/g;
 
 function highlightExpr(src) {
   let out = "", last = 0;
@@ -361,7 +361,7 @@ function highlightExpr(src) {
     out += esc(src.slice(last, m.index));
     if (m[1]) out += `<span class="t-exstr">${esc(m[1])}</span>`;
     else if (m[2]) out += `<span class="t-kw">${m[2]}</span>`;
-    else if (m[4]) out += `.<span class="t-method">${m[4]}</span>`;
+    else if (m[4]) out += `${m[3]}<span class="t-method">${m[4]}</span>`;
     else if (m[5]) out += `<span class="t-op">${esc(m[5])}</span>`;
     else if (m[6]) out += `<span class="t-num">${m[6]}</span>`;
     last = m.index + m[0].length;

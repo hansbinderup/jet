@@ -38,11 +38,6 @@ export const SANDBOX_FUNCTIONS = {
     doc: "the string in upper case",
     fn: ([s]) => s.toUpperCase(),
   },
-  round: {
-    sig: "double, int -> double",
-    doc: "round to the given number of decimals",
-    fn: ([x, d]) => Math.round(x * 10 ** d) / 10 ** d,
-  },
   fetch: {
     sig: "string -> json",
     doc: "pretend HTTP GET; ?city=aarhus or lisbon returns a canned forecast",
