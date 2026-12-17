@@ -1,0 +1,671 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jet sandbox</title>
+<meta name="description" content="Try Jet rules in the browser: edit a rule, change the inputs and see the outputs instantly.">
+<!-- Fonts are optional: without a network the page falls back to system fonts. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --bg: #0b1120;
+    --surface: #111a2e;
+    --surface-2: #17223a;
+    --muted: #1f2a44;
+    --border: #2a3754;
+    --border-strong: #475569;
+    --fg: #f1f5f9;
+    --fg-2: #cbd5e1;
+    --fg-muted: #94a3b8;
+    --accent: #22c55e;
+    --accent-hover: #4ade80;
+    --on-accent: #052e16;
+    --danger: #f87171;
+    --danger-bg: rgba(239, 68, 68, 0.12);
+    --warn: #fbbf24;
+    --ring: #e2e8f0;
+
+    /* syntax */
+    --syn-key: #93c5fd;
+    --syn-str: #a5d6a7;
+    --syn-num: #fdba74;
+    --syn-lit: #c4b5fd;
+    --syn-punc: #64748b;
+    --syn-expr: #e2e8f0;
+    --syn-kw: #f472b6;
+    --syn-method: #67e8f9;
+    --syn-exstr: #bef264;
+
+    --font-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --radius: 10px;
+    --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+    --code-size: 13px;
+    --code-line: 20px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px/1.5 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---------- shell ---------- */
+  .app { display: grid; grid-template-columns: 272px 1fr; grid-template-rows: 56px 1fr; height: 100vh; }
+  header {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; gap: var(--space-4);
+    padding: 0 var(--space-4);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .brand { display: flex; align-items: center; gap: var(--space-2); font-weight: 700; letter-spacing: -0.01em; }
+  .brand-mark {
+    display: grid; place-items: center; width: 28px; height: 28px; border-radius: 7px;
+    background: var(--accent); color: var(--on-accent); font: 700 15px var(--font-mono);
+  }
+  .brand small { font-weight: 500; color: var(--fg-muted); font-size: 13px; margin-left: 2px; }
+  .header-spacer { flex: 1; }
+  .btn {
+    display: inline-flex; align-items: center; gap: var(--space-2);
+    height: 34px; padding: 0 var(--space-3);
+    border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
+    color: var(--fg-2); font-size: 14px; font-weight: 500;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  .btn:hover { background: var(--muted); border-color: var(--border-strong); color: var(--fg); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
+  .btn kbd { font: 500 11px var(--font-mono); opacity: 0.75; }
+  .toggle { display: inline-flex; align-items: center; gap: var(--space-2); font-size: 14px; color: var(--fg-2); cursor: pointer; user-select: none; }
+  .toggle input { appearance: none; width: 32px; height: 18px; border-radius: 9px; background: var(--muted); border: 1px solid var(--border-strong); position: relative; cursor: pointer; transition: background-color 150ms ease; margin: 0; }
+  .toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--fg-muted); transition: transform 150ms ease, background-color 150ms ease; }
+  .toggle input:checked { background: rgba(34, 197, 94, 0.25); border-color: var(--accent); }
+  .toggle input:checked::after { transform: translateX(14px); background: var(--accent); }
+  .header-link { color: var(--fg-muted); text-decoration: none; font-size: 14px; display: inline-flex; gap: 6px; align-items: center; }
+  .header-link:hover { color: var(--fg); }
+
+  /* ---------- sidebar ---------- */
+  aside {
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    overflow-y: auto;
+    padding: var(--space-4) var(--space-3);
+  }
+  .search { position: relative; margin-bottom: var(--space-4); }
+  .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--fg-muted); }
+  .search input {
+    width: 100%; height: 36px; padding: 0 var(--space-3) 0 34px;
+    border-radius: 8px; border: 1px solid var(--border); background: var(--bg); font-size: 14px;
+  }
+  .search input::placeholder { color: var(--fg-muted); }
+  .search input:focus { border-color: var(--border-strong); }
+  .cat { margin-bottom: var(--space-4); }
+  .cat h2 {
+    margin: 0 0 var(--space-1); padding: 0 var(--space-2);
+    font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-muted);
+  }
+  .ex-btn {
+    display: block; width: 100%; text-align: left;
+    padding: 7px var(--space-2); border: 0; border-radius: 7px; background: transparent;
+    color: var(--fg-2); font-size: 14px;
+    border-left: 2px solid transparent;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+  .ex-btn:hover { background: var(--surface-2); color: var(--fg); }
+  .ex-btn[aria-current="true"] { background: var(--muted); color: var(--fg); border-left-color: var(--accent); border-radius: 0 7px 7px 0; }
+  .ex-empty { color: var(--fg-muted); font-size: 14px; padding: 0 var(--space-2); }
+  .fn-list { margin-top: var(--space-5); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+  .fn-list h2 { margin: 0 0 var(--space-2); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-muted); }
+  .fn-list p { margin: 0 0 var(--space-2); font-size: 13px; color: var(--fg-muted); }
+  .fn { margin-top: var(--space-2); }
+  .fn code { font: 12px/1.5 var(--font-mono); color: var(--syn-method); word-break: break-word; }
+  .fn code span { color: var(--fg-muted); }
+  .fn div { font-size: 12px; color: var(--fg-muted); }
+
+  /* ---------- main ---------- */
+  main { overflow: auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+  .intro { display: flex; align-items: flex-start; gap: var(--space-4); }
+  .intro h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
+  .intro p { margin: var(--space-1) 0 0; color: var(--fg-muted); max-width: 72ch; }
+  .intro .btn { margin-left: auto; flex: none; }
+  .modified { display: none; margin-left: var(--space-2); font: 500 11px var(--font-mono); color: var(--warn); vertical-align: middle; }
+  .modified.on { display: inline; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); flex: 1; min-height: 520px; }
+  .col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; }
+  .panel {
+    display: flex; flex-direction: column; min-height: 0;
+    border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden;
+  }
+  .panel.grow { flex: 1; }
+  .panel-head {
+    display: flex; align-items: center; gap: var(--space-2);
+    height: 40px; padding: 0 var(--space-3);
+    border-bottom: 1px solid var(--border); background: var(--surface-2);
+    font-size: 13px; font-weight: 600; color: var(--fg-2);
+  }
+  .panel-head .hint { margin-left: auto; font-weight: 400; color: var(--fg-muted); font: 12px var(--font-mono); }
+
+  /* ---------- editor (textarea over highlighted pre) ---------- */
+  .editor { position: relative; flex: 1; min-height: 160px; display: flex; overflow: hidden; background: var(--bg); }
+  .gutter {
+    flex: none; padding: var(--space-3) 0; width: 44px; text-align: right;
+    font: var(--code-size)/var(--code-line) var(--font-mono); color: #475569; user-select: none;
+    overflow: hidden; background: var(--bg); border-right: 1px solid var(--border);
+  }
+  .gutter div { padding-right: 10px; height: var(--code-line); }
+  .gutter div.err { color: var(--danger); background: var(--danger-bg); }
+  .code { position: relative; flex: 1; min-width: 0; }
+  .code pre, .code textarea {
+    position: absolute; inset: 0; margin: 0; padding: var(--space-3) var(--space-4);
+    font: var(--code-size)/var(--code-line) var(--font-mono); tab-size: 2;
+    white-space: pre; overflow: auto; border: 0;
+    font-variant-ligatures: none;
+  }
+  .code pre { pointer-events: none; color: var(--syn-expr); }
+  .code textarea {
+    resize: none; background: transparent; color: transparent; caret-color: var(--fg);
+    outline: none;
+  }
+  .code textarea::selection { background: rgba(148, 163, 184, 0.3); color: transparent; }
+  .code pre .line-err { background: var(--danger-bg); box-shadow: inset 2px 0 0 var(--danger); display: inline-block; min-width: 100%; }
+  .t-key { color: var(--syn-key); }
+  .t-str { color: var(--syn-str); }
+  .t-num { color: var(--syn-num); }
+  .t-lit { color: var(--syn-lit); }
+  .t-punc { color: var(--syn-punc); }
+  .t-expr { color: var(--syn-expr); }
+  .t-kw { color: var(--syn-kw); }
+  .t-method { color: var(--syn-method); }
+  .t-exstr { color: var(--syn-exstr); }
+  .t-op { color: #fda4af; }
+
+  /* ---------- result ---------- */
+  .tabs { display: flex; gap: 2px; }
+  .tab {
+    height: 28px; padding: 0 var(--space-3); border: 0; border-radius: 6px; background: transparent;
+    font-size: 13px; font-weight: 500; color: var(--fg-muted);
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+  .tab:hover { color: var(--fg); }
+  .tab[aria-selected="true"] { background: var(--muted); color: var(--fg); }
+  .status { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--font-mono); color: var(--fg-muted); }
+  .status .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); }
+  .status.ok .dot { background: var(--accent); }
+  .status.err .dot { background: var(--danger); }
+  .status.ok { color: var(--fg-2); }
+  .status.err { color: var(--danger); }
+  .result { flex: 1; overflow: auto; padding: var(--space-3) var(--space-4); background: var(--bg); min-height: 160px; }
+  .rows { width: 100%; border-collapse: collapse; font: var(--code-size)/1.5 var(--font-mono); font-variant-ligatures: none; }
+  .rows td { padding: 6px 0; vertical-align: top; border-bottom: 1px solid var(--border); }
+  .rows tr:last-child td { border-bottom: 0; }
+  .rows td.name { width: 1%; white-space: nowrap; padding-right: var(--space-4); color: var(--syn-key); }
+  .rows td.name.is-out::after { content: "out"; margin-left: 8px; padding: 1px 6px; border-radius: 4px; font-size: 10px; color: var(--accent); border: 1px solid rgba(34, 197, 94, 0.4); vertical-align: 1px; }
+  .rows td.val { white-space: pre-wrap; word-break: break-word; }
+  .error-box {
+    border: 1px solid rgba(248, 113, 113, 0.4); background: var(--danger-bg); border-radius: 8px;
+    padding: var(--space-3) var(--space-4);
+  }
+  .error-box h3 { margin: 0 0 var(--space-1); font-size: 13px; font-weight: 600; color: var(--danger); display: flex; align-items: center; gap: 6px; }
+  .error-box pre { font-variant-ligatures: none; margin: 0; font: var(--code-size)/1.6 var(--font-mono); color: var(--fg); white-space: pre-wrap; word-break: break-word; }
+  .error-box p { margin: var(--space-2) 0 0; font-size: 13px; color: var(--fg-muted); }
+  .timing { padding: var(--space-2) var(--space-4); border-top: 1px solid var(--border); background: var(--surface-2); font: 12px var(--font-mono); color: var(--fg-muted); display: flex; gap: var(--space-4); }
+
+  .toast {
+    position: fixed; bottom: var(--space-5); left: 50%; transform: translate(-50%, 12px);
+    padding: var(--space-2) var(--space-4); border-radius: 8px; background: var(--fg); color: var(--bg);
+    font-size: 14px; font-weight: 500; opacity: 0; pointer-events: none;
+    transition: opacity 200ms ease, transform 200ms ease;
+  }
+  .toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+  /* ---------- responsive ---------- */
+  @media (max-width: 1100px) {
+    .grid { grid-template-columns: 1fr; }
+    .panel.rules .editor { min-height: 360px; }
+  }
+  @media (max-width: 800px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 56px auto 1fr; height: auto; min-height: 100vh; }
+    aside { border-right: 0; border-bottom: 1px solid var(--border); max-height: 260px; }
+    .fn-list { display: none; }
+    main { padding: var(--space-4); overflow: visible; }
+    .header-link span, .toggle span, .btn kbd, .brand small { display: none; }
+    .intro { flex-direction: column; }
+    .intro .btn { margin-left: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Lucide icons (ISC licence) -->
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
+  <symbol id="i-input" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+  <symbol id="i-output" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></symbol>
+</svg>
+
+<div class="app">
+  <header>
+    <div class="brand"><span class="brand-mark" aria-hidden="true">J</span> Jet <small>sandbox · v<span id="version"></span></small></div>
+    <div class="header-spacer"></div>
+    <a class="header-link" href="https://github.com/hansbinderup/jet/blob/main/SPEC.md" target="_blank" rel="noopener"><svg class="icon"><use href="#i-book"/></svg><span>Language spec</span></a>
+    <label class="toggle" title="Re-run on every edit"><input type="checkbox" id="auto" checked><span>Live</span></label>
+    <button class="btn" id="share" type="button" title="Copy a link to this rule and its inputs"><svg class="icon"><use href="#i-link"/></svg>Share</button>
+    <button class="btn btn-primary" id="run" type="button"><svg class="icon"><use href="#i-play"/></svg>Run <kbd>Ctrl ⏎</kbd></button>
+  </header>
+
+  <aside aria-label="Examples">
+    <div class="search">
+      <svg class="icon"><use href="#i-search"/></svg>
+      <label class="sr-only" for="filter">Filter examples</label>
+      <input id="filter" type="search" placeholder="Filter examples" autocomplete="off">
+    </div>
+    <nav id="examples"></nav>
+    <section class="fn-list" aria-labelledby="fn-title">
+      <h2 id="fn-title">Host functions</h2>
+      <p>Registered by this page and callable as methods, e.g. <code>email.matches('@')</code>.</p>
+      <div id="functions"></div>
+    </section>
+  </aside>
+
+  <main>
+    <div class="intro">
+      <div>
+        <h1><span id="title"></span><span class="modified" id="modified">edited</span></h1>
+        <p id="summary"></p>
+      </div>
+      <button class="btn" id="reset" type="button" title="Restore the example"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
+    </div>
+
+    <div class="grid">
+      <section class="panel rules grow" aria-labelledby="rules-h">
+        <div class="panel-head"><svg class="icon"><use href="#i-code"/></svg><span id="rules-h">Rules</span><span class="hint">Tab indents · Esc, Tab leaves</span></div>
+        <div class="editor" id="rules-editor"></div>
+      </section>
+      <div class="col">
+        <section class="panel" style="flex: 0.8" aria-labelledby="inputs-h">
+          <div class="panel-head"><svg class="icon"><use href="#i-input"/></svg><span id="inputs-h">Inputs</span><span class="hint">JSON</span></div>
+          <div class="editor" id="inputs-editor"></div>
+        </section>
+        <section class="panel grow" aria-labelledby="result-h">
+          <div class="panel-head">
+            <svg class="icon"><use href="#i-output"/></svg><span id="result-h" class="sr-only">Result</span>
+            <div class="tabs" role="tablist">
+              <button class="tab" role="tab" id="tab-out" aria-selected="true" type="button">Outputs</button>
+              <button class="tab" role="tab" id="tab-steps" aria-selected="false" type="button">All steps</button>
+            </div>
+            <span class="status" id="status" role="status"><span class="dot"></span><span id="status-text">ready</span></span>
+          </div>
+          <div class="result" id="result" aria-live="polite"></div>
+          <div class="timing" id="timing"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module">
+// ---- generated runtime (dist/js/jet.js), inlined by demo/build.py ----
+/*@@JET_JS@@*/
+// ---- sandbox host functions (demo/functions.js) ----
+/*@@FUNCTIONS_JS@@*/
+// ---- examples (demo/examples/*.json) ----
+const EXAMPLES = /*@@EXAMPLES@@*/[];
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+
+// ---------- JSON formatting: short arrays/objects stay on one line ----------
+function fmt(v, ind = 0, key = "") {
+  const flat = JSON.stringify(v);
+  if (v === null || typeof v !== "object") return flat;
+  const nestedBig = !Array.isArray(v) && Object.values(v).some((x) => x && typeof x === "object" && JSON.stringify(x).length > 30);
+  const alwaysOpen = ind === 2 && key === "steps"; // one step per line reads best
+  if (flat.length + ind + key.length <= 76 && !nestedBig && !alwaysOpen) {
+    if (Array.isArray(v)) return "[" + v.map((x) => fmt(x)).join(", ") + "]";
+    const ks = Object.keys(v);
+    return ks.length ? "{ " + ks.map((k) => JSON.stringify(k) + ": " + fmt(v[k])).join(", ") + " }" : "{}";
+  }
+  const pad = " ".repeat(ind + 2);
+  if (Array.isArray(v)) return "[\n" + v.map((x) => pad + fmt(x, ind + 2)).join(",\n") + "\n" + " ".repeat(ind) + "]";
+  return "{\n" + Object.keys(v).map((k) => pad + JSON.stringify(k) + ": " + fmt(v[k], ind + 2, k)).join(",\n") + "\n" + " ".repeat(ind) + "}";
+}
+
+// ---------- syntax highlighting ----------
+const JSON_TOKEN = /("(?:[^"\\\n]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b|([{}\[\],:])/g;
+const EXPR_TOKEN = /('(?:[^'\\]|\\.)*'|\\"(?:[^"\\]|\\[^"])*?\\")|\b(if|then|else|true|false|in)\b|(\.)([A-Za-z_]\w*)(?=\()|(=>|&&|\|\||[=!<>]=|[<>?:!+\-*\/%])|(\b\d+(?:\.\d+)?\b)/g;
+
+function highlightExpr(src) {
+  let out = "", last = 0;
+  for (const m of src.matchAll(EXPR_TOKEN)) {
+    out += esc(src.slice(last, m.index));
+    if (m[1]) out += `<span class="t-exstr">${esc(m[1])}</span>`;
+    else if (m[2]) out += `<span class="t-kw">${m[2]}</span>`;
+    else if (m[4]) out += `.<span class="t-method">${m[4]}</span>`;
+    else if (m[5]) out += `<span class="t-op">${esc(m[5])}</span>`;
+    else if (m[6]) out += `<span class="t-num">${m[6]}</span>`;
+    last = m.index + m[0].length;
+  }
+  return out + esc(src.slice(last));
+}
+
+/** Highlights JSON; string values inside "steps" are highlighted as Jet expressions. */
+function highlightJson(src, exprKeys = false) {
+  let out = "", last = 0, depth = 0, stepsDepth = -1, pendingKey = null;
+  for (const m of src.matchAll(JSON_TOKEN)) {
+    out += esc(src.slice(last, m.index));
+    last = m.index + m[0].length;
+    if (m[1] && m[2]) {
+      pendingKey = m[1];
+      out += `<span class="t-key">${esc(m[1])}</span><span class="t-punc">${m[2]}</span>`;
+    } else if (m[1]) {
+      if (exprKeys && stepsDepth >= 0 && depth === stepsDepth + 1) {
+        out += `<span class="t-punc">"</span>${highlightExpr(m[1].slice(1, -1))}<span class="t-punc">"</span>`;
+      } else out += `<span class="t-str">${esc(m[1])}</span>`;
+    } else if (m[3]) out += `<span class="t-num">${m[3]}</span>`;
+    else if (m[4]) out += `<span class="t-lit">${m[4]}</span>`;
+    else {
+      const c = m[5];
+      if (c === "{" || c === "[") {
+        if (pendingKey === '"steps"' && depth === 1) stepsDepth = depth;
+        depth++;
+      } else if (c === "}" || c === "]") {
+        depth--;
+        if (depth === stepsDepth) stepsDepth = -1;
+      }
+      if (c !== ":") pendingKey = null;
+      out += `<span class="t-punc">${c}</span>`;
+    }
+  }
+  return out + esc(src.slice(last));
+}
+
+// ---------- editor ----------
+class Editor {
+  constructor(host, { exprKeys = false, label, onChange }) {
+    this.exprKeys = exprKeys;
+    this.errLine = -1;
+    host.innerHTML = `<div class="gutter" aria-hidden="true"></div><div class="code"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="${label}"></textarea></div>`;
+    this.gutter = host.querySelector(".gutter");
+    this.pre = host.querySelector("pre");
+    this.ta = host.querySelector("textarea");
+    this.ta.addEventListener("input", () => { this.render(); onChange(); });
+    this.ta.addEventListener("scroll", () => this.sync());
+    this.ta.addEventListener("keydown", (e) => this.key(e));
+  }
+  get value() { return this.ta.value; }
+  set value(v) { this.ta.value = v; this.errLine = -1; this.render(); this.ta.scrollTop = 0; this.ta.scrollLeft = 0; this.sync(); }
+  markLine(n) { if (n !== this.errLine) { this.errLine = n; this.render(); } }
+  render() {
+    const html = highlightJson(this.ta.value, this.exprKeys).split("\n");
+    if (this.errLine >= 0 && this.errLine < html.length) html[this.errLine] = `<span class="line-err">${html[this.errLine] || " "}</span>`;
+    this.pre.innerHTML = html.join("\n") + "\n";
+    const n = html.length;
+    let g = "";
+    for (let i = 0; i < n; i++) g += `<div${i === this.errLine ? ' class="err"' : ""}>${i + 1}</div>`;
+    this.gutter.innerHTML = g;
+    this.sync();
+  }
+  sync() {
+    this.pre.scrollTop = this.ta.scrollTop;
+    this.pre.scrollLeft = this.ta.scrollLeft;
+    this.gutter.scrollTop = this.ta.scrollTop;
+  }
+  key(e) {
+    const ta = this.ta;
+    if (e.key === "Escape") { this.escaped = true; return; }
+    const escaped = this.escaped;
+    this.escaped = false;
+    // Tab indents; press Escape first to move focus out with Tab instead.
+    if (e.key === "Tab" && !escaped && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      document.execCommand("insertText", false, "  ");
+    } else if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+      const start = ta.value.lastIndexOf("\n", ta.selectionStart - 1) + 1;
+      const indent = /^ */.exec(ta.value.slice(start))[0];
+      const before = ta.value[ta.selectionStart - 1];
+      e.preventDefault();
+      document.execCommand("insertText", false, "\n" + indent + (before === "{" || before === "[" ? "  " : ""));
+    }
+  }
+}
+
+// ---------- state ----------
+const state = { example: null, tab: "out", timer: 0 };
+const rules = new Editor($("rules-editor"), { exprKeys: true, label: "Rules (Jet program JSON)", onChange: edited });
+const inputs = new Editor($("inputs-editor"), { label: "Inputs (JSON)", onChange: edited });
+
+function edited() {
+  const ex = state.example;
+  $("modified").classList.toggle("on", !!ex && (rules.value !== fmt(ex.program) || inputs.value !== fmt(ex.inputs ?? {})));
+  if ($("auto").checked) {
+    clearTimeout(state.timer);
+    state.timer = setTimeout(run, 250);
+  }
+}
+
+// ---------- running ----------
+/** Finds the editor line for an error location such as "steps.total" or "inputs.country". */
+function lineOf(src, where) {
+  if (!where) return -1;
+  const parts = where.split(".");
+  const lines = src.split("\n");
+  let section = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (section < 0 && lines[i].includes(`"${parts[0]}"`) && /:\s*[{\[]?/.test(lines[i])) {
+      section = i;
+      if (parts.length === 1) return i;
+    }
+    if (section >= 0 && i >= section && parts[1] && lines[i].includes(`"${parts[1]}"`) && (i > section || lines[i].indexOf(`"${parts[1]}"`) > lines[i].indexOf(`"${parts[0]}"`))) return i;
+  }
+  return section;
+}
+
+function jsonError(text, err) {
+  const m = /position (\d+)/.exec(err.message) ?? /line (\d+) column (\d+)/.exec(err.message);
+  if (!m) return { msg: err.message, line: -1 };
+  const line = m.length === 3 ? Number(m[1]) - 1 : text.slice(0, Number(m[1])).split("\n").length - 1;
+  return { msg: err.message, line };
+}
+
+const fmtMs = (ms) => (ms < 0.01 ? `${(ms * 1000).toFixed(1)} µs` : ms < 1 ? `${(ms * 1000).toFixed(0)} µs` : `${ms.toFixed(2)} ms`);
+
+function run() {
+  clearTimeout(state.timer);
+  rules.markLine(-1);
+  inputs.markLine(-1);
+  let program, data;
+  try { program = JSON.parse(rules.value); } catch (e) {
+    const j = jsonError(rules.value, e);
+    rules.markLine(j.line);
+    return showError("Rules are not valid JSON", j.msg, "Fix the JSON syntax first; Jet checks the rules once the JSON parses.");
+  }
+  try { data = JSON.parse(inputs.value || "{}"); } catch (e) {
+    const j = jsonError(inputs.value, e);
+    inputs.markLine(j.line);
+    return showError("Inputs are not valid JSON", j.msg);
+  }
+
+  const wantSteps = state.tab === "steps" && program && typeof program === "object" && program.steps && typeof program.steps === "object";
+  const outputs = Array.isArray(program?.outputs) ? program.outputs : [];
+  let loaded, t0 = performance.now(), tLoad, tEval;
+  try {
+    const src = wantSteps ? { ...program, outputs: [...new Set([...Object.keys(program.steps), ...outputs])] } : program;
+    loaded = new Program(src, { functions: SANDBOX_FUNCTIONS });
+    tLoad = performance.now() - t0;
+  } catch (e) {
+    if (!(e instanceof JetError)) return showError("Unexpected error", String(e?.stack ?? e));
+    rules.markLine(lineOf(rules.value, e.where));
+    return showError("Load error", e.message, "Found while loading. A device would reject this upload before running anything.");
+  }
+  let out;
+  t0 = performance.now();
+  try {
+    out = loaded.evaluate(data);
+    // One evaluation is often below the browser's timer resolution, so time a batch.
+    let runs = 1;
+    while (performance.now() - t0 < 15 && runs < 5000) { loaded.evaluate(data); runs++; }
+    tEval = (performance.now() - t0) / runs;
+  } catch (e) {
+    if (e instanceof JetRuntimeError) {
+      const where = /^(steps\.\w+|inputs\.\w+)/.exec(e.message)?.[1];
+      if (where?.startsWith("inputs")) inputs.markLine(lineOf(inputs.value, where.split(".")[1]));
+      else rules.markLine(lineOf(rules.value, where));
+      return showError("Runtime error", e.message, "The rules loaded fine, but these inputs make them fail.", tLoad);
+    }
+    if (e instanceof JetError) return showError("Input error", e.message, undefined, tLoad);
+    return showError("Unexpected error", String(e?.stack ?? e));
+  }
+  showResult(out, outputs, wantSteps, tLoad, tEval);
+}
+
+function setStatus(kind, text) {
+  $("status").className = `status ${kind}`;
+  $("status-text").textContent = text;
+}
+
+function showError(title, msg, hint, tLoad) {
+  setStatus("err", "error");
+  $("result").innerHTML = `<div class="error-box"><h3><svg class="icon"><use href="#i-alert"/></svg>${esc(title)}</h3><pre>${esc(msg)}</pre>${hint ? `<p>${esc(hint)}</p>` : ""}</div>`;
+  $("timing").innerHTML = tLoad !== undefined ? `<span>load ${fmtMs(tLoad)}</span>` : "<span>not run</span>";
+}
+
+function showResult(out, outputs, allSteps, tLoad, tEval) {
+  setStatus("ok", "ok");
+  const names = Object.keys(out);
+  const rows = names.map((k) => {
+    const isOut = allSteps && outputs.includes(k);
+    return `<tr><td class="name${isOut ? " is-out" : ""}">${esc(k)}</td><td class="val">${highlightJson(fmt(out[k]))}</td></tr>`;
+  }).join("");
+  $("result").innerHTML = names.length ? `<table class="rows">${rows}</table>` : `<p class="ex-empty">No outputs.</p>`;
+  $("timing").innerHTML = `<span>load ${fmtMs(tLoad)}</span><span>evaluate ${fmtMs(tEval)}</span>`;
+}
+
+// ---------- examples ----------
+function renderList(filter = "") {
+  const q = filter.trim().toLowerCase();
+  const cats = new Map();
+  for (const ex of EXAMPLES) {
+    const hay = `${ex.title} ${ex.category} ${ex.summary} ${Object.values(ex.program.steps ?? {}).join(" ")}`.toLowerCase();
+    if (q && !hay.includes(q)) continue;
+    if (!cats.has(ex.category)) cats.set(ex.category, []);
+    cats.get(ex.category).push(ex);
+  }
+  const nav = $("examples");
+  nav.innerHTML = cats.size ? "" : `<p class="ex-empty">No examples match.</p>`;
+  for (const [cat, list] of cats) {
+    const sec = document.createElement("div");
+    sec.className = "cat";
+    sec.innerHTML = `<h2>${esc(cat)}</h2>`;
+    for (const ex of list) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ex-btn";
+      b.textContent = ex.title;
+      b.title = ex.summary;
+      b.setAttribute("aria-current", String(ex === state.example));
+      b.addEventListener("click", () => { load(ex); history.replaceState(null, "", `#${ex.id}`); });
+      sec.append(b);
+    }
+    nav.append(sec);
+  }
+}
+
+function load(ex, custom) {
+  state.example = ex;
+  $("title").textContent = ex ? ex.title : "Shared rule";
+  $("summary").textContent = ex ? ex.summary : "Opened from a link.";
+  $("reset").hidden = !ex;
+  rules.value = custom ? custom.program : fmt(ex.program);
+  inputs.value = custom ? custom.inputs : fmt(ex.inputs ?? {});
+  $("modified").classList.toggle("on", false);
+  for (const b of document.querySelectorAll(".ex-btn")) b.setAttribute("aria-current", String(b.textContent === ex?.title));
+  run();
+}
+
+// ---------- sharing ----------
+const b64 = {
+  enc: (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""),
+  dec: (s) => new TextDecoder().decode(Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))),
+};
+
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.add("on");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("on"), 1800);
+}
+
+async function share() {
+  const hash = "#s=" + b64.enc(JSON.stringify({ p: rules.value, i: inputs.value }));
+  history.replaceState(null, "", hash);
+  try { await navigator.clipboard.writeText(location.href); toast("Link copied"); }
+  catch { toast("Link is in the address bar"); }
+}
+
+function fromHash() {
+  const h = location.hash.slice(1);
+  if (h.startsWith("s=")) {
+    try {
+      const { p, i } = JSON.parse(b64.dec(h.slice(2)));
+      return load(null, { program: p, inputs: i });
+    } catch { toast("That link could not be read"); }
+  }
+  load(EXAMPLES.find((e) => e.id === h) ?? EXAMPLES[0]);
+}
+
+// ---------- wiring ----------
+function renderFunctions() {
+  $("functions").innerHTML = Object.entries(SANDBOX_FUNCTIONS).map(([name, f]) => {
+    const [args, result] = f.sig.split("->").map((s) => s.trim());
+    return `<div class="fn"><code>${esc(name)}<span>(${esc(args)}) → ${esc(result)}</span></code><div>${esc(f.doc ?? "")}</div></div>`;
+  }).join("");
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  $("tab-out").setAttribute("aria-selected", String(tab === "out"));
+  $("tab-steps").setAttribute("aria-selected", String(tab === "steps"));
+  run();
+}
+
+$("version").textContent = VERSION;
+$("run").addEventListener("click", run);
+$("share").addEventListener("click", share);
+$("reset").addEventListener("click", () => state.example && load(state.example));
+$("tab-out").addEventListener("click", () => setTab("out"));
+$("tab-steps").addEventListener("click", () => setTab("steps"));
+$("filter").addEventListener("input", (e) => renderList(e.target.value));
+$("auto").addEventListener("change", (e) => e.target.checked && run());
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); run(); }
+});
+window.addEventListener("hashchange", fromHash);
+
+renderFunctions();
+renderList();
+fromHash();
+</script>
+</body>
+</html>
