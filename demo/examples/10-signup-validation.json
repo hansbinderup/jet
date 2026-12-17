@@ -12,7 +12,7 @@
       "accepted_terms": "bool"
     },
     "steps": {
-      "email_ok": "email.matches('^[^@\\\\s]+@[^@\\\\s]+\\\\.[a-z]{2,}$')",
+      "email_ok": "email.matches('^[^@ ]+@[^@ ]+[.][a-z]{2,}$')",
       "username_ok": "username.matches('^[a-z0-9_]{3,16}$')",
       "password_ok": "password.length() >= 10 && password.matches('[0-9]') && password.matches('[A-Z]')",
       "errors": "(if email_ok then [] else ['email']) + (if username_ok then [] else ['username']) + (if password_ok then [] else ['password']) + (if accepted_terms then [] else ['terms'])",
