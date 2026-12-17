@@ -12,5 +12,5 @@
       "a"
     ]
   },
-  "compile_error": "no 'filter' method for list<int>"
+  "compile_error": "'filter' needs a lambda returning bool"
 }

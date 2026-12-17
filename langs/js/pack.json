@@ -4,7 +4,10 @@
   "output": "js/jet.js",
   "comment": "//",
   "formats": {
-    "overload": "  [{kind}, {token}, {prec}, {lazy}, {nonassoc}, {sig}], // {index}: {id}",
+    "binary": "  [{token}, {prec}, {nonassoc}],",
+    "unary": "{token}",
+    "method": "{name}",
+    "resolve": "  [{key}, {op}, {rule}, {fnret}], // {id}",
     "eval_case": "    case {index}: {{ {bind} return {result}; }} // {id}",
     "arg_bind": "const a{i} = ev(n.args[{i}], env, locals);",
     "arg_ref": "a{i}",

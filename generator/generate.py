@@ -20,6 +20,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+import resolve
+
 ROOT = Path(__file__).resolve().parent.parent
 PARAM_KINDS = ("bool", "int", "double", "string")
 
@@ -133,14 +135,25 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str) -> str:
     if unknown:
         raise GenError(f"langs/{lang}: implementation for unknown overload {', '.join(unknown)}")
 
-    overloads = fmt.get("overload_sep", "\n").join(
-        fill(
-            fmt["overload"],
-            index=r.index, kind=string_literal(r.kind), token=string_literal(r.token), prec=r.prec,
-            lazy=r.lazy, nonassoc=r.nonassoc, id=r.op["id"], sig=string_literal(r.op["sig"]),
-        )
-        for r in all_rows
+    try:
+        table = resolve.build(all_rows)
+    except resolve.ResolveError as e:
+        raise GenError(str(e)) from e
+    ids_by_index = {r.index: r.op["id"] for r in all_rows}
+    resolve_rows = fmt.get("resolve_sep", "\n").join(
+        fill(fmt["resolve"], key=string_literal(e.key), op=e.op, id=ids_by_index[e.op],
+             rule=string_literal(e.rule), fnret=string_literal(e.fnret))
+        for e in table
     )
+
+    binary, seen_binary = [], set()
+    for b in spec["binary"]:
+        if b["token"] in seen_binary:
+            raise GenError(f"spec: binary operator '{b['token']}' listed twice")
+        seen_binary.add(b["token"])
+        binary.append(fill(fmt["binary"], token=string_literal(b["token"]), prec=b["prec"], nonassoc=b.get("assoc") == "none"))
+    unary = [fill(fmt["unary"], token=string_literal(u["token"])) for u in spec["unary"]]
+    methods = [fill(fmt["method"], name=string_literal(m["name"])) for m in spec["methods"]]
 
     cases = []
     for r in all_rows:
@@ -172,7 +185,11 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str) -> str:
         "NOTICE": f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit.",
         "VERSION": string_literal(spec["version"]),
         "KEYWORDS": ", ".join(string_literal(k) for k in spec["keywords"]),
-        "OVERLOADS": overloads,
+        "BINARY": fmt.get("binary_sep", "\n").join(binary),
+        "UNARY": fmt.get("unary_sep", ", ").join(unary),
+        "METHODS": fmt.get("method_sep", ", ").join(methods),
+        "RESOLVE": resolve_rows,
+        "RESOLVE_COUNT": str(len(table)),
         "EVAL_CASES": "\n".join(cases),
     }
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
