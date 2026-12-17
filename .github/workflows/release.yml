@@ -1,0 +1,34 @@
+# Push a tag like v0.1.0 to publish a release with the generated runtimes attached.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Generate and test
+        run: |
+          npm run test:js
+          npm run test:cpp
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/cpp/include/jet/jet.hpp jet.hpp
+          cp dist/js/jet.js jet.js
+          gh release create "$GITHUB_REF_NAME" jet.hpp jet.js \
+            --title "Jet $GITHUB_REF_NAME" \
+            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies)."

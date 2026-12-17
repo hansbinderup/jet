@@ -1,8 +1,8 @@
 # Jet
 
 **Jet (JSON Expression Transpiler)** is a small, readable logic language that
-lives in JSON. A program declares typed inputs, named steps written as
-CEL-like expressions, and the outputs to return:
+lives in JSON. You write rules by hand, upload them, and a device evaluates
+them directly:
 
 ```json
 {
@@ -19,28 +19,62 @@ CEL-like expressions, and the outputs to return:
 }
 ```
 
-The full language is in [SPEC.md](SPEC.md).
+The language is described in [SPEC.md](SPEC.md).
 
-## How it fits together
+## Using it
 
-1. **Compiler** (`compiler/`, TypeScript). The only Jet parser. It parses and
-   type-checks a program and emits a typed JSON IR.
-2. **Generators** turn the IR into native source with no runtime dependency.
-3. **Runtimes** (one small tree-walker per language) evaluate the IR directly,
-   for rules pushed live from the cloud without an app release. They never
-   parse Jet source.
-4. **Conformance suite** (`conformance/cases/`): shared JSON test cases that
-   every generator and runtime must pass.
+Each release ships one self-contained runtime file per language. You don't
+need anything else from this repository.
 
-## Usage
+**C++17** (`jet.hpp`, depends only on [nlohmann/json](https://github.com/nlohmann/json)):
 
-Requires Node.js 22.18 or later (TypeScript runs directly, no build step).
+```cpp
+#include <jet/jet.hpp>
+
+jet::Program rules = jet::Program::parse(rules_text);  // throws jet::Error if the rules are invalid
+nlohmann::json out = rules.evaluate(inputs);           // throws jet::RuntimeError
+```
+
+**JavaScript** (`jet.js`, no dependencies, ES module):
+
+```js
+import { Program } from "./jet.js";
+
+const rules = new Program(rulesJson);   // throws JetError if the rules are invalid
+const out = rules.evaluate(inputs);     // throws JetRuntimeError
+```
+
+Loading parses and type-checks the rules once, so a bad upload fails right
+away with a message such as `steps.total, column 12: unknown name 'qty'`.
+After that, `evaluate` can run as often as you like.
+
+## How the runtimes are made
+
+The runtimes are generated. Nobody edits `jet.hpp` or `jet.js` by hand.
+
+```
+spec/jet.spec.json        every operator and method: token, precedence, type signatures
+langs/<lang>/pack.json    how <lang> implements each overload, one line each
+langs/<lang>/*.in         the core of that runtime: parser loop, type checker, evaluator skeleton
+generator/generate.py     combines the spec and a pack into dist/<lang>/...
+conformance/cases/        shared test cases every runtime must pass
+```
+
+* **Adding an operator** means one entry in `spec/jet.spec.json` plus one
+  line in each `langs/*/pack.json`. The generator refuses to run if a pack is
+  missing an implementation.
+* **Adding a language** means a new `langs/<lang>/` with a core template and
+  a `pack.json`. Then add a conformance runner for it.
+
+## Development
+
+Requires Python 3.9+ to generate, Node.js 20+ for the JS tests, and CMake plus
+a C++17 compiler for the C++ tests.
 
 ```sh
-npm install
-node compiler/src/cli.ts check   examples/shipping.jet.json
-node compiler/src/cli.ts compile examples/shipping.jet.json -o shipping.ir.json
-node compiler/src/cli.ts run     examples/shipping.jet.json examples/shipping.inputs.json
+python3 generator/generate.py          # writes dist/js/jet.js and dist/cpp/include/jet/jet.hpp
+npm run test:js                        # generate + run the conformance suite on jet.js
+npm run test:cpp                       # generate + build + run the conformance suite on jet.hpp
 ```
 
 ## Status
