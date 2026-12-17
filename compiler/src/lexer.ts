@@ -49,6 +49,7 @@ export function tokenize(src: string): Token[] {
         throw new JetError(`invalid number '${text}${src[i]}'`, start);
       }
       if (isDouble) {
+        if (!Number.isFinite(Number(text))) throw new JetError(`double literal out of range: ${text}`, start);
         tokens.push({ kind: "double", text, value: Number(text), pos: start });
       } else {
         const v = Number(text);
