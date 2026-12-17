@@ -4,7 +4,10 @@
   "output": "cpp/include/jet/jet.hpp",
   "comment": "//",
   "formats": {
-    "overload": "    {{{kind}, {token}, {prec}, {lazy}, {nonassoc}, {sig}}},  // {index}: {id}",
+    "binary": "        {{{token}, {{{prec}, {nonassoc}}}}},",
+    "unary": "{token}",
+    "method": "{name}",
+    "resolve": "        {{{key}, {{{op}, {rule}, {fnret}}}}},  // {id}",
     "eval_case": "        case {index}: {{ {bind} return Value({result}); }}  // {id}",
     "arg_bind": "const Value a{i} = eval(n.args[{i}], c);",
     "arg_ref": "a{i}",

@@ -30,51 +30,43 @@ const fail = (msg) => { throw new JetRuntimeError(msg); };
 const KEYWORDS = new Set([@@KEYWORDS@@]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-// [kind, token, prec, lazy, nonassoc, signature] per overload; the row index is the op id.
-const OVERLOADS = [
-@@OVERLOADS@@
-];
+// Binary operators: [token, precedence, non-associative]. Unary operators and method names.
+const BINARY = new Map([
+@@BINARY@@
+].map(([token, prec, nonassoc]) => [token, { prec, nonassoc }]));
+const UNARY = new Set([@@UNARY@@]);
+const METHODS = new Set([@@METHODS@@]);
+
+// Overload resolution, precomputed by the generator: "kind:token(shapes)" -> [op, result rule, lambda result].
+// See generator/resolve.py for shapes and rules.
+const RESOLVE = new Map([
+@@RESOLVE@@
+].map(([key, op, rule, fnret]) => [key, { op, rule, fnret }]));
 
 // ------------------------------------------------------------------ types
+// Types are canonical strings: "bool", "int", "double", "string", "list<T>", a record
+// name, or "?" for the element type of an empty list literal.
 
-const T_BOOL = { k: "bool" }, T_INT = { k: "int" }, T_DOUBLE = { k: "double" }, T_STRING = { k: "string" };
-const T_UNKNOWN = { k: "?" };
-const PRIMS = { bool: T_BOOL, int: T_INT, double: T_DOUBLE, string: T_STRING };
-const list = (el) => ({ k: "list", el });
+const PRIMS = new Set(["bool", "int", "double", "string"]);
+const isList = (t) => t.startsWith("list<");
+const el = (t) => (isList(t) ? t.slice(5, -1) : "?");
+const listOf = (t) => `list<${t}>`;
 
-function typeName(t) {
-  switch (t.k) {
-    case "list": return `list<${typeName(t.el)}>`;
-    case "record": return t.name;
-    case "var": return t.name;
-    case "fn": return `fn<${typeName(t.param)}, ${typeName(t.ret)}>`;
-    default: return t.k;
-  }
-}
-
-/** Parse a type string. `records` is a Set of record names; `vars` allows T/U and fn<> (signatures). */
-function parseType(src, records, vars = false) {
-  const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|<|>|,|\S/g) ?? [];
+/** Parse and normalise a declared type string; `records` is the set of record names. */
+function parseType(src, records) {
+  const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|\S/g) ?? [];
   let i = 0;
   const bad = () => new JetError(`invalid type '${src.trim()}'`);
   const one = () => {
     const name = toks[i++];
     if (name === undefined || !NAME.test(name)) throw bad();
-    if (name === "list" || (vars && name === "fn")) {
+    if (name === "list") {
       if (toks[i++] !== "<") throw bad();
-      const a = one();
-      if (name === "fn") {
-        if (toks[i++] !== ",") throw bad();
-        const r = one();
-        if (toks[i++] !== ">") throw bad();
-        return { k: "fn", param: a, ret: r };
-      }
+      const t = one();
       if (toks[i++] !== ">") throw bad();
-      return list(a);
+      return listOf(t);
     }
-    if (PRIMS[name]) return PRIMS[name];
-    if (vars && /^[A-Z]$/.test(name)) return { k: "var", name };
-    if (records && records.has(name)) return { k: "record", name };
+    if (PRIMS.has(name) || records.has(name)) return name;
     throw new JetError(`unknown type '${name}'`);
   };
   const t = one();
@@ -82,70 +74,35 @@ function parseType(src, records, vars = false) {
   return t;
 }
 
-function parseSig(sig) {
-  const arrow = sig.lastIndexOf("->");
-  const ps = [];
-  let depth = 0, cur = "";
-  for (const c of sig.slice(0, arrow)) {
-    if (c === "<") depth++;
-    if (c === ">") depth--;
-    if (c === "," && depth === 0) { ps.push(cur); cur = ""; } else cur += c;
-  }
-  ps.push(cur);
-  return { params: ps.map((p) => parseType(p, null, true)), ret: parseType(sig.slice(arrow + 2), null, true) };
-}
-
-const same = (a, b) =>
-  a.k === b.k && (a.k === "list" ? same(a.el, b.el) : a.k === "record" ? a.name === b.name : true);
-
-const hasUnknown = (t) => t.k === "?" || (t.k === "list" && hasUnknown(t.el));
-
-/** Can a value of type `from` be used where `to` is expected (int promotes to double; [] fits any list)? */
-function assignable(from, to) {
-  if (from.k === "?" || same(from, to)) return true;
-  if (from.k === "int" && to.k === "double") return true;
-  if (from.k === "list" && to.k === "list") return assignable(from.el, to.el);
-  return false;
-}
-
-/** Smallest type both `a` and `b` are assignable to, or undefined. */
+/** Smallest type both `a` and `b` fit in (int widens to double, "?" fits anything), or undefined. */
 function join(a, b) {
-  if (assignable(a, b)) return b.k === "?" ? a : b;
-  if (assignable(b, a)) return a;
-  if (a.k === "list" && b.k === "list") {
-    const el = join(a.el, b.el);
-    return el && list(el);
+  if (a === b || b === "?") return a;
+  if (a === "?") return b;
+  if ((a === "int" && b === "double") || (a === "double" && b === "int")) return "double";
+  if (isList(a) && isList(b)) {
+    const j = join(el(a), el(b));
+    return j && listOf(j);
   }
   return undefined;
 }
 
-/** Match a signature type against an actual type, binding type variables in `env`. */
-function match(p, actual, env) {
-  if (p.k === "var") {
-    const bound = env.get(p.name);
-    if (!bound) { env.set(p.name, actual); return true; }
-    const j = join(bound, actual);
-    if (!j) return false;
-    env.set(p.name, j);
-    return true;
-  }
-  if (p.k === "list") {
-    if (actual.k === "?") return true;
-    return actual.k === "list" && match(p.el, actual.el, env);
-  }
-  return assignable(actual, p);
-}
+const assignable = (from, to) => join(from, to) === to;
 
-function subst(t, env) {
-  if (t.k === "var") return env.get(t.name) ?? T_UNKNOWN;
-  if (t.k === "list") return list(subst(t.el, env));
-  return t;
+/** The coarse shape used as a key into RESOLVE. */
+function shape(t) {
+  if (PRIMS.has(t)) return t;
+  if (isList(t)) {
+    const e = el(t);
+    return listOf(PRIMS.has(e) || e === "?" ? e : "*");
+  }
+  return t === "?" ? "?" : "*";
 }
 
 // ------------------------------------------------------------------ lexer
 
 const STRUCTURAL = ["=>", "(", ")", "[", "]", ",", ".", "?", ":"];
-const PUNCT = [...new Set([...STRUCTURAL, ...OVERLOADS.filter((o) => !/^[a-z\[]/.test(o[1])).map((o) => o[1])])]
+const PUNCT = [...new Set([...STRUCTURAL, ...BINARY.keys(), ...UNARY])]
+  .filter((p) => !/^[A-Za-z_]/.test(p))
   .sort((a, b) => b.length - a.length);
 
 function tokenize(src) {
@@ -222,12 +179,6 @@ function tokenize(src) {
 }
 
 // ------------------------------------------------------------------ parser (precedence climbing)
-
-const BINARY = new Map(), UNARY = new Set();
-for (const [kind, token, prec, , nonassoc] of OVERLOADS) {
-  if (kind === "binary") BINARY.set(token, { prec, nonassoc });
-  if (kind === "unary") UNARY.add(token);
-}
 
 function parse(src) {
   const toks = tokenize(src);
@@ -342,8 +293,6 @@ function parse(src) {
 
 // ------------------------------------------------------------------ checker: AST -> typed nodes
 
-const SIGS = OVERLOADS.map((o) => parseSig(o[5]));
-
 class Checker {
   constructor(records, globals) {
     this.records = records;   // name -> [{ name, type }]
@@ -354,16 +303,16 @@ class Checker {
 
   check(a, scope) {
     switch (a.k) {
-      case "lit": return { k: "lit", v: a.v, t: PRIMS[a.t] };
+      case "lit": return { k: "lit", v: a.v, t: a.t };
       case "list": {
         const items = a.items.map((x) => this.check(x, scope));
-        let t = T_UNKNOWN;
+        let t = "?";
         items.forEach((x, n) => {
           const j = join(t, x.t);
-          if (!j) throw new JetError(`list items have different types: ${typeName(t)} and ${typeName(x.t)}`, a.items[n].pos);
+          if (!j) throw new JetError(`list items have different types: ${t} and ${x.t}`, a.items[n].pos);
           t = j;
         });
-        return { k: "list", items, t: list(t) };
+        return { k: "list", items, t: listOf(t) };
       }
       case "name": {
         if (this.constant) throw new JetError(`a default value must be a literal, but uses '${a.name}'`, a.pos);
@@ -375,17 +324,16 @@ class Checker {
       }
       case "field": {
         const obj = this.check(a.obj, scope);
-        const fields = obj.t.k === "record" ? this.records.get(obj.t.name) : undefined;
-        const f = fields?.find((x) => x.name === a.name);
-        if (!f) throw new JetError(`${typeName(obj.t)} has no field '${a.name}'`, a.pos);
-        return { k: "field", obj, name: a.name, index: fields.indexOf(f), t: f.type };
+        const f = this.records.get(obj.t)?.find((x) => x.name === a.name);
+        if (!f) throw new JetError(`${obj.t} has no field '${a.name}'`, a.pos);
+        return { k: "field", obj, name: a.name, t: f.type };
       }
       case "cond": {
         const c = this.check(a.c, scope);
-        if (c.t.k !== "bool") throw new JetError(`condition must be bool, got ${typeName(c.t)}`, a.c.pos);
+        if (c.t !== "bool") throw new JetError(`condition must be bool, got ${c.t}`, a.c.pos);
         const x = this.check(a.a, scope), y = this.check(a.b, scope);
         const t = join(x.t, y.t);
-        if (!t) throw new JetError(`'then' and 'else' have different types: ${typeName(x.t)} and ${typeName(y.t)}`, a.pos);
+        if (!t) throw new JetError(`'then' and 'else' have different types: ${x.t} and ${y.t}`, a.pos);
         return { k: "cond", c, a: x, b: y, t };
       }
       case "binary": return this.resolve("binary", a.op, [a.l, a.r], scope, a.pos);
@@ -396,45 +344,44 @@ class Checker {
     throw new JetError(`unexpected ${a.k}`, a.pos);
   }
 
-  /** Pick the first overload whose signature accepts the arguments. */
+  /** Look the call up in the generated RESOLVE table and apply its result rule. */
   resolve(kind, token, argAsts, scope, pos) {
-    const cands = [];
-    OVERLOADS.forEach((o, op) => { if (o[0] === kind && o[1] === token) cands.push(op); });
-    if (!cands.length) {
-      throw new JetError(kind === "method" ? `unknown method '${token}'` : `unknown operator '${token}'`, pos);
-    }
+    if (kind === "method" && !METHODS.has(token)) throw new JetError(`unknown method '${token}'`, pos);
     const args = argAsts.map((x) => (x.k === "lambda" ? x : this.check(x, scope)));
-    for (const op of cands) {
-      const sig = SIGS[op];
-      if (sig.params.length !== args.length) continue;
-      const env = new Map();
-      const out = [];
-      let ok = true;
-      for (let n = 0; ok && n < args.length; n++) {
-        const p = sig.params[n], x = args[n];
-        if (p.k === "fn") {
-          if (x.k !== "lambda") { ok = false; break; }
-          const param = subst(p.param, env);
-          if (hasUnknown(param)) throw new JetError(`cannot infer the element type of '[]' here`, pos);
-          if (scope.has(x.param) || this.globals.has(x.param)) {
-            throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos);
-          }
-          const slot = this.locals++;
-          const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
-          ok = match(p.ret, body.t, env);
-          out.push({ k: "lambda", slot, body });
-        } else {
-          ok = x.k !== "lambda" && match(p, x.t, env);
-          out.push(x);
-        }
+    const types = args.map((x) => (x.k === "lambda" ? "fn" : x.t));
+    const hit = RESOLVE.get(`${kind}:${token}(${types.map((t) => (t === "fn" ? t : shape(t))).join(",")})`);
+    const noMatch = () => kind === "method"
+      ? new JetError(`no '${token}' method for ${types[0]}${types.length > 1 ? ` with (${types.slice(1).join(", ")})` : ""}`, pos)
+      : new JetError(`cannot apply '${token}' to ${types.join(" and ")}`, pos);
+    if (!hit) throw noMatch();
+
+    let fnType;
+    const out = args.map((x) => {
+      if (x.k !== "lambda") return x;
+      const param = el(types[0]);
+      if (param.includes("?")) throw new JetError("cannot infer the element type of '[]' here", pos);
+      if (scope.has(x.param) || this.globals.has(x.param)) {
+        throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos);
       }
-      if (ok) return { k: "op", op, args: out, t: subst(sig.ret, env) };
+      const slot = this.locals++;
+      const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
+      if (hit.fnret && !assignable(body.t, hit.fnret)) {
+        throw new JetError(`'${token}' needs a lambda returning ${hit.fnret}, got ${body.t}`, x.body.pos ?? x.pos);
+      }
+      fnType = body.t;
+      return { k: "lambda", slot, body };
+    });
+
+    let t;
+    switch (hit.rule) {
+      case "$0": t = types[0]; break;
+      case "el$0": t = el(types[0]); break;
+      case "join$0$1": t = join(types[0], types[1]); break;
+      case "list$fn": t = listOf(fnType); break;
+      default: t = hit.rule;
     }
-    const shown = args.map((x) => (x.k === "lambda" ? "lambda" : typeName(x.t)));
-    if (kind === "method") {
-      throw new JetError(`no '${token}' method for ${shown[0]}${shown.length > 1 ? ` with (${shown.slice(1).join(", ")})` : ""}`, pos);
-    }
-    throw new JetError(`cannot apply '${token}' to ${shown.join(" and ")}`, pos);
+    if (!t) throw noMatch();
+    return { k: "op", op: hit.op, args: out, t };
   }
 }
 
@@ -485,25 +432,23 @@ function evOp(n, env, locals) {
 // ------------------------------------------------------------------ inputs
 
 function validate(t, v, path, records) {
-  switch (t.k) {
+  switch (t) {
     case "bool": if (typeof v !== "boolean") fail(`${path}: expected bool`); return v;
     case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
     case "double": if (typeof v !== "number") fail(`${path}: expected double`); return v;
     case "string": if (typeof v !== "string") fail(`${path}: expected string`); return v;
-    case "list":
-      if (!Array.isArray(v)) fail(`${path}: expected list`);
-      return v.map((x, i) => validate(t.el, x, `${path}[${i}]`, records));
-    case "record": {
-      if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t.name}`);
-      const out = {};
-      for (const f of records.get(t.name)) {
-        if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
-        out[f.name] = validate(f.type, v[f.name], `${path}.${f.name}`, records);
-      }
-      return out;
-    }
   }
-  throw new Error(`unreachable: ${t.k}`);
+  if (isList(t)) {
+    if (!Array.isArray(v)) fail(`${path}: expected list`);
+    return v.map((x, i) => validate(el(t), x, `${path}[${i}]`, records));
+  }
+  if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t}`);
+  const out = {};
+  for (const f of records.get(t)) {
+    if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
+    out[f.name] = validate(f.type, v[f.name], `${path}.${f.name}`, records);
+  }
+  return out;
 }
 
 // ------------------------------------------------------------------ program
@@ -566,7 +511,7 @@ export class Program {
       state.set(name, 1);
       for (const f of this.records.get(name)) {
         // A record directly containing itself could never be built; list<Self> is fine.
-        if (f.type.k === "record") visit(f.type.name, [...path, name]);
+        if (this.records.has(f.type)) visit(f.type, [...path, name]);
       }
       state.set(name, 2);
     };
@@ -596,7 +541,7 @@ export class Program {
             checker.constant = false;
           }
           if (!assignable(fallback.t, type)) {
-            throw new JetError(`expected ${typeName(type)} but got ${typeName(fallback.t)}`, eq + 1);
+            throw new JetError(`expected ${type} but got ${fallback.t}`, eq + 1);
           }
         }
         return { name, type, fallback };
@@ -635,7 +580,7 @@ export class Program {
       for (const d of [...refs(asts.get(name), new Set())].sort()) addStep(d, [...path, name]);
       const node = at(`steps.${name}`, () => {
         const n = checker.check(asts.get(name), new Map());
-        if (hasUnknown(n.t)) throw new JetError("cannot infer the element type of '[]' here", 0);
+        if (n.t.includes("?")) throw new JetError("cannot infer the element type of '[]' here", 0);
         return n;
       });
       globals.set(name, { slot: globals.size, type: node.t });

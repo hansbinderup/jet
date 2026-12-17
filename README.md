@@ -57,8 +57,15 @@ spec/jet.spec.json        every operator and method: token, precedence, type sig
 langs/<lang>/pack.json    how <lang> implements each overload, one line each
 langs/<lang>/*.in         the core of that runtime: parser loop, type checker, evaluator skeleton
 generator/generate.py     combines the spec and a pack into dist/<lang>/...
+generator/resolve.py      precomputes overload resolution (type checking) into a lookup table
 conformance/cases/        shared test cases every runtime must pass
 ```
+
+Type checking is mostly done by the generator. It enumerates every
+operator and argument shape, applies the promotion rules, and emits a lookup
+table such as `binary:+(int,double) -> add_double, double`. A runtime only
+builds the key, looks it up and applies one of five small result rules, so
+cores contain no type unification.
 
 * **Adding an operator** means one entry in `spec/jet.spec.json` plus one
   line in each `langs/*/pack.json`. The generator refuses to run if a pack is
