@@ -1,0 +1,19 @@
+{
+  "name": "Compile error: host-wrong-types",
+  "functions": [
+    "matches"
+  ],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "n": "int"
+    },
+    "steps": {
+      "a": "n.matches('x')"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "no 'matches' method for int"
+}

@@ -1,0 +1,27 @@
+{
+  "name": "A host function returning the wrong type is a runtime error",
+  "functions": [
+    "bad_result"
+  ],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "n": "int"
+    },
+    "steps": {
+      "a": "n.bad_result()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "cases": [
+    {
+      "name": "returns a string for int",
+      "inputs": {
+        "n": 1
+      },
+      "error": true
+    }
+  ]
+}

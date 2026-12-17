@@ -1,0 +1,19 @@
+{
+  "name": "Compile error: host-lambda",
+  "functions": [
+    "matches"
+  ],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string"
+    },
+    "steps": {
+      "a": "s.matches(x => x)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "cannot take a lambda"
+}

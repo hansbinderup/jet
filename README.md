@@ -44,6 +44,23 @@ const rules = new Program(rulesJson);   // throws JetError if the rules are inva
 const out = rules.evaluate(inputs);     // throws JetRuntimeError
 ```
 
+**Your own functions** (regex, lookups, anything) can be registered with a
+signature and called from rules like methods:
+
+```cpp
+jet::Functions fns;
+fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> nlohmann::json {
+    return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
+});
+auto rules = jet::Program::parse(rules_text, fns);   // rules: "email.matches('^[^@]+@')"
+```
+
+```js
+const rules = new Program(rulesJson, {
+  functions: { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } },
+});
+```
+
 Loading parses and type-checks the rules once, so a bad upload fails right
 away with a message such as `steps.total, column 12: unknown name 'qty'`.
 After that, `evaluate` can run as often as you like.

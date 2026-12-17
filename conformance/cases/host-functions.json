@@ -1,0 +1,92 @@
+{
+  "name": "Host functions registered by the app",
+  "functions": [
+    "matches",
+    "clamp",
+    "total_qty",
+    "point"
+  ],
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "sku": "string",
+        "qty": "int"
+      },
+      "Point": {
+        "x": "int",
+        "y": "int"
+      }
+    },
+    "inputs": {
+      "email": "string",
+      "items": "list<Item>",
+      "n": "int"
+    },
+    "steps": {
+      "valid": "email.matches('^[^@]+@[^@]+$')",
+      "clamped": "n.clamp(0, 10)",
+      "qty": "items.total_qty()",
+      "p": "n.point(2)",
+      "px_plus_one": "n.point(2).x + 1",
+      "big_skus": "items.filter(i => i.sku.matches('^BIG-')).size()"
+    },
+    "outputs": [
+      "valid",
+      "clamped",
+      "qty",
+      "p",
+      "px_plus_one",
+      "big_skus"
+    ]
+  },
+  "cases": [
+    {
+      "name": "valid email",
+      "inputs": {
+        "email": "hans@example.com",
+        "items": [
+          {
+            "sku": "BIG-1",
+            "qty": 2
+          },
+          {
+            "sku": "s",
+            "qty": 3
+          }
+        ],
+        "n": 42
+      },
+      "outputs": {
+        "valid": true,
+        "clamped": 10,
+        "qty": 5,
+        "p": {
+          "x": 42,
+          "y": 2
+        },
+        "px_plus_one": 43,
+        "big_skus": 1
+      }
+    },
+    {
+      "name": "invalid email",
+      "inputs": {
+        "email": "nope",
+        "items": [],
+        "n": -3
+      },
+      "outputs": {
+        "valid": false,
+        "clamped": 0,
+        "qty": 0,
+        "p": {
+          "x": -3,
+          "y": 2
+        },
+        "px_plus_one": -2,
+        "big_skus": 0
+      }
+    }
+  ]
+}
