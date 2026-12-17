@@ -55,6 +55,9 @@ fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> n
 auto rules = jet::Program::parse(rules_text, fns);   // rules: "email.matches('^[^@]+@')"
 ```
 
+Functions can also return untyped data as `json`, which rules can then pick apart, e.g.
+`"url.fetch().data.items[0].price.as_double()"`.
+
 ```js
 const rules = new Program(rulesJson, {
   functions: { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } },

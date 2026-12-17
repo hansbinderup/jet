@@ -23,6 +23,7 @@
     "double": "{v}",
     "string": "{v}",
     "list": "{v}",
-    "any": "{v}"
+    "any": "{v}",
+    "json": "{v}"
   }
 }

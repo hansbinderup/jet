@@ -57,6 +57,15 @@ static jet::Functions test_functions(const json& names) {
             fns.add(name, "int, int -> Point", [](const json& a) -> json { return {{"x", a[0]}, {"y", a[1]}}; });
         else if (name == "bad_result")
             fns.add(name, "int -> int", [](const json&) -> json { return "oops"; });
+        else if (name == "fetch")
+            fns.add(name, "string -> json", [](const json& a) -> json {
+                if (a[0] != "https://api.example/items") return {{"error", "not found"}};
+                return json::parse(R"({"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]},
+                                                          {"name": "bread", "price": 2, "tags": []}],
+                                                "count": 2, "next": null}})");
+            });
+        else if (name == "count_keys")
+            fns.add(name, "json -> int", [](const json& a) -> json { return a[0].size(); });
         else if (name == "boom")
             fns.add(name, "int -> int", [](const json&) -> json { throw std::runtime_error("boom"); });
         else

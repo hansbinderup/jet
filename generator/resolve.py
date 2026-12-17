@@ -27,7 +27,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass
 
-PRIMS = ("bool", "int", "double", "string")
+PRIMS = ("bool", "int", "double", "string", "json")
 SCALAR_SHAPES = PRIMS + ("*",)
 SHAPES = SCALAR_SHAPES + tuple(f"list<{s}>" for s in SCALAR_SHAPES + ("?",))
 
