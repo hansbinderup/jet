@@ -5,22 +5,45 @@ A single header, `jet.hpp`, for C++17. Its only dependency is
 
 ## Install
 
-Download [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp)
-from the latest release and put it on your include path, for example as
-`include/jet/jet.hpp`. Make sure nlohmann/json is available too.
+Each [release](https://github.com/hansbinderup/jet/releases) has a CMake
+package, `jet-cpp-X.Y.Z.tar.gz`, with one target: `jet::jet`. It brings the
+include path, C++17 and nlohmann/json with it.
 
-With CMake, the simplest setup is:
+**FetchContent** (no package manager needed):
 
 ```cmake
 include(FetchContent)
 FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
-FetchContent_MakeAvailable(json)
+set(JET_VERSION 0.1.0)  # x-release-please-version
+FetchContent_Declare(jet URL https://github.com/hansbinderup/jet/releases/download/v${JET_VERSION}/jet-cpp-${JET_VERSION}.tar.gz)
+FetchContent_MakeAvailable(json jet)
 
 add_executable(app main.cpp)
-target_include_directories(app PRIVATE include)      # where jet/jet.hpp lives
-target_link_libraries(app PRIVATE nlohmann_json::nlohmann_json)
-target_compile_features(app PRIVATE cxx_std_17)
+target_link_libraries(app PRIVATE jet::jet)
 ```
+
+Jet uses your `nlohmann_json::nlohmann_json` target if you already have one,
+and otherwise looks for an installed nlohmann/json (3.11 or later), so you can
+drop the `json` lines if it is installed.
+
+**Installed, with find_package**: unpack the tarball, then
+
+```sh
+cmake -S jet-cpp-X.Y.Z -B build && cmake --install build --prefix /usr/local
+```
+
+```cmake
+find_package(jet REQUIRED)
+target_link_libraries(app PRIVATE jet::jet)
+```
+
+When you ask for a version, such as `find_package(jet 0.3)`, only 0.3.x
+matches before 1.0, since a minor release may change things.
+
+**Without CMake**: download [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp),
+put it on your include path as `jet/jet.hpp`, and make nlohmann/json available.
+
+vcpkg and Conan packages are planned; both will use the same tarball.
 
 ## Load and evaluate
 
