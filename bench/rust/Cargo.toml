@@ -1,0 +1,25 @@
+# Benchmarks for the Rust runtime; see bench/README.md. bench/run.sh copies
+# the runtime to measure to build/bench-rust/jet.rs, then runs:
+#
+#     cargo run --release --manifest-path bench/rust/Cargo.toml -- bench/cases [--json out.json] [filter]
+[package]
+name = "jet-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "jet_lang_runtime"
+path = "../../build/bench-rust/jet.rs"
+
+[[bin]]
+name = "bench"
+path = "main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[profile.release]
+debug = false
+
+[workspace]
