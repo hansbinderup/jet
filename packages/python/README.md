@@ -1,0 +1,31 @@
+# jet-lang-runtime
+
+The Python runtime for [Jet](https://github.com/hansbinderup/jet): readable,
+CEL-like rules written in JSON, loaded and type-checked at runtime. One module,
+standard library only, with type hints. Python 3.10+.
+
+```sh
+pip install jet-lang-runtime     # pip
+uv add jet-lang-runtime          # uv, in a uv project
+uv pip install jet-lang-runtime  # uv, in any virtual environment
+```
+
+```python
+from jet_runtime import Program
+
+rules = Program({
+    "jet": "0.1",
+    "inputs": {"total": "double", "is_member": "bool = false"},
+    "steps": {"fee": "if is_member || total >= 500 then 0 else 39"},
+    "outputs": ["fee"],
+})
+
+rules.evaluate({"total": 120})   # {'fee': 39}
+```
+
+- [Python guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/python.md)
+- [Language reference](https://github.com/hansbinderup/jet/blob/main/SPEC.md)
+- [Try it in the browser](https://hansbinderup.github.io/jet/)
+
+This module is generated from the Jet repository; report issues and send
+changes there.

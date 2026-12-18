@@ -5,9 +5,11 @@
 # (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
 # bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
 # runs the publish job below:
-#   * attaches jet.hpp, jet.js, jet-cpp-X.Y.Z.tar.gz and jet-lang-runtime-X.Y.Z.tgz
+#   * attaches jet.hpp, jet.js, jet_runtime.py and the C++, npm and PyPI packages
 #   * publishes @jet-lang/runtime to npm, once the repository variable NPM_PUBLISH is "true"
 #     (npm trusted publishing, or the NPM_TOKEN secret; see CONTRIBUTING.md "Releasing")
+#   * publishes jet-lang-runtime to PyPI, once the repository variable PYPI_PUBLISH is "true"
+#     (PyPI trusted publishing, no token; see CONTRIBUTING.md "Releasing")
 #
 # Every language is released together with one version, since they all
 # implement the same spec.
@@ -64,8 +66,10 @@ jobs:
         run: |
           npm run test:js
           npm run test:cpp
+          npm run test:python
       - name: Build and check the packages
         run: |
+          pip install build
           test "$(cat version.txt)" = "$VERSION" || { echo "::error::version.txt is $(cat version.txt), expected $VERSION"; exit 1; }
           npm run test:packages
       - name: Attach the packages to the release
@@ -81,3 +85,11 @@ jobs:
           # uses trusted publishing.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public
+      - name: Collect the PyPI package
+        if: vars.PYPI_PUBLISH == 'true'
+        run: mkdir -p dist/pypi && cp dist/release/jet_lang_runtime-*.whl dist/release/jet_lang_runtime-*.tar.gz dist/pypi/
+      - name: Publish to PyPI
+        if: vars.PYPI_PUBLISH == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/pypi

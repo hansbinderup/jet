@@ -11,6 +11,12 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/jet.hpp               C++: the single header, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
+    dist/packages/python/              the PyPI package source
+    dist/release/jet_runtime.py        Python: the single module, for copying by hand
+    dist/release/jet_lang_runtime-<v>-py3-none-any.whl, jet_lang_runtime-<v>.tar.gz
+                                       Python: the PyPI package (wheel and sdist)
+
+Building the Python package needs `pip install build`.
 
 Each package is its folder under packages/ plus the generated runtime.
 """
@@ -89,6 +95,25 @@ def main() -> int:
     add_license(cpp)
     tarball(cpp, release / f"jet-cpp-{version}.tar.gz")
     shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", release / "jet.hpp")
+
+    # Python: PyPI package (the module becomes jet_runtime/__init__.py, next to py.typed)
+    py = packages / "python"
+    pyproject = (ROOT / "packages" / "python" / "pyproject.toml").read_text()
+    if f'\nversion = "{version}"\n' not in pyproject:
+        print(f"error: packages/python/pyproject.toml must have version = \"{version}\" (version.txt); "
+              "release-please keeps them in step", file=sys.stderr)
+        return 1
+    copy_tree(ROOT / "packages" / "python", py, skip={"example"})
+    shutil.copy2(DIST / "python" / "jet_runtime.py", py / "jet_runtime" / "__init__.py")
+    add_license(py)
+    shutil.copy2(DIST / "python" / "jet_runtime.py", release / "jet_runtime.py")
+    try:
+        import build  # noqa: F401
+    except ImportError:
+        print("error: building the Python package needs the 'build' module: pip install build", file=sys.stderr)
+        return 1
+    subprocess.run([sys.executable, "-m", "build", "--outdir", str(release), str(py)], check=True,
+                   stdout=subprocess.DEVNULL)
 
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")
