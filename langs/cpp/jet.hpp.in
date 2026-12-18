@@ -888,7 +888,8 @@ inline json to_json(const Ty& t, const Value& v, const Records& records);
 
 struct Context {
     std::vector<Value>& env;
-    std::vector<Value>& locals;
+    /** Lambda parameters: each points at the element being visited, which outlives the lambda's body. */
+    std::vector<const Value*>& locals;
     const std::vector<HostFn>& hosts;
     const Records& records;
 };
@@ -900,7 +901,7 @@ struct Fn {
     const Node& lambda;
     Context& c;
     Value operator()(const Value& x) const {
-        c.locals[lambda.index] = x;
+        c.locals[lambda.index] = &x;
         return eval(lambda.args[0], c);
     }
 };
@@ -910,6 +911,19 @@ inline Value eval_op(const Node& n, Context& c) {
 @@EVAL_CASES@@
     }
     throw std::logic_error("jet: unknown op");
+}
+
+/** The value of a name or a field of one, without copying it; nullptr for anything else. */
+inline const Value* ref(const Node& n, Context& c) {
+    switch (n.k) {
+    case Node::Global: return &c.env[n.index];
+    case Node::Local: return c.locals[n.index];
+    case Node::Field: {
+        const Value* r = ref(n.args[0], c);
+        return r ? &r->as_list()[n.index] : nullptr;
+    }
+    default: return nullptr;
+    }
 }
 
 inline Value eval(const Node& n, Context& c) {
@@ -922,8 +936,12 @@ inline Value eval(const Node& n, Context& c) {
         return Value(std::move(out));
     }
     case Node::Global: return c.env[n.index];
-    case Node::Local: return c.locals[n.index];
-    case Node::Field: return eval(n.args[0], c).as_list()[n.index];
+    case Node::Local: return *c.locals[n.index];
+    case Node::Field: {
+        // Read the field in place when the record is a name, to skip copying the whole record.
+        if (const Value* r = ref(n.args[0], c)) return r->as_list()[n.index];
+        return eval(n.args[0], c).as_list()[n.index];
+    }
     case Node::Cond: return eval(n.args[0], c).as_bool() ? eval(n.args[1], c) : eval(n.args[2], c);
     case Node::Op: return eval_op(n, c);
     case Node::Host: {
@@ -1079,7 +1097,7 @@ public:
         if (!inputs.is_object()) fail("inputs must be an object");
         std::vector<Value> env;
         env.reserve(inputs_.size() + steps_.size());
-        std::vector<Value> locals(local_count_);
+        std::vector<const Value*> locals(local_count_);
         Context c{env, locals, hosts_, records_};
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
