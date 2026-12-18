@@ -1,0 +1,37 @@
+{
+  "name": "orders-10k",
+  "description": "Heavy: filter, map, count, any, all and max over 10,000 orders",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": { "id": "int", "category": "string", "price": "double", "qty": "int", "shipped": "bool" }
+    },
+    "inputs": {
+      "orders": "list<Order>"
+    },
+    "steps": {
+      "lines": "orders.map(o => o.price * o.qty)",
+      "revenue": "orders.filter(o => o.shipped).map(o => o.price * o.qty).sum()",
+      "big": "orders.count(o => o.price * o.qty > 100)",
+      "books": "orders.filter(o => o.category == 'books').size()",
+      "any_huge": "orders.any(o => o.qty > 1000)",
+      "all_valid": "orders.all(o => o.price >= 0 && o.qty > 0)",
+      "max_line": "lines.max()"
+    },
+    "outputs": ["revenue", "big", "books", "any_huge", "all_valid", "max_line"]
+  },
+  "outputs": {"revenue": 387687.50000000594, "big": 2500, "books": 2500, "any_huge": false, "all_valid": true, "max_line": 149.97},
+  "inputs": {
+    "orders": [
+      { "id": 1, "category": "books", "price": 19.95, "qty": 2, "shipped": true },
+      { "id": 2, "category": "food", "price": 4.5, "qty": 10, "shipped": false },
+      { "id": 3, "category": "toys", "price": 129, "qty": 1, "shipped": true },
+      { "id": 4, "category": "food", "price": 7.25, "qty": 3, "shipped": true },
+      { "id": 5, "category": "books", "price": 49.99, "qty": 3, "shipped": false },
+      { "id": 6, "category": "garden", "price": 15, "qty": 2, "shipped": true },
+      { "id": 7, "category": "toys", "price": 89.5, "qty": 1, "shipped": true },
+      { "id": 8, "category": "food", "price": 3.99, "qty": 4, "shipped": false }
+    ]
+  },
+  "scale": { "orders": 10000 }
+}

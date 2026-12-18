@@ -1,0 +1,52 @@
+{
+  "name": "checkout",
+  "description": "Medium: checkout pricing with tiers, coupons, VAT and shipping over a 12-line cart",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": { "sku": "string", "price": "double", "qty": "int", "category": "string" }
+    },
+    "inputs": {
+      "items": "list<Item>",
+      "tier": "string",
+      "coupon": "string = ''",
+      "country": "string"
+    },
+    "steps": {
+      "subtotal": "items.map(i => i.price * i.qty).sum()",
+      "item_count": "items.map(i => i.qty).sum()",
+      "has_books": "items.any(i => i.category == 'books')",
+      "all_in_stock": "items.all(i => i.qty > 0)",
+      "tier_pct": "if tier == 'gold' then 0.15 else if tier == 'silver' then 0.1 else 0.0",
+      "coupon_pct": "if coupon == 'XMAS25' then 0.25 else if coupon.starts_with('SAVE') then 0.05 else 0.0",
+      "pct": "if tier_pct > coupon_pct then tier_pct else coupon_pct",
+      "discount": "subtotal * pct",
+      "net": "subtotal - discount",
+      "vat_rate": "if country in ['DK', 'SE', 'NO'] then 0.25 else if country in ['DE', 'FR', 'NL'] then 0.19 else 0.0",
+      "vat": "net * vat_rate",
+      "shipping": "if net >= 500 || tier == 'gold' then 0 else if item_count > 10 then 19 else 49",
+      "total": "net + vat + shipping"
+    },
+    "outputs": ["discount", "vat", "shipping", "total", "has_books", "all_in_stock"]
+  },
+  "outputs": {"discount": 51.32000000000001, "vat": 115.47000000000001, "shipping": 19, "total": 596.35, "has_books": true, "all_in_stock": true},
+  "inputs": {
+    "items": [
+      { "sku": "A-100", "price": 19.95, "qty": 2, "category": "books" },
+      { "sku": "A-101", "price": 4.5, "qty": 10, "category": "food" },
+      { "sku": "A-102", "price": 129, "qty": 1, "category": "toys" },
+      { "sku": "A-103", "price": 7.25, "qty": 3, "category": "food" },
+      { "sku": "A-104", "price": 49.99, "qty": 1, "category": "books" },
+      { "sku": "A-105", "price": 2.1, "qty": 6, "category": "food" },
+      { "sku": "A-106", "price": 15, "qty": 2, "category": "garden" },
+      { "sku": "A-107", "price": 89.5, "qty": 1, "category": "toys" },
+      { "sku": "A-108", "price": 3.99, "qty": 4, "category": "food" },
+      { "sku": "A-109", "price": 24, "qty": 1, "category": "books" },
+      { "sku": "A-110", "price": 11.75, "qty": 2, "category": "garden" },
+      { "sku": "A-111", "price": 6.4, "qty": 5, "category": "food" }
+    ],
+    "tier": "silver",
+    "coupon": "SAVE5",
+    "country": "DK"
+  }
+}
