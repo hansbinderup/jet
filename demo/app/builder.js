@@ -1,5 +1,6 @@
-// "Build your own" view: a guided form that writes the Jet JSON for you and
-// shows every step's value (or error) as you type.
+// The sandbox's Form mode: a guided form that writes the Jet JSON for you and
+// shows every step's value (or error) as you type. demo/app/sandbox.js keeps it
+// in step with the JSON mode.
 
 const PRIMITIVE_TYPES = ["bool", "int", "double", "string", "json"];
 const STARTER = {
@@ -29,10 +30,18 @@ const builder = {
   focusStep: -1,
   timer: 0,
 
-  init() {
+  /** Called after every edit (set by demo/app/sandbox.js). */
+  changed: () => {},
+
+  /** The draft this browser keeps: the form state saved under "builder". */
+  savedDraft() {
     let saved = null;
     try { saved = JSON.parse(prefs.get("builder", "null")); } catch { /* ignore */ }
-    this.state = this.normalize(saved ?? structuredClone(STARTER));
+    return this.normalize(saved ?? structuredClone(STARTER));
+  },
+
+  init() {
+    this.state = this.savedDraft();
     $("builder").addEventListener("input", (e) => this.onInput(e));
     $("builder").addEventListener("change", (e) => this.onInput(e, true));
     $("builder").addEventListener("click", (e) => this.onClick(e));
@@ -48,24 +57,7 @@ const builder = {
         this.renderHelpers();
       }
     });
-    $("build-start").addEventListener("change", (e) => {
-      const v = e.target.value;
-      e.target.value = "";
-      if (v === "starter") this.set(structuredClone(STARTER));
-      else if (v === "blank") this.set({ types: [], inputs: [], steps: [] });
-      else {
-        const ex = EXAMPLES.find((x) => x.id === v);
-        if (ex) this.fromProgram(ex.program, ex.inputs ?? {});
-      }
-    });
-    $("build-start").innerHTML = `<option value="">Start from…</option><option value="starter">VAT starter</option><option value="blank">Blank rule</option><optgroup label="Remix an example">${
-      EXAMPLES.map((ex) => `<option value="${esc(ex.id)}">${esc(ex.title)}</option>`).join("")}</optgroup>`;
     $("build-copy").addEventListener("click", () => copyText(this.programTab === "inputs" ? fmt(this.data().data) : fmt(this.program()), "JSON copied"));
-    $("build-open").addEventListener("click", () => {
-      loadExample(null, { program: fmt(this.program()), inputs: fmt(this.data().data) });
-      setHash(playShareHash());
-      go("play", { keepHash: true });
-    });
     for (const b of document.querySelectorAll("[data-ptab]")) {
       b.addEventListener("click", () => { this.programTab = b.dataset.ptab; this.renderProgram(); });
     }
@@ -76,6 +68,8 @@ const builder = {
   normalize(s) {
     const str = (v) => (typeof v === "string" ? v : "");
     return {
+      description: str(s.description),
+      order: Array.isArray(s.order) ? s.order.filter((n) => typeof n === "string") : [],
       types: (s.types ?? []).map((t) => ({ name: str(t.name), fields: (t.fields ?? []).map((f) => ({ name: str(f.name), type: str(f.type) })) })),
       inputs: (s.inputs ?? []).map((i) => ({ name: str(i.name), type: str(i.type), def: str(i.def), sample: str(i.sample), out: !!i.out })),
       steps: (s.steps ?? []).map((st) => ({ name: str(st.name), expr: str(st.expr), out: !!st.out })),
@@ -90,9 +84,16 @@ const builder = {
 
   /** Loads any Jet program (and sample inputs) into the form. */
   fromProgram(p, data = {}) {
+    this.set(this.stateFrom(p, data));
+  },
+
+  /** The form state for a Jet program and its sample inputs. */
+  stateFrom(p, data = {}) {
     const outs = new Set(Array.isArray(p.outputs) ? p.outputs : []);
     const sample = (type, v) => (v === undefined ? "" : type === "string" && typeof v === "string" ? v : fmt(v));
-    this.set({
+    return this.normalize({
+      description: typeof p.description === "string" ? p.description : "",
+      order: [...outs],
       types: Object.entries(p.types ?? {}).map(([name, fields]) => ({ name, fields: Object.entries(fields ?? {}).map(([n, t]) => ({ name: n, type: String(t) })) })),
       inputs: Object.entries(p.inputs ?? {}).map(([name, spec]) => {
         const { type, def } = splitInputSpec(String(spec));
@@ -106,13 +107,17 @@ const builder = {
   program(stepsSubset = null, outputs = null) {
     const s = this.state;
     const p = { jet: VERSION };
+    if (s.description) p.description = s.description;
     const types = s.types.filter((t) => t.name.trim());
     if (types.length) p.types = Object.fromEntries(types.map((t) => [t.name.trim(), Object.fromEntries(t.fields.filter((f) => f.name.trim()).map((f) => [f.name.trim(), f.type.trim()]))]));
     const ins = s.inputs.filter((i) => i.name.trim());
     if (ins.length) p.inputs = Object.fromEntries(ins.map((i) => [i.name.trim(), i.type.trim() + (i.def.trim() ? ` = ${i.def.trim()}` : "")]));
     const steps = s.steps.filter((st) => st.name.trim() && (!stepsSubset || stepsSubset.has(st.name.trim())));
     p.steps = Object.fromEntries(steps.map((st) => [st.name.trim(), st.expr]));
-    p.outputs = outputs ?? [...ins.filter((i) => i.out), ...s.steps.filter((st) => st.out && st.name.trim())].map((x) => x.name.trim());
+    // Outputs keep the order the rule was loaded with; new ones go at the end.
+    const rank = (n) => { const k = s.order.indexOf(n); return k < 0 ? Infinity : k; };
+    p.outputs = outputs ?? [...ins.filter((i) => i.out), ...s.steps.filter((st) => st.out && st.name.trim())].map((x) => x.name.trim())
+      .map((n, k) => [n, k]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(([n]) => n);
     return p;
   },
 
@@ -133,7 +138,7 @@ const builder = {
   // ---------- analysis ----------
   run() {
     clearTimeout(this.timer);
-    prefs.set("builder", JSON.stringify(this.state));
+    if (sandbox.doc?.kind === "draft") prefs.set("builder", JSON.stringify(this.state));
     const s = this.state;
     const r = { steps: new Map(), inputs: new Map(), types: new Map(), global: null, out: null };
     this.results = r;
@@ -245,6 +250,7 @@ const builder = {
     if (el.classList.contains("expr-in")) this.paintExpr(el);
     if (isChange && (kind === "types" || prop === "name")) this.renderHelpers();
     this.updateProgress();
+    if (!isChange) this.changed();
     this.schedule();
   },
 
@@ -266,7 +272,7 @@ const builder = {
     else if (act === "del-step") s.steps.splice(i, 1);
     else if (act === "del-type") s.types.splice(i, 1);
     else if (act === "del-field") s.types[i].fields.splice(j, 1);
-    else if (act === "out") { const row = s[a][j]; row.out = !row.out; b.setAttribute("aria-pressed", String(row.out)); this.updateProgress(); return this.run(); }
+    else if (act === "out") { const row = s[a][j]; row.out = !row.out; b.setAttribute("aria-pressed", String(row.out)); this.updateProgress(); this.changed(); return this.run(); }
     else if (act === "up" || act === "down") {
       const k = act === "up" ? i - 1 : i + 1;
       if (k < 0 || k >= s.steps.length) return;
@@ -278,6 +284,7 @@ const builder = {
       inp.sample = placeholderFor(inp.type.trim(), s.types);
       focus = `inputs.${i}.sample`;
     } else return;
+    this.changed();
     this.render();
     if (focus) {
       const el = $("builder").querySelector(`[data-f="${focus}"]`);
@@ -295,6 +302,7 @@ const builder = {
       // Enter on an expression adds the next step, like a new line in a list.
       e.preventDefault();
       this.state.steps.splice(Number(i) + 1, 0, { name: freeName("step", this.state), expr: "", out: false });
+      this.changed();
       this.render();
       const name = $("builder").querySelector(`[data-f="steps.${Number(i) + 1}.name"]`);
       name?.focus();
@@ -413,7 +421,7 @@ const builder = {
     $("build-hint").textContent = !has.inputs ? "Start with an input: the data a device passes in."
       : !has.steps ? "Now add a step: an expression that uses your inputs."
       : !has.outputs ? "Mark at least one step as an output. That's what the rule returns."
-      : "Looking good. Share it with a link, or open it in the editor to see it as raw JSON.";
+      : "Looking good. Share it with a link, or switch to JSON to see the raw rule.";
   },
 
   renderResults() {

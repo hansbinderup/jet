@@ -1,4 +1,4 @@
-// Output rendering, shared by the playground and the builder. The user picks
+// Output rendering, shared by the sandbox's JSON and Form modes. The user picks
 // between a readable table ("Pretty") and the raw JSON a runtime returns.
 
 const outputFormat = {

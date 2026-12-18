@@ -35,9 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 OUT = ROOT / "dist" / "demo" / "jet-sandbox.html"
 # The page's scripts, in load order. They share one module scope.
-APP_FILES = ["common.js", "autocomplete.js", "result.js", "playground.js", "builder.js", "reference.js", "runtimes.js", "docs.js", "search.js", "main.js"]
+APP_FILES = ["common.js", "autocomplete.js", "result.js", "playground.js", "builder.js", "sandbox.js", "reference.js", "runtimes.js", "docs.js", "search.js", "main.js"]
 # Hashes the page itself handles (see demo/app/main.js); docs may link to them as "#reference" etc.
-SITE_ROUTES = ("examples", "build", "reference", "use", "docs")
+SITE_ROUTES = ("sandbox", "draft", "examples", "build", "reference", "use", "docs")
 
 
 def as_script(source: str) -> str:
