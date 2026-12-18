@@ -85,6 +85,30 @@ jobs:
       - name: Run the sandbox's runtime examples (C#)
         run: node demo/check-runtimes.mjs csharp
 
+  rust:
+    strategy:
+      fail-fast: false
+      matrix:
+        # stable, and the oldest Rust the crate supports (rust-version in packages/rust/Cargo.toml)
+        toolchain: [stable, "1.70"]
+    runs-on: ubuntu-latest
+    env:
+      # Pick dependency versions that still build on the oldest supported Rust.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy
+      - run: python3 generator/generate.py rust
+      # The lock file is made by the newest cargo, which knows about rust-version; old ones don't.
+      - run: cargo generate-lockfile --manifest-path conformance/rust/Cargo.toml
+      - run: cargo +${{ matrix.toolchain }} run --quiet --manifest-path conformance/rust/Cargo.toml
+      - name: Clippy
+        if: matrix.toolchain == 'stable'
+        run: cargo clippy --quiet --manifest-path conformance/rust/Cargo.toml --lib -- -D warnings
+
   packages:
     runs-on: ubuntu-latest
     steps:

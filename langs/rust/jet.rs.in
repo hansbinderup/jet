@@ -1,0 +1,1721 @@
+@@NOTICE@@
+
+//! Jet runtime for Rust. Loads a [Jet](https://github.com/hansbinderup/jet) program (the
+//! hand-written JSON), checks it once, and evaluates it against inputs. Needs only serde_json,
+//! with its "preserve_order" feature.
+//!
+//! ```ignore
+//! use jet_lang_runtime::Program;
+//! let program = Program::new(rules_json)?;   // Err(JetError) if the rules are invalid
+//! let outputs = program.evaluate(&inputs)?;  // Err(JetRuntimeError)
+//! ```
+//!
+//! See the [Rust guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/rust.md).
+#![allow(clippy::result_large_err)] // JetError carries every problem; it is only built when loading fails
+
+use serde_json::{Map, Value};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+
+/// The language version this runtime reads: every program must say `"jet": VERSION`.
+pub const VERSION: &str = @@VERSION@@;
+
+// ------------------------------------------------------------------ public API
+
+/// One problem in a Jet program, as [`validate`] reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").
+    pub code: String,
+    /// What is wrong, without the location.
+    pub message: String,
+    /// Where in the program: "program", "types.Item.qty", "inputs.total", "steps.fee", "outputs[0]".
+    pub path: String,
+    /// 1-based line in the expression, if the problem is in one.
+    pub line: Option<usize>,
+    /// 1-based column in the expression, if the problem is in one.
+    pub column: Option<usize>,
+    /// A suggestion such as "did you mean 'total'?".
+    pub hint: Option<String>,
+}
+
+/// The program is invalid (syntax, unknown name, type mismatch, ...), or a host function was
+/// registered wrongly (code "invalid_function"). Describes the first problem found;
+/// `problems` lists all of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JetError {
+    /// The message, starting with the location: "steps.total, column 7: unknown name 'x'".
+    pub message: String,
+    /// Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").
+    pub code: String,
+    /// Where in the program, as [`Problem::path`]; None for a badly registered host function.
+    pub path: Option<String>,
+    /// 1-based line in the expression, if the problem is in one.
+    pub line: Option<usize>,
+    /// 1-based column in the expression, if the problem is in one.
+    pub column: Option<usize>,
+    /// A suggestion such as "did you mean 'total'?".
+    pub hint: Option<String>,
+    /// Every problem found while loading, this one first.
+    pub problems: Vec<Problem>,
+}
+
+impl std::fmt::Display for JetError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for JetError {}
+
+/// What a host function returns: a JSON value, or an error that becomes a [`JetRuntimeError`].
+pub type HostResult = Result<Value, Box<dyn std::error::Error + Send + Sync>>;
+
+type HostFn = Arc<dyn Fn(&[Value]) -> HostResult + Send + Sync>;
+
+/// Host functions the rules can call as methods (`email.matches('...')`) or as functions
+/// (`matches(email, '...')`).
+///
+/// ```ignore
+/// let functions = Functions::new()
+///     .add("matches", "string, string -> bool", |a| Ok(Value::Bool(my_regex(a[0].as_str().unwrap(), a[1].as_str().unwrap()))));
+/// ```
+#[derive(Clone, Default)]
+pub struct Functions {
+    list: Vec<(String, String, HostFn)>,
+}
+
+impl Functions {
+    /// No host functions.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add (or replace) a function. `signature` lists the parameter types and the result,
+    /// e.g. "string, string -> bool"; the first parameter is the value the method is called on.
+    /// `f` receives the arguments as JSON values and returns a JSON value of the result type.
+    pub fn add<F>(mut self, name: &str, signature: &str, f: F) -> Self
+    where
+        F: Fn(&[Value]) -> HostResult + Send + Sync + 'static,
+    {
+        self.list.retain(|(n, _, _)| n != name);
+        self.list.push((name.to_string(), signature.to_string(), Arc::new(f)));
+        self
+    }
+}
+
+impl std::fmt::Debug for Functions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.list.iter().map(|(n, s, _)| (n, s))).finish()
+    }
+}
+
+/// A loaded, checked Jet program. Load once, evaluate many times; a `Program` is `Send + Sync`,
+/// so one instance can evaluate on many threads at once.
+pub struct Program {
+    records: Arc<Records>,
+    inputs: Vec<Input>,
+    steps: Vec<TNode>,
+    outputs: Vec<Output>,
+    local_count: usize,
+}
+
+impl std::fmt::Debug for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Program")
+            .field("inputs", &self.input_names())
+            .field("outputs", &self.output_names())
+            .finish()
+    }
+}
+
+impl Program {
+    /// Load a Jet program from JSON text.
+    pub fn new(source: &str) -> Result<Program, JetError> {
+        Self::with_functions(source, &Functions::new())
+    }
+
+    /// Load a Jet program from JSON text, with host functions the rules may call.
+    pub fn with_functions(source: &str, functions: &Functions) -> Result<Program, JetError> {
+        match serde_json::from_str::<Value>(source) {
+            Ok(v) => Self::from_value(&v, functions),
+            Err(e) => Err(first_error(vec![json_problem(&e)])),
+        }
+    }
+
+    /// Load a Jet program from a parsed JSON value, with host functions the rules may call.
+    pub fn from_value(source: &Value, functions: &Functions) -> Result<Program, JetError> {
+        match load(source, functions)? {
+            Ok(p) => Ok(p),
+            Err(problems) => Err(first_error(problems)),
+        }
+    }
+
+    /// Names of the declared inputs, in declaration order.
+    pub fn input_names(&self) -> Vec<&str> {
+        self.inputs.iter().map(|i| i.name.as_str()).collect()
+    }
+
+    /// Names of the outputs, in the order the program lists them.
+    pub fn output_names(&self) -> Vec<&str> {
+        self.outputs.iter().map(|o| o.name.as_str()).collect()
+    }
+
+    /// Evaluate with an inputs object. Returns the outputs object.
+    pub fn evaluate(&self, inputs: &Value) -> Result<Map<String, Value>, JetRuntimeError> {
+        self.run(inputs).map_err(|e| JetRuntimeError::new(e.msg))
+    }
+
+    /// Evaluate with inputs given as JSON text. Returns the outputs object.
+    pub fn evaluate_str(&self, inputs: &str) -> Result<Map<String, Value>, JetRuntimeError> {
+        match serde_json::from_str::<Value>(inputs) {
+            Ok(v) => self.evaluate(&v),
+            Err(e) => Err(JetRuntimeError::new(format!("inputs: not valid JSON: {e}"))),
+        }
+    }
+
+    fn run(&self, inputs: &Value) -> R<Map<String, Value>> {
+        let Value::Object(given) = inputs else { return fail("inputs must be an object") };
+        let mut env: Vec<V> = Vec::with_capacity(self.inputs.len() + self.steps.len());
+        let lc = RefCell::new(vec![V::Null; self.local_count]);
+        for inp in &self.inputs {
+            let v = match given.get(&inp.name) {
+                Some(v) => check_value(&inp.ty, from_json(v), &inp.name, &self.records)?,
+                None => match &inp.fallback {
+                    Some(f) => ev(f, &env, &lc)?,
+                    None => return fail(format!("missing input '{}'", inp.name)),
+                },
+            };
+            env.push(v);
+        }
+        for s in &self.steps {
+            let v = ev(s, &env, &lc)?;
+            env.push(v);
+        }
+        let mut out = Map::new();
+        for o in &self.outputs {
+            out.insert(o.name.clone(), to_json(&o.ty, &env[o.slot], &self.records));
+        }
+        Ok(out)
+    }
+}
+
+/// Check a Jet program and report every problem instead of stopping at the first. Returns the
+/// problems sorted by path and position; an empty list means the program loads. Problems in the
+/// program never make this fail; only a badly registered host function does.
+pub fn validate(source: &str, functions: &Functions) -> Result<Vec<Problem>, JetError> {
+    match serde_json::from_str::<Value>(source) {
+        Ok(v) => validate_value(&v, functions),
+        Err(e) => Ok(vec![json_problem(&e)]),
+    }
+}
+
+/// [`validate`] for a parsed JSON value.
+pub fn validate_value(source: &Value, functions: &Functions) -> Result<Vec<Problem>, JetError> {
+    let mut problems = match load(source, functions)? {
+        Ok(_) => Vec::new(),
+        Err(problems) => problems,
+    };
+    // Problem order, the same in every runtime: by section in reading order (program, types,
+    // inputs, steps, outputs), then by path, then by line and column.
+    problems.sort_by(|a, b| {
+        section(&a.path)
+            .cmp(&section(&b.path))
+            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
+            .then_with(|| a.column.unwrap_or(0).cmp(&b.column.unwrap_or(0)))
+    });
+    Ok(problems)
+}
+
+fn section(path: &str) -> i32 {
+    let head = path.split(['.', '[']).next().unwrap_or("");
+    ["program", "types", "inputs", "steps", "outputs"].iter().position(|s| *s == head).map_or(-1, |i| i as i32)
+}
+
+fn json_problem(e: &serde_json::Error) -> Problem {
+    Problem {
+        code: "invalid_json".into(),
+        message: format!("not valid JSON: {e}"),
+        path: "program".into(),
+        line: None,
+        column: None,
+        hint: None,
+    }
+}
+
+fn first_error(problems: Vec<Problem>) -> JetError {
+    let p = &problems[0];
+    JetError {
+        message: located(p),
+        code: p.code.clone(),
+        path: Some(p.path.clone()),
+        line: p.line,
+        column: p.column,
+        hint: p.hint.clone(),
+        problems: problems.clone(),
+    }
+}
+
+fn located(p: &Problem) -> String {
+    let mut loc = String::new();
+    if let (Some(line), Some(column)) = (p.line, p.column) {
+        if line > 1 {
+            loc = format!(", line {line}");
+        }
+        loc = format!("{loc}, column {column}");
+    }
+    format!("{}{}: {}", p.path, loc, p.message)
+}
+
+@@INCLUDE:support.rs@@
+
+// ------------------------------------------------------------------ load errors
+
+/// A problem found while loading, before it is located.
+#[derive(Debug)]
+struct LErr {
+    msg: String,
+    pos: Option<usize>,
+    code: &'static str,
+    hint: Option<String>,
+    /// A step that uses a name whose own definition failed: not reported again.
+    skipped: bool,
+}
+
+type L<T> = Result<T, LErr>;
+
+fn err(msg: impl Into<String>) -> LErr {
+    LErr { msg: msg.into(), pos: None, code: "invalid_program", hint: None, skipped: false }
+}
+
+fn err_at(msg: impl Into<String>, pos: Option<usize>, code: &'static str) -> LErr {
+    LErr { msg: msg.into(), pos, code, hint: None, skipped: false }
+}
+
+fn err_hint(msg: impl Into<String>, pos: Option<usize>, code: &'static str, hint: Option<String>) -> LErr {
+    LErr { msg: msg.into(), pos, code, hint, skipped: false }
+}
+
+/// The closest candidate to `name` for a "did you mean" hint: edit distance at most
+/// max(1, length / 3) and less than the name's length; ties go to the alphabetically first.
+fn suggest<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let len = name.chars().count() as i64;
+    let limit = (len / 3).max(1).min(len - 1);
+    let mut best: Option<&str> = None;
+    let mut best_d = limit + 1;
+    for c in candidates {
+        let d = distance(name, c) as i64;
+        if d < best_d || (d == best_d && best.is_some_and(|b| c < b)) {
+            best = Some(c);
+            best_d = d;
+        }
+    }
+    best.map(|b| format!("did you mean '{b}'?"))
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut cur = vec![i];
+        for j in 1..=b.len() {
+            let sub = prev[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            cur.push((prev[j] + 1).min(cur[j - 1] + 1).min(sub));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+// ------------------------------------------------------------------ language tables
+
+const KEYWORDS: &[&str] = &[@@KEYWORDS@@];
+
+// Binary operators: (token, precedence, non-associative). Unary operators and method names.
+const BINARY: &[(&str, i32, bool)] = &[
+@@BINARY@@
+];
+const UNARY: &[&str] = &[@@UNARY@@];
+const METHODS: &[&str] = &[@@METHODS@@];
+
+// Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
+// See generator/resolve.py for shapes and rules.
+const RESOLVE_TABLE: &[(&str, usize, &str, &str)] = &[
+@@RESOLVE@@
+];
+
+fn resolve_table() -> &'static HashMap<&'static str, (usize, &'static str, &'static str)> {
+    static T: OnceLock<HashMap<&'static str, (usize, &'static str, &'static str)>> = OnceLock::new();
+    T.get_or_init(|| RESOLVE_TABLE.iter().map(|&(k, op, rule, fnret)| (k, (op, rule, fnret))).collect())
+}
+
+fn binary_info(token: &str) -> Option<(i32, bool)> {
+    BINARY.iter().find(|b| b.0 == token).map(|b| (b.1, b.2))
+}
+
+fn is_keyword(s: &str) -> bool {
+    KEYWORDS.contains(&s)
+}
+
+fn is_name(s: &str) -> bool {
+    let mut cs = s.chars();
+    matches!(cs.next(), Some(c) if c == '_' || c.is_ascii_alphabetic()) && cs.all(|c| c == '_' || c.is_ascii_alphanumeric())
+}
+
+// ------------------------------------------------------------------ types
+// Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
+// name, or "?" for the element type of an empty list literal.
+
+const PRIMS: &[&str] = &["bool", "int", "double", "string", "json"];
+
+fn is_prim(t: &str) -> bool {
+    PRIMS.contains(&t)
+}
+fn is_list(t: &str) -> bool {
+    t.starts_with("list<")
+}
+fn el(t: &str) -> &str {
+    if is_list(t) {
+        &t[5..t.len() - 1]
+    } else {
+        "?"
+    }
+}
+fn list_of(t: &str) -> String {
+    format!("list<{t}>")
+}
+
+/// Parse and normalise a declared type string; `records` is the set of record names.
+fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
+    let mut toks: Vec<String> = Vec::new();
+    let cs: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    while i < cs.len() {
+        let c = cs[i];
+        if c.is_whitespace() {
+            i += 1;
+        } else if c == '_' || c.is_ascii_alphabetic() {
+            let start = i;
+            while i < cs.len() && (cs[i] == '_' || cs[i].is_ascii_alphanumeric()) {
+                i += 1;
+            }
+            toks.push(cs[start..i].iter().collect());
+        } else {
+            toks.push(c.to_string());
+            i += 1;
+        }
+    }
+    let bad = || err(format!("invalid type '{}'", src.trim()));
+    fn one(toks: &[String], i: &mut usize, records: &HashSet<String>, bad: &dyn Fn() -> LErr) -> L<String> {
+        let name = toks.get(*i).ok_or_else(bad)?.clone();
+        *i += 1;
+        if !is_name(&name) {
+            return Err(bad());
+        }
+        if name == "list" {
+            if toks.get(*i).map(String::as_str) != Some("<") {
+                return Err(bad());
+            }
+            *i += 1;
+            let t = one(toks, i, records, bad)?;
+            if toks.get(*i).map(String::as_str) != Some(">") {
+                return Err(bad());
+            }
+            *i += 1;
+            return Ok(list_of(&t));
+        }
+        if is_prim(&name) || records.contains(&name) {
+            return Ok(name);
+        }
+        let hint = suggest(&name, PRIMS.iter().copied().chain(records.iter().map(String::as_str)));
+        Err(err_hint(format!("unknown type '{name}'"), None, "unknown_type", hint))
+    }
+    let mut i = 0;
+    let t = one(&toks, &mut i, records, &bad)?;
+    if i != toks.len() {
+        return Err(bad());
+    }
+    Ok(t)
+}
+
+/// Smallest type both `a` and `b` fit in (int widens to double, "?" fits anything), or None.
+fn join_types(a: &str, b: &str) -> Option<String> {
+    if a == b || b == "?" {
+        return Some(a.to_string());
+    }
+    if a == "?" {
+        return Some(b.to_string());
+    }
+    if (a == "int" && b == "double") || (a == "double" && b == "int") {
+        return Some("double".into());
+    }
+    if is_list(a) && is_list(b) {
+        return join_types(el(a), el(b)).map(|j| list_of(&j));
+    }
+    None
+}
+
+fn assignable(from: &str, to: &str) -> bool {
+    join_types(from, to).as_deref() == Some(to)
+}
+
+/// The coarse shape used as a key into the resolve table.
+fn shape(t: &str) -> String {
+    if is_prim(t) {
+        return t.to_string();
+    }
+    if is_list(t) {
+        let e = el(t);
+        return list_of(if is_prim(e) || e == "?" { e } else { "*" });
+    }
+    if t == "?" { "?".into() } else { "*".into() }
+}
+
+// ------------------------------------------------------------------ lexer
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TK {
+    Int,
+    Double,
+    Str,
+    Ident,
+    Kw,
+    Punct,
+    Eof,
+}
+
+#[derive(Debug, Clone)]
+struct Tok {
+    kind: TK,
+    text: String,
+    pos: usize,
+    v: V,
+}
+
+fn syntax_error(msg: impl Into<String>, pos: usize) -> LErr {
+    err_at(msg, Some(pos), "syntax")
+}
+
+fn punctuation() -> &'static Vec<&'static str> {
+    static P: OnceLock<Vec<&'static str>> = OnceLock::new();
+    P.get_or_init(|| {
+        let mut out: Vec<&'static str> = Vec::new();
+        let all = ["=>", "(", ")", "[", "]", ",", ".", "?", ":"].into_iter().chain(BINARY.iter().map(|b| b.0)).chain(UNARY.iter().copied());
+        for p in all {
+            let first = p.chars().next().unwrap_or(' ');
+            if !(first == '_' || first.is_ascii_alphabetic()) && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+        out.sort_by_key(|p| std::cmp::Reverse(p.chars().count())); // stable: longest first
+        out
+    })
+}
+
+const MAX_EXACT_INT: i64 = (1i64 << 53) - 1;
+
+/// Tokenize an expression. Positions count Unicode code points.
+fn tokenize(src: &str) -> L<Vec<Tok>> {
+    let cs: Vec<char> = src.chars().collect();
+    let n = cs.len();
+    let at = |j: usize| -> char { if j < n { cs[j] } else { '\0' } };
+    let digit = |c: char| c.is_ascii_digit();
+    let ident_start = |c: char| c == '_' || c.is_ascii_alphabetic();
+    let text_of = |a: usize, b: usize| -> String { cs[a..b].iter().collect() };
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < n {
+        let c = cs[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        if digit(c) {
+            while digit(at(i)) {
+                i += 1;
+            }
+            let mut dbl = false;
+            if at(i) == '.' && digit(at(i + 1)) {
+                dbl = true;
+                i += 1;
+                while digit(at(i)) {
+                    i += 1;
+                }
+            }
+            if at(i) == 'e' || at(i) == 'E' {
+                let mut j = i + 1;
+                if at(j) == '+' || at(j) == '-' {
+                    j += 1;
+                }
+                if digit(at(j)) {
+                    dbl = true;
+                    i = j;
+                    while digit(at(i)) {
+                        i += 1;
+                    }
+                }
+            }
+            let text = text_of(start, i);
+            if ident_start(at(i)) {
+                return Err(syntax_error(format!("invalid number '{}{}'", text, at(i)), start));
+            }
+            let b = text.as_bytes();
+            if b.len() > 1 && b[0] == b'0' && b[1].is_ascii_digit() {
+                return Err(syntax_error(format!("invalid number '{text}' (leading zero)"), start));
+            }
+            if dbl {
+                match text.parse::<f64>() {
+                    Ok(v) if v.is_finite() => toks.push(Tok { kind: TK::Double, text, pos: start, v: V::Double(v) }),
+                    _ => return Err(syntax_error(format!("double literal out of range: {text}"), start)),
+                }
+            } else {
+                match text.parse::<i64>() {
+                    Ok(v) if v <= MAX_EXACT_INT => toks.push(Tok { kind: TK::Int, text, pos: start, v: V::Int(v) }),
+                    _ => return Err(syntax_error(format!("integer literal out of range: {text}"), start)),
+                }
+            }
+            continue;
+        }
+        if ident_start(c) {
+            while ident_start(at(i)) || digit(at(i)) {
+                i += 1;
+            }
+            let text = text_of(start, i);
+            let kind = if is_keyword(&text) { TK::Kw } else { TK::Ident };
+            toks.push(Tok { kind, text, pos: start, v: V::Null });
+            continue;
+        }
+        if c == '\'' || c == '"' {
+            i += 1;
+            let mut s = String::new();
+            loop {
+                if i >= n {
+                    return Err(syntax_error("unterminated string", start));
+                }
+                let ch = cs[i];
+                if ch == c {
+                    i += 1;
+                    break;
+                }
+                if ch != '\\' {
+                    s.push(ch);
+                    i += 1;
+                    continue;
+                }
+                let e = at(i + 1);
+                i += 2;
+                match e {
+                    '\\' | '\'' | '"' => s.push(e),
+                    'n' => s.push('\n'),
+                    't' => s.push('\t'),
+                    'r' => s.push('\r'),
+                    'u' => {
+                        // \u{XXXX}: 1 to 6 hex digits, a Unicode scalar value
+                        let mut j = i;
+                        let mut cp: Option<u32> = None;
+                        if at(j) == '{' {
+                            j += 1;
+                            let hex_start = j;
+                            while at(j).is_ascii_hexdigit() && j - hex_start < 6 {
+                                j += 1;
+                            }
+                            if j > hex_start && at(j) == '}' {
+                                cp = u32::from_str_radix(&text_of(hex_start, j), 16).ok();
+                                j += 1;
+                            }
+                        }
+                        match cp.and_then(char::from_u32) {
+                            Some(ch) => {
+                                s.push(ch);
+                                i = j;
+                            }
+                            None => return Err(syntax_error("invalid \\u escape, expected \\u{XXXX}", i - 2)),
+                        }
+                    }
+                    _ => {
+                        let shown = if e == '\0' { String::new() } else { e.to_string() };
+                        return Err(syntax_error(format!("invalid escape '\\{shown}'"), i - 2));
+                    }
+                }
+            }
+            toks.push(Tok { kind: TK::Str, text: text_of(start, i), pos: start, v: V::Str(s.into()) });
+            continue;
+        }
+        let p = punctuation().iter().find(|p| {
+            let pc: Vec<char> = p.chars().collect();
+            i + pc.len() <= n && cs[i..i + pc.len()] == pc[..]
+        });
+        match p {
+            Some(p) => {
+                toks.push(Tok { kind: TK::Punct, text: p.to_string(), pos: start, v: V::Null });
+                i += p.chars().count();
+            }
+            None => return Err(syntax_error(format!("unexpected character '{c}'"), start)),
+        }
+    }
+    toks.push(Tok { kind: TK::Eof, text: "end of expression".into(), pos: n, v: V::Null });
+    Ok(toks)
+}
+
+// ------------------------------------------------------------------ parser (precedence climbing)
+
+/// An untyped expression node, as parsed.
+#[derive(Debug)]
+struct Ast {
+    k: A,
+    pos: usize,
+}
+
+#[derive(Debug)]
+enum A {
+    Lit(V, &'static str),
+    List(Vec<Ast>),
+    Name(String),
+    Field(Box<Ast>, String),
+    Index(Box<Ast>, Box<Ast>),
+    /// obj.name(args), or name(args) with obj None
+    Call(Option<Box<Ast>>, String, Vec<Ast>),
+    Lambda(String, Box<Ast>),
+    Cond(Box<Ast>, Box<Ast>, Box<Ast>),
+    Binary(String, Box<Ast>, Box<Ast>),
+    Unary(String, Box<Ast>),
+}
+
+fn parse(src: &str) -> L<Ast> {
+    let mut p = Parser { toks: tokenize(src)?, i: 0 };
+    let e = p.expr()?;
+    if p.peek().kind != TK::Eof {
+        return Err(syntax_error(format!("unexpected '{}'", p.peek().text), p.peek().pos));
+    }
+    Ok(e)
+}
+
+struct Parser {
+    toks: Vec<Tok>,
+    i: usize,
+}
+
+fn is_op(t: &Tok, text: &str) -> bool {
+    (t.kind == TK::Punct || t.kind == TK::Kw) && t.text == text
+}
+
+fn bin_info(t: &Tok) -> Option<(i32, bool)> {
+    if t.kind == TK::Punct || t.kind == TK::Kw {
+        binary_info(&t.text)
+    } else {
+        None
+    }
+}
+
+impl Parser {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.i]
+    }
+
+    fn accept(&mut self, text: &str) -> bool {
+        if is_op(self.peek(), text) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expect(&mut self, text: &str) -> L<()> {
+        if !self.accept(text) {
+            return Err(syntax_error(format!("expected '{}' but found '{}'", text, self.peek().text), self.peek().pos));
+        }
+        Ok(())
+    }
+
+    fn expr(&mut self) -> L<Ast> {
+        let pos = self.peek().pos;
+        if self.accept("if") {
+            let c = self.expr()?;
+            self.expect("then")?;
+            let a = self.expr()?;
+            self.expect("else")?;
+            let b = self.expr()?;
+            return Ok(Ast { k: A::Cond(Box::new(c), Box::new(a), Box::new(b)), pos });
+        }
+        let c = self.binary(1)?;
+        if self.accept("?") {
+            let a = self.expr()?;
+            self.expect(":")?;
+            let b = self.expr()?;
+            let pos = c.pos;
+            return Ok(Ast { k: A::Cond(Box::new(c), Box::new(a), Box::new(b)), pos });
+        }
+        Ok(c)
+    }
+
+    fn binary(&mut self, min: i32) -> L<Ast> {
+        let mut l = self.unary()?;
+        loop {
+            let t = self.peek().clone();
+            let Some((prec, nonassoc)) = bin_info(&t) else { return Ok(l) };
+            if prec < min {
+                return Ok(l);
+            }
+            self.i += 1;
+            let r = self.binary(prec + 1)?;
+            l = Ast { k: A::Binary(t.text.clone(), Box::new(l), Box::new(r)), pos: t.pos };
+            if let Some((next, _)) = bin_info(self.peek()) {
+                if nonassoc && next == prec {
+                    let msg = format!("'{}' and '{}' do not chain; use parentheses or &&", t.text, self.peek().text);
+                    return Err(syntax_error(msg, self.peek().pos));
+                }
+            }
+        }
+    }
+
+    fn unary(&mut self) -> L<Ast> {
+        let t = self.peek().clone();
+        if (t.kind == TK::Punct || t.kind == TK::Kw) && UNARY.contains(&t.text.as_str()) {
+            self.i += 1;
+            let arg = self.unary()?;
+            return Ok(Ast { k: A::Unary(t.text, Box::new(arg)), pos: t.pos });
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> L<Ast> {
+        let mut e = self.primary()?;
+        loop {
+            let pos = self.peek().pos;
+            if self.accept(".") {
+                let name = self.toks[self.i].clone();
+                self.i += 1;
+                if name.kind != TK::Ident {
+                    return Err(syntax_error(format!("expected a name after '.' but found '{}'", name.text), name.pos));
+                }
+                if is_op(self.peek(), "(") {
+                    let args = self.call_args()?;
+                    e = Ast { k: A::Call(Some(Box::new(e)), name.text, args), pos: name.pos };
+                } else {
+                    e = Ast { k: A::Field(Box::new(e), name.text), pos: name.pos };
+                }
+            } else if self.accept("[") {
+                let index = self.expr()?;
+                self.expect("]")?;
+                e = Ast { k: A::Index(Box::new(e), Box::new(index)), pos };
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    fn call_args(&mut self) -> L<Vec<Ast>> {
+        self.expect("(")?;
+        let mut args = Vec::new();
+        if self.accept(")") {
+            return Ok(args);
+        }
+        loop {
+            let t = self.peek().clone();
+            if t.kind == TK::Ident && is_op(&self.toks[self.i + 1], "=>") {
+                self.i += 2;
+                let body = self.expr()?;
+                args.push(Ast { k: A::Lambda(t.text, Box::new(body)), pos: t.pos });
+            } else {
+                args.push(self.expr()?);
+            }
+            if !self.accept(",") {
+                break;
+            }
+        }
+        self.expect(")")?;
+        Ok(args)
+    }
+
+    fn primary(&mut self) -> L<Ast> {
+        let t = self.toks[self.i].clone();
+        self.i += 1;
+        match t.kind {
+            TK::Int => return Ok(Ast { k: A::Lit(t.v, "int"), pos: t.pos }),
+            TK::Double => return Ok(Ast { k: A::Lit(t.v, "double"), pos: t.pos }),
+            TK::Str => return Ok(Ast { k: A::Lit(t.v, "string"), pos: t.pos }),
+            TK::Ident => {
+                // f(a, b) is the same call as a.f(b).
+                if is_op(self.peek(), "(") {
+                    let args = self.call_args()?;
+                    return Ok(Ast { k: A::Call(None, t.text, args), pos: t.pos });
+                }
+                return Ok(Ast { k: A::Name(t.text), pos: t.pos });
+            }
+            _ => {}
+        }
+        if t.kind == TK::Kw && (t.text == "true" || t.text == "false") {
+            return Ok(Ast { k: A::Lit(V::Bool(t.text == "true"), "bool"), pos: t.pos });
+        }
+        if is_op(&t, "(") {
+            let e = self.expr()?;
+            self.expect(")")?;
+            return Ok(e);
+        }
+        if is_op(&t, "[") {
+            let mut items = Vec::new();
+            if !self.accept("]") {
+                loop {
+                    items.push(self.expr()?);
+                    if !self.accept(",") {
+                        break;
+                    }
+                }
+                self.expect("]")?;
+            }
+            return Ok(Ast { k: A::List(items), pos: t.pos });
+        }
+        let msg = if t.kind == TK::Eof { "unexpected end of expression".to_string() } else { format!("unexpected '{}'", t.text) };
+        Err(syntax_error(msg, t.pos))
+    }
+}
+
+// ------------------------------------------------------------------ internal representation
+
+#[derive(Debug, Clone)]
+struct Field {
+    name: String,
+    ty: String,
+}
+
+type Records = HashMap<String, Vec<Field>>;
+
+struct Input {
+    name: String,
+    ty: String,
+    fallback: Option<TNode>,
+}
+
+struct Output {
+    name: String,
+    slot: usize,
+    ty: String,
+}
+
+struct CustomFn {
+    params: Vec<String>,
+    ret: String,
+    f: HostFn,
+}
+
+/// A checked, typed expression node: what the evaluator runs.
+struct TNode {
+    k: N,
+    t: String,
+}
+
+enum N {
+    Lit(V),
+    List(Vec<TNode>),
+    Global(usize),
+    Local(usize),
+    /// A record field, by its position in the record's declared fields.
+    Field(Box<TNode>, usize),
+    Cond(Box<TNode>, Box<TNode>, Box<TNode>),
+    Op(usize, Vec<TNode>),
+    Custom(Box<CustomCall>),
+    Lambda(usize, Box<TNode>),
+}
+
+struct CustomCall {
+    name: String,
+    f: HostFn,
+    params: Vec<String>,
+    ret: String,
+    records: Arc<Records>,
+    args: Vec<TNode>,
+}
+
+// ------------------------------------------------------------------ checker: AST -> typed nodes
+
+/// Type of a name whose definition failed to load; names that use it are skipped, not reported.
+const FAILED: &str = "!";
+
+type Scope = HashMap<String, (usize, String)>;
+
+struct Checker {
+    records: Arc<Records>,
+    globals: HashMap<String, (usize, String)>,
+    customs: HashMap<String, CustomFn>,
+    locals: usize,       // number of lambda slots allocated
+    constant: bool,      // true while checking an input default
+    values: Vec<String>, // every input and step name, checked or not, for hints
+}
+
+fn describe(name: &str, types: &[String]) -> String {
+    let rest = if types.len() > 1 { format!(" with ({})", types[1..].join(", ")) } else { String::new() };
+    format!("no '{}' method for {}{}", name, types[0], rest)
+}
+
+impl Checker {
+    fn check(&mut self, a: &Ast, scope: &Scope) -> L<TNode> {
+        match &a.k {
+            A::Lit(v, t) => Ok(TNode { k: N::Lit(v.clone()), t: t.to_string() }),
+            A::List(xs) => {
+                let mut items = Vec::new();
+                let mut t = "?".to_string();
+                for x in xs {
+                    let n = self.check(x, scope)?;
+                    match join_types(&t, &n.t) {
+                        Some(j) => t = j,
+                        None => {
+                            let msg = format!("list items have different types: {} and {}", t, n.t);
+                            return Err(err_at(msg, Some(x.pos), "type_mismatch"));
+                        }
+                    }
+                    items.push(n);
+                }
+                Ok(TNode { k: N::List(items), t: list_of(&t) })
+            }
+            A::Name(name) => {
+                if self.constant {
+                    let msg = format!("a default value must be a literal, but uses '{name}'");
+                    return Err(err_at(msg, Some(a.pos), "not_constant"));
+                }
+                if let Some((slot, t)) = scope.get(name) {
+                    return Ok(TNode { k: N::Local(*slot), t: t.clone() });
+                }
+                if let Some((slot, t)) = self.globals.get(name) {
+                    if t == FAILED {
+                        let mut e = err_at(format!("'{name}' is invalid"), Some(a.pos), "invalid_program");
+                        e.skipped = true;
+                        return Err(e);
+                    }
+                    return Ok(TNode { k: N::Global(*slot), t: t.clone() });
+                }
+                let hint = suggest(name, scope.keys().map(String::as_str).chain(self.values.iter().map(String::as_str)));
+                Err(err_hint(format!("unknown name '{name}'"), Some(a.pos), "unknown_name", hint))
+            }
+            A::Field(obj, name) => {
+                let obj = self.check(obj, scope)?;
+                if obj.t == "json" {
+                    // j.key is sugar for j['key'].
+                    let (op, rule, _) = resolve_table()["index:[](json,string)"];
+                    let key = TNode { k: N::Lit(V::Str(name.as_str().into())), t: "string".into() };
+                    return Ok(TNode { k: N::Op(op, vec![obj, key]), t: rule.to_string() });
+                }
+                let fields = self.records.get(&obj.t).cloned().unwrap_or_default();
+                match fields.iter().position(|f| &f.name == name) {
+                    Some(i) => {
+                        let t = fields[i].ty.clone();
+                        Ok(TNode { k: N::Field(Box::new(obj), i), t })
+                    }
+                    None => {
+                        let hint = suggest(name, fields.iter().map(|f| f.name.as_str()));
+                        Err(err_hint(format!("{} has no field '{}'", obj.t, name), Some(a.pos), "unknown_field", hint))
+                    }
+                }
+            }
+            A::Cond(c, x, y) => {
+                let cn = self.check(c, scope)?;
+                if cn.t != "bool" {
+                    return Err(err_at(format!("condition must be bool, got {}", cn.t), Some(c.pos), "type_mismatch"));
+                }
+                let xn = self.check(x, scope)?;
+                let yn = self.check(y, scope)?;
+                match join_types(&xn.t, &yn.t) {
+                    Some(t) => Ok(TNode { k: N::Cond(Box::new(cn), Box::new(xn), Box::new(yn)), t }),
+                    None => {
+                        let msg = format!("'then' and 'else' have different types: {} and {}", xn.t, yn.t);
+                        Err(err_at(msg, Some(a.pos), "type_mismatch"))
+                    }
+                }
+            }
+            A::Binary(op, l, r) => self.resolve("binary", op, &[l, r], scope, a.pos),
+            A::Unary(op, x) => self.resolve("unary", op, &[x], scope, a.pos),
+            A::Index(obj, index) => self.resolve("index", "[]", &[obj, index], scope, a.pos),
+            A::Call(obj, name, args) => {
+                let all: Vec<&Ast> = obj.iter().map(|o| &**o).chain(args.iter()).collect();
+                if all.is_empty() {
+                    return Err(err_at(format!("'{name}' needs at least one argument"), Some(a.pos), "invalid_call"));
+                }
+                self.resolve("method", name, &all, scope, a.pos)
+            }
+            A::Lambda(..) => Err(syntax_error("unexpected lambda", a.pos)),
+        }
+    }
+
+    /// A call to a function registered by the host: arguments must fit its declared signature.
+    fn custom(&mut self, name: &str, arg_asts: &[&Ast], scope: &Scope, pos: usize) -> L<TNode> {
+        if let Some(l) = arg_asts.iter().find(|x| matches!(x.k, A::Lambda(..))) {
+            let msg = format!("'{name}' is a host function and cannot take a lambda");
+            return Err(err_at(msg, Some(l.pos), "invalid_call"));
+        }
+        let args = arg_asts.iter().map(|x| self.check(x, scope)).collect::<L<Vec<TNode>>>()?;
+        let custom = &self.customs[name];
+        // Any value can be handed to a json parameter.
+        let ok = args.len() == custom.params.len()
+            && args.iter().zip(&custom.params).all(|(x, p)| p == "json" || assignable(&x.t, p));
+        if !ok {
+            let got: Vec<String> = args.iter().map(|x| x.t.clone()).collect();
+            let msg = format!(
+                "{}; expected {}.{}({})",
+                describe(name, &got),
+                custom.params[0],
+                name,
+                custom.params[1..].join(", ")
+            );
+            return Err(err_at(msg, Some(pos), "type_mismatch"));
+        }
+        let call = CustomCall {
+            name: name.to_string(),
+            f: custom.f.clone(),
+            params: custom.params.clone(),
+            ret: custom.ret.clone(),
+            records: self.records.clone(),
+            args,
+        };
+        Ok(TNode { k: N::Custom(Box::new(call)), t: custom.ret.clone() })
+    }
+
+    /// Look the call up in the generated resolve table and apply its result rule.
+    fn resolve(&mut self, kind: &str, token: &str, arg_asts: &[&Ast], scope: &Scope, pos: usize) -> L<TNode> {
+        if kind == "method" && !METHODS.contains(&token) {
+            if !self.customs.contains_key(token) {
+                let hint = suggest(token, METHODS.iter().copied().chain(self.customs.keys().map(String::as_str)));
+                return Err(err_hint(format!("unknown method '{token}'"), Some(pos), "unknown_method", hint));
+            }
+            return self.custom(token, arg_asts, scope, pos);
+        }
+        let mut checked: Vec<Option<TNode>> = Vec::new();
+        for x in arg_asts {
+            checked.push(if matches!(x.k, A::Lambda(..)) { None } else { Some(self.check(x, scope)?) });
+        }
+        let types: Vec<String> = checked.iter().map(|x| x.as_ref().map_or("fn".to_string(), |n| n.t.clone())).collect();
+        let shapes: Vec<String> = types.iter().map(|t| if t == "fn" { t.clone() } else { shape(t) }).collect();
+        let key = format!("{}:{}({})", kind, token, shapes.join(","));
+        let no_match = || {
+            if kind == "method" {
+                err_at(describe(token, &types), Some(pos), "type_mismatch")
+            } else {
+                err_at(format!("cannot apply '{}' to {}", token, types.join(" and ")), Some(pos), "type_mismatch")
+            }
+        };
+        let Some(&(op, rule, fnret)) = resolve_table().get(key.as_str()) else { return Err(no_match()) };
+
+        let mut fn_type: Option<String> = None;
+        let mut out = Vec::new();
+        for (x, c) in arg_asts.iter().zip(checked) {
+            if let Some(n) = c {
+                out.push(n);
+                continue;
+            }
+            let A::Lambda(param, body) = &x.k else { unreachable!() };
+            let elem = el(&types[0]).to_string();
+            if elem.contains('?') {
+                return Err(err_at("cannot infer the element type of '[]' here", Some(pos), "type_mismatch"));
+            }
+            if scope.contains_key(param) || self.globals.contains_key(param) {
+                let msg = format!("lambda parameter '{param}' shadows an existing name");
+                return Err(err_at(msg, Some(x.pos), "shadowing"));
+            }
+            let slot = self.locals;
+            self.locals += 1;
+            let mut inner = scope.clone();
+            inner.insert(param.clone(), (slot, elem));
+            let body_node = self.check(body, &inner)?;
+            let wanted: Vec<&str> = if fnret.is_empty() { Vec::new() } else { fnret.split('|').collect() }; // e.g. "int|double|string": any of them
+            if !wanted.is_empty() && !wanted.iter().any(|w| assignable(&body_node.t, w)) {
+                let msg = format!("'{}' needs a lambda returning {}, got {}", token, wanted.join(" or "), body_node.t);
+                return Err(err_at(msg, Some(body.pos), "type_mismatch"));
+            }
+            fn_type = Some(body_node.t.clone());
+            out.push(TNode { k: N::Lambda(slot, Box::new(body_node)), t: "fn".into() });
+        }
+
+        let t = match rule {
+            "$0" => Some(types[0].clone()),
+            "el$0" => Some(el(&types[0]).to_string()),
+            "join$0$1" => join_types(&types[0], &types[1]),
+            "list$fn" => Some(list_of(fn_type.as_deref().unwrap_or("?"))),
+            _ => Some(rule.to_string()),
+        };
+        match t {
+            Some(t) => Ok(TNode { k: N::Op(op, out), t }),
+            None => Err(no_match()),
+        }
+    }
+}
+
+// ------------------------------------------------------------------ evaluator
+
+fn lambda<'a>(n: &'a TNode, env: &'a [V], lc: &'a RefCell<Vec<V>>) -> impl Fn(V) -> R<V> + 'a {
+    let N::Lambda(slot, body) = &n.k else { unreachable!("expected a lambda") };
+    let slot = *slot;
+    move |x| {
+        lc.borrow_mut()[slot] = x;
+        ev(body, env, lc)
+    }
+}
+
+fn ev(n: &TNode, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+    match &n.k {
+        N::Op(op, args) => ev_op(*op, args, env, lc),
+        N::Global(slot) => Ok(env[*slot].clone()),
+        N::Local(slot) => Ok(lc.borrow()[*slot].clone()),
+        N::Lit(v) => Ok(v.clone()),
+        N::Field(obj, i) => match ev(obj, env, lc)? {
+            V::Obj(o) => Ok(o[*i].1.clone()),
+            _ => unreachable!("expected a record"),
+        },
+        N::Cond(c, a, b) => {
+            if ev(c, env, lc)?.bool() {
+                ev(a, env, lc)
+            } else {
+                ev(b, env, lc)
+            }
+        }
+        N::List(items) => Ok(V::List(Arc::new(items.iter().map(|x| ev(x, env, lc)).collect::<R<Vec<V>>>()?))),
+        N::Custom(c) => call_custom(c, env, lc),
+        N::Lambda(..) => unreachable!("a lambda outside a call"),
+    }
+}
+
+fn call_custom(c: &CustomCall, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+    let mut args = Vec::with_capacity(c.args.len());
+    for (a, p) in c.args.iter().zip(&c.params) {
+        args.push(to_json(p, &ev(a, env, lc)?, &c.records));
+    }
+    let result = match (c.f)(&args) {
+        Ok(v) => v,
+        Err(e) => {
+            return match e.downcast::<JetRuntimeError>() {
+                Ok(jet) => fail(jet.message),
+                Err(e) => fail(format!("{}() failed: {}", c.name, e)),
+            }
+        }
+    };
+    check_value(&c.ret, from_json(&result), &format!("{}() result", c.name), &c.records)
+}
+
+// A lazy json operand is generated as `Ok(ev(..)?)`, like every other lazy operand.
+#[allow(unused_variables, clippy::needless_question_mark)]
+fn ev_op(op: usize, args: &[TNode], env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+    match op {
+@@EVAL_CASES@@
+        _ => unreachable!("unknown op {op}"),
+    }
+}
+
+// Operator implementations from langs/rust/ops.rs, private to this crate.
+mod ops {
+    use super::*;
+
+@@OPS@@
+}
+
+// ------------------------------------------------------------------ JSON in and out
+
+fn from_json(v: &Value) -> V {
+    match v {
+        Value::Null => V::Null,
+        Value::Bool(b) => V::Bool(*b),
+        Value::Number(n) => match n.as_i64() {
+            Some(i) => V::Int(i),
+            None => V::Double(n.as_f64().unwrap_or(f64::NAN)),
+        },
+        Value::String(s) => V::Str(s.as_str().into()),
+        Value::Array(xs) => V::List(Arc::new(xs.iter().map(from_json).collect())),
+        Value::Object(o) => V::Obj(Arc::new(o.iter().map(|(k, x)| (k.as_str().into(), from_json(x))).collect())),
+    }
+}
+
+/// A plain value as JSON. NaN and infinities, which JSON cannot hold, become null.
+fn plain_json(v: &V) -> Value {
+    match v {
+        V::Null => Value::Null,
+        V::Bool(b) => Value::Bool(*b),
+        V::Int(i) => Value::from(*i),
+        V::Double(d) => Value::from(*d),
+        V::Str(s) => Value::String(s.to_string()),
+        V::List(xs) => Value::Array(xs.iter().map(plain_json).collect()),
+        V::Obj(o) => Value::Object(o.iter().map(|(k, x)| (k.to_string(), plain_json(x))).collect()),
+    }
+}
+
+/// A value of type t as JSON: doubles stay doubles even when computed from ints.
+fn to_json(t: &str, v: &V, records: &Records) -> Value {
+    if t == "double" {
+        return Value::from(v.clone().num());
+    }
+    if is_prim(t) {
+        return plain_json(v);
+    }
+    if is_list(t) {
+        let e = el(t);
+        let V::List(xs) = v else { unreachable!("expected a list") };
+        return Value::Array(xs.iter().map(|x| to_json(e, x, records)).collect());
+    }
+    let V::Obj(o) = v else { unreachable!("expected a record") };
+    Value::Object(records[t].iter().zip(o.iter()).map(|(f, (k, x))| (k.to_string(), to_json(&f.ty, x, records))).collect())
+}
+
+/// Check a value against a declared type; returns it with ints in double places as doubles and
+/// record fields in declared order.
+fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
+    match t {
+        "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: expected bool")) },
+        "int" => {
+            return match v {
+                V::Int(_) => Ok(v),
+                V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
+                _ => fail(format!("{path}: expected int")),
+            }
+        }
+        "double" => {
+            return match v {
+                V::Int(i) => Ok(V::Double(i as f64)),
+                V::Double(_) => Ok(v),
+                _ => fail(format!("{path}: expected double")),
+            }
+        }
+        "string" => return if matches!(v, V::Str(_)) { Ok(v) } else { fail(format!("{path}: expected string")) },
+        "json" => return Ok(v),
+        _ => {}
+    }
+    if is_list(t) {
+        let V::List(xs) = v else { return fail(format!("{path}: expected list")) };
+        let e = el(t);
+        let mut out = Vec::with_capacity(xs.len());
+        for (i, x) in xs.iter().enumerate() {
+            out.push(check_value(e, x.clone(), &format!("{path}[{i}]"), records)?);
+        }
+        return Ok(V::List(Arc::new(out)));
+    }
+    let V::Obj(o) = v else { return fail(format!("{path}: expected {t}")) };
+    let mut rec = Vec::new();
+    for f in &records[t] {
+        let Some((_, fv)) = o.iter().rev().find(|(k, _)| **k == *f.name) else {
+            return fail(format!("{path}: missing field '{}'", f.name));
+        };
+        rec.push((Str::from(f.name.as_str()), check_value(&f.ty, fv.clone(), &format!("{path}.{}", f.name), records)?));
+    }
+    Ok(V::Obj(Arc::new(rec)))
+}
+
+// ------------------------------------------------------------------ program loading
+
+const TOP_KEYS: &[&str] = &["jet", "description", "types", "inputs", "steps", "outputs"];
+
+/// Parse a host function signature such as "string, string -> bool".
+fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<String>) -> L<(Vec<String>, String)> {
+    let where_ = format!("function '{name}'");
+    if !is_name(name) || is_keyword(name) {
+        return Err(err(format!("{where_}: invalid name")));
+    }
+    if METHODS.contains(&name) {
+        return Err(err(format!("{where_}: '{name}' is a built-in method and cannot be replaced")));
+    }
+    let Some(arrow) = sig.rfind("->") else {
+        return Err(err(format!("{where_}: expected a signature like \"string, string -> bool\"")));
+    };
+    let mut ps = Vec::new();
+    let mut depth = 0;
+    let mut cur = String::new();
+    for c in sig[..arrow].chars() {
+        if c == '<' {
+            depth += 1;
+        }
+        if c == '>' {
+            depth -= 1;
+        }
+        if c == ',' && depth == 0 {
+            ps.push(std::mem::take(&mut cur));
+        } else {
+            cur.push(c);
+        }
+    }
+    ps.push(cur);
+    let parsed = (|| {
+        let params = ps.iter().filter(|p| !p.trim().is_empty()).map(|p| parse_type(p, records)).collect::<L<Vec<String>>>()?;
+        if params.is_empty() {
+            return Err(err("needs at least one parameter (the value it is called on)"));
+        }
+        Ok((params, parse_type(&sig[arrow + 2..], records)?))
+    })();
+    parsed.map_err(|mut e| {
+        e.msg = format!("{where_}: {}", e.msg);
+        e
+    })
+}
+
+/// Collects located problems while loading.
+struct Problems {
+    list: Vec<Problem>,
+}
+
+impl Problems {
+    /// A located problem for `r`'s error, if any; `text` is the expression that error positions
+    /// point into, for line and column.
+    fn at<T>(&mut self, where_: &str, text: &str, r: L<T>) -> Option<T> {
+        match r {
+            Ok(v) => Some(v),
+            Err(e) => {
+                if !e.skipped {
+                    let (mut line, mut column) = (None, None);
+                    if let Some(pos) = e.pos {
+                        let before: Vec<char> = text.chars().take(pos).collect();
+                        let nl = before.iter().rposition(|c| *c == '\n');
+                        line = Some(before.iter().filter(|c| **c == '\n').count() + 1);
+                        column = Some(pos - nl.map_or(0, |i| i + 1) + 1);
+                    }
+                    self.list.push(Problem {
+                        code: e.code.to_string(),
+                        message: e.msg,
+                        path: where_.to_string(),
+                        line,
+                        column,
+                        hint: e.hint,
+                    });
+                }
+                None
+            }
+        }
+    }
+}
+
+fn object(v: &Value) -> L<&Map<String, Value>> {
+    v.as_object().ok_or_else(|| err("expected an object"))
+}
+
+/// Load and check a program. Err for a badly registered host function (a bug in the app, not in
+/// the rules); otherwise Ok with the program or with every problem found.
+fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
+    let mut pr = Problems { list: Vec::new() };
+    macro_rules! done {
+        () => {
+            return Ok(Err(pr.list))
+        };
+    }
+
+    let top = pr.at("program", "", (|| {
+        let top = object(p)?;
+        for k in top.keys() {
+            if !TOP_KEYS.contains(&k.as_str()) {
+                return Err(err_hint(format!("unknown key '{k}'"), None, "invalid_program", suggest(k, TOP_KEYS.iter().copied())));
+            }
+        }
+        if top.get("jet").and_then(Value::as_str) != Some(VERSION) {
+            return Err(err(format!("expected \"jet\": \"{VERSION}\"")));
+        }
+        Ok(top)
+    })());
+    let Some(top) = top else { done!() };
+
+    let mut names: HashSet<String> = HashSet::new();
+    let mut declare = |pr: &mut Problems, name: &str, where_: &str| -> bool {
+        let r = if !is_name(name) || is_keyword(name) {
+            Err(err(format!("invalid name '{name}'")))
+        } else if !names.insert(name.to_string()) {
+            Err(err(format!("'{name}' is declared more than once")))
+        } else {
+            Ok(())
+        };
+        pr.at(where_, "", r).is_some()
+    };
+
+    // Records. Problems here make every later check unreliable, so they end the check.
+    let empty = Map::new();
+    let types = match top.get("types") {
+        None => &empty,
+        Some(v) => match pr.at("types", "", object(v)) {
+            Some(o) => o,
+            None => done!(),
+        },
+    };
+    let record_names: HashSet<String> = types.keys().cloned().collect();
+    for name in types.keys() {
+        let where_ = format!("types.{name}");
+        let builtin = if is_prim(name) || name == "list" { Err(err(format!("'{name}' is a built-in type"))) } else { Ok(()) };
+        pr.at(&where_, "", builtin);
+        declare(&mut pr, name, &where_);
+    }
+    let before = pr.list.len();
+    let mut records: Records = HashMap::new();
+    for (name, fields) in types {
+        let Some(fs) = pr.at(&format!("types.{name}"), "", object(fields)) else { continue };
+        let mut list = Vec::new();
+        for (f, ts) in fs {
+            let r = (|| {
+                if !is_name(f) || is_keyword(f) {
+                    return Err(err(format!("invalid field name '{f}'")));
+                }
+                let Some(ts) = ts.as_str() else { return Err(err("expected a type string")) };
+                Ok(Field { name: f.clone(), ty: parse_type(ts, &record_names)? })
+            })();
+            if let Some(field) = pr.at(&format!("types.{name}.{f}"), "", r) {
+                list.push(field);
+            }
+        }
+        records.insert(name.clone(), list);
+    }
+    if pr.list.len() > before || pr.list.iter().any(|p| p.path.starts_with("types")) {
+        done!();
+    }
+    fn visit(name: &str, path: &mut Vec<String>, state: &mut HashMap<String, u8>, records: &Records) -> L<()> {
+        match state.get(name) {
+            Some(2) => return Ok(()),
+            Some(1) => {
+                let cycle = path.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(" -> ");
+                return Err(err_at(format!("record cycle: {cycle}"), None, "cycle"));
+            }
+            _ => {}
+        }
+        state.insert(name.to_string(), 1);
+        path.push(name.to_string());
+        for f in &records[name] {
+            // A record directly containing itself could never be built; list<Self> is fine.
+            if records.contains_key(&f.ty) {
+                visit(&f.ty, path, state, records)?;
+            }
+        }
+        path.pop();
+        state.insert(name.to_string(), 2);
+        Ok(())
+    }
+    let mut state = HashMap::new();
+    for name in types.keys() {
+        let r = visit(name, &mut Vec::new(), &mut state, &records);
+        if pr.at(&format!("types.{name}"), "", r).is_none() {
+            done!();
+        }
+    }
+    let records = Arc::new(records);
+
+    // Host functions: a bad registration is a bug in the app, not in the rules, so it is an Err.
+    let mut customs = HashMap::new();
+    for (name, sig, f) in &functions.list {
+        match parse_custom_sig(name, sig, &record_names) {
+            Ok((params, ret)) => {
+                customs.insert(name.clone(), CustomFn { params, ret, f: f.clone() });
+            }
+            Err(e) => {
+                return Err(JetError {
+                    message: e.msg,
+                    code: "invalid_function".into(),
+                    path: None,
+                    line: None,
+                    column: None,
+                    hint: e.hint,
+                    problems: Vec::new(),
+                })
+            }
+        }
+    }
+    let mut checker = Checker { records: records.clone(), globals: HashMap::new(), customs, locals: 0, constant: false, values: Vec::new() };
+
+    // Inputs
+    let mut inputs = Vec::new();
+    let input_specs = match top.get("inputs") {
+        None => &empty,
+        Some(v) => pr.at("inputs", "", object(v)).unwrap_or(&empty),
+    };
+    for (name, spec) in input_specs {
+        let where_ = format!("inputs.{name}");
+        if !declare(&mut pr, name, &where_) {
+            continue;
+        }
+        checker.values.push(name.clone());
+        let text = spec.as_str().unwrap_or("");
+        let r = (|| {
+            let Some(spec) = spec.as_str() else {
+                return Err(err("expected a type string, e.g. \"int\" or \"bool = false\""));
+            };
+            let (type_text, default) = match spec.find('=') {
+                Some(eq) => (&spec[..eq], Some((&spec[eq + 1..], spec[..eq].chars().count() + 1))),
+                None => (spec, None),
+            };
+            let ty = parse_type(type_text, &record_names)?;
+            let mut fallback = None;
+            if let Some((src, offset)) = default {
+                checker.constant = true;
+                let r = parse(src).and_then(|a| checker.check(&a, &HashMap::new()));
+                checker.constant = false;
+                let f = r.map_err(|mut e| {
+                    e.pos = e.pos.map(|p| p + offset);
+                    e
+                })?;
+                if !assignable(&f.t, &ty) {
+                    return Err(err_at(format!("expected {} but got {}", ty, f.t), Some(offset), "type_mismatch"));
+                }
+                fallback = Some(f);
+            }
+            Ok(Input { name: name.clone(), ty, fallback })
+        })();
+        let slot = checker.globals.len();
+        match pr.at(&where_, text, r) {
+            Some(input) => {
+                checker.globals.insert(name.clone(), (slot, input.ty.clone()));
+                inputs.push(input);
+            }
+            None => {
+                checker.globals.insert(name.clone(), (slot, FAILED.into()));
+            }
+        }
+    }
+
+    // Steps: parse all of them, then check and evaluate in dependency order.
+    // (JSON objects are unordered, so declaration order means nothing.)
+    let mut asts: HashMap<String, Option<Ast>> = HashMap::new();
+    let mut sources: HashMap<String, String> = HashMap::new();
+    let step_specs = match top.get("steps") {
+        Some(v) => pr.at("steps", "", object(v)).unwrap_or(&empty),
+        None => {
+            pr.at::<()>("steps", "", Err(err("expected an object")));
+            &empty
+        }
+    };
+    for (name, src) in step_specs {
+        let where_ = format!("steps.{name}");
+        if !declare(&mut pr, name, &where_) {
+            continue;
+        }
+        checker.values.push(name.clone());
+        let text = src.as_str().unwrap_or("");
+        sources.insert(name.clone(), text.to_string());
+        let r = match src.as_str() {
+            Some(s) => parse(s),
+            None => Err(err("expected an expression string")),
+        };
+        let ast = pr.at(&where_, text, r);
+        asts.insert(name.clone(), ast);
+    }
+
+    fn refs(a: &Ast, asts: &HashMap<String, Option<Ast>>, out: &mut HashSet<String>) {
+        let mut go = |x: &Ast| refs(x, asts, out);
+        match &a.k {
+            A::Name(n) => {
+                if asts.contains_key(n) {
+                    out.insert(n.clone());
+                }
+            }
+            A::Lit(..) => {}
+            A::List(xs) => xs.iter().for_each(go),
+            A::Field(o, _) => go(o),
+            A::Index(o, i) => {
+                go(o);
+                go(i);
+            }
+            A::Call(o, _, args) => {
+                if let Some(o) = o {
+                    go(o);
+                }
+                args.iter().for_each(go);
+            }
+            A::Lambda(_, b) => go(b),
+            A::Cond(c, x, y) => {
+                go(c);
+                go(x);
+                go(y);
+            }
+            A::Binary(_, l, r) => {
+                go(l);
+                go(r);
+            }
+            A::Unary(_, x) => go(x),
+        }
+    }
+
+    struct StepState<'a> {
+        asts: &'a HashMap<String, Option<Ast>>,
+        sources: &'a HashMap<String, String>,
+        state: HashMap<String, u8>,
+        in_cycle: HashSet<String>,
+        steps: Vec<TNode>,
+    }
+
+    fn add_step(name: &str, path: &mut Vec<String>, s: &mut StepState, checker: &mut Checker, pr: &mut Problems) {
+        match s.state.get(name) {
+            Some(2) => return,
+            Some(1) => {
+                let start = path.iter().position(|p| p == name).unwrap_or(0);
+                let members: Vec<String> = path[start..].to_vec();
+                let cycle = members.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(" -> ");
+                pr.at::<()>(&format!("steps.{name}"), "", Err(err_at(format!("circular reference: {cycle}"), None, "cycle")));
+                s.in_cycle.extend(members);
+                return;
+            }
+            _ => {}
+        }
+        s.state.insert(name.to_string(), 1);
+        let asts = s.asts;
+        let ast = asts[name].as_ref();
+        if let Some(ast) = ast {
+            let mut deps = HashSet::new();
+            refs(ast, asts, &mut deps);
+            let mut deps: Vec<String> = deps.into_iter().collect();
+            deps.sort();
+            path.push(name.to_string());
+            for d in deps {
+                add_step(&d, path, s, checker, pr);
+            }
+            path.pop();
+        }
+        let node = match ast {
+            Some(ast) if !s.in_cycle.contains(name) => {
+                let r = checker.check(ast, &HashMap::new()).and_then(|n| {
+                    if n.t.contains('?') {
+                        Err(err_at("cannot infer the element type of '[]' here", Some(0), "type_mismatch"))
+                    } else {
+                        Ok(n)
+                    }
+                });
+                pr.at(&format!("steps.{name}"), &s.sources[name], r)
+            }
+            _ => None,
+        };
+        let slot = checker.globals.len();
+        let ty = node.as_ref().map_or(FAILED.to_string(), |n| n.t.clone());
+        checker.globals.insert(name.to_string(), (slot, ty));
+        if let Some(n) = node {
+            s.steps.push(n);
+        }
+        s.state.insert(name.to_string(), 2);
+    }
+
+    let mut ss = StepState { asts: &asts, sources: &sources, state: HashMap::new(), in_cycle: HashSet::new(), steps: Vec::new() };
+    let mut order: Vec<&String> = asts.keys().collect();
+    order.sort();
+    for name in order {
+        add_step(name, &mut Vec::new(), &mut ss, &mut checker, &mut pr);
+    }
+    let steps = ss.steps;
+
+    // Outputs
+    let mut outputs = Vec::new();
+    match top.get("outputs").and_then(Value::as_array) {
+        None => {
+            pr.at::<()>("outputs", "", Err(err("expected a list of names")));
+        }
+        Some(list) => {
+            let mut seen = HashSet::new();
+            for (i, o) in list.iter().enumerate() {
+                let r = (|| {
+                    let Some(name) = o.as_str() else { return Err(err("expected a name")) };
+                    if !seen.insert(name.to_string()) {
+                        return Err(err(format!("'{name}' is listed twice")));
+                    }
+                    match checker.globals.get(name) {
+                        Some((slot, ty)) => Ok(Output { name: name.to_string(), slot: *slot, ty: ty.clone() }),
+                        None => {
+                            let hint = suggest(name, checker.globals.keys().map(String::as_str));
+                            Err(err_hint(format!("unknown name '{name}'"), None, "unknown_name", hint))
+                        }
+                    }
+                })();
+                if let Some(o) = pr.at(&format!("outputs[{i}]"), "", r) {
+                    outputs.push(o);
+                }
+            }
+        }
+    }
+
+    if !pr.list.is_empty() {
+        done!();
+    }
+    Ok(Ok(Program { records, inputs, steps, outputs, local_count: checker.locals }))
+}

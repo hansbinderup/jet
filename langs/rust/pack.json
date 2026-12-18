@@ -1,0 +1,29 @@
+{
+  "$comment": "Rust language pack (Rust 2021, serde_json). Operators live in ops.rs as ordinary tagged functions; support.rs and jet.rs.in hold the rest.",
+  "template": "jet.rs.in",
+  "ops": "ops.rs",
+  "output": "rust/jet.rs",
+  "comment": "//",
+  "formats": {
+    "binary": "    ({token}, {prec}, {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "resolve": "    ({key}, {op}, {rule}, {fnret}), // {id}",
+    "eval_case": "        {index} => {{ {bind} {result}.ret() }} // {id}",
+    "arg_bind": "let a{i} = ev(&args[{i}], env, lc)?;",
+    "arg_ref": "a{i}",
+    "arg_lazy": "ev(&args[{i}], env, lc)?",
+    "arg_lambda": "&lambda(&args[{i}], env, lc)",
+    "call": "ops::{id}({args})",
+    "thunk": "&|| -> R<_> {{ Ok({expr}) }}"
+  },
+  "extract": {
+    "bool": "{v}.bool()",
+    "int": "{v}.int()",
+    "double": "{v}.num()",
+    "string": "{v}.into_str()",
+    "list": "{v}.into_list()",
+    "any": "{v}",
+    "json": "{v}"
+  }
+}
