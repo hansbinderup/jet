@@ -24,5 +24,14 @@ elseif(MSVC)
   target_compile_options(run-cpp PRIVATE /W4 /WX /permissive-)
 endif()
 
+# -DJET_SANITIZE=ON builds with AddressSanitizer and UndefinedBehaviorSanitizer (gcc or clang),
+# so memory errors and undefined behaviour fail the suite. CI runs it with clang.
+option(JET_SANITIZE "Build with ASan and UBSan" OFF)
+if(JET_SANITIZE)
+  set(JET_SANITIZE_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+  target_compile_options(run-cpp PRIVATE ${JET_SANITIZE_FLAGS})
+  target_link_options(run-cpp PRIVATE ${JET_SANITIZE_FLAGS})
+endif()
+
 enable_testing()
 add_test(NAME conformance COMMAND run-cpp ${JET_ROOT}/conformance/cases)

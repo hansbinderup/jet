@@ -58,6 +58,22 @@ jobs:
       - name: Run the sandbox's runtime examples (C++)
         run: node demo/check-runtimes.mjs cpp
 
+  # The conformance suite under AddressSanitizer and UndefinedBehaviorSanitizer.
+  # scripts/fuzz.sh cpp (fuzz.yml) uses the same sanitizers on random input.
+  cpp-sanitizers:
+    runs-on: ubuntu-latest
+    env:
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 generator/generate.py cpp --line-directives
+      - run: cmake -S conformance/cpp -B build/cpp -DJET_SANITIZE=ON
+      - run: cmake --build build/cpp
+      - run: ctest --test-dir build/cpp --output-on-failure
+
   python:
     strategy:
       fail-fast: false
