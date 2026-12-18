@@ -1,0 +1,83 @@
+name: Benchmarks
+
+# Started by hand from the Actions tab (Run workflow), on the branch to
+# measure. It measures the runtimes on bench/cases and, unless "compare with"
+# is empty, also the runtimes from that branch, tag or commit, on the same
+# runner and with the same harness, so only the runtime differs. Results go
+# to the job summary and the bench-results artifact. Figures more than 10%
+# worse get a warning. See bench/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      compare_with:
+        description: Branch, tag or commit to compare with (empty to only measure)
+        default: main
+      runtimes:
+        description: Runtimes to run
+        default: cpp js python rust csharp
+      filter:
+        description: Only cases whose file name contains this
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    env:
+      RUNTIMES: ${{ inputs.runtimes }}
+      BASE: ${{ inputs.compare_with }}
+      FILTER: ${{ inputs.filter }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      # Rust (stable), CMake and a C++ compiler come with the runner.
+
+      - name: Generate the runtimes (this branch, and the one to compare with)
+        run: |
+          python3 generator/generate.py cpp js python rust csharp
+          if [ -n "$BASE" ]; then
+            git worktree add --detach build/base "origin/$BASE" 2>/dev/null || git worktree add --detach build/base "$BASE"
+            python3 build/base/generator/generate.py cpp js python rust csharp --out "$PWD/build/base-dist"
+          fi
+
+      # Fails if a case uses something the other branch doesn't have; then there is nothing to compare.
+      - name: Benchmark the branch to compare with
+        if: inputs.compare_with != ''
+        continue-on-error: true
+        run: bench/run.sh build/base-dist build/bench-base "$FILTER"
+      - name: Benchmark this branch
+        run: bench/run.sh dist build/bench-head "$FILTER"
+
+      - name: Report
+        run: |
+          {
+            echo "## Benchmarks"
+            echo
+            if [ -n "$BASE" ] && [ "$(ls build/bench-base/*.json 2>/dev/null | wc -l)" = "$(ls build/bench-head/*.json | wc -l)" ]; then
+              echo "Change against \`$BASE\`, measured on the same runner."
+              echo
+              python3 bench/report.py compare --threshold 10 build/bench-base build/bench-head 2> build/warnings.txt
+            else
+              python3 bench/report.py show build/bench-head
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY"
+          # Turns regressions into annotations on the run.
+          cat build/warnings.txt 2>/dev/null || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-results
+          path: build/bench-*/*.json
