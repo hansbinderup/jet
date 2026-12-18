@@ -1,7 +1,7 @@
 {
   "title": "Thermostat",
   "category": "Devices",
-  "summary": "A rule a device could run every minute: average the recent readings, then decide whether to heat, cool or idle.",
+  "summary": "A rule a device could run every minute: average and round the recent readings, then decide whether to heat, cool or idle. Uses round, abs and string().",
   "program": {
     "jet": "0.1",
     "inputs": {
@@ -12,13 +12,27 @@
       "window_open": "bool = false"
     },
     "steps": {
-      "avg": "readings.sum() / readings.size()",
+      "avg": "round(readings.sum() / readings.size(), 1)",
       "too_cold": "avg < target - hysteresis",
       "too_hot": "avg > target + hysteresis",
       "action": "if window_open || mode == 'off' then 'idle' else if too_cold && mode != 'cool' then 'heat' else if too_hot && mode != 'heat' then 'cool' else 'idle'",
-      "fan_speed": "if action == 'idle' then 0 else if (avg - target) * (avg - target) > 4.0 then 3 else 1"
+      "fan_speed": "if action == 'idle' then 0 else if abs(avg - target) > 2.0 then 3 else 1",
+      "display": "string(avg) + '°C → ' + action"
     },
-    "outputs": ["avg", "action", "fan_speed"]
+    "outputs": [
+      "avg",
+      "action",
+      "fan_speed",
+      "display"
+    ]
   },
-  "inputs": { "readings": [19.2, 19.4, 19.1, 19.3], "target": 21.5 }
+  "inputs": {
+    "readings": [
+      19.2,
+      19.4,
+      19.1,
+      19.3
+    ],
+    "target": 21.5
+  }
 }
