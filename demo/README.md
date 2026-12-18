@@ -22,9 +22,9 @@ demo/functions.js         host functions the sandbox registers (matches, fetch, 
 demo/examples/*.json      one example each, listed in file-name order
 demo/build.py             generates jet.js and fills the placeholders
 demo/check-examples.mjs   loads and evaluates every example; part of npm run test:js
-demo/runtimes/            the same small programs in JavaScript, Python and C++, with their rules
+demo/runtimes/            the same small programs in JavaScript, Python, C++ and C#, with their rules
 demo/check-runtimes.mjs   runs them all and checks what they print (npm run test:runtime-examples,
-                          and node demo/check-runtimes.mjs cpp for C++)
+                          node demo/check-runtimes.mjs cpp for C++ and ... csharp for C#)
 ```
 
 The page has four views, each with a link of its own:
@@ -36,7 +36,7 @@ The page has four views, each with a link of its own:
   value or error as you type. "Remix in builder" opens any example here.
 * **Use in your app** (`#use`, `#use/<lang>`, `#use/<lang>/<section>`): install
   steps and a few programs (load and evaluate, your own functions, errors,
-  validate) with a JavaScript / Python / C++ picker. Every language does the
+  validate) with a JavaScript / Python / C++ / C# picker. Every language does the
   same thing; the choice is remembered.
 * **Reference** (`#reference`, `#reference/<function>`): every operator and
   function from `spec/jet.spec.json`, so a new spec entry shows up without
@@ -46,9 +46,10 @@ The page has four views, each with a link of its own:
 
 Add an entry to `scenarios` in `demo/runtimes/runtimes.json` (id, title,
 summary, the rule files it reads, and what each language prints), then one
-file per language: `<id>.js`, `<id>.py` and `<id>.cpp`. Each is a complete
-program that reads its rules from the current folder and imports the runtime as
-a user would (`@jet-lang/runtime`, `jet_runtime`, `<jet/jet.hpp>`).
+file per language: `<id>.js`, `<id>.py`, `<id>.cpp` and `<id>.cs`. Each is a
+complete program that reads its rules from the current folder and imports the
+runtime as a user would (`@jet-lang/runtime`, `jet_runtime`, `<jet/jet.hpp>`,
+`using Jet;` in a console app with implicit usings).
 `demo/check-runtimes.mjs` runs each one in a temporary folder with its rule
 files and fails if it prints anything else, or if the languages disagree. A new
 language needs an entry in `languages` and a runner in that script.

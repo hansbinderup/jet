@@ -34,6 +34,16 @@
         "target_link_libraries(app PRIVATE jet::jet)"
       ],
       "installNote": "One C++17 header whose only dependency is nlohmann/json. The CMake target jet::jet brings both."
+    },
+    {
+      "id": "csharp",
+      "name": "C#",
+      "ext": "cs",
+      "guide": "docs/languages/csharp.md",
+      "install": [
+        "dotnet add package JetLang.Runtime"
+      ],
+      "installNote": "One assembly for .NET 8+ that needs only System.Text.Json. Inputs and outputs are JsonNode values."
     }
   ],
   "scenarios": [
@@ -57,6 +67,10 @@
         "cpp": [
           "{\"fee\":39,\"total\":271.0}",
           "{\"fee\":0,\"total\":271.0}"
+        ],
+        "csharp": [
+          "{\"fee\":39,\"total\":271}",
+          "{\"fee\":0,\"total\":271}"
         ]
       }
     },
@@ -79,6 +93,10 @@
         "cpp": [
           "{\"email_ok\":true,\"username_ok\":true,\"valid\":true}",
           "{\"email_ok\":false,\"username_ok\":false,\"valid\":false}"
+        ],
+        "csharp": [
+          "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
+          "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
       }
     },
@@ -105,6 +123,11 @@
           "rejected: steps.fee, column 4: unknown name 'totl'",
           "{\"share\":25}",
           "failed: division by zero"
+        ],
+        "csharp": [
+          "rejected: steps.fee, column 4: unknown name 'totl'",
+          "{\"share\":25}",
+          "failed: division by zero"
         ]
       }
     },
@@ -125,6 +148,10 @@
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ],
         "cpp": [
+          "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
+          "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
+        ],
+        "csharp": [
           "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ]
