@@ -1,0 +1,123 @@
+{
+  "name": "Dates: time(), date(), datetime(), parts, add_days, add_months, days_between",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string"
+    },
+    "steps": {
+      "t": "time(s)",
+      "date_only": "time('2026-12-18')",
+      "with_offset": "time('2026-12-18T10:30:15+01:00')",
+      "neg_offset": "time('2026-12-17T23:30:15-10:00')",
+      "space_sep": "time('2026-12-18 09:30')",
+      "fraction": "time('2026-12-18T09:30:15.999Z')",
+      "epoch": "time('1970-01-01T00:00:00Z')",
+      "old": "time('1900-03-01')",
+      "year0": "time('0000-01-01')",
+      "max": "time('9999-12-31T23:59:59Z')",
+      "d": "date(t)",
+      "dt": "datetime(t)",
+      "before_epoch": "datetime(-1)",
+      "parts": "[year(t), month(t), day(t), hour(t), minute(t), second(t)]",
+      "neg_parts": "[year(-1), month(-1), day(-1), hour(-1), minute(-1), second(-1)]",
+      "wd": "[weekday(t), weekday(time('2026-12-21')), weekday(time('2026-12-20')), weekday(-1)]",
+      "plus3": "date(t.add_days(3))",
+      "minus40": "date(add_days(t, -40))",
+      "month_end": "date(time('2024-01-31').add_months(1))",
+      "non_leap": "date(time('2025-01-31').add_months(1))",
+      "back": "date(time('2026-03-31').add_months(-1))",
+      "years": "datetime(t.add_months(-12 * 30))",
+      "keeps_time": "datetime(t.add_months(14))",
+      "between": "days_between(time('2026-12-18T23:59:59Z'), time('2026-12-19T00:00:01Z'))",
+      "between_neg": "days_between(time('2026-12-25'), time('2026-12-18'))",
+      "leap_day": "date(time('2024-02-29'))",
+      "age": "(time('2026-12-18').year() - time('1990-06-01').year())"
+    },
+    "outputs": [
+      "t",
+      "date_only",
+      "with_offset",
+      "neg_offset",
+      "space_sep",
+      "fraction",
+      "epoch",
+      "old",
+      "year0",
+      "max",
+      "d",
+      "dt",
+      "before_epoch",
+      "parts",
+      "neg_parts",
+      "wd",
+      "plus3",
+      "minus40",
+      "month_end",
+      "non_leap",
+      "back",
+      "years",
+      "keeps_time",
+      "between",
+      "between_neg",
+      "leap_day",
+      "age"
+    ]
+  },
+  "cases": [
+    {
+      "name": "utc",
+      "inputs": {
+        "s": "2026-12-18T09:30:15Z"
+      },
+      "outputs": {
+        "t": 1797586215,
+        "date_only": 1797552000,
+        "with_offset": 1797586215,
+        "neg_offset": 1797586215,
+        "space_sep": 1797586200,
+        "fraction": 1797586215,
+        "epoch": 0,
+        "old": -2203891200,
+        "year0": -62167219200,
+        "max": 253402300799,
+        "d": "2026-12-18",
+        "dt": "2026-12-18T09:30:15Z",
+        "before_epoch": "1969-12-31T23:59:59Z",
+        "parts": [
+          2026,
+          12,
+          18,
+          9,
+          30,
+          15
+        ],
+        "neg_parts": [
+          1969,
+          12,
+          31,
+          23,
+          59,
+          59
+        ],
+        "wd": [
+          5,
+          1,
+          7,
+          3
+        ],
+        "plus3": "2026-12-21",
+        "minus40": "2026-11-08",
+        "month_end": "2024-02-29",
+        "non_leap": "2025-02-28",
+        "back": "2026-02-28",
+        "years": "1996-12-18T09:30:15Z",
+        "keeps_time": "2028-02-18T09:30:15Z",
+        "between": 1,
+        "between_neg": -7,
+        "leap_day": "2024-02-29",
+        "age": 36
+      }
+    }
+  ]
+}

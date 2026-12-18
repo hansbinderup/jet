@@ -18,6 +18,7 @@
 #include <limits>
 #include <algorithm>
 #include <locale>
+#include <optional>
 #include <sstream>
 #include <string>
 // jet:ide-only:begin
@@ -497,6 +498,156 @@ inline List split(const std::string& s, const std::string& sep) {
     return out;
 }
 
+// ---------------------------------------------------------------- dates
+// Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
+// calendar, years 0000-9999. Conversions follow Howard Hinnant's days_from_civil.
+
+constexpr std::int64_t DAY = 86400;
+constexpr std::int64_t MIN_TIME = -62167219200;  // 0000-01-01T00:00:00Z
+constexpr std::int64_t MAX_TIME = 253402300799;  // 9999-12-31T23:59:59Z
+
+inline std::int64_t fdiv(std::int64_t a, std::int64_t b) { return a / b - ((a % b != 0) && ((a < 0) != (b < 0))); }
+inline std::int64_t fmod_int(std::int64_t a, std::int64_t b) { return a - b * fdiv(a, b); }
+inline bool is_leap(std::int64_t y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); }
+inline std::int64_t month_days(std::int64_t y, std::int64_t m) {
+    static const std::int64_t days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    return m == 2 && is_leap(y) ? 29 : days[m - 1];
+}
+
+inline std::int64_t days_from_civil(std::int64_t y, std::int64_t m, std::int64_t d) {
+    y -= m <= 2 ? 1 : 0;
+    const std::int64_t era = fdiv(y, 400), yoe = y - era * 400;
+    const std::int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const std::int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+struct Civil {
+    std::int64_t y, m, d;
+};
+
+inline Civil civil_from_days(std::int64_t z) {
+    z += 719468;
+    const std::int64_t era = fdiv(z, 146097), doe = z - era * 146097;
+    const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const std::int64_t mp = (5 * doy + 2) / 153;
+    const std::int64_t d = doy - (153 * mp + 2) / 5 + 1, m = mp < 10 ? mp + 3 : mp - 9;
+    return {yoe + era * 400 + (m <= 2 ? 1 : 0), m, d};
+}
+
+inline Civil civil(std::int64_t t, const char* what) {
+    if (t < MIN_TIME || t > MAX_TIME)
+        fail(std::string(what) + ": time " + std::to_string(t) + " is outside years 0000-9999");
+    return civil_from_days(fdiv(t, DAY));
+}
+
+inline std::string pad(std::int64_t n, std::size_t width) {
+    std::string s = std::to_string(n);
+    return std::string(s.size() < width ? width - s.size() : 0, '0') + s;
+}
+
+// jet:op time_of_string
+inline std::int64_t time_of_string(const std::string& s) {
+    auto bad = [&]() { fail("time('" + s + "'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z"); };
+    std::size_t i = 0;
+    auto digits = [&](std::size_t n) -> std::int64_t {
+        std::int64_t v = 0;
+        for (std::size_t k = 0; k < n; ++k, ++i) {
+            if (i >= s.size() || s[i] < '0' || s[i] > '9') bad();
+            v = v * 10 + (s[i] - '0');
+        }
+        return v;
+    };
+    auto expect = [&](char c) {
+        if (i >= s.size() || s[i] != c) bad();
+        ++i;
+    };
+    const std::int64_t y = digits(4);
+    expect('-');
+    const std::int64_t mo = digits(2);
+    expect('-');
+    const std::int64_t d = digits(2);
+    std::int64_t h = 0, mi = 0, sec = 0, offset = 0;
+    if (i < s.size()) {
+        if (s[i] != 'T' && s[i] != ' ') bad();
+        ++i;
+        h = digits(2);
+        expect(':');
+        mi = digits(2);
+        if (i < s.size() && s[i] == ':') {
+            ++i;
+            sec = digits(2);
+            if (i < s.size() && s[i] == '.') {
+                ++i;
+                std::size_t start = i;
+                while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+                if (i == start) bad();
+            }
+        }
+        if (i < s.size()) {
+            if (s[i] == 'Z') {
+                ++i;
+            } else if (s[i] == '+' || s[i] == '-') {
+                const std::int64_t sign = s[i] == '-' ? -1 : 1;
+                ++i;
+                const std::int64_t oh = digits(2);
+                expect(':');
+                const std::int64_t om = digits(2);
+                if (oh > 23 || om > 59) bad();
+                offset = sign * (oh * 3600 + om * 60);
+            } else {
+                bad();
+            }
+        }
+        if (i != s.size()) bad();
+    }
+    if (mo < 1 || mo > 12 || d < 1 || d > month_days(y, mo) || h > 23 || mi > 59 || sec > 59) bad();
+    return days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60 + sec - offset;
+}
+
+// jet:op date_of_time
+inline std::string date_of_time(std::int64_t t) {
+    const Civil c = civil(t, "date()");
+    return pad(c.y, 4) + "-" + pad(c.m, 2) + "-" + pad(c.d, 2);
+}
+
+// jet:op datetime_of_time
+inline std::string datetime_of_time(std::int64_t t) {
+    const std::int64_t s = fmod_int(t, DAY);
+    return date_of_time(t) + "T" + pad(s / 3600, 2) + ":" + pad(s / 60 % 60, 2) + ":" + pad(s % 60, 2) + "Z";
+}
+
+// jet:op year
+inline std::int64_t year(std::int64_t t) { return civil(t, "year()").y; }
+// jet:op month
+inline std::int64_t month(std::int64_t t) { return civil(t, "month()").m; }
+// jet:op day
+inline std::int64_t day(std::int64_t t) { return civil(t, "day()").d; }
+// jet:op hour
+inline std::int64_t hour(std::int64_t t) { return fmod_int(t, DAY) / 3600; }
+// jet:op minute
+inline std::int64_t minute(std::int64_t t) { return fmod_int(t, 3600) / 60; }
+// jet:op second
+inline std::int64_t second(std::int64_t t) { return fmod_int(t, 60); }
+// jet:op weekday
+inline std::int64_t weekday(std::int64_t t) { return fmod_int(fdiv(t, DAY) + 3, 7) + 1; }  // 1970-01-01 was a Thursday
+
+// jet:op add_days
+inline std::int64_t add_days(std::int64_t t, std::int64_t n) { return checked_add(t, mul_int(n, DAY)); }
+
+// jet:op add_months
+inline std::int64_t add_months(std::int64_t t, std::int64_t n) {
+    const Civil c = civil(t, "add_months()");
+    if (n < -120000 || n > 120000) fail("add_months(): result is outside years 0000-9999");
+    const std::int64_t total = c.y * 12 + (c.m - 1) + n, ny = fdiv(total, 12), nm = fmod_int(total, 12) + 1;
+    if (ny < 0 || ny > 9999) fail("add_months(): result is outside years 0000-9999");
+    return days_from_civil(ny, nm, std::min(c.d, month_days(ny, nm))) * DAY + fmod_int(t, DAY);
+}
+
+// jet:op days_between
+inline std::int64_t days_between(std::int64_t a, std::int64_t b) { return fdiv(b, DAY) - fdiv(a, DAY); }
+
 // ---------------------------------------------------------------- json
 
 inline std::string kind(const json& j) {
@@ -512,17 +663,19 @@ inline std::string kind(const json& j) {
 
 // jet:op json_at
 inline Value json_at(const json& j, std::int64_t i) {
+    if (j.is_null()) fail_missing("json [" + std::to_string(i) + "]: got null");
     if (!j.is_array()) fail("json [" + std::to_string(i) + "]: expected an array, got " + kind(j));
     if (i < 0 || static_cast<std::uint64_t>(i) >= j.size())
-        fail("index " + std::to_string(i) + " out of range for list of size " + std::to_string(j.size()));
+        fail_missing("index " + std::to_string(i) + " out of range for list of size " + std::to_string(j.size()));
     return Value(j[static_cast<std::size_t>(i)]);
 }
 
 // jet:op json_key
 inline Value json_key(const json& j, const std::string& k) {
+    if (j.is_null()) fail_missing("json ." + k + ": got null");
     if (!j.is_object()) fail("json ." + k + ": expected an object, got " + kind(j));
     auto it = j.find(k);
-    if (it == j.end()) fail("json has no key '" + k + "'");
+    if (it == j.end()) fail_missing("json has no key '" + k + "'");
     return Value(*it);
 }
 
@@ -591,6 +744,50 @@ inline List json_as_list(const json& j) {
     out.reserve(j.size());
     for (const auto& x : j) out.push_back(Value(x));
     return out;
+}
+
+// ---------------------------------------------------------------- ?? (fallback)
+
+/** The left json value, or nothing if it is null or missing (MissingValue from a json access). */
+template <class L>
+std::optional<json> present(L left) {
+    try {
+        json v = left();
+        if (!v.is_null()) return v;
+    } catch (const MissingValue&) {
+    }
+    return std::nullopt;
+}
+
+// jet:op coalesce_json
+template <class L, class R>
+json coalesce_json(L left, R right) {
+    auto v = present(left);
+    return v ? *v : right();
+}
+// jet:op coalesce_bool
+template <class L, class R>
+bool coalesce_bool(L left, R right) {
+    auto v = present(left);
+    return v ? json_as_bool(*v) : right();
+}
+// jet:op coalesce_int
+template <class L, class R>
+std::int64_t coalesce_int(L left, R right) {
+    auto v = present(left);
+    return v ? json_as_int(*v) : right();
+}
+// jet:op coalesce_double
+template <class L, class R>
+double coalesce_double(L left, R right) {
+    auto v = present(left);
+    return v ? json_as_double(*v) : right();
+}
+// jet:op coalesce_string
+template <class L, class R>
+std::string coalesce_string(L left, R right) {
+    auto v = present(left);
+    return v ? json_as_string(*v) : right();
 }
 
 // ---------------------------------------------------------------- math

@@ -1,0 +1,102 @@
+{
+  "name": "?? falls back when json is null or missing",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json"
+    },
+    "steps": {
+      "price": "j.price ?? 0.0",
+      "qty": "j.qty ?? 1",
+      "name": "j.name ?? 'unknown'",
+      "vip": "j.flags.vip ?? false",
+      "deep": "j.items[5].sku ?? 'none'",
+      "null_in_chain": "j.meta.owner.email ?? '-'",
+      "chained": "j.a ?? j.b ?? 'c'",
+      "lazy_right": "j.qty ?? (if j.has('qty') then 1 / 0 else 7)",
+      "precedence": "j.qty ?? 1 + 1",
+      "with_has": "if j.has('price') then 'has price' else 'no price'"
+    },
+    "outputs": [
+      "price",
+      "qty",
+      "name",
+      "vip",
+      "deep",
+      "null_in_chain",
+      "chained",
+      "lazy_right",
+      "precedence",
+      "with_has"
+    ]
+  },
+  "cases": [
+    {
+      "name": "present",
+      "inputs": {
+        "j": {
+          "price": 9.5,
+          "qty": 3,
+          "name": "Widget",
+          "flags": {
+            "vip": true
+          },
+          "items": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            {
+              "sku": "X5"
+            }
+          ],
+          "meta": {
+            "owner": {
+              "email": "a@b.c"
+            }
+          },
+          "a": "A"
+        }
+      },
+      "outputs": {
+        "price": 9.5,
+        "qty": 3,
+        "name": "Widget",
+        "vip": true,
+        "deep": "X5",
+        "null_in_chain": "a@b.c",
+        "chained": "A",
+        "lazy_right": 3,
+        "precedence": 3,
+        "with_has": "has price"
+      }
+    },
+    {
+      "name": "missing and null",
+      "inputs": {
+        "j": {
+          "price": null,
+          "flags": null,
+          "items": [],
+          "meta": {
+            "owner": null
+          },
+          "b": "B"
+        }
+      },
+      "outputs": {
+        "price": 0.0,
+        "qty": 1,
+        "name": "unknown",
+        "vip": false,
+        "deep": "none",
+        "null_in_chain": "-",
+        "chained": "B",
+        "lazy_right": 7,
+        "precedence": 2,
+        "with_has": "has price"
+      }
+    }
+  ]
+}

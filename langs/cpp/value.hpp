@@ -26,6 +26,14 @@ using json = nlohmann::json;
 
 [[noreturn]] inline void fail(const std::string& msg) { throw RuntimeError(msg); }
 
+/** Missing data in a json access chain (no such key, index out of range, null on the way). `??` catches it. */
+class MissingValue : public RuntimeError {
+public:
+    using RuntimeError::RuntimeError;
+};
+
+[[noreturn]] inline void fail_missing(const std::string& msg) { throw MissingValue(msg); }
+
 class Value;
 using List = std::vector<Value>;
 

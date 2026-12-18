@@ -1,0 +1,202 @@
+{
+  "name": "Dates reject malformed text and years outside 0000-9999",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string",
+      "t": "int",
+      "n": "int",
+      "which": "string"
+    },
+    "steps": {
+      "r": "if which == 'parse' then time(s) else if which == 'date' then time(date(t)) else add_months(t, n)"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ok leap",
+      "inputs": {
+        "s": "2028-02-29T12:00:00+05:30",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "outputs": {
+        "r": 1835418600
+      }
+    },
+    {
+      "name": "bad 2026-13-01",
+      "inputs": {
+        "s": "2026-13-01",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-02-29",
+      "inputs": {
+        "s": "2026-02-29",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T24:00",
+      "inputs": {
+        "s": "2026-12-18T24:00",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09:60",
+      "inputs": {
+        "s": "2026-12-18T09:60",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09:30:60",
+      "inputs": {
+        "s": "2026-12-18T09:30:60",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 26-12-18",
+      "inputs": {
+        "s": "26-12-18",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09",
+      "inputs": {
+        "s": "2026-12-18T09",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18Z",
+      "inputs": {
+        "s": "2026-12-18Z",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09:30+0100",
+      "inputs": {
+        "s": "2026-12-18T09:30+0100",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09:30:15.Z",
+      "inputs": {
+        "s": "2026-12-18T09:30:15.Z",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18",
+      "inputs": {
+        "s": " 2026-12-18",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026/12/18",
+      "inputs": {
+        "s": "2026/12/18",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "bad 2026-12-18T09:30:15Zjunk",
+      "inputs": {
+        "s": "2026-12-18T09:30:15Zjunk",
+        "t": 0,
+        "n": 0,
+        "which": "parse"
+      },
+      "error": true
+    },
+    {
+      "name": "date too late",
+      "inputs": {
+        "s": "",
+        "t": 253402300800,
+        "n": 0,
+        "which": "date"
+      },
+      "error": true
+    },
+    {
+      "name": "date too early",
+      "inputs": {
+        "s": "",
+        "t": -62167219201,
+        "n": 0,
+        "which": "date"
+      },
+      "error": true
+    },
+    {
+      "name": "add_months past 9999",
+      "inputs": {
+        "s": "",
+        "t": 253402300799,
+        "n": 1,
+        "which": "months"
+      },
+      "error": true
+    },
+    {
+      "name": "add_months huge",
+      "inputs": {
+        "s": "",
+        "t": 0,
+        "n": -9000000000000,
+        "which": "months"
+      },
+      "error": true
+    }
+  ]
+}

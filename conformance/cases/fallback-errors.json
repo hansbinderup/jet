@@ -1,0 +1,54 @@
+{
+  "name": "?? only catches missing data, not wrong kinds",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json"
+    },
+    "steps": {
+      "price": "j.price ?? 0.0",
+      "first": "j.name.first ?? 'x'"
+    },
+    "outputs": [
+      "price",
+      "first"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ok",
+      "inputs": {
+        "j": {
+          "price": 1,
+          "name": {
+            "first": "Ada"
+          }
+        }
+      },
+      "outputs": {
+        "price": 1.0,
+        "first": "Ada"
+      }
+    },
+    {
+      "name": "price is text",
+      "inputs": {
+        "j": {
+          "price": "cheap",
+          "name": null
+        }
+      },
+      "error": true
+    },
+    {
+      "name": "name is not an object",
+      "inputs": {
+        "j": {
+          "price": 1,
+          "name": "Ada"
+        }
+      },
+      "error": true
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "title": "Subscription renewal",
+  "category": "Host functions",
+  "summary": "Dates and ?? together: read an account payload whose fields may be missing, then work out the renewal date, days left and a reminder.",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "now": "string",
+      "account": "json"
+    },
+    "steps": {
+      "today": "time(now)",
+      "started": "time(account.started ?? now)",
+      "plan": "account.plan.name ?? 'free'",
+      "months": "account.plan.months ?? 1",
+      "elapsed": "(today.year() - started.year()) * 12 + today.month() - started.month()",
+      "this_period": "started.add_months(elapsed / months * months)",
+      "renews": "if this_period > today then this_period else this_period.add_months(months)",
+      "renews_on": "date(renews)",
+      "days_left": "days_between(today, renews)",
+      "weekend": "weekday(renews) >= 6",
+      "remind": "plan != 'free' && days_left <= (account.remind_days ?? 7)",
+      "message": "if remind then 'Your ' + plan + ' plan renews on ' + renews_on + (if weekend then ' (a weekend)' else '') else 'Nothing to do'"
+    },
+    "outputs": [
+      "plan",
+      "renews_on",
+      "days_left",
+      "remind",
+      "message"
+    ]
+  },
+  "inputs": {
+    "now": "2026-12-18T09:00:00Z",
+    "account": {
+      "started": "2026-01-22",
+      "plan": {
+        "name": "pro",
+        "months": 1
+      },
+      "remind_days": null
+    }
+  }
+}

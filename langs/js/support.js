@@ -9,6 +9,10 @@ export class JetRuntimeError extends Error {
 }
 
 const fail = (msg) => { throw new JetRuntimeError(msg); };
+
+/** Missing data in a json access chain (no such key, index out of range, null on the way). `??` catches it. */
+class JetMissing extends JetRuntimeError {}
+const failMissing = (msg) => { throw new JetMissing(msg); };
 // jet:ide-only:begin
-export { fail };
+export { fail, failMissing, JetMissing };
 // jet:ide-only:end

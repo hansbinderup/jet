@@ -5,6 +5,9 @@
   "output": "cpp/include/jet/jet.hpp",
   "comment": "//",
   "line_directive": "#line {line} \"{file}\"",
+  "string_escapes": {
+    "?": "\\?"
+  },
   "formats": {
     "binary": "        {{{token}, {{{prec}, {nonassoc}}}}},",
     "unary": "{token}",

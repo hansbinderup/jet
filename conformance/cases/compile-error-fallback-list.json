@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: fallback-list",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json"
+    },
+    "steps": {
+      "a": "j.xs ?? [1, 2]"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "??"
+}
