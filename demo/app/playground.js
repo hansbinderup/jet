@@ -64,16 +64,22 @@ function playRun() {
 
   const wantSteps = play.tab === "steps" && program && typeof program === "object" && program.steps && typeof program.steps === "object";
   const outputs = Array.isArray(program?.outputs) ? program.outputs : [];
-  let loaded, tLoad;
+  let loaded, tLoad, src;
   const t0 = performance.now();
   try {
-    const src = wantSteps ? { ...program, outputs: [...new Set([...Object.keys(program.steps), ...outputs])] } : program;
+    src = wantSteps ? { ...program, outputs: [...new Set([...Object.keys(program.steps), ...outputs])] } : program;
     loaded = new Program(src, { functions: SANDBOX_FUNCTIONS });
     tLoad = performance.now() - t0;
   } catch (e) {
     if (!(e instanceof JetError)) return playError("Unexpected error", String(e?.stack ?? e));
-    rules.markLine(lineOf(rules.value, e.where));
-    return playError("Load error", e.message, "Found while loading. A device would reject this upload before running anything.");
+    // validate() lists every problem, not just the first one that loading stopped at.
+    const problems = validate(src, { functions: SANDBOX_FUNCTIONS });
+    if (!problems.length) problems.push({ code: e.code, message: e.bare ?? e.message, path: e.path ?? "program" });
+    rules.markLines(problems.map((p) => lineOf(rules.value, p.path.replace(/\[\d+\]$/, ""))));
+    setStatus("err", "error");
+    $("result").innerHTML = renderProblems(problems, "Found while loading. A device would reject this upload before running anything.");
+    $("timing").innerHTML = "<span>not run</span>";
+    return;
   }
   try {
     const { out, ms } = timeEval(loaded, data);
