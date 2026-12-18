@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "generate": "python3 generator/generate.py",
-    "test:js": "python3 generator/spec_examples.py --check && python3 generator/generate.py js && node conformance/run-js.mjs && node demo/check-examples.mjs && node demo/check-docs.mjs",
+    "test:js": "python3 generator/spec_examples.py --check && python3 generator/generate.py js && node conformance/run-js.mjs && node demo/check-examples.mjs && node demo/check-docs.mjs && node editor/completion.test.mjs",
     "test:cpp": "python3 generator/generate.py cpp --line-directives && cmake -S conformance/cpp -B build/cpp && cmake --build build/cpp && ctest --test-dir build/cpp --output-on-failure",
     "test:runtime-examples": "python3 generator/generate.py js && python3 generator/generate.py python && node demo/check-runtimes.mjs",
     "test:python": "python3 generator/generate.py python && python3 conformance/run-py.py",
