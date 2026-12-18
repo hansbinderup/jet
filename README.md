@@ -21,6 +21,8 @@
 Jet (JSON Expression Transpiler) is a small, typed expression language that
 lives inside JSON. Rules stay readable for the people who write them, and
 every runtime loads the JSON directly: no compile step, no build server.
+And it's [blazingly fast](#performance): a rule over 10,000 orders runs in
+about 4 ms in C++, and in about 20 ms even in Python.
 
 ```json
 {
@@ -164,28 +166,28 @@ Median time per run on a 4-core cloud container, 2026-12-18. Fastest in **bold**
 
 | Case | C++ | Rust | C# | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | **1.53 µs** | 2.71 µs | 5.04 µs | 1.70 µs | 9.21 µs |
-| `checkout` | 9.04 µs | 13.3 µs | 20.2 µs | **7.91 µs** | 41.6 µs |
-| `orders-10k` | **10.8 ms** | 23.4 ms | 34.0 ms | 13.6 ms | 52.2 ms |
-| `top-sellers-10k` | **9.92 ms** | 17.6 ms | 28.9 ms | 10.6 ms | 24.5 ms |
+| `shipping` | **836 ns** | 1.24 µs | 2.14 µs | 1.41 µs | 4.76 µs |
+| `checkout` | **4.07 µs** | 7.06 µs | 11.5 µs | 4.39 µs | 19.2 µs |
+| `orders-10k` | **4.86 ms** | 8.44 ms | 12.5 ms | 6.57 ms | 20.9 ms |
+| `top-sellers-10k` | **3.66 ms** | 6.21 ms | 9.43 ms | 5.78 ms | 13.9 ms |
 
 **Load**: parse the rule's JSON text and type check it.
 
 | Case | C++ | Rust | C# | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | **24.8 µs** | 26.4 µs | 32.3 µs | 214 µs | 260 µs |
-| `checkout` | 103 µs | **102 µs** | 165 µs | 481 µs | 763 µs |
-| `orders-10k` | **49.2 µs** | 70.1 µs | 57.7 µs | 309 µs | 417 µs |
-| `top-sellers-10k` | **39.1 µs** | 42.8 µs | 53.8 µs | 273 µs | 479 µs |
+| `shipping` | 23.9 µs | **22.8 µs** | 24.1 µs | 254 µs | 239 µs |
+| `checkout` | 85.8 µs | **84.0 µs** | 207 µs | 354 µs | 716 µs |
+| `orders-10k` | 47.0 µs | 48.4 µs | **43.1 µs** | 221 µs | 409 µs |
+| `top-sellers-10k` | **34.1 µs** | 43.2 µs | 35.8 µs | 309 µs | 375 µs |
 
 **Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
 
 | Case | C++ | Rust | C# | Python |
 |---|---:|---:|---:|---:|
-| `shipping` | 1.02 KiB peak · 21 allocs | 1.86 KiB peak · 57 allocs | 5.55 KiB allocated | 1.56 KiB peak |
-| `checkout` | 4.19 KiB peak · 78 allocs | 8.63 KiB peak · 317 allocs | 28.2 KiB allocated | 3.79 KiB peak |
-| `orders-10k` | 4.75 MiB peak · 89,035 allocs | 8.7 MiB peak · 280,068 allocs | 22 MiB allocated | 2.45 MiB peak |
-| `top-sellers-10k` | 4.65 MiB peak · 89,061 allocs | 8.7 MiB peak · 288,435 allocs | 17.5 MiB allocated | 2.89 MiB peak |
+| `shipping` | 1016 B peak · 18 allocs | 1.04 KiB peak · 19 allocs | 3.77 KiB allocated | 1.86 KiB peak |
+| `checkout` | 4.06 KiB peak · 42 allocs | 4.63 KiB peak · 75 allocs | 16.1 KiB allocated | 4.06 KiB peak |
+| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.5 MiB peak · 30,066 allocs | 11.7 MiB allocated | 2.45 MiB peak |
+| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.6 MiB peak · 38,433 allocs | 7 MiB allocated | 2.89 MiB peak |
 
 </details>
 
