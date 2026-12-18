@@ -148,7 +148,7 @@ Release assets:
 | `jet.hpp` | C++ single header |
 | `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg, Conan |
 | `jet.js` | JavaScript single module |
-| `jet-runtime-X.Y.Z.tgz` | the npm package, as published |
+| `jet-lang-runtime-X.Y.Z.tgz` | the npm package, as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
@@ -164,12 +164,13 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
   that exists, so the first publish needs a token:
   1. On npmjs.com, open your profile picture > **Access Tokens** >
      **Generate New Token**. Tick **Bypass two-factor authentication**, set
-     **Permissions** to **Read and write (publish and stage)** for **All
-     Packages** (the package doesn't exist yet), and pick a short expiration.
+     **Permissions** to **Read and write (publish and stage)**, choose **Only
+     select packages and scopes** and pick the `@jet-lang` scope (the package
+     doesn't exist yet), and pick a short expiration.
   2. In the repository, under *Settings > Secrets and variables > Actions*,
      add the secret `NPM_TOKEN` with the token, and the variable
      `NPM_PUBLISH` set to `true`.
-  3. Merge a release PR: the publish job publishes `jet-runtime`.
+  3. Merge a release PR: the publish job publishes `@jet-lang/runtime`.
   4. Then on npmjs.com, under the package's *Settings > Trusted Publisher*,
      add GitHub Actions with repository `hansbinderup/jet` and workflow
      `release.yml`, and delete the token and the `NPM_TOKEN` secret. Later

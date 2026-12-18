@@ -10,7 +10,7 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/jet-cpp-<v>.tar.gz    C++: CMake package (FetchContent, find_package, vcpkg, Conan)
     dist/release/jet.hpp               C++: the single header, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
-    dist/release/jet-runtime-<v>.tgz   JavaScript: the npm package, as `npm pack` builds it
+    dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
 
 Each package is its folder under packages/ plus the generated runtime.
 """

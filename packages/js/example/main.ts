@@ -1,6 +1,6 @@
 // A tiny app that consumes the packed npm package, used by CI to check the
 // package installs, imports and type-checks. See .github/workflows/ci.yml.
-import { Program, validate, JetError, VERSION, type Problem } from "jet-runtime";
+import { Program, validate, JetError, VERSION, type Problem } from "@jet-lang/runtime";
 
 const rules = new Program({
   jet: VERSION,
@@ -20,4 +20,4 @@ try {
 } catch (e) {
   if (!(e instanceof JetError)) throw e;
 }
-console.log("jet-runtime package OK", out);
+console.log("@jet-lang/runtime package OK", out);

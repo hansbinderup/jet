@@ -1,5 +1,5 @@
 {
-  "name": "jet-runtime",
+  "name": "@jet-lang/runtime",
   "version": "0.2.1",
   "description": "Jet runtime for JavaScript: load and evaluate readable, CEL-like rules written in JSON",
   "keywords": [
@@ -34,6 +34,9 @@
     "jet.d.ts"
   ],
   "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   }
