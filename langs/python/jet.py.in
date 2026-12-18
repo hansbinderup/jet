@@ -1,0 +1,1120 @@
+@@NOTICE@@
+"""Jet runtime for Python.
+
+Loads a Jet program (the hand-written JSON), checks it once, and evaluates it
+against input dicts. Standard library only, Python 3.10+.
+
+    from jet_runtime import Program
+    program = Program(rules_json)          # raises JetError if the rules are invalid
+    outputs = program.evaluate(inputs)     # raises JetRuntimeError
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import re
+import types as _types
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
+
+# Host functions: name -> {"sig": "string, string -> bool", "fn": callable} or (sig, fn).
+Functions = Mapping[str, Union[Mapping[str, Any], Tuple[str, Callable[[List[Any]], Any]]]]
+
+__all__ = ["VERSION", "Program", "validate", "JetError", "JetRuntimeError", "Functions"]
+
+VERSION = @@VERSION@@
+
+
+class JetError(Exception):
+    """The program is invalid (syntax, unknown name, type mismatch, ...).
+
+    `code` is a stable category (see SPEC.md, "Validation"), `pos` the 0-based offset in the
+    expression, and once located: `path` ("steps.total"), 1-based `line` and `column`, and an
+    optional `hint`. Program() raises the first problem; its `problems` lists all of them.
+    """
+
+    def __init__(self, message: str, pos: Optional[int] = None, code: str = "invalid_program",
+                 hint: Optional[str] = None) -> None:
+        super().__init__(message)
+        self.message = message
+        self.pos = pos
+        self.code = code
+        self.hint = hint
+        self.path: Optional[str] = None
+        self.line: Optional[int] = None
+        self.column: Optional[int] = None
+        self.bare: Optional[str] = None
+        self.problems: List[JetError] = []
+
+    def __str__(self) -> str:
+        return self.message
+
+
+class _Skipped(JetError):
+    """A step that uses a name whose own definition failed: not reported again."""
+
+
+def _suggest(name, candidates):
+    """The closest candidate to `name` for a "did you mean" hint: edit distance at most
+    max(1, length / 3) and less than the name's length; ties go to the alphabetically first."""
+    limit = min(max(1, len(name) // 3), len(name) - 1)
+    best, best_d = None, limit + 1
+    for c in candidates:
+        d = _distance(name, c)
+        if d < best_d or (d == best_d and best is not None and c < best):
+            best, best_d = c, d
+    return None if best is None else f"did you mean '{best}'?"
+
+
+def _distance(a, b):
+    prev = list(range(len(b) + 1))
+    for i in range(1, len(a) + 1):
+        cur = [i]
+        for j in range(1, len(b) + 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (0 if a[i - 1] == b[j - 1] else 1)))
+        prev = cur
+    return prev[len(b)]
+
+
+@@INCLUDE:support.py@@
+
+
+def _make_ops():
+    # Operator implementations from langs/python/ops.py, private to this module.
+    @@OPS@@
+
+    return _types.SimpleNamespace(**locals())
+
+
+ops = _make_ops()
+
+KEYWORDS = frozenset([@@KEYWORDS@@])
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
+
+def _is_name(s):
+    return isinstance(s, str) and _NAME.match(s) is not None
+
+
+# Binary operators: (token, precedence, non-associative). Unary operators and method names.
+BINARY = {token: (prec, nonassoc) for token, prec, nonassoc in [
+@@BINARY@@
+]}
+UNARY = frozenset([@@UNARY@@])
+METHODS = frozenset([@@METHODS@@])
+
+# Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
+# See generator/resolve.py for shapes and rules.
+RESOLVE = {key: (op, rule, fnret) for key, op, rule, fnret in [
+@@RESOLVE@@
+]}
+
+
+class _Node:
+    """A parsed or checked expression node; `k` says which kind."""
+
+    def __init__(self, k, **fields):
+        self.k = k
+        self.__dict__.update(fields)
+
+    def get(self, name):
+        return self.__dict__.get(name)
+
+
+# ------------------------------------------------------------------ types
+# Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
+# name, or "?" for the element type of an empty list literal.
+
+PRIMS = ("bool", "int", "double", "string", "json")
+
+
+def _is_list(t):
+    return t.startswith("list<")
+
+
+def _el(t):
+    return t[5:-1] if _is_list(t) else "?"
+
+
+def _list_of(t):
+    return f"list<{t}>"
+
+
+def _parse_type(src, records):
+    """Parse and normalise a declared type string; `records` is the set of record names."""
+    toks = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\S", src)
+    i = 0
+
+    def bad():
+        return JetError(f"invalid type '{src.strip()}'")
+
+    def one():
+        nonlocal i
+        name = toks[i] if i < len(toks) else None
+        i += 1
+        if name is None or not _is_name(name):
+            raise bad()
+        if name == "list":
+            if i >= len(toks) or toks[i] != "<":
+                raise bad()
+            i += 1
+            t = one()
+            if i >= len(toks) or toks[i] != ">":
+                raise bad()
+            i += 1
+            return _list_of(t)
+        if name in PRIMS or name in records:
+            return name
+        raise JetError(f"unknown type '{name}'", None, "unknown_type", _suggest(name, [*PRIMS, *records]))
+
+    t = one()
+    if i != len(toks):
+        raise bad()
+    return t
+
+
+def _join(a, b):
+    """Smallest type both `a` and `b` fit in (int widens to double, "?" fits anything), or None."""
+    if a == b or b == "?":
+        return a
+    if a == "?":
+        return b
+    if {a, b} == {"int", "double"}:
+        return "double"
+    if _is_list(a) and _is_list(b):
+        j = _join(_el(a), _el(b))
+        return j and _list_of(j)
+    return None
+
+
+def _assignable(src, dst):
+    return _join(src, dst) == dst
+
+
+def _shape(t):
+    """The coarse shape used as a key into RESOLVE."""
+    if t in PRIMS:
+        return t
+    if _is_list(t):
+        e = _el(t)
+        return _list_of(e if e in PRIMS or e == "?" else "*")
+    return "?" if t == "?" else "*"
+
+
+# ------------------------------------------------------------------ lexer
+
+_STRUCTURAL = ["=>", "(", ")", "[", "]", ",", ".", "?", ":"]
+_PUNCT = sorted({p for p in [*_STRUCTURAL, *BINARY, *UNARY] if not re.match(r"[A-Za-z_]", p)},
+                key=lambda p: -len(p))
+
+
+def _syntax_error(message, pos):
+    return JetError(message, pos, "syntax")
+
+
+def _digit(c):
+    return "0" <= c <= "9"
+
+
+def _ident_start(c):
+    return c == "_" or ("a" <= c <= "z") or ("A" <= c <= "Z")
+
+
+def _ident_char(c):
+    return _ident_start(c) or _digit(c)
+
+
+class _Tok:
+    __slots__ = ("kind", "text", "v", "pos")
+
+    def __init__(self, kind, text, pos, v=None):
+        self.kind, self.text, self.pos, self.v = kind, text, pos, v
+
+
+_MAX_EXACT = 2**53 - 1
+
+
+def _tokenize(src):
+    toks = []
+    i, n = 0, len(src)
+
+    def at(j):
+        return src[j] if j < n else ""
+
+    while i < n:
+        c = src[i]
+        if c.isspace():
+            i += 1
+            continue
+        start = i
+        if _digit(c):
+            while _digit(at(i)):
+                i += 1
+            dbl = False
+            if at(i) == "." and _digit(at(i + 1)):
+                dbl = True
+                i += 1
+                while _digit(at(i)):
+                    i += 1
+            if at(i) in ("e", "E"):
+                j = i + 1
+                if at(j) in ("+", "-"):
+                    j += 1
+                if _digit(at(j)):
+                    dbl = True
+                    i = j
+                    while _digit(at(i)):
+                        i += 1
+            text = src[start:i]
+            if _ident_start(at(i)):
+                raise _syntax_error(f"invalid number '{text}{at(i)}'", start)
+            if len(text) > 1 and text[0] == "0" and _digit(text[1]):
+                raise _syntax_error(f"invalid number '{text}' (leading zero)", start)
+            if dbl:
+                v = float(text)
+                if not math.isfinite(v):
+                    raise _syntax_error(f"double literal out of range: {text}", start)
+            else:
+                v = int(text)
+                if v > _MAX_EXACT:
+                    raise _syntax_error(f"integer literal out of range: {text}", start)
+            toks.append(_Tok("double" if dbl else "int", text, start, v))
+            continue
+        if _ident_start(c):
+            while _ident_char(at(i)):
+                i += 1
+            text = src[start:i]
+            toks.append(_Tok("kw" if text in KEYWORDS else "ident", text, start))
+            continue
+        if c in ("'", '"'):
+            i += 1
+            s = []
+            while True:
+                if i >= n:
+                    raise _syntax_error("unterminated string", start)
+                ch = src[i]
+                if ch == c:
+                    i += 1
+                    break
+                if ch != "\\":
+                    s.append(ch)
+                    i += 1
+                    continue
+                e = at(i + 1)
+                i += 2
+                if e in ("\\", "'", '"'):
+                    s.append(e)
+                elif e == "n":
+                    s.append("\n")
+                elif e == "t":
+                    s.append("\t")
+                elif e == "r":
+                    s.append("\r")
+                elif e == "u":
+                    m = re.match(r"\{([0-9A-Fa-f]{1,6})\}", src[i:])
+                    cp = int(m.group(1), 16) if m else -1
+                    if not m or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                        raise _syntax_error("invalid \\u escape, expected \\u{XXXX}", i - 2)
+                    s.append(chr(cp))
+                    i += len(m.group(0))
+                else:
+                    raise _syntax_error(f"invalid escape '\\{e}'", i - 2)
+            toks.append(_Tok("string", src[start:i], start, "".join(s)))
+            continue
+        p = next((x for x in _PUNCT if src.startswith(x, i)), None)
+        if p is None:
+            raise _syntax_error(f"unexpected character '{c}'", start)
+        toks.append(_Tok("punct", p, start))
+        i += len(p)
+    toks.append(_Tok("eof", "end of expression", n))
+    return toks
+
+
+# ------------------------------------------------------------------ parser (precedence climbing)
+
+class _Parser:
+    def __init__(self, src):
+        self.toks = _tokenize(src)
+        self.i = 0
+
+    def peek(self):
+        return self.toks[self.i]
+
+    def next(self):
+        t = self.toks[self.i]
+        self.i += 1
+        return t
+
+    @staticmethod
+    def is_op(t, text):
+        return t.kind in ("punct", "kw") and t.text == text
+
+    def accept(self, text):
+        if self.is_op(self.peek(), text):
+            self.i += 1
+            return True
+        return False
+
+    def expect(self, text):
+        if not self.accept(text):
+            raise _syntax_error(f"expected '{text}' but found '{self.peek().text}'", self.peek().pos)
+
+    @staticmethod
+    def bin_info(t):
+        return BINARY.get(t.text) if t.kind in ("punct", "kw") else None
+
+    def parse(self):
+        e = self.expr()
+        if self.peek().kind != "eof":
+            raise _syntax_error(f"unexpected '{self.peek().text}'", self.peek().pos)
+        return e
+
+    def expr(self):
+        t = self.peek()
+        if self.accept("if"):
+            c = self.expr()
+            self.expect("then")
+            a = self.expr()
+            self.expect("else")
+            return _Node("cond", c=c, a=a, b=self.expr(), pos=t.pos)
+        c = self.binary(1)
+        if self.accept("?"):
+            a = self.expr()
+            self.expect(":")
+            return _Node("cond", c=c, a=a, b=self.expr(), pos=c.pos)
+        return c
+
+    def binary(self, min_prec):
+        left = self.unary()
+        while True:
+            t = self.peek()
+            info = self.bin_info(t)
+            if info is None or info[0] < min_prec:
+                return left
+            self.i += 1
+            right = self.binary(info[0] + 1)
+            left = _Node("binary", op=t.text, l=left, r=right, pos=t.pos)
+            following = self.bin_info(self.peek())
+            if info[1] and following is not None and following[0] == info[0]:
+                raise _syntax_error(f"'{t.text}' and '{self.peek().text}' do not chain; use parentheses or &&",
+                                    self.peek().pos)
+
+    def unary(self):
+        t = self.peek()
+        if t.kind in ("punct", "kw") and t.text in UNARY:
+            self.i += 1
+            return _Node("unary", op=t.text, arg=self.unary(), pos=t.pos)
+        return self.postfix()
+
+    def postfix(self):
+        e = self.primary()
+        while True:
+            t = self.peek()
+            if self.accept("."):
+                name = self.next()
+                if name.kind != "ident":
+                    raise _syntax_error(f"expected a name after '.' but found '{name.text}'", name.pos)
+                if self.is_op(self.peek(), "("):
+                    e = _Node("call", obj=e, name=name.text, args=self.call_args(), pos=name.pos)
+                else:
+                    e = _Node("field", obj=e, name=name.text, pos=name.pos)
+            elif self.accept("["):
+                index = self.expr()
+                self.expect("]")
+                e = _Node("index", obj=e, index=index, pos=t.pos)
+            else:
+                return e
+
+    def call_args(self):
+        self.expect("(")
+        args = []
+        if self.accept(")"):
+            return args
+        while True:
+            t = self.peek()
+            if t.kind == "ident" and self.is_op(self.toks[self.i + 1], "=>"):
+                self.i += 2
+                args.append(_Node("lambda", param=t.text, body=self.expr(), pos=t.pos))
+            else:
+                args.append(self.expr())
+            if not self.accept(","):
+                break
+        self.expect(")")
+        return args
+
+    def primary(self):
+        t = self.next()
+        if t.kind in ("int", "double", "string"):
+            return _Node("lit", t=t.kind, v=t.v, pos=t.pos)
+        if t.kind == "ident":
+            # f(a, b) is the same call as a.f(b).
+            if self.is_op(self.peek(), "("):
+                return _Node("call", obj=None, name=t.text, args=self.call_args(), pos=t.pos)
+            return _Node("name", name=t.text, pos=t.pos)
+        if t.kind == "kw" and t.text in ("true", "false"):
+            return _Node("lit", t="bool", v=t.text == "true", pos=t.pos)
+        if self.is_op(t, "("):
+            e = self.expr()
+            self.expect(")")
+            return e
+        if self.is_op(t, "["):
+            items = []
+            if not self.accept("]"):
+                while True:
+                    items.append(self.expr())
+                    if not self.accept(","):
+                        break
+                self.expect("]")
+            return _Node("list", items=items, pos=t.pos)
+        raise _syntax_error("unexpected end of expression" if t.kind == "eof" else f"unexpected '{t.text}'", t.pos)
+
+
+def _parse(src):
+    return _Parser(src).parse()
+
+
+# ------------------------------------------------------------------ checker: AST -> typed nodes
+
+_FAILED = "!"  # type of a name whose definition failed to load; names that use it are skipped
+
+
+class _Checker:
+    def __init__(self, records, globals_, customs):
+        self.records = records    # name -> [(field, type)]
+        self.globals = globals_   # name -> (slot, type)
+        self.customs = customs    # name -> (params, ret, fn) registered by the host
+        self.locals = 0           # number of lambda slots allocated
+        self.constant = False     # True while checking an input default
+        self.values = []          # every input and step name, checked or not, for hints
+
+    def check(self, a, scope):
+        k = a.k
+        if k == "lit":
+            return _Node("lit", v=a.v, t=a.t)
+        if k == "list":
+            items = [self.check(x, scope) for x in a.items]
+            t = "?"
+            for n, x in enumerate(items):
+                j = _join(t, x.t)
+                if not j:
+                    raise JetError(f"list items have different types: {t} and {x.t}", a.items[n].pos, "type_mismatch")
+                t = j
+            return _Node("list", items=items, t=_list_of(t))
+        if k == "name":
+            if self.constant:
+                raise JetError(f"a default value must be a literal, but uses '{a.name}'", a.pos, "not_constant")
+            local = scope.get(a.name)
+            if local:
+                return _Node("local", slot=local[0], t=local[1])
+            g = self.globals.get(a.name)
+            if g and g[1] == _FAILED:
+                raise _Skipped(f"'{a.name}' is invalid", a.pos)
+            if g:
+                return _Node("global", slot=g[0], t=g[1])
+            raise JetError(f"unknown name '{a.name}'", a.pos, "unknown_name", _suggest(a.name, [*scope, *self.values]))
+        if k == "field":
+            obj = self.check(a.obj, scope)
+            if obj.t == "json":
+                # j.key is sugar for j['key'].
+                op, rule, _ = RESOLVE["index:[](json,string)"]
+                return _Node("op", op=op, args=[obj, _Node("lit", v=a.name, t="string")], t=rule)
+            fields = self.records.get(obj.t)
+            hit = next((ft for f, ft in fields if f == a.name), None) if fields is not None else None
+            if hit is None:
+                names = [f for f, _ in fields] if fields is not None else []
+                raise JetError(f"{obj.t} has no field '{a.name}'", a.pos, "unknown_field", _suggest(a.name, names))
+            return _Node("field", obj=obj, name=a.name, t=hit)
+        if k == "cond":
+            c = self.check(a.c, scope)
+            if c.t != "bool":
+                raise JetError(f"condition must be bool, got {c.t}", a.c.pos, "type_mismatch")
+            x, y = self.check(a.a, scope), self.check(a.b, scope)
+            t = _join(x.t, y.t)
+            if not t:
+                raise JetError(f"'then' and 'else' have different types: {x.t} and {y.t}", a.pos, "type_mismatch")
+            return _Node("cond", c=c, a=x, b=y, t=t)
+        if k == "binary":
+            return self.resolve("binary", a.op, [a.l, a.r], scope, a.pos)
+        if k == "unary":
+            return self.resolve("unary", a.op, [a.arg], scope, a.pos)
+        if k == "index":
+            return self.resolve("index", "[]", [a.obj, a.index], scope, a.pos)
+        if k == "call":
+            args = [a.obj, *a.args] if a.obj is not None else a.args
+            if not args:
+                raise JetError(f"'{a.name}' needs at least one argument", a.pos, "invalid_call")
+            return self.resolve("method", a.name, args, scope, a.pos)
+        raise JetError(f"unexpected {k}", a.get("pos"), "syntax")
+
+    def custom(self, name, custom, arg_asts, scope, pos):
+        """A call to a function registered by the host: arguments must fit its declared signature."""
+        params, ret, fn = custom
+        lam = next((x for x in arg_asts if x.k == "lambda"), None)
+        if lam is not None:
+            raise JetError(f"'{name}' is a host function and cannot take a lambda", lam.pos, "invalid_call")
+        args = [self.check(x, scope) for x in arg_asts]
+        # Any value can be handed to a json parameter.
+        ok = len(args) == len(params) and all(p == "json" or _assignable(x.t, p) for x, p in zip(args, params))
+        if not ok:
+            got = [x.t for x in args]
+            rest = f" with ({', '.join(got[1:])})" if len(got) > 1 else ""
+            raise JetError(f"no '{name}' method for {got[0]}{rest}; expected {params[0]}.{name}({', '.join(params[1:])})",
+                           pos, "type_mismatch")
+        return _Node("custom", name=name, fn=fn, records=self.records, args=args, t=ret)
+
+    def resolve(self, kind, token, arg_asts, scope, pos):
+        """Look the call up in the generated RESOLVE table and apply its result rule."""
+        if kind == "method" and token not in METHODS:
+            custom = self.customs.get(token)
+            if custom is None:
+                raise JetError(f"unknown method '{token}'", pos, "unknown_method",
+                               _suggest(token, [*sorted(METHODS), *self.customs]))
+            return self.custom(token, custom, arg_asts, scope, pos)
+        args = [x if x.k == "lambda" else self.check(x, scope) for x in arg_asts]
+        tys = ["fn" if x.k == "lambda" else x.t for x in args]
+        hit = RESOLVE.get(f"{kind}:{token}({','.join(t if t == 'fn' else _shape(t) for t in tys)})")
+
+        def no_match():
+            if kind == "method":
+                rest = f" with ({', '.join(tys[1:])})" if len(tys) > 1 else ""
+                return JetError(f"no '{token}' method for {tys[0]}{rest}", pos, "type_mismatch")
+            return JetError(f"cannot apply '{token}' to {' and '.join(tys)}", pos, "type_mismatch")
+
+        if hit is None:
+            raise no_match()
+        op, rule, fnret = hit
+
+        fn_type = None
+        out = []
+        for x in args:
+            if x.k != "lambda":
+                out.append(x)
+                continue
+            param = _el(tys[0])
+            if "?" in param:
+                raise JetError("cannot infer the element type of '[]' here", pos, "type_mismatch")
+            if x.param in scope or x.param in self.globals:
+                raise JetError(f"lambda parameter '{x.param}' shadows an existing name", x.pos, "shadowing")
+            slot = self.locals
+            self.locals += 1
+            body = self.check(x.body, {**scope, x.param: (slot, param)})
+            wanted = fnret.split("|") if fnret else []  # e.g. "int|double|string": any of them
+            if wanted and not any(_assignable(body.t, w) for w in wanted):
+                raise JetError(f"'{token}' needs a lambda returning {' or '.join(wanted)}, got {body.t}",
+                               x.body.get("pos") if x.body.get("pos") is not None else x.pos, "type_mismatch")
+            fn_type = body.t
+            out.append(_Node("lambda", slot=slot, body=body))
+
+        if rule == "$0":
+            t = tys[0]
+        elif rule == "el$0":
+            t = _el(tys[0])
+        elif rule == "join$0$1":
+            t = _join(tys[0], tys[1])
+        elif rule == "list$fn":
+            t = _list_of(fn_type)
+        else:
+            t = rule
+        if not t:
+            raise no_match()
+        return _Node("op", op=op, args=out, t=t)
+
+
+# ------------------------------------------------------------------ host functions
+
+def _parse_custom_sig(name, sig, records):
+    """Parse a host function signature such as "string, string -> bool"."""
+    where = f"function '{name}'"
+    if not _is_name(name) or name in KEYWORDS:
+        raise JetError(f"{where}: invalid name")
+    if name in METHODS:
+        raise JetError(f"{where}: '{name}' is a built-in method and cannot be replaced")
+    if not isinstance(sig, str) or "->" not in sig:
+        raise JetError(f'{where}: expected a signature like "string, string -> bool"')
+    arrow = sig.rindex("->")
+    ps, depth, cur = [], 0, ""
+    for c in sig[:arrow]:
+        if c == "<":
+            depth += 1
+        if c == ">":
+            depth -= 1
+        if c == "," and depth == 0:
+            ps.append(cur)
+            cur = ""
+        else:
+            cur += c
+    ps.append(cur)
+    try:
+        params = [_parse_type(p, records) for p in ps if p.strip() != ""]
+        if not params:
+            raise JetError("needs at least one parameter (the value it is called on)")
+        return params, _parse_type(sig[arrow + 2:], records)
+    except JetError as e:
+        e.message = f"{where}: {e.message}"
+        raise
+
+
+def _call_custom(n, env, lc):
+    args = [copy.deepcopy(ev(a, env, lc)) for a in n.args]
+    try:
+        result = n.fn(args)
+    except JetRuntimeError:
+        raise
+    except Exception as e:  # noqa: BLE001 - any failure in the host function is a runtime error
+        raise JetRuntimeError(f"{n.name}() failed: {e}") from e
+    return _check_value(n.t, result, f"{n.name}() result", n.records)
+
+
+# ------------------------------------------------------------------ evaluator
+
+def _lambda(lam, env, lc):
+    slot, body = lam.slot, lam.body
+
+    def call(x):
+        lc[slot] = x
+        return ev(body, env, lc)
+
+    return call
+
+
+def ev(n, env, lc):
+    k = n.k
+    if k == "op":
+        return _EVAL[n.op](n, env, lc)
+    if k == "global":
+        return env[n.slot]
+    if k == "local":
+        return lc[n.slot]
+    if k == "lit":
+        return n.v
+    if k == "field":
+        return ev(n.obj, env, lc)[n.name]
+    if k == "cond":
+        return ev(n.a, env, lc) if ev(n.c, env, lc) else ev(n.b, env, lc)
+    if k == "list":
+        return [ev(x, env, lc) for x in n.items]
+    if k == "custom":
+        return _call_custom(n, env, lc)
+    raise AssertionError(f"unreachable: {k}")
+
+
+# One entry per operator overload, indexed by the op number in RESOLVE.
+_EVAL = [
+@@EVAL_CASES@@
+]
+
+
+# ------------------------------------------------------------------ inputs and outputs
+
+_INT_MIN, _INT_MAX = -(2**63), 2**63 - 1
+
+
+def _is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _check_value(t, v, path, records):
+    if t == "bool":
+        if not isinstance(v, bool):
+            fail(f"{path}: expected bool")
+        return v
+    if t == "int":
+        if isinstance(v, int) and not isinstance(v, bool) and _INT_MIN <= v <= _INT_MAX:
+            return v
+        if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
+            return int(v)
+        fail(f"{path}: expected int")
+    if t == "double":
+        if not _is_number(v):
+            fail(f"{path}: expected double")
+        return float(v)
+    if t == "string":
+        if not isinstance(v, str):
+            fail(f"{path}: expected string")
+        return v
+    if t == "json":
+        return v
+    if _is_list(t):
+        if not isinstance(v, (list, tuple)):
+            fail(f"{path}: expected list")
+        e = _el(t)
+        return [_check_value(e, x, f"{path}[{i}]", records) for i, x in enumerate(v)]
+    if not isinstance(v, dict):
+        fail(f"{path}: expected {t}")
+    out = {}
+    for f, ft in records[t]:
+        if f not in v:
+            fail(f"{path}: missing field '{f}'")
+        out[f] = _check_value(ft, v[f], f"{path}.{f}", records)
+    return out
+
+
+def _output(t, v, records):
+    """A result as plain JSON data: doubles become floats even when computed from ints."""
+    if t == "double":
+        return float(v)
+    if t in PRIMS:
+        return v
+    if _is_list(t):
+        e = _el(t)
+        return v if e in ("bool", "int", "string", "json") else [_output(e, x, records) for x in v]
+    return {f: _output(ft, v[f], records) for f, ft in records[t]}
+
+
+# ------------------------------------------------------------------ program
+
+_TOP_KEYS = ("jet", "description", "types", "inputs", "steps", "outputs")
+
+# Problem order, the same in every runtime: by section in reading order (program, types,
+# inputs, steps, outputs), then by path, then by line and column.
+_SECTIONS = ("program", "types", "inputs", "steps", "outputs")
+
+
+def _location_key(p):
+    head = re.split(r"[.\[]", p["path"])[0]
+    return (_SECTIONS.index(head) if head in _SECTIONS else -1, p["path"], p.get("line", 0), p.get("column", 0))
+
+
+def validate(source: Union[str, bytes, Mapping[str, Any]],
+             functions: Optional[Functions] = None) -> List[Dict[str, Any]]:
+    """Check a Jet program and report every problem instead of stopping at the first.
+
+    Returns a list of dicts {code, message, path, line?, column?, hint?}, sorted by path and
+    position; an empty list means the program loads. Never raises for problems in the program
+    itself. `source` is a parsed program (dict) or a JSON string; `functions` as for Program.
+    """
+    return sorted((_problem(e) for e in _load(source, functions)[1]), key=_location_key)
+
+
+def _problem(e):
+    out = {"code": e.code, "message": e.bare if e.bare is not None else e.message, "path": e.path}
+    if e.line is not None:
+        out["line"] = e.line
+        out["column"] = e.column
+    if e.hint:
+        out["hint"] = e.hint
+    return out
+
+
+class _Failed:
+    """Result of a check that reported a problem."""
+
+
+_FAILED_RESULT = _Failed()
+
+
+def _reject_constant(name):
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def _load(source, functions):
+    """Load and check a program, collecting problems. Returns (program or None, problems)."""
+    problems = []
+    p = source
+    if isinstance(source, (str, bytes, bytearray)):
+        try:
+            p = json.loads(source, parse_constant=_reject_constant)
+        except ValueError as e:
+            err = JetError(f"not valid JSON: {e}", None, "invalid_json")
+            err.path = "program"
+            err.bare = err.message
+            err.message = f"program: {err.message}"
+            return None, [err]
+
+    def at(where, f, text=None):
+        """Run f; a JetError becomes a located problem and the result is _FAILED_RESULT.
+        `text` is the expression that error positions point into, for line and column."""
+        try:
+            return f()
+        except JetError as e:
+            if not isinstance(e, _Skipped) and e.path is None:
+                e.path = where
+                e.bare = e.message
+                loc = ""
+                if e.pos is not None:
+                    before = (text or "")[:e.pos]
+                    e.line = before.count("\n") + 1
+                    e.column = e.pos - (before.rfind("\n") + 1) + 1
+                    loc = f"{f', line {e.line}' if e.line > 1 else ''}, column {e.column}"
+                e.message = f"{where}{loc}: {e.message}"
+                problems.append(e)
+            return _FAILED_RESULT
+
+    def failed(v):
+        return v is _FAILED_RESULT
+
+    def done():
+        return None, problems
+
+    def check_top():
+        if not isinstance(p, dict):
+            raise JetError("expected an object")
+        for k in p:
+            if k not in _TOP_KEYS:
+                raise JetError(f"unknown key '{k}'", None, "invalid_program", _suggest(k, _TOP_KEYS))
+        if p.get("jet") != VERSION:
+            raise JetError(f'expected "jet": "{VERSION}"')
+
+    if failed(at("program", check_top)):
+        return done()
+
+    names = set()
+
+    def declare(name, where):
+        def f():
+            if not _is_name(name) or name in KEYWORDS:
+                raise JetError(f"invalid name '{name}'")
+            if name in names:
+                raise JetError(f"'{name}' is declared more than once")
+            names.add(name)
+        return not failed(at(where, f))
+
+    def obj(v, where):
+        def f():
+            if not isinstance(v, dict):
+                raise JetError("expected an object")
+            return v
+        return at(where, f)
+
+    # Records. Problems here make every later check unreliable, so they end the check.
+    before = len(problems)
+    types = obj(p["types"], "types") if "types" in p else {}
+    if failed(types):
+        return done()
+    record_names = set(types)
+    for name in types:
+        def builtin(name=name):
+            if name in PRIMS or name == "list":
+                raise JetError(f"'{name}' is a built-in type")
+        at(f"types.{name}", builtin)
+        declare(name, f"types.{name}")
+    records = {}
+    for name, fields in types.items():
+        fs = obj(fields, f"types.{name}")
+        if failed(fs):
+            continue
+
+        def field(f, ts):
+            if not _is_name(f) or f in KEYWORDS:
+                raise JetError(f"invalid field name '{f}'")
+            if not isinstance(ts, str):
+                raise JetError("expected a type string")
+            return (f, _parse_type(ts, record_names))
+
+        records[name] = [at(f"types.{name}.{f}", lambda f=f, ts=ts: field(f, ts)) for f, ts in fs.items()]
+    if len(problems) > before:
+        return done()
+    state = {}
+
+    def visit(name, path):
+        if state.get(name) == 2:
+            return
+        if state.get(name) == 1:
+            raise JetError(f"record cycle: {' -> '.join([*path, name])}", None, "cycle")
+        state[name] = 1
+        for _, ft in records[name]:
+            # A record directly containing itself could never be built; list<Self> is fine.
+            if ft in records:
+                visit(ft, [*path, name])
+        state[name] = 2
+
+    for name in record_names:
+        if failed(at(f"types.{name}", lambda name=name: visit(name, []))):
+            return done()
+
+    # Host functions: a bad registration is a bug in the app, not in the rules, so it raises.
+    globals_ = {}
+    customs = {}
+    for name, d in (functions or {}).items():
+        if isinstance(d, dict):
+            sig, fn = d.get("sig"), d.get("fn")
+        elif isinstance(d, (tuple, list)) and len(d) == 2:
+            sig, fn = d
+        else:
+            sig, fn = None, None
+        if not callable(fn):
+            raise JetError(f"function '{name}': expected {{'sig': ..., 'fn': ...}} or (sig, fn)", None, "invalid_function")
+        try:
+            params, ret = _parse_custom_sig(name, sig, record_names)
+        except JetError as e:
+            e.code = "invalid_function"
+            raise
+        customs[name] = (params, ret, fn)
+    checker = _Checker(records, globals_, customs)
+
+    # Inputs
+    inputs = []
+    input_specs = obj(p["inputs"], "inputs") if "inputs" in p else {}
+    for name, spec in ({} if failed(input_specs) else input_specs).items():
+        where = f"inputs.{name}"
+        if not declare(name, where):
+            continue
+        checker.values.append(name)
+
+        def load_input(name=name, spec=spec):
+            if not isinstance(spec, str):
+                raise JetError('expected a type string, e.g. "int" or "bool = false"')
+            eq = spec.find("=")
+            t = _parse_type(spec if eq < 0 else spec[:eq], record_names)
+            fallback = None
+            if eq >= 0:
+                try:
+                    checker.constant = True
+                    fallback = checker.check(_parse(spec[eq + 1:]), {})
+                except JetError as e:
+                    if e.pos is not None:
+                        e.pos += eq + 1
+                    raise
+                finally:
+                    checker.constant = False
+                if not _assignable(fallback.t, t):
+                    raise JetError(f"expected {t} but got {fallback.t}", eq + 1, "type_mismatch")
+            return (name, t, fallback)
+
+        inp = at(where, load_input, spec if isinstance(spec, str) else "")
+        globals_[name] = (len(globals_), _FAILED if failed(inp) else inp[1])
+        if not failed(inp):
+            inputs.append(inp)
+
+    # Steps: parse all of them, then check and evaluate in dependency order.
+    # (JSON objects are unordered, so declaration order means nothing.)
+    asts = {}
+    sources = {}
+    step_specs = obj(p.get("steps"), "steps")
+    for name, src in ({} if failed(step_specs) else step_specs).items():
+        if not declare(name, f"steps.{name}"):
+            continue
+        checker.values.append(name)
+        sources[name] = src if isinstance(src, str) else ""
+
+        def parse_step(src=src):
+            if not isinstance(src, str):
+                raise JetError("expected an expression string")
+            return _parse(src)
+
+        asts[name] = at(f"steps.{name}", parse_step, src if isinstance(src, str) else "")
+
+    def refs(a, out):
+        if a.k == "name" and a.name in asts:
+            out.add(a.name)
+        for key in ("l", "r", "arg", "obj", "index", "c", "a", "b", "body"):
+            x = a.get(key)
+            if isinstance(x, _Node):
+                refs(x, out)
+        for key in ("items", "args"):
+            for x in a.get(key) or ():
+                refs(x, out)
+        return out
+
+    steps = []
+    step_state = {}
+    in_cycle = set()
+
+    def add_step(name, path):
+        if step_state.get(name) == 2:
+            return
+        if step_state.get(name) == 1:
+            members = path[path.index(name):]
+
+            def cycle():
+                raise JetError(f"circular reference: {' -> '.join([*members, name])}", None, "cycle")
+            at(f"steps.{name}", cycle)
+            in_cycle.update(members)
+            return
+        step_state[name] = 1
+        ast = asts[name]
+        if not failed(ast):
+            for d in sorted(refs(ast, set())):
+                add_step(d, [*path, name])
+
+        def check_step():
+            n = checker.check(ast, {})
+            if "?" in n.t:
+                raise JetError("cannot infer the element type of '[]' here", 0, "type_mismatch")
+            return n
+
+        node = _FAILED_RESULT if failed(ast) or name in in_cycle else at(f"steps.{name}", check_step, sources[name])
+        globals_[name] = (len(globals_), _FAILED if failed(node) else node.t)
+        if not failed(node):
+            steps.append(node)
+        step_state[name] = 2
+
+    for name in sorted(asts):
+        add_step(name, [])
+
+    # Outputs
+    def load_outputs():
+        if not isinstance(p.get("outputs"), list):
+            raise JetError("expected a list of names")
+        seen = set()
+
+        def one(o):
+            if not isinstance(o, str):
+                raise JetError("expected a name")
+            if o in seen:
+                raise JetError(f"'{o}' is listed twice")
+            seen.add(o)
+            g = globals_.get(o)
+            if g is None:
+                raise JetError(f"unknown name '{o}'", None, "unknown_name", _suggest(o, globals_))
+            return (o, g[0], g[1])
+
+        return [at(f"outputs[{i}]", lambda o=o: one(o)) for i, o in enumerate(p["outputs"])]
+
+    outputs = at("outputs", load_outputs)
+
+    if problems:
+        return done()
+    return {"records": records, "inputs": inputs, "steps": steps, "outputs": outputs,
+            "local_count": checker.locals}, problems
+
+
+class Program:
+    """A loaded, checked Jet program. Load once, evaluate many times."""
+
+    def __init__(self, source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Functions] = None) -> None:
+        """Load a Jet program: a parsed dict or a JSON string. Raises JetError if it is invalid.
+
+        `functions` registers host functions callable from the rules as methods, e.g.
+        {"matches": {"sig": "string, string -> bool", "fn": lambda args: re.search(args[1], args[0]) is not None}}.
+        `fn` receives the arguments as a list of JSON values and returns a JSON value.
+        A (sig, fn) tuple works too.
+        """
+        program, problems = _load(source, functions)
+        if problems:
+            first = problems[0]
+            first.problems = problems
+            raise first
+        self._records = program["records"]
+        self._inputs = program["inputs"]
+        self._steps = program["steps"]
+        self._outputs = program["outputs"]
+        self._local_count = program["local_count"]
+
+    @property
+    def input_names(self) -> List[str]:
+        """Names of the declared inputs, in declaration order."""
+        return [name for name, _, _ in self._inputs]
+
+    @property
+    def output_names(self) -> List[str]:
+        """Names of the outputs, in the order the program lists them."""
+        return [name for name, _, _ in self._outputs]
+
+    def evaluate(self, inputs: Mapping[str, Any]) -> Dict[str, Any]:
+        """Evaluate with an inputs dict. Returns the outputs dict. Raises JetRuntimeError."""
+        if not isinstance(inputs, Mapping):
+            fail("inputs must be an object")
+        env = []
+        lc = [None] * self._local_count
+        for name, t, fallback in self._inputs:
+            if name in inputs:
+                env.append(_check_value(t, inputs[name], name, self._records))
+            elif fallback is not None:
+                env.append(ev(fallback, env, lc))
+            else:
+                fail(f"missing input '{name}'")
+        for s in self._steps:
+            env.append(ev(s, env, lc))
+        return {name: _output(t, env[slot], self._records) for name, slot, t in self._outputs}

@@ -1,0 +1,30 @@
+{
+  "$comment": "Python language pack. Operators live in ops.py as ordinary tagged functions; support.py and jet.py.in hold the rest.",
+  "template": "jet.py.in",
+  "ops": "ops.py",
+  "output": "python/jet_runtime.py",
+  "comment": "#",
+  "bools": ["True", "False"],
+  "formats": {
+    "binary": "    ({token}, {prec}, {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "resolve": "    ({key}, {op}, {rule}, {fnret}),  # {id}",
+    "eval_case": "    lambda n, env, lc: {result},  # {index} {id}",
+    "arg_bind": "",
+    "arg_ref": "ev(n.args[{i}], env, lc)",
+    "arg_lazy": "ev(n.args[{i}], env, lc)",
+    "arg_lambda": "_lambda(n.args[{i}], env, lc)",
+    "call": "ops.{id}({args})",
+    "thunk": "lambda: {expr}"
+  },
+  "extract": {
+    "bool": "{v}",
+    "int": "{v}",
+    "double": "float({v})",
+    "string": "{v}",
+    "list": "{v}",
+    "any": "{v}",
+    "json": "{v}"
+  }
+}
