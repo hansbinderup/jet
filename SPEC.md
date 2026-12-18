@@ -422,3 +422,7 @@ number (`3` and `3.0` are both accepted); a `double` input accepts any number.
 or, for programs that must fail to load, `"compile_error": "substring of the
 message"` instead of `cases`. Every runtime must pass every case. Numbers
 compare by value, so `3` equals `3.0`.
+
+`spec-examples.json` is generated from the `examples` that every operator and
+method carries in `spec/jet.spec.json` (by `generator/spec_examples.py`), so
+the examples in the Reference are checked by every runtime.

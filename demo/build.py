@@ -204,6 +204,28 @@ def load_docs(site_version: str) -> dict:
     return {"nav": nav, "pages": out, "repo": repo, "ref": ref}
 
 
+def jet_literal(v) -> str:
+    """A result as Jet would write it: 3 vs 3.0, 'text', [1, 2]. JSON objects and null stay JSON."""
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, float):
+        return repr(v)
+    if isinstance(v, str):
+        return "'" + v.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    if isinstance(v, list):
+        return "[" + ", ".join(jet_literal(x) for x in v) + "]"
+    return json.dumps(v, ensure_ascii=False, separators=(", ", ": "))
+
+
+def show_examples(spec: dict) -> None:
+    """Adds the display text of each example result. Done here because JavaScript reads 3.0 as 3."""
+    for entry in [*spec["binary"], *spec["unary"], spec["index"], *spec["methods"]]:
+        for ex in entry.get("examples", []):
+            ex["shown"] = jet_literal(ex["result"])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Build the Jet docs and sandbox page.")
     ap.add_argument("--site-version", default="dev", help='release shown by this page, e.g. 0.5.0, or "dev" for main (default)')
@@ -213,6 +235,7 @@ def main() -> int:
     runtime = (ROOT / "dist" / "js" / "jet.js").read_text(encoding="utf-8")
     functions = (DEMO / "functions.js").read_text(encoding="utf-8")
     spec = json.loads((ROOT / "spec" / "jet.spec.json").read_text(encoding="utf-8"))
+    show_examples(spec)
     app = "\n".join(f"// ---- demo/app/{name} ----\n" + (DEMO / "app" / name).read_text(encoding="utf-8") for name in APP_FILES)
 
     examples = []

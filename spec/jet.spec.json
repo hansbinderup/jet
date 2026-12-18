@@ -11,6 +11,10 @@
     "in"
   ],
   "limits": { "max_depth": 100, "$comment": "Deepest nesting an expression may have: each (...), [...], if, lambda body, unary operator, binary operator in a chain and .member or [index] in a chain counts one level. Deeper expressions are a syntax error, so no runtime runs out of stack on uploaded rules." },
+  "example_inputs": {
+    "$comment": "json inputs that examples may read. Every example is checked by conformance/cases/spec-examples.json (generator/spec_examples.py).",
+    "order": {"id": 7, "customer": {"name": "Ada", "email": null}, "items": [{"sku": "A1", "qty": 2}, {"sku": "B2", "qty": 1}], "paid": true, "total": 59.5}
+  },
   "binary": [
     {
       "token": "??",
@@ -54,6 +58,12 @@
             "left value is not a string"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.customer.email ?? 'none'", "result": "none"},
+        {"expr": "order.discount ?? 0.0", "result": 0.0},
+        {"expr": "order.id ?? 0", "result": 7},
+        {"expr": "order.paid ?? false", "result": true}
       ]
     },
     {
@@ -66,6 +76,10 @@
           "sig": "bool, bool -> bool",
           "doc": "Logical or; the right side is only evaluated when the left is false."
         }
+      ],
+      "examples": [
+        {"expr": "true || false", "result": true},
+        {"expr": "false || false", "result": false}
       ]
     },
     {
@@ -78,6 +92,10 @@
           "sig": "bool, bool -> bool",
           "doc": "Logical and; the right side is only evaluated when the left is true."
         }
+      ],
+      "examples": [
+        {"expr": "true && false", "result": false},
+        {"expr": "1 < 2 && 'a' < 'b'", "result": true}
       ]
     },
     {
@@ -101,6 +119,11 @@
           "id": "eq_string",
           "sig": "string, string -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "2 + 2 == 4", "result": true},
+        {"expr": "'DK' == 'dk'", "result": false},
+        {"expr": "1 == 1.0", "result": true}
       ]
     },
     {
@@ -124,6 +147,10 @@
           "id": "ne_string",
           "sig": "string, string -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "'DK' != 'SE'", "result": true},
+        {"expr": "3 != 3", "result": false}
       ]
     },
     {
@@ -144,6 +171,10 @@
           "sig": "string, string -> bool",
           "doc": "Strings compare by Unicode code point."
         }
+      ],
+      "examples": [
+        {"expr": "1 < 2", "result": true},
+        {"expr": "'apple' < 'banana'", "result": true}
       ]
     },
     {
@@ -163,6 +194,10 @@
           "id": "le_string",
           "sig": "string, string -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "2 <= 2", "result": true},
+        {"expr": "2.5 <= 2", "result": false}
       ]
     },
     {
@@ -182,6 +217,10 @@
           "id": "gt_string",
           "sig": "string, string -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "10 > 9.5", "result": true},
+        {"expr": "'b' > 'a'", "result": true}
       ]
     },
     {
@@ -201,6 +240,10 @@
           "id": "ge_string",
           "sig": "string, string -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "3 >= 4", "result": false},
+        {"expr": "500 >= 500", "result": true}
       ]
     },
     {
@@ -225,6 +268,10 @@
           "id": "in_string",
           "sig": "string, list<string> -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "'SE' in ['DK', 'SE', 'NO']", "result": true},
+        {"expr": "4 in [1, 2, 3]", "result": false}
       ]
     },
     {
@@ -250,6 +297,12 @@
           "id": "concat_list",
           "sig": "list<T>, list<T> -> list<T>"
         }
+      ],
+      "examples": [
+        {"expr": "1 + 2", "result": 3},
+        {"expr": "1.5 + 1", "result": 2.5},
+        {"expr": "'jet' + '.json'", "result": "jet.json"},
+        {"expr": "[1, 2] + [3]", "result": [1, 2, 3]}
       ]
     },
     {
@@ -267,6 +320,10 @@
           "id": "sub_double",
           "sig": "double, double -> double"
         }
+      ],
+      "examples": [
+        {"expr": "10 - 4", "result": 6},
+        {"expr": "10.5 - 0.25", "result": 10.25}
       ]
     },
     {
@@ -284,6 +341,10 @@
           "id": "mul_double",
           "sig": "double, double -> double"
         }
+      ],
+      "examples": [
+        {"expr": "6 * 7", "result": 42},
+        {"expr": "2.5 * 4", "result": 10.0}
       ]
     },
     {
@@ -303,6 +364,11 @@
           "sig": "double, double -> double",
           "doc": "IEEE-754; may produce infinity or NaN."
         }
+      ],
+      "examples": [
+        {"expr": "7 / 2", "result": 3},
+        {"expr": "-7 / 2", "result": -3},
+        {"expr": "7.0 / 2", "result": 3.5}
       ]
     },
     {
@@ -322,6 +388,11 @@
           "sig": "double, double -> double",
           "doc": "Like C fmod."
         }
+      ],
+      "examples": [
+        {"expr": "7 % 3", "result": 1},
+        {"expr": "-7 % 3", "result": -1},
+        {"expr": "5.5 % 2", "result": 1.5}
       ]
     }
   ],
@@ -333,6 +404,10 @@
           "id": "logical_not",
           "sig": "bool -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "!true", "result": false},
+        {"expr": "!(1 > 2)", "result": true}
       ]
     },
     {
@@ -349,6 +424,10 @@
           "id": "neg_double",
           "sig": "double -> double"
         }
+      ],
+      "examples": [
+        {"expr": "-5", "result": -5},
+        {"expr": "-(2.5)", "result": -2.5}
       ]
     }
   ],
@@ -380,6 +459,11 @@
           "missing key"
         ]
       }
+    ],
+    "examples": [
+      {"expr": "[10, 20, 30][1]", "result": 20},
+      {"expr": "order.items[0].sku", "result": "A1"},
+      {"expr": "order['total']", "result": 59.5}
     ]
   },
   "methods": [
@@ -399,6 +483,10 @@
             "not an array or object"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3].size()", "result": 3},
+        {"expr": "order.items.size()", "result": 2}
       ]
     },
     {
@@ -417,6 +505,11 @@
           "sig": "list<double> -> double",
           "doc": "Sum, left to right; 0 for an empty list."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3].sum()", "result": 6},
+        {"expr": "[0.5, 0.25].sum()", "result": 0.75},
+        {"expr": "[].sum()", "result": 0}
       ]
     },
     {
@@ -427,6 +520,10 @@
           "sig": "list<T>, fn<T, U> -> list<U>",
           "doc": "Transform each element."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3].map(x => x * 10)", "result": [10, 20, 30]},
+        {"expr": "['a', 'b'].map(s => s.upper())", "result": ["A", "B"]}
       ]
     },
     {
@@ -437,6 +534,9 @@
           "sig": "list<T>, fn<T, bool> -> list<T>",
           "doc": "Keep elements where the lambda is true."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3, 4].filter(x => x % 2 == 0)", "result": [2, 4]}
       ]
     },
     {
@@ -447,6 +547,10 @@
           "sig": "list<T>, fn<T, bool> -> bool",
           "doc": "True if the lambda holds for every element; stops at the first false."
         }
+      ],
+      "examples": [
+        {"expr": "[2, 4, 6].all(x => x % 2 == 0)", "result": true},
+        {"expr": "[1, 3].all(x => x > 2)", "result": false}
       ]
     },
     {
@@ -457,6 +561,10 @@
           "sig": "list<T>, fn<T, bool> -> bool",
           "doc": "True if the lambda holds for some element; stops at the first true."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 3, 4].any(x => x > 3)", "result": true},
+        {"expr": "[1, 2].any(x => x > 5)", "result": false}
       ]
     },
     {
@@ -467,6 +575,9 @@
           "sig": "list<T>, fn<T, bool> -> int",
           "doc": "Number of elements where the lambda is true."
         }
+      ],
+      "examples": [
+        {"expr": "[5, 12, 8, 30].count(x => x > 10)", "result": 2}
       ]
     },
     {
@@ -480,6 +591,9 @@
             "empty list"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[3, 1, 2].first()", "result": 3}
       ]
     },
     {
@@ -493,6 +607,9 @@
             "empty list"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[3, 1, 2].last()", "result": 2}
       ]
     },
     {
@@ -503,6 +620,9 @@
           "sig": "list<T> -> list<T>",
           "doc": "Elements in reverse order."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3].reverse()", "result": [3, 2, 1]}
       ]
     },
     {
@@ -516,6 +636,10 @@
             "negative count"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3, 4].take(2)", "result": [1, 2]},
+        {"expr": "[1, 2].take(5)", "result": [1, 2]}
       ]
     },
     {
@@ -529,6 +653,10 @@
             "negative count"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3, 4].skip(2)", "result": [3, 4]},
+        {"expr": "[1, 2].skip(5)", "result": []}
       ]
     },
     {
@@ -549,6 +677,10 @@
           "sig": "list<string> -> list<string>",
           "doc": "Ascending by Unicode code point."
         }
+      ],
+      "examples": [
+        {"expr": "[3, 1, 2].sort()", "result": [1, 2, 3]},
+        {"expr": "['pear', 'Apple', 'fig'].sort()", "result": ["Apple", "fig", "pear"]}
       ]
     },
     {
@@ -559,6 +691,10 @@
           "sig": "list<T>, fn<T, int|double|string> -> list<T>",
           "doc": "Ascending by the lambda's result; stable, so equal keys keep their order."
         }
+      ],
+      "examples": [
+        {"expr": "['ccc', 'a', 'bb'].sort_by(s => s.length())", "result": ["a", "bb", "ccc"]},
+        {"expr": "[3, 1, 2].sort_by(x => -x)", "result": [3, 2, 1]}
       ]
     },
     {
@@ -584,6 +720,9 @@
           "sig": "list<string> -> list<string>",
           "doc": "Drops repeated elements, keeping the first of each."
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 1, 3, 2].distinct()", "result": [1, 2, 3]}
       ]
     },
     {
@@ -605,6 +744,9 @@
             "empty list"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "[1, 2, 3, 4].avg()", "result": 2.5}
       ]
     },
     {
@@ -615,6 +757,9 @@
           "sig": "list<string>, string -> string",
           "doc": "Concatenates the strings with the separator between them."
         }
+      ],
+      "examples": [
+        {"expr": "['a', 'b', 'c'].join(', ')", "result": "a, b, c"}
       ]
     },
     {
@@ -625,6 +770,10 @@
           "sig": "string -> int",
           "doc": "Number of characters (Unicode code points)."
         }
+      ],
+      "examples": [
+        {"expr": "'hello'.length()", "result": 5},
+        {"expr": "'a😀b'.length()", "result": 3}
       ]
     },
     {
@@ -635,6 +784,9 @@
           "sig": "string -> string",
           "doc": "ASCII letters a-z in upper case; other characters unchanged."
         }
+      ],
+      "examples": [
+        {"expr": "'Hello'.upper()", "result": "HELLO"}
       ]
     },
     {
@@ -645,6 +797,9 @@
           "sig": "string -> string",
           "doc": "ASCII letters A-Z in lower case; other characters unchanged."
         }
+      ],
+      "examples": [
+        {"expr": "'Hello'.lower()", "result": "hello"}
       ]
     },
     {
@@ -655,6 +810,9 @@
           "sig": "string -> string",
           "doc": "Without leading and trailing ASCII whitespace (space, tab, newline, carriage return, form feed, vertical tab)."
         }
+      ],
+      "examples": [
+        {"expr": "'  hi  '.trim()", "result": "hi"}
       ]
     },
     {
@@ -665,6 +823,9 @@
           "sig": "string, string -> bool",
           "doc": "True if the second string occurs in the first."
         }
+      ],
+      "examples": [
+        {"expr": "'jet.json'.contains('.js')", "result": true}
       ]
     },
     {
@@ -675,6 +836,9 @@
           "sig": "string, string -> bool",
           "doc": "True if the string begins with the prefix."
         }
+      ],
+      "examples": [
+        {"expr": "'DK-1234'.starts_with('DK')", "result": true}
       ]
     },
     {
@@ -685,6 +849,9 @@
           "sig": "string, string -> bool",
           "doc": "True if the string ends with the suffix."
         }
+      ],
+      "examples": [
+        {"expr": "'report.pdf'.ends_with('.csv')", "result": false}
       ]
     },
     {
@@ -695,6 +862,10 @@
           "sig": "string, string -> int",
           "doc": "Character index of the first occurrence, or -1."
         }
+      ],
+      "examples": [
+        {"expr": "'banana'.index_of('an')", "result": 1},
+        {"expr": "'banana'.index_of('x')", "result": -1}
       ]
     },
     {
@@ -716,6 +887,10 @@
             "start or end out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "'hello'.substring(1)", "result": "ello"},
+        {"expr": "'hello'.substring(1, 3)", "result": "el"}
       ]
     },
     {
@@ -729,6 +904,9 @@
             "empty search string"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "'a-b-c'.replace('-', '+')", "result": "a+b+c"}
       ]
     },
     {
@@ -739,6 +917,10 @@
           "sig": "string, string -> list<string>",
           "doc": "Pieces between separators; an empty separator splits into characters."
         }
+      ],
+      "examples": [
+        {"expr": "'a,b,,c'.split(',')", "result": ["a", "b", "", "c"]},
+        {"expr": "'abc'.split('')", "result": ["a", "b", "c"]}
       ]
     },
     {
@@ -752,6 +934,10 @@
             "not an ISO 8601 date"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "time('2026-12-18')", "result": 1797552000},
+        {"expr": "time('2026-12-18T10:30:00+01:00')", "result": 1797586200}
       ]
     },
     {
@@ -765,6 +951,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "date(1797586200)", "result": "2026-12-18"}
       ]
     },
     {
@@ -778,6 +967,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "datetime(1797586200)", "result": "2026-12-18T09:30:00Z"}
       ]
     },
     {
@@ -791,6 +983,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "year(time('2026-12-18'))", "result": 2026}
       ]
     },
     {
@@ -804,6 +999,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "month(time('2026-12-18'))", "result": 12}
       ]
     },
     {
@@ -817,6 +1015,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "day(time('2026-12-18'))", "result": 18}
       ]
     },
     {
@@ -827,6 +1028,9 @@
           "sig": "int -> int",
           "doc": "UTC hour, 0-23."
         }
+      ],
+      "examples": [
+        {"expr": "hour(time('2026-12-18T09:30:15Z'))", "result": 9}
       ]
     },
     {
@@ -837,6 +1041,9 @@
           "sig": "int -> int",
           "doc": "Minute, 0-59."
         }
+      ],
+      "examples": [
+        {"expr": "minute(time('2026-12-18T09:30:15Z'))", "result": 30}
       ]
     },
     {
@@ -847,6 +1054,9 @@
           "sig": "int -> int",
           "doc": "Second, 0-59."
         }
+      ],
+      "examples": [
+        {"expr": "second(time('2026-12-18T09:30:15Z'))", "result": 15}
       ]
     },
     {
@@ -857,6 +1067,9 @@
           "sig": "int -> int",
           "doc": "ISO weekday in UTC: 1 = Monday ... 7 = Sunday."
         }
+      ],
+      "examples": [
+        {"expr": "weekday(time('2026-12-18'))", "result": 5}
       ]
     },
     {
@@ -870,6 +1083,9 @@
             "integer overflow"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "date(add_days(time('2026-12-30'), 3))", "result": "2027-01-02"}
       ]
     },
     {
@@ -883,6 +1099,9 @@
             "date out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "date(add_months(time('2026-01-31'), 1))", "result": "2026-02-28"}
       ]
     },
     {
@@ -893,6 +1112,9 @@
           "sig": "int, int -> int",
           "doc": "Calendar days from the first time's UTC date to the second's; negative if the second is earlier."
         }
+      ],
+      "examples": [
+        {"expr": "days_between(time('2026-12-18'), time('2026-12-24'))", "result": 6}
       ]
     },
     {
@@ -906,6 +1128,10 @@
             "not an object"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.get('paid')", "result": true},
+        {"expr": "order.get('coupon')", "result": null}
       ]
     },
     {
@@ -916,6 +1142,10 @@
           "sig": "json, string -> bool",
           "doc": "True if a JSON object has the key (false for non-objects)."
         }
+      ],
+      "examples": [
+        {"expr": "order.has('items')", "result": true},
+        {"expr": "order.has('coupon')", "result": false}
       ]
     },
     {
@@ -929,6 +1159,9 @@
             "not an object"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.customer.keys()", "result": ["email", "name"]}
       ]
     },
     {
@@ -938,6 +1171,9 @@
           "id": "json_is_null",
           "sig": "json -> bool"
         }
+      ],
+      "examples": [
+        {"expr": "order.customer.email.is_null()", "result": true}
       ]
     },
     {
@@ -950,6 +1186,9 @@
             "not a bool"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.paid.as_bool()", "result": true}
       ]
     },
     {
@@ -963,6 +1202,9 @@
             "not an int"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.items[0].qty.as_int() + 1", "result": 3}
       ]
     },
     {
@@ -975,6 +1217,9 @@
             "not a number"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.total.as_double() * 2", "result": 119.0}
       ]
     },
     {
@@ -987,6 +1232,9 @@
             "not a string"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.customer.name.as_string().upper()", "result": "ADA"}
       ]
     },
     {
@@ -1000,6 +1248,9 @@
             "not an array"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "order.items.as_list().map(i => i.sku.as_string())", "result": ["A1", "B2"]}
       ]
     },
     {
@@ -1016,6 +1267,10 @@
           "id": "abs_double",
           "sig": "double -> double"
         }
+      ],
+      "examples": [
+        {"expr": "abs(-3)", "result": 3},
+        {"expr": "abs(-2.5)", "result": 2.5}
       ]
     },
     {
@@ -1045,6 +1300,11 @@
             "empty list"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "min(3, 7)", "result": 3},
+        {"expr": "min(2, 1.5)", "result": 1.5},
+        {"expr": "[4, 2, 8].min()", "result": 2}
       ]
     },
     {
@@ -1074,6 +1334,10 @@
             "empty list"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "max(3, 7)", "result": 7},
+        {"expr": "[1.5, 0.5].max()", "result": 1.5}
       ]
     },
     {
@@ -1095,6 +1359,10 @@
             "lo > hi"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "clamp(15, 0, 10)", "result": 10},
+        {"expr": "clamp(-0.5, 0, 1)", "result": 0.0}
       ]
     },
     {
@@ -1108,6 +1376,10 @@
             "not finite or out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "floor(2.7)", "result": 2},
+        {"expr": "floor(-2.5)", "result": -3}
       ]
     },
     {
@@ -1121,6 +1393,10 @@
             "not finite or out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "ceil(2.1)", "result": 3},
+        {"expr": "ceil(-2.5)", "result": -2}
       ]
     },
     {
@@ -1142,6 +1418,12 @@
             "n out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "round(2.5)", "result": 3},
+        {"expr": "round(-2.5)", "result": -3},
+        {"expr": "round(2.345, 2)", "result": 2.35},
+        {"expr": "round(1234.5, -2)", "result": 1200.0}
       ]
     },
     {
@@ -1161,6 +1443,10 @@
           "sig": "double, double -> double",
           "doc": "Like C pow."
         }
+      ],
+      "examples": [
+        {"expr": "pow(2, 10)", "result": 1024},
+        {"expr": "pow(9, 0.5)", "result": 3.0}
       ]
     },
     {
@@ -1173,6 +1459,10 @@
             "negative argument"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "sqrt(16)", "result": 4.0},
+        {"expr": "sqrt(2)", "result": 1.4142135623730951}
       ]
     },
     {
@@ -1199,6 +1489,11 @@
             "out of range"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "int(3.9)", "result": 3},
+        {"expr": "int(-3.9)", "result": -3},
+        {"expr": "int('42')", "result": 42}
       ]
     },
     {
@@ -1217,6 +1512,10 @@
             "not a number"
           ]
         }
+      ],
+      "examples": [
+        {"expr": "double(2)", "result": 2.0},
+        {"expr": "double('1e3')", "result": 1000.0}
       ]
     },
     {
@@ -1243,6 +1542,12 @@
           "id": "string_of_string",
           "sig": "string -> string"
         }
+      ],
+      "examples": [
+        {"expr": "string(42)", "result": "42"},
+        {"expr": "string(3.0)", "result": "3"},
+        {"expr": "string(0.1 + 0.2)", "result": "0.30000000000000004"},
+        {"expr": "string(true)", "result": "true"}
       ]
     }
   ]
