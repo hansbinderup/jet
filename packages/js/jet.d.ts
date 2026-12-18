@@ -66,3 +66,54 @@ export class Program {
 
 /** Checks a program and returns every problem instead of throwing. Empty when the rules load. */
 export function validate(source: ProgramSource, options?: Options): Problem[];
+
+/** Header inside a signed envelope. Signed together with the program. */
+export interface EnvelopeHeader {
+  /** Signature algorithm, e.g. "ed25519". Jet only passes it on to your hooks. */
+  alg: string;
+  /** Which key signed it, so devices can rotate keys. */
+  kid: string;
+  /** Name of the rule set, checked against `LoadEnvelopeOptions.program`. */
+  program?: string;
+  /** Integer version, checked against `LoadEnvelopeOptions.minVersion` (rollback protection). */
+  version?: number;
+  [key: string]: JsonValue | undefined;
+}
+
+/** A signed Jet program, as sent to devices. Experimental. */
+export interface Envelope {
+  jet_envelope: 1;
+  /** base64url of the header JSON. */
+  protected: string;
+  /** base64url of the program JSON. */
+  payload: string;
+  /** base64url signature over the ASCII bytes of `protected + "." + payload`. */
+  sig: string;
+}
+
+export interface LoadEnvelopeOptions extends Options {
+  /**
+   * Required. Checks `sig` over `bytes` with the key named by `header.kid`. Return exactly
+   * `true` (or a Promise of it) to accept; anything else, or a throw, rejects the envelope.
+   */
+  verify: (bytes: Uint8Array, sig: Uint8Array, header: EnvelopeHeader) => boolean | Promise<boolean>;
+  /** Refuse envelopes whose `header.program` is different. */
+  program?: string;
+  /** Refuse envelopes whose `header.version` is lower. */
+  minVersion?: number;
+  /** Largest payload accepted, in bytes. Default 1 MiB. */
+  maxBytes?: number;
+}
+
+/**
+ * Checks the signature, then loads the program inside. Rejects with a JetError whose code is
+ * "invalid_envelope", "bad_signature", "wrong_program", "old_version", or a load error code.
+ */
+export function loadEnvelope(envelope: Envelope | string, options: LoadEnvelopeOptions): Promise<{ program: Program; header: EnvelopeHeader }>;
+
+/** Checks and signs a program into an envelope (server side). `sign` returns the signature bytes. */
+export function createEnvelope(
+  source: ProgramSource,
+  header: EnvelopeHeader,
+  sign: (bytes: Uint8Array, header: EnvelopeHeader) => Uint8Array | Promise<Uint8Array>,
+): Promise<Envelope>;

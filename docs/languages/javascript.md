@@ -96,6 +96,62 @@ hand it to the rules as a `json` input.
 
 Inputs with a default (`"bool = false"`) may be left out.
 
+## Signed rules (experimental)
+
+If rules reach devices through something you don't fully trust (a CDN, a message
+broker, a file on an SD card, a cache on the device), you can sign them. Jet does no
+crypto itself and has no dependencies: you pass in `sign` and `verify` built on the
+crypto you already use. Over plain HTTPS from your own server you likely don't need this.
+
+On the server, `createEnvelope` checks the rules and signs them:
+
+```js
+import { createEnvelope } from "@jet-lang/runtime";
+import { createPrivateKey, sign } from "node:crypto";
+
+const key = createPrivateKey(process.env.JET_SIGNING_KEY);   // Ed25519, PEM
+const envelope = await createEnvelope(
+  rules,
+  { alg: "ed25519", kid: "prod-2026", program: "shipping", version: 7 },
+  (bytes) => new Uint8Array(sign(null, bytes, key)),
+);
+// { "jet_envelope": 1, "protected": "eyJhbGci...", "payload": "eyJqZXQi...", "sig": "q3Vm..." }
+```
+
+On the device, `loadEnvelope` refuses to load anything until `verify` returns `true`.
+In a browser (or Node) with WebCrypto:
+
+```js
+import { loadEnvelope } from "@jet-lang/runtime";
+
+const keys = {
+  "prod-2026": await crypto.subtle.importKey("raw", PROD_2026_PUBLIC_KEY, "Ed25519", false, ["verify"]),
+};
+
+const { program, header } = await loadEnvelope(await response.text(), {
+  verify: (bytes, sig, h) =>
+    h.alg === "ed25519" && Object.hasOwn(keys, h.kid) && crypto.subtle.verify("Ed25519", keys[h.kid], sig, bytes),
+  program: "shipping",          // refuse other rule sets
+  minVersion: lastVersion,      // refuse older rules (rollback)
+});
+lastVersion = header.version;
+program.evaluate({ total: 120 });
+```
+
+- `verify` is required, gets the exact signed bytes, and must return exactly `true`
+  (or a Promise of it). A throw or any other value rejects the envelope.
+- The signature covers the header too, so `kid`, `program` and `version` can't be
+  changed without breaking it.
+- Errors are `JetError`s with code `invalid_envelope`, `bad_signature`,
+  `wrong_program`, `old_version`, or the usual load error for bad rules.
+- Keep the public keys in the app, not next to the rules. Use `kid` to rotate them.
+
+The envelope is plain JSON:
+`{"jet_envelope": 1, "protected": b64url(header), "payload": b64url(rules), "sig": b64url(signature)}`,
+where the signature is over the ASCII bytes of `protected + "." + payload` (the JWS
+layout). Test vectors are in
+[conformance/envelope/vectors.json](../../conformance/envelope/vectors.json).
+
 ## Building from source
 
 The module is generated from this repository; don't edit it by hand. See

@@ -938,3 +938,106 @@ export class Program {
     return out;
   }
 }
+
+// ---------------------------------------------------------------------------------------------
+// Signed rules (experimental). An envelope carries a Jet program with a signature over it:
+//
+//   { "jet_envelope": 1, "protected": b64url(header JSON), "payload": b64url(program JSON),
+//     "sig": b64url(signature) }
+//
+// The signature covers the ASCII bytes of `protected + "." + payload`, so the header (alg,
+// kid, program, version) is signed too. Jet does no crypto itself: the app passes `verify`
+// (and `sign` on the server) using whatever library it already has.
+
+const ENVELOPE_MAX_BYTES = 1 << 20;
+const textEncoder = new TextEncoder();
+
+function envelopeError(code, message) {
+  return new JetError(message, undefined, code);
+}
+
+function toBase64Url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(s, field) {
+  if (typeof s !== "string" || !/^[A-Za-z0-9_-]*$/.test(s) || s.length % 4 === 1) {
+    throw envelopeError("invalid_envelope", `envelope field '${field}' must be base64url without padding`);
+  }
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function decodeJson(bytes, field) {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    throw envelopeError("invalid_envelope", `envelope field '${field}' is not UTF-8 JSON`);
+  }
+}
+
+/**
+ * Signs a Jet program into an envelope (server side). `header` must have `alg` and `kid`, and
+ * usually `program` and `version`. `sign(bytes, header)` returns the signature bytes (or a
+ * Promise of them). The program is checked first, so a broken rule can't be signed.
+ */
+export async function createEnvelope(source, header, sign) {
+  if (!isObject(header) || typeof header.alg !== "string" || typeof header.kid !== "string") {
+    throw envelopeError("invalid_envelope", "header needs string fields 'alg' and 'kid'");
+  }
+  if (typeof sign !== "function") throw new TypeError("createEnvelope needs a sign function");
+  const text = typeof source === "string" ? source : JSON.stringify(source);
+  new Program(text);
+  const prot = toBase64Url(textEncoder.encode(JSON.stringify(header)));
+  const payload = toBase64Url(textEncoder.encode(text));
+  const sig = await sign(textEncoder.encode(`${prot}.${payload}`), header);
+  if (!(sig instanceof Uint8Array)) throw new TypeError("sign must return a Uint8Array");
+  return { jet_envelope: 1, protected: prot, payload, sig: toBase64Url(sig) };
+}
+
+/**
+ * Checks an envelope's signature and loads the program inside it (device side).
+ * `options.verify(bytes, sig, header)` is required and must return exactly `true` (or a
+ * Promise of `true`) to accept. Optional `program` (expected name) and `minVersion` refuse
+ * other or older rules. The other options go to the Program constructor.
+ * Resolves to `{ program, header }`; rejects with a JetError.
+ */
+export async function loadEnvelope(envelope, options = {}) {
+  const { verify, program: expectName, minVersion, maxBytes = ENVELOPE_MAX_BYTES, ...programOptions } = options;
+  if (typeof verify !== "function") throw new TypeError("loadEnvelope needs a verify function");
+  if (typeof envelope === "string") {
+    if (envelope.length > maxBytes * 2) throw envelopeError("invalid_envelope", "envelope is too large");
+    try { envelope = JSON.parse(envelope); } catch { throw envelopeError("invalid_envelope", "envelope is not JSON"); }
+  }
+  if (!isObject(envelope)) throw envelopeError("invalid_envelope", "envelope must be an object");
+  if (envelope.jet_envelope !== 1) throw envelopeError("invalid_envelope", "unsupported envelope format (jet_envelope must be 1)");
+  const prot = envelope.protected, payload = envelope.payload;
+  const header = decodeJson(fromBase64Url(prot, "protected"), "protected");
+  const payloadBytes = fromBase64Url(payload, "payload");
+  const sig = fromBase64Url(envelope.sig, "sig");
+  if (payloadBytes.length > maxBytes) throw envelopeError("invalid_envelope", `payload is larger than ${maxBytes} bytes`);
+  if (!isObject(header) || typeof header.alg !== "string" || typeof header.kid !== "string") {
+    throw envelopeError("invalid_envelope", "header needs string fields 'alg' and 'kid'");
+  }
+
+  // Check the signature before anything in the payload is looked at.
+  let ok;
+  try {
+    ok = await verify(textEncoder.encode(`${prot}.${payload}`), sig, header);
+  } catch (e) {
+    throw envelopeError("bad_signature", `verify threw: ${e?.message ?? e}`);
+  }
+  if (ok !== true) throw envelopeError("bad_signature", `signature rejected (kid '${header.kid}')`);
+
+  if (expectName !== undefined && header.program !== expectName) {
+    throw envelopeError("wrong_program", `envelope holds program ${JSON.stringify(header.program)}, expected ${JSON.stringify(expectName)}`);
+  }
+  if (minVersion !== undefined && !(Number.isInteger(header.version) && header.version >= minVersion)) {
+    throw envelopeError("old_version", `envelope version ${JSON.stringify(header.version)} is older than ${minVersion}`);
+  }
+  return { program: new Program(decodeJson(payloadBytes, "payload"), programOptions), header };
+}
