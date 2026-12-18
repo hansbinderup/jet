@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.5.1](https://github.com/hansbinderup/jet/compare/v0.5.0...v0.5.1) (2026-12-18)
+
+
+### Bug fixes
+
+* cap nesting so deep rules and data can't overflow the stack ([dfa10bf](https://github.com/hansbinderup/jet/commit/dfa10bf3dee178cac0cf2e3d93bcab041f80a4b7))
+* **cpp:** report out-of-range numbers as load problems ([1533279](https://github.com/hansbinderup/jet/commit/1533279062315766fb57f058441d56aa97832518))
+* **csharp:** reject JSON text with half a surrogate pair ([c086e78](https://github.com/hansbinderup/jet/commit/c086e78a98052cdd10346ff74d01bd08e1d9159e))
+
+
+### Performance
+
+* **cpp:** build input error paths only when converting fails ([ca3b77e](https://github.com/hansbinderup/jet/commit/ca3b77e8bd675937afb79ee46cce9f4c1c450b51))
+* **cpp:** read lambda parameters and record fields without copying ([5fce55e](https://github.com/hansbinderup/jet/commit/5fce55e41a42fe4e90a93f18f649eb98af332ba3))
+* **cpp:** work out input conversions once at load time ([32e591a](https://github.com/hansbinderup/jet/commit/32e591af6646f99ac48c9c4c35a695e451bad52d))
+* **csharp:** convert inputs straight from JsonNode with converters made at load ([76e59e6](https://github.com/hansbinderup/jet/commit/76e59e61d6b3104ec4edc6fc6d237a7f67dcca9a))
+* **csharp:** sort with typed keys instead of LINQ OrderBy ([e171b4a](https://github.com/hansbinderup/jet/commit/e171b4ab686f3072f2ebfd8890f2cb78604c5384))
+* **js:** check inputs with converters made at load time ([d7f2779](https://github.com/hansbinderup/jet/commit/d7f2779225e375a7388030533f2dc4361a6222e7))
+* **python:** check inputs with converters made at load time ([0b68705](https://github.com/hansbinderup/jet/commit/0b687058598dd9d3ead9d2fe9927ed2d395bb42f))
+* **python:** compile checked rules into closures at load time ([dcf83e3](https://github.com/hansbinderup/jet/commit/dcf83e3be7f547df12de5cc36d7d627be8e1e428))
+* **rust:** build input error paths only when checking fails ([a13b865](https://github.com/hansbinderup/jet/commit/a13b86501990b6196b83e7db6e67a158a62930af))
+* **rust:** convert inputs straight from JSON with converters made at load ([91e3386](https://github.com/hansbinderup/jet/commit/91e3386dff9d73440c191096f51b4ed4c0d82c87))
+* **rust:** read record fields without cloning the record ([f0c611c](https://github.com/hansbinderup/jet/commit/f0c611c4ad0975d8a7d00d8d6dfb83659cd4658b))
+
+
+### Documentation
+
+* add a benchmark overview to the README ([064276b](https://github.com/hansbinderup/jet/commit/064276b9bc94254b1ac3c708857b45f4b31e945d))
+* refresh the benchmark numbers after the optimizations ([b174133](https://github.com/hansbinderup/jet/commit/b1741332cd473e2c18081845862cca6ebfc196f4))
+
 ## [0.5.0](https://github.com/hansbinderup/jet/compare/v0.4.0...v0.5.0) (2026-12-18)
 
 
