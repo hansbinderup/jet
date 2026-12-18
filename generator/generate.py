@@ -182,7 +182,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     c = pack["comment"]
     directive = pack.get("line_directive") if line_directives else None
     slots = {
-        "NOTICE": f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit.",
+        "NOTICE": (f"{c} Jet, https://github.com/hansbinderup/jet. Copyright (c) 2026 Hans Binderup. SPDX-License-Identifier: MIT\n"
+                   f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit."),
         "VERSION": string_literal(spec["version"]),
         "KEYWORDS": ", ".join(string_literal(k) for k in spec["keywords"]),
         "BINARY": fmt.get("binary_sep", "\n").join(binary),
