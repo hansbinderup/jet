@@ -11,7 +11,8 @@ scripts/fuzz.sh cpp 60   # runtime, seconds
 
 CI runs every fuzzer for a minute on each pull request (`.github/workflows/fuzz.yml`).
 To fuzz for longer, run the **Fuzz** workflow by hand from the Actions tab
-and set the number of seconds.
+and set the number of seconds, up to 19800 (5.5 hours, since GitHub stops a hosted job
+after 6 hours).
 
 ## The contract
 

@@ -1,13 +1,14 @@
 name: Fuzz
 
 # Fuzzes every runtime with random rules and inputs; see fuzz/README.md. On pull requests each
-# runtime gets a minute. Run it by hand (Actions > Fuzz > Run workflow) to fuzz for longer.
+# runtime gets a minute. Run it by hand (Actions > Fuzz > Run workflow) to fuzz for longer, up to
+# 5.5 hours per runtime (GitHub stops a hosted job after 6 hours, and setup needs some of that).
 on:
   pull_request:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Seconds to fuzz each runtime
+        description: Seconds to fuzz each runtime (max 19800 = 5.5 hours)
         default: "600"
 
 jobs:
@@ -17,8 +18,18 @@ jobs:
       matrix:
         lang: [cpp, js, python, csharp, rust]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # A manual run may fuzz for hours, so it gets the 6 hour maximum of a hosted runner. The fuzzer
+    # stops itself after the given seconds; this only catches a job that hangs.
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 30 }}
     steps:
+      - name: Check fuzz time
+        env:
+          SECONDS_TO_FUZZ: ${{ inputs.seconds || '60' }}
+        run: |
+          if ! [[ "$SECONDS_TO_FUZZ" =~ ^[0-9]+$ ]] || (( SECONDS_TO_FUZZ > 19800 )); then
+            echo "::error::seconds must be a whole number up to 19800 (5.5 hours)"
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -38,8 +49,9 @@ jobs:
           rustup toolchain install nightly --profile minimal
           cargo install cargo-fuzz --locked
 
-      # Each run starts from the corpus the last run grew, so coverage builds up over time.
-      - uses: actions/cache@v4
+      # Each run starts from the corpus the last run grew, so coverage builds up over time. The
+      # corpus is saved even when the run finds a crash or is cancelled, so a long run isn't lost.
+      - uses: actions/cache/restore@v4
         with:
           path: build/fuzz/corpus-${{ matrix.lang }}
           key: fuzz-corpus-${{ matrix.lang }}-${{ github.run_id }}
@@ -49,7 +61,13 @@ jobs:
         env:
           CXX: clang++
 
-      - if: failure()
+      - if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: build/fuzz/corpus-${{ matrix.lang }}
+          key: fuzz-corpus-${{ matrix.lang }}-${{ github.run_id }}
+
+      - if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: fuzz-crash-${{ matrix.lang }}
