@@ -691,8 +691,8 @@ def _parse_custom_sig(name, sig, records):
         raise
 
 
-def _call_custom(n, env, lc):
-    args = [copy.deepcopy(ev(a, env, lc)) for a in n.args]
+def _call_custom(n, args_fns, env, lc):
+    args = [copy.deepcopy(a(env, lc)) for a in args_fns]
     try:
         result = n.fn(args)
     except JetRuntimeError:
@@ -703,39 +703,58 @@ def _call_custom(n, env, lc):
 
 
 # ------------------------------------------------------------------ evaluator
+# Loading compiles every checked node into a Python closure f(env, lc) -> value, so evaluating calls
+# straight from node to node instead of dispatching on the node kind each time. env holds inputs and
+# steps by slot, lc the lambda parameters.
 
 def _lambda(lam, env, lc):
-    slot, body = lam.slot, lam.body
+    """A compiled lambda (slot, body) as a one-argument function for the list operators."""
+    slot, body = lam
 
     def call(x):
         lc[slot] = x
-        return ev(body, env, lc)
+        return body(env, lc)
 
     return call
 
 
-def ev(n, env, lc):
+def _compile(n):
     k = n.k
     if k == "op":
-        return _EVAL[n.op](n, env, lc)
+        return _EVAL[n.op](tuple((a.slot, _compile(a.body)) if a.k == "lambda" else _compile(a) for a in n.args))
     if k == "global":
-        return env[n.slot]
+        slot = n.slot
+        return lambda env, lc: env[slot]
     if k == "local":
-        return lc[n.slot]
+        slot = n.slot
+        return lambda env, lc: lc[slot]
     if k == "lit":
-        return n.v
+        v = n.v
+        return lambda env, lc: v
     if k == "field":
-        return ev(n.obj, env, lc)[n.name]
+        name, obj = n.name, n.obj
+        if obj.k == "local":  # the common case, x.price inside a lambda
+            slot = obj.slot
+            return lambda env, lc: lc[slot][name]
+        if obj.k == "global":
+            slot = obj.slot
+            return lambda env, lc: env[slot][name]
+        of = _compile(obj)
+        return lambda env, lc: of(env, lc)[name]
     if k == "cond":
-        return ev(n.a, env, lc) if ev(n.c, env, lc) else ev(n.b, env, lc)
+        c, a, b = _compile(n.c), _compile(n.a), _compile(n.b)
+        return lambda env, lc: a(env, lc) if c(env, lc) else b(env, lc)
     if k == "list":
-        return [ev(x, env, lc) for x in n.items]
+        items = [_compile(x) for x in n.items]
+        return lambda env, lc: [f(env, lc) for f in items]
     if k == "custom":
-        return _call_custom(n, env, lc)
+        args = [_compile(a) for a in n.args]
+        return lambda env, lc: _call_custom(n, args, env, lc)
     raise AssertionError(f"unreachable: {k}")
 
 
-# One entry per operator overload, indexed by the op number in RESOLVE.
+# One entry per operator overload, indexed by the op number in RESOLVE: given the compiled
+# arguments c, each returns the compiled operator.
 _EVAL = [
 @@EVAL_CASES@@
 ]
@@ -1220,6 +1239,8 @@ class Program:
         self._steps = program["steps"]
         self._outputs = program["outputs"]
         self._local_count = program["local_count"]
+        self._fallbacks = [None if fb is None else _compile(fb) for _, _, fb in self._inputs]
+        self._step_fns = [_compile(st) for st in self._steps]
         cache: Dict[str, Any] = {}
         self._convs = [_converter(t, self._records, cache) for _, t, _ in self._inputs]
 
@@ -1239,13 +1260,13 @@ class Program:
             fail("inputs must be an object")
         env = []
         lc = [None] * self._local_count
-        for (name, t, fallback), conv in zip(self._inputs, self._convs):
+        for (name, _, _), conv, fallback in zip(self._inputs, self._convs, self._fallbacks):
             if name in inputs:
                 env.append(conv(inputs[name], None, name, 1))
             elif fallback is not None:
-                env.append(ev(fallback, env, lc))
+                env.append(fallback(env, lc))
             else:
                 fail(f"missing input '{name}'")
-        for s in self._steps:
-            env.append(ev(s, env, lc))
+        for step in self._step_fns:
+            env.append(step(env, lc))
         return {name: _output(t, env[slot], self._records) for name, slot, t in self._outputs}
