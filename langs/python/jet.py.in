@@ -12,6 +12,7 @@ against input dicts. Standard library only, Python 3.10+.
 from __future__ import annotations
 
 import copy
+import enum
 import json
 import math
 import re
@@ -104,6 +105,12 @@ BINARY = {token: (prec, nonassoc) for token, prec, nonassoc in [
 ]}
 UNARY = frozenset([@@UNARY@@])
 METHODS = frozenset([@@METHODS@@])
+
+class Op(enum.IntEnum):
+    """One name per operator overload, used by RESOLVE and _EVAL."""
+
+@@OP_ENUM@@
+
 
 # Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
 # See generator/resolve.py for shapes and rules.
@@ -753,11 +760,11 @@ def _compile(n):
     raise AssertionError(f"unreachable: {k}")
 
 
-# One entry per operator overload, indexed by the op number in RESOLVE: given the compiled
+# One entry per operator overload, keyed by the op in RESOLVE: given the compiled
 # arguments c, each returns the compiled operator.
-_EVAL = [
+_EVAL = {
 @@EVAL_CASES@@
-]
+}
 
 
 # ------------------------------------------------------------------ inputs and outputs

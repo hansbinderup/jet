@@ -339,14 +339,21 @@ const BINARY: &[(&str, i32, bool)] = &[
 const UNARY: &[&str] = &[@@UNARY@@];
 const METHODS: &[&str] = &[@@METHODS@@];
 
+// One name per operator overload, used by RESOLVE_TABLE and ev_op. Named like the functions in ops.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Op {
+@@OP_ENUM@@
+}
+
 // Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
 // See generator/resolve.py for shapes and rules.
-const RESOLVE_TABLE: &[(&str, usize, &str, &str)] = &[
+const RESOLVE_TABLE: &[(&str, Op, &str, &str)] = &[
 @@RESOLVE@@
 ];
 
-fn resolve_table() -> &'static HashMap<&'static str, (usize, &'static str, &'static str)> {
-    static T: OnceLock<HashMap<&'static str, (usize, &'static str, &'static str)>> = OnceLock::new();
+fn resolve_table() -> &'static HashMap<&'static str, (Op, &'static str, &'static str)> {
+    static T: OnceLock<HashMap<&'static str, (Op, &'static str, &'static str)>> = OnceLock::new();
     T.get_or_init(|| RESOLVE_TABLE.iter().map(|&(k, op, rule, fnret)| (k, (op, rule, fnret))).collect())
 }
 
@@ -974,7 +981,7 @@ enum N {
     /// A record field, by its position in the record's declared fields.
     Field(Box<TNode>, usize),
     Cond(Box<TNode>, Box<TNode>, Box<TNode>),
-    Op(usize, Vec<TNode>),
+    Op(Op, Vec<TNode>),
     Custom(Box<CustomCall>),
     Lambda(usize, Box<TNode>),
 }
@@ -1295,10 +1302,9 @@ fn call_custom(c: &CustomCall, env: &[V], lc: Locals) -> R<V> {
 
 // A lazy json operand is generated as `Ok(ev(..)?)`, like every other lazy operand.
 #[allow(unused_variables, clippy::needless_question_mark)]
-fn ev_op(op: usize, args: &[TNode], env: &[V], lc: Locals) -> R<V> {
+fn ev_op(op: Op, args: &[TNode], env: &[V], lc: Locals) -> R<V> {
     match op {
 @@EVAL_CASES@@
-        _ => unreachable!("unknown op {op}"),
     }
 }
 

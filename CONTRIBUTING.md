@@ -120,6 +120,9 @@ Copy the JavaScript pack (the smallest) and translate it:
 2. **`langs/<lang>/<file>.in`**: the core. It must:
    * tokenize and parse expressions (precedence climbing driven by the
      generated `@@BINARY@@` and `@@UNARY@@` tables)
+   * declare the `Op` enum from `@@OP_ENUM@@`: one named constant per
+     overload (`Op.add_int`, `Op::add_int`), which the resolve table and the
+     evaluator use instead of bare numbers
    * type-check by building a key such as `binary:+(int,double)` and looking it
      up in `@@RESOLVE@@`, then applying the result rule (`$0`, `el$0`,
      `join$0$1`, `list$fn`, or a literal type). See `generator/resolve.py`.
@@ -130,7 +133,8 @@ Copy the JavaScript pack (the smallest) and translate it:
      ops), and convert outputs back to JSON
 3. **`langs/<lang>/pack.json`**: the template and output names, plus a few
    format strings that tell the generator how to call an op, pass a lazy or
-   lambda argument, and extract `bool/int/double/string/list` from a runtime
+   lambda argument, write an `Op` enum member (`op_enum`) and refer to one
+   (`op_ref`), and extract `bool/int/double/string/list` from a runtime
    value. `bools` sets how `true` and `false` are written (Python: `True`,
    `False`). A slot that starts an indented template line is indented as a
    block, so a pack can splice `ops` into a function body (the Python pack

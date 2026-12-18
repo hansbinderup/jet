@@ -147,9 +147,14 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         table = resolve.build(all_rows)
     except resolve.ResolveError as e:
         raise GenError(str(e)) from e
-    ids_by_index = {r.index: r.op["id"] for r in all_rows}
+    # Every overload gets a named constant in the runtime's Op enum ("op_enum"), and the
+    # resolve table and evaluator refer to it by name ("op_ref") rather than by number.
+    def op_ref(r: Row) -> str:
+        return fill(fmt["op_ref"], id=r.op["id"], index=r.index)
+
+    op_enum = fmt.get("op_enum_sep", "\n").join(fill(fmt["op_enum"], id=r.op["id"], index=r.index) for r in all_rows)
     resolve_rows = fmt.get("resolve_sep", "\n").join(
-        fill(fmt["resolve"], key=string_literal(e.key), op=e.op, id=ids_by_index[e.op],
+        fill(fmt["resolve"], key=string_literal(e.key), op=op_ref(all_rows[e.op]),
              rule=string_literal(e.rule), fnret=string_literal(e.fnret))
         for e in table
     )
@@ -182,7 +187,7 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
                 args.append(pack["extract"][kind].replace("{v}", fill(fmt["arg_ref"], i=i)))
 
         call = fill(fmt["call"], id=r.op["id"], args=", ".join(args))
-        cases.append(fill(fmt["eval_case"], index=r.index, id=r.op["id"], bind=" ".join(binds), result=call))
+        cases.append(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call))
 
     c = pack["comment"]
     directive = pack.get("line_directive") if line_directives else None
@@ -198,6 +203,7 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "RESOLVE": resolve_rows,
         "RESOLVE_COUNT": str(len(table)),
         "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive),
+        "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
         "EVAL_CASES": "\n".join(cases),
     }
