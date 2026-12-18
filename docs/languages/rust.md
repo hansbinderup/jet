@@ -38,6 +38,11 @@ println!("{}", serde_json::to_string(&out)?);   // {"fee":39,"total":0.0}
 let fee = out["fee"].as_f64();
 ```
 
+> [!WARNING]
+> `Program::new` returns `Err(JetError)` if the rule is broken, and `evaluate` returns
+> `Err(JetRuntimeError)` if the inputs are bad. The `?` above passes them up;
+> [Errors](#errors) shows what to do with each.
+
 `Program::from_value(&value, &functions)` loads a program that is already a
 `serde_json::Value`, and `evaluate_str` takes the inputs as JSON text.
 `rules.input_names()` and `rules.output_names()` list what the program expects
@@ -48,21 +53,35 @@ A `Program` never changes after loading and is `Send + Sync`, so one instance
 
 ## Errors
 
+Loading and evaluating are the only calls that can fail. The examples on this
+page pass the errors up with `?` to stay short; in your app, decide what each one means.
+
+| Error | From | Means | What to do |
+|---|---|---|---|
+| `JetError` | `Program::new` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetRuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function failed | Fail this call only. The program is fine and can evaluate the next inputs. |
+
 Both error types implement `std::error::Error`, so `?` works with
 `Box<dyn Error>`, `anyhow` and friends. Bad rules and bad input come back as
 these errors, never as a panic.
 
-| Error | When | Example message |
-|---|---|---|
-| `JetError` | Loading: syntax, unknown name, type mismatch, cycle | `steps.total, column 12: unknown name 'qty'` |
-| `JetRuntimeError` | Evaluating: bad input, division by zero, index out of range, a host function failed | `division by zero` |
-
 ```rust
-match Program::new(&uploaded) {
-    Ok(rules) => store(rules),
-    Err(e) => reject_upload(&e.message),
+// Loading: the rule is wrong. Reject it and keep the version you have.
+match Program::new(&text) {
+    Ok(program) => rules = program,
+    Err(e) => report(&e.message),   // steps.total, column 12: unknown name 'qty'
+}
+
+// Evaluating: these inputs are wrong. Fail this call; the program still works.
+match rules.evaluate(&inputs) {
+    Ok(out) => use_outputs(out),
+    Err(e) => report(&e.message),   // division by zero
 }
 ```
+
+Check rules before they reach the app with `validate` (below), so load errors
+are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
+keeps the old version when a new one fails to load.
 
 ## Validating rules in an editor
 
@@ -106,7 +125,8 @@ let rules = Program::with_functions(&rules_json, &functions)?;
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs. A function can't replace a built-in.
+types is rejected before anything runs: that is a load error. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
 An error returned by a function becomes a `JetRuntimeError` ("matches()
 failed: ..."); return a `JetRuntimeError` yourself to choose the exact
 message. Closures must be `Send + Sync`, since the program they belong to is.

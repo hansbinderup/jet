@@ -21,38 +21,47 @@ from the latest release and import it directly (`from "./jet.js"`).
 
 ```js
 // Load once: parses and type-checks the rules. Accepts an object or a JSON string.
-let rules;
-try {
-  rules = new Program(rulesJson);
-} catch (e) {
-  if (!(e instanceof JetError)) throw e;
-  return report(`rule rejected: ${e.message}`);
-}
+const rules = new Program(rulesJson);   // throws JetError
 
-// Evaluate as often as you like.
-try {
-  const out = rules.evaluate({ orders: [], country: "DK" });   // { fee: 39, total: 0 }
-} catch (e) {
-  if (!(e instanceof JetRuntimeError)) throw e;
-  report(`evaluation failed: ${e.message}`);
-}
+// Evaluate as often as you like. Throws JetRuntimeError on bad inputs.
+const out = rules.evaluate({ orders: [], country: "DK" });   // { fee: 39, total: 0 }
 ```
+
+> [!WARNING]
+> `new Program` throws `JetError` if the rule is broken, and `evaluate` throws
+> `JetRuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
 ## Errors
 
-| Error | When | Example message |
-|---|---|---|
-| `JetError` | Loading: syntax, unknown name, type mismatch, cycle | `steps.total, column 12: unknown name 'qty'` |
-| `JetRuntimeError` | Evaluating: bad input, division by zero, index out of range, a host function threw | `division by zero` |
+Loading and evaluating are the only calls that can fail. The examples on this
+page leave the handling out to stay short; in your app, handle both.
+
+| Error | From | Means | What to do |
+|---|---|---|---|
+| `JetError` | `new Program` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetRuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 ```js
+// Loading: the rule is wrong. Reject it and keep the version you have.
 try {
-  new Program(uploaded);
+  rules = new Program(text);
 } catch (e) {
-  if (e instanceof JetError) rejectUpload(e.message);
-  else throw e;
+  if (!(e instanceof JetError)) throw e;
+  report(e.message);   // steps.total, column 12: unknown name 'qty'
+}
+
+// Evaluating: these inputs are wrong. Fail this call; the program still works.
+try {
+  return rules.evaluate(inputs);
+} catch (e) {
+  if (!(e instanceof JetRuntimeError)) throw e;
+  report(e.message);   // division by zero
 }
 ```
+
+Check rules before they reach the app with `validate` (below), so load errors
+are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
+keeps the old version when a new one fails to load.
 
 ## Validating rules in an editor
 
@@ -80,21 +89,17 @@ Rules call them like methods (`email.matches('...')`) or like functions
 (`matches(email, '...')`).
 
 ```js
-const functions = {
-  matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
-  lookup:  { sig: "string -> json",         fn: ([key]) => cache.get(key) ?? null },
-};
-
-try {
-  const rules = new Program(rulesJson, { functions });
-} catch (e) {
-  if (!(e instanceof JetError)) throw e;
-  report(e.message);   // e.g. a call with the wrong argument types
-}
+const rules = new Program(rulesJson, {
+  functions: {
+    matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
+    lookup:  { sig: "string -> json",         fn: ([key]) => cache.get(key) ?? null },
+  },
+});
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs. A function can't replace a built-in.
+types is rejected before anything runs: that is a load error. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
 Functions are synchronous: fetch remote data before calling `evaluate` and
 hand it to the rules as a `json` input.
 

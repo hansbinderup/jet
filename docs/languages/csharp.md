@@ -23,29 +23,18 @@ from the latest release and add it to your project.
 
 ```csharp
 // Load once: parses and type-checks the rules. Takes JSON text or a JsonNode.
-JetProgram rules;
-try
-{
-    rules = new JetProgram(File.ReadAllText("shipping.jet.json"));
-}
-catch (JetException e)
-{
-    Report($"rule rejected: {e.Message}");
-    return;
-}
+var rules = new JetProgram(File.ReadAllText("shipping.jet.json"));   // throws JetException
 
 // Evaluate as often as you like. Inputs are a JsonObject (or JSON text); so are the outputs.
-try
-{
-    JsonObject output = rules.Evaluate(new JsonObject { ["orders"] = new JsonArray(), ["country"] = "DK" });
-    Console.WriteLine(output.ToJsonString());   // {"fee":39,"total":0}
-    double fee = (double)output["fee"]!;
-}
-catch (JetRuntimeException e)
-{
-    Report($"evaluation failed: {e.Message}");
-}
+// Throws JetRuntimeException on bad inputs.
+JsonObject output = rules.Evaluate(new JsonObject { ["orders"] = new JsonArray(), ["country"] = "DK" });
+Console.WriteLine(output.ToJsonString());   // {"fee":39,"total":0}
+double fee = (double)output["fee"]!;
 ```
+
+> [!WARNING]
+> `new JetProgram` throws `JetException` if the rule is broken, and `Evaluate` throws
+> `JetRuntimeException` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
 `rules.InputNames` and `rules.OutputNames` list what the program expects and
 returns. A loaded `JetProgram` never changes, so one instance can evaluate on
@@ -56,21 +45,39 @@ copy of a shared node (`node.DeepClone()`), or pass JSON text instead.
 
 ## Errors
 
-| Exception | When | Example message |
-|---|---|---|
-| `JetException` | Loading: syntax, unknown name, type mismatch, cycle | `steps.total, column 12: unknown name 'qty'` |
-| `JetRuntimeException` | Evaluating: bad input, division by zero, index out of range, a host function threw | `division by zero` |
+Loading and evaluating are the only calls that can fail. The examples on this
+page leave the handling out to stay short; in your app, handle both.
+
+| Exception | From | Means | What to do |
+|---|---|---|---|
+| `JetException` | `new JetProgram` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetRuntimeException` | `Evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 ```csharp
+// Loading: the rule is wrong. Reject it and keep the version you have.
 try
 {
-    new JetProgram(uploaded);
+    rules = new JetProgram(text);
 }
 catch (JetException e)
 {
-    RejectUpload(e.Message);
+    Report(e.Message);   // steps.total, column 12: unknown name 'qty'
+}
+
+// Evaluating: these inputs are wrong. Fail this call; the program still works.
+try
+{
+    return rules.Evaluate(inputs);
+}
+catch (JetRuntimeException e)
+{
+    Report(e.Message);   // division by zero
 }
 ```
+
+Check rules before they reach the app with `validate` (below), so load errors
+are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
+keeps the old version when a new one fails to load.
 
 ## Validating rules in an editor
 
@@ -98,24 +105,16 @@ the declared result type. Rules call them like methods
 ```csharp
 using System.Text.RegularExpressions;
 
-var functions = new Dictionary<string, JetFunction>
+var rules = new JetProgram(rulesJson, new Dictionary<string, JetFunction>
 {
     ["matches"] = new("string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!)),
     ["lookup"] = new("string -> json", a => cache.Get((string)a[0]!)),
-};
-
-try
-{
-    var rules = new JetProgram(rulesJson, functions);
-}
-catch (JetException e)
-{
-    Report(e.Message);   // e.g. a call with the wrong argument types
-}
+});
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs. A function can't replace a built-in.
+types is rejected before anything runs: that is a load error. A function that
+fails during `Evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
 An exception thrown by a function becomes a `JetRuntimeException`. Functions
 are synchronous: fetch remote data before calling `Evaluate` and hand it to
 the rules as a `json` input.

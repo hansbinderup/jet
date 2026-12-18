@@ -185,7 +185,15 @@ class _Blocks:
                 while i < len(lines) and lines[i].lstrip().startswith(">"):
                     quote.append(re.sub(r"^\s*> ?", "", lines[i]))
                     i += 1
-                out.append(f"<blockquote>{self.render(quote)}</blockquote>")
+                alert = re.match(r"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$", quote[0].strip()) if quote else None
+                if alert:   # GitHub's alert syntax: > [!WARNING]
+                    kind = alert.group(1)
+                    tone = "warn" if kind in ("WARNING", "CAUTION", "IMPORTANT") else "note"
+                    out.append(f'<div class="callout callout-{tone}" role="note"><p class="callout-title">'
+                               f'<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{kind.title()}</p>'
+                               f"{self.render(quote[1:])}</div>")
+                else:
+                    out.append(f"<blockquote>{self.render(quote)}</blockquote>")
                 continue
             if "|" in line and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$", lines[i + 1]):
                 head = _split_row(line)

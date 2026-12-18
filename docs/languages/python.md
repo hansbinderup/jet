@@ -23,34 +23,46 @@ from the latest release and put it next to your code.
 
 ```python
 # Load once: parses and type-checks the rules. Accepts a dict or a JSON string.
-try:
-    rules = Program(rules_json)
-except JetError as e:
-    return report(f"rule rejected: {e}")
+rules = Program(rules_json)   # raises JetError
 
-# Evaluate as often as you like.
-try:
-    out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0.0}
-except JetRuntimeError as e:
-    report(f"evaluation failed: {e}")
+# Evaluate as often as you like. Raises JetRuntimeError on bad inputs.
+out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0.0}
 ```
+
+> [!WARNING]
+> `Program(...)` raises `JetError` if the rule is broken, and `evaluate` raises
+> `JetRuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
 `rules.input_names` and `rules.output_names` list what the program expects
 and returns.
 
 ## Errors
 
-| Error | When | Example message |
-|---|---|---|
-| `JetError` | Loading: syntax, unknown name, type mismatch, cycle | `steps.total, column 12: unknown name 'qty'` |
-| `JetRuntimeError` | Evaluating: bad input, division by zero, index out of range, a host function raised | `division by zero` |
+Loading and evaluating are the only calls that can fail. The examples on this
+page leave the handling out to stay short; in your app, handle both.
+
+| Error | From | Means | What to do |
+|---|---|---|---|
+| `JetError` | `Program(...)` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetRuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function raised | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 ```python
+# Loading: the rule is wrong. Reject it and keep the version you have.
 try:
-    Program(uploaded)
+    rules = Program(text)
 except JetError as e:
-    reject_upload(str(e))
+    report(str(e))   # steps.total, column 12: unknown name 'qty'
+
+# Evaluating: these inputs are wrong. Fail this call; the program still works.
+try:
+    return rules.evaluate(inputs)
+except JetRuntimeError as e:
+    report(str(e))   # division by zero
 ```
+
+Check rules before they reach the app with `validate` (below), so load errors
+are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
+keeps the old version when a new one fails to load.
 
 ## Validating rules in an editor
 
@@ -80,21 +92,16 @@ Rules call them like methods (`email.matches('...')`) or like functions
 ```python
 import re
 
-functions = {
+rules = Program(rules_json, functions={
     "matches": {"sig": "string, string -> bool", "fn": lambda a: re.search(a[1], a[0]) is not None},
     "lookup":  {"sig": "string -> json",         "fn": lambda a: cache.get(a[0])},
-}
-
-try:
-    rules = Program(rules_json, functions=functions)
-except JetError as e:
-    report(str(e))   # e.g. a call with the wrong argument types
+})
 ```
 
 A `(sig, fn)` tuple works too. Signatures are checked when the rules load, so
 a call with the wrong argument types is rejected before anything runs. A
 function can't replace a built-in. An exception raised by a function becomes a
-`JetRuntimeError`. Functions are synchronous: fetch remote data before calling
+`JetRuntimeError` (see [Errors](#errors)). Functions are synchronous: fetch remote data before calling
 `evaluate` and hand it to the rules as a `json` input.
 
 ## Types at the boundary

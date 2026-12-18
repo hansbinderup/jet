@@ -67,41 +67,52 @@ target_link_libraries(app PRIVATE jet::jet)
 #include <jet/jet.hpp>
 
 // Load once: parses and type-checks the rules.
-std::optional<jet::Program> rules;
-try {
-    rules = jet::Program::parse(rules_text);   // or jet::Program(nlohmann::json)
-} catch (const jet::Error& e) {
-    return report(std::string("rule rejected: ") + e.what());
-}
+// Throws jet::Error if the rule is broken.
+jet::Program rules = jet::Program::parse(rules_text);   // or jet::Program(nlohmann::json)
 
-// Evaluate as often as you like.
+// Evaluate as often as you like. Throws jet::RuntimeError on bad inputs.
 nlohmann::json inputs = {{"orders", nlohmann::json::array()}, {"country", "DK"}};
-try {
-    nlohmann::json out = rules->evaluate(inputs);   // {"fee": 39, "total": 0}
-} catch (const jet::RuntimeError& e) {
-    report(std::string("evaluation failed: ") + e.what());
-}
+nlohmann::json out = rules.evaluate(inputs);            // {"fee": 39, "total": 0}
 ```
+
+> [!WARNING]
+> `jet::Program` throws `jet::Error` if the rule is broken, and `evaluate` throws
+> `jet::RuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
 A `Program` is immutable after loading, so one instance can be shared between
 threads.
 
 ## Errors
 
-| Exception | When | Example message |
-|---|---|---|
-| `jet::Error` | Loading: syntax, unknown name, type mismatch, cycle | `steps.total, column 12: unknown name 'qty'` |
-| `jet::RuntimeError` | Evaluating: bad input, division by zero, index out of range, a host function threw | `division by zero` |
+Loading and evaluating are the only calls that can fail. The examples on this
+page leave the handling out to stay short; in your app, handle both.
+
+| Exception | From | Means | What to do |
+|---|---|---|---|
+| `jet::Error` | `jet::Program` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `jet::RuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 Both derive from `std::runtime_error`, so `what()` gives the message.
 
 ```cpp
+// Loading: the rule is wrong. Reject it and keep the version you have.
 try {
-    auto rules = jet::Program::parse(uploaded);
+    rules = jet::Program::parse(text);
 } catch (const jet::Error& e) {
-    reject_upload(e.what());
+    report(e.what());   // steps.total, column 12: unknown name 'qty'
+}
+
+// Evaluating: these inputs are wrong. Fail this call; the program still works.
+try {
+    return rules.evaluate(inputs);
+} catch (const jet::RuntimeError& e) {
+    report(e.what());   // division by zero
 }
 ```
+
+Check rules before they reach the app with `validate` (below), so load errors
+are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
+keeps the old version when a new one fails to load.
 
 ## Validating rules in an editor
 
@@ -139,15 +150,12 @@ fns.add("fetch", "string -> json", [](const nlohmann::json& args) -> nlohmann::j
     return http_get_json(args[0].get<std::string>());   // untyped data, picked apart by the rules
 });
 
-try {
-    auto rules = jet::Program::parse(rules_text, fns);
-} catch (const jet::Error& e) {
-    report(e.what());   // e.g. a call with the wrong argument types
-}
+auto rules = jet::Program::parse(rules_text, fns);
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs. A function can't replace a built-in.
+types is rejected before anything runs: that is a load error. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
 
 ## Types at the boundary
 
