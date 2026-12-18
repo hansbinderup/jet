@@ -94,11 +94,12 @@ your own functions and how types map to JSON.
 | | |
 |---|---|
 | **Types** | `bool`, `int`, `double`, `string`, `list<T>`, your own records, and `json` for untyped data |
-| **Logic** | `if … then … else`, `c ? a : b`, `&&`, `\|\|`, `!`, `in` |
+| **Logic** | `if … then … else`, `c ? a : b`, `&&`, `\|\|`, `!`, `in`, `??` fallback for missing data |
 | **Arithmetic** | `+ - * / %`, comparisons, list `+` |
 | **Lists** | `map`, `filter`, `all`, `any`, `count`, `sum`, `avg`, `min`, `max`, `size`, `first`, `last`, `take`, `skip`, `sort`, `sort_by`, `reverse`, `distinct`, `join`, indexing, lambdas `x => …` |
 | **Strings** | `length`, `upper`, `lower`, `trim`, `contains`, `starts_with`, `ends_with`, `index_of`, `substring`, `replace`, `split`, `+` |
 | **Math** | `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `round(x, n)`, `pow`, `sqrt` |
+| **Dates** | `time('2026-12-18T09:30Z')`, `date`, `datetime`, `year` … `weekday`, `add_days`, `add_months`, `days_between` |
 | **Conversions** | `int()`, `double()`, `string()` |
 | **json** | `j.key`, `j[0]`, `get`, `has`, `keys`, `is_null`, `as_int()` and friends |
 | **Your functions** | Typed host functions, e.g. `email.matches('^.+@')` |

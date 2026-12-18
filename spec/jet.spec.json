@@ -12,8 +12,52 @@
   ],
   "binary": [
     {
-      "token": "||",
+      "token": "??",
       "prec": 1,
+      "lazy": "all",
+      "overloads": [
+        {
+          "id": "coalesce_json",
+          "sig": "json, json -> json",
+          "doc": "The left value, or the right one if the left is null or missing. Both sides are evaluated lazily."
+        },
+        {
+          "id": "coalesce_bool",
+          "sig": "json, bool -> bool",
+          "doc": "The left value as bool, or the right one if the left is null or missing.",
+          "errors": [
+            "left value is not a bool"
+          ]
+        },
+        {
+          "id": "coalesce_int",
+          "sig": "json, int -> int",
+          "doc": "The left value as int, or the right one if the left is null or missing.",
+          "errors": [
+            "left value is not a whole number"
+          ]
+        },
+        {
+          "id": "coalesce_double",
+          "sig": "json, double -> double",
+          "doc": "The left value as double, or the right one if the left is null or missing.",
+          "errors": [
+            "left value is not a number"
+          ]
+        },
+        {
+          "id": "coalesce_string",
+          "sig": "json, string -> string",
+          "doc": "The left value as string, or the right one if the left is null or missing.",
+          "errors": [
+            "left value is not a string"
+          ]
+        }
+      ]
+    },
+    {
+      "token": "||",
+      "prec": 2,
       "lazy": true,
       "overloads": [
         {
@@ -25,7 +69,7 @@
     },
     {
       "token": "&&",
-      "prec": 2,
+      "prec": 3,
       "lazy": true,
       "overloads": [
         {
@@ -37,7 +81,7 @@
     },
     {
       "token": "==",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -60,7 +104,7 @@
     },
     {
       "token": "!=",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -83,7 +127,7 @@
     },
     {
       "token": "<",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -103,7 +147,7 @@
     },
     {
       "token": "<=",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -122,7 +166,7 @@
     },
     {
       "token": ">",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -141,7 +185,7 @@
     },
     {
       "token": ">=",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -160,7 +204,7 @@
     },
     {
       "token": "in",
-      "prec": 3,
+      "prec": 4,
       "assoc": "none",
       "overloads": [
         {
@@ -184,7 +228,7 @@
     },
     {
       "token": "+",
-      "prec": 4,
+      "prec": 5,
       "overloads": [
         {
           "id": "add_int",
@@ -209,7 +253,7 @@
     },
     {
       "token": "-",
-      "prec": 4,
+      "prec": 5,
       "overloads": [
         {
           "id": "sub_int",
@@ -226,7 +270,7 @@
     },
     {
       "token": "*",
-      "prec": 5,
+      "prec": 6,
       "overloads": [
         {
           "id": "mul_int",
@@ -243,7 +287,7 @@
     },
     {
       "token": "/",
-      "prec": 5,
+      "prec": 6,
       "overloads": [
         {
           "id": "div_int",
@@ -262,7 +306,7 @@
     },
     {
       "token": "%",
-      "prec": 5,
+      "prec": 6,
       "overloads": [
         {
           "id": "mod_int",
@@ -693,6 +737,160 @@
           "id": "split",
           "sig": "string, string -> list<string>",
           "doc": "Pieces between separators; an empty separator splits into characters."
+        }
+      ]
+    },
+    {
+      "name": "time",
+      "overloads": [
+        {
+          "id": "time_of_string",
+          "sig": "string -> int",
+          "doc": "Parses an ISO 8601 date or date-time ('2026-12-18', '2026-12-18T09:30:00Z', '2026-12-18T10:30+01:00') into Unix seconds (UTC). No zone means UTC; fractions of a second are dropped.",
+          "errors": [
+            "not an ISO 8601 date"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "date",
+      "overloads": [
+        {
+          "id": "date_of_time",
+          "sig": "int -> string",
+          "doc": "The UTC date of a Unix time as 'YYYY-MM-DD'.",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "datetime",
+      "overloads": [
+        {
+          "id": "datetime_of_time",
+          "sig": "int -> string",
+          "doc": "A Unix time as 'YYYY-MM-DDTHH:MM:SSZ' (UTC).",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "year",
+      "overloads": [
+        {
+          "id": "year",
+          "sig": "int -> int",
+          "doc": "UTC year of a Unix time.",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "month",
+      "overloads": [
+        {
+          "id": "month",
+          "sig": "int -> int",
+          "doc": "UTC month, 1-12.",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "day",
+      "overloads": [
+        {
+          "id": "day",
+          "sig": "int -> int",
+          "doc": "UTC day of the month, 1-31.",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "hour",
+      "overloads": [
+        {
+          "id": "hour",
+          "sig": "int -> int",
+          "doc": "UTC hour, 0-23."
+        }
+      ]
+    },
+    {
+      "name": "minute",
+      "overloads": [
+        {
+          "id": "minute",
+          "sig": "int -> int",
+          "doc": "Minute, 0-59."
+        }
+      ]
+    },
+    {
+      "name": "second",
+      "overloads": [
+        {
+          "id": "second",
+          "sig": "int -> int",
+          "doc": "Second, 0-59."
+        }
+      ]
+    },
+    {
+      "name": "weekday",
+      "overloads": [
+        {
+          "id": "weekday",
+          "sig": "int -> int",
+          "doc": "ISO weekday in UTC: 1 = Monday ... 7 = Sunday."
+        }
+      ]
+    },
+    {
+      "name": "add_days",
+      "overloads": [
+        {
+          "id": "add_days",
+          "sig": "int, int -> int",
+          "doc": "The Unix time n days later (n may be negative).",
+          "errors": [
+            "integer overflow"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "add_months",
+      "overloads": [
+        {
+          "id": "add_months",
+          "sig": "int, int -> int",
+          "doc": "The Unix time n calendar months later, same time of day; the day is clamped to the month's length (Jan 31 + 1 month = Feb 28 or 29).",
+          "errors": [
+            "date out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "days_between",
+      "overloads": [
+        {
+          "id": "days_between",
+          "sig": "int, int -> int",
+          "doc": "Calendar days from the first time's UTC date to the second's; negative if the second is earlier."
         }
       ]
     },

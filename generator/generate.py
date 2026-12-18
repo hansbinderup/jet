@@ -36,7 +36,7 @@ class Row:
     kind: str  # binary | unary | index | method
     token: str
     prec: int
-    lazy: bool
+    lazy: bool | str  # True: right operand delayed; "all": every operand
     nonassoc: bool
     op: dict
 
@@ -50,7 +50,7 @@ def rows(spec: dict) -> list[Row]:
 
     for b in spec["binary"]:
         for o in b["overloads"]:
-            push("binary", b["token"], o, b["prec"], bool(b.get("lazy")), b.get("assoc") == "none")
+            push("binary", b["token"], o, b["prec"], b.get("lazy", False), b.get("assoc") == "none")
     for u in spec["unary"]:
         for o in u["overloads"]:
             push("unary", u["token"], o)
@@ -117,14 +117,22 @@ def fill(template: str, **fields) -> str:
     return re.sub(r"\{\{|\}\}|\{([A-Za-z0-9_]+)\}", sub, template)
 
 
-def string_literal(s: str) -> str:
+def quote(s: str, escapes: dict | None = None) -> str:
     # JSON string syntax is valid in C++, JS, C#, Java, ... for the ASCII tokens we emit.
-    return json.dumps(s)
+    # A pack can add escapes, e.g. C++ writes "?" as "\\?" so "??(" is never read as a trigraph.
+    out = json.dumps(s)
+    for raw, escaped in (escapes or {}).items():
+        out = out.replace(raw, escaped)
+    return out
 
 
 def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives: bool = False) -> str:
     all_rows = rows(spec)
     fmt: dict = pack["formats"]
+    escapes = pack.get("string_escapes", {})
+
+    def string_literal(s: str) -> str:
+        return quote(s, escapes)
 
     ops_file = pack["ops"]
     ops_text = (pack_dir / ops_file).read_text(encoding="utf-8")
@@ -159,8 +167,9 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
             if kind == "fn":
                 args.append(fill(fmt["arg_lambda"], i=i))
                 continue
-            if r.lazy and i > 0:
-                # Lazy operands are passed as a callable that evaluates the operand on demand.
+            if (r.lazy is True and i > 0) or r.lazy == "all":
+                # Lazy operands are passed as a callable that evaluates the operand on demand:
+                # "lazy": true delays the right side only, "lazy": "all" every operand.
                 value = pack["extract"][kind].replace("{v}", fill(fmt["arg_lazy"], i=i))
                 args.append(fill(fmt["thunk"], expr=value))
             else:

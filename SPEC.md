@@ -78,7 +78,8 @@ context exists it is a type error.
 ```ebnf
 expr        = conditional ;
 conditional = "if" expr "then" expr "else" expr
-            | or_expr [ "?" expr ":" expr ] ;
+            | fallback [ "?" expr ":" expr ] ;
+fallback    = or_expr { "??" or_expr } ;
 or_expr     = and_expr { "||" and_expr } ;
 and_expr    = rel_expr { "&&" rel_expr } ;
 rel_expr    = add_expr [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" | "in" ) add_expr ] ;
@@ -123,6 +124,7 @@ operators do not chain (`a < b < c` is an error).
 | `== !=` | bool, numeric, string | bool | records and lists are not comparable in v0.1 |
 | `a in b` | T, list<T> | bool | membership by `==` |
 | `a && b`, `a \|\| b` | bool | bool | short-circuit |
+| `a ?? b` | json, T | T | fallback: `b` when `a` is null or missing (see 5b) |
 | `if c then a else b` | bool, T, T | T | only the chosen branch is evaluated |
 
 Integer overflow is an error on targets that can detect it cheaply and
@@ -179,6 +181,25 @@ so `'a😀b'.length()` is 3.
 | `s.split(sep)` | list<string> | pieces between each `sep` (`'a,,b'` gives `['a', '', 'b']`); an empty `sep` splits into characters |
 
 Join a list back with `xs.join(sep)`.
+
+Dates and times. A time is an `int` of Unix seconds, so times compare with
+`<` and subtract to give seconds. Every helper reads times in UTC, using the
+Gregorian calendar for years 0000 to 9999.
+
+| Function | Result | Meaning |
+|----------|--------|---------|
+| `time(s)` | int | parses ISO 8601: `'2026-12-18'`, `'2026-12-18T09:30'`, `'2026-12-18T09:30:15Z'`, `'2026-12-18T10:30:15+01:00'`; no zone means UTC, fractions of a second are dropped; error on anything else |
+| `date(t)` | string | `'YYYY-MM-DD'` |
+| `datetime(t)` | string | `'YYYY-MM-DDTHH:MM:SSZ'` |
+| `year(t)`, `month(t)`, `day(t)` | int | calendar parts (month and day start at 1) |
+| `hour(t)`, `minute(t)`, `second(t)` | int | clock parts |
+| `weekday(t)` | int | 1 = Monday ... 7 = Sunday |
+| `add_days(t, n)` | int | `n` days later (`n` may be negative) |
+| `add_months(t, n)` | int | `n` calendar months later; the day is clamped, so Jan 31 plus one month is Feb 28 or 29 |
+| `days_between(a, b)` | int | calendar days from `a`'s date to `b`'s; negative if `b` is earlier |
+
+There is no `now()`: rules stay deterministic, and the app passes the current
+time as an input, e.g. `"now": "int"`.
 
 ## 5.1 Function-call syntax, math and conversions
 
@@ -247,6 +268,20 @@ typically from a host function such as `fetch(url)`:
 | `j.as_bool()`, `j.as_int()`, `j.as_double()`, `j.as_string()` | typed | error if the value has another kind (`as_int` accepts whole numbers like `3.0`) |
 | `j.as_list()` | list<json> | array elements, so `map`, `filter`, ... work |
 
+`a ?? b` gives a fallback for json data that may be absent. `a` must be
+`json`, and `b` decides the result type: `json`, `bool`, `int`, `double` or
+`string`. If `a` is `null`, or evaluating it hits a missing key, an index out
+of range, or `null` partway along (`j.meta.owner.email` where `owner` is
+`null`), the result is `b`. Otherwise it is `a` converted to `b`'s type, which
+is an error if the kinds differ (`j.price ?? 0.0` with `"price": "cheap"`).
+`b` is only evaluated when it is needed, and `??` binds loosest of all
+operators, so `j.qty ?? 1 + 1` is `j.qty ?? (1 + 1)`. Chain it for several
+candidates: `j.nickname ?? j.name ?? 'guest'`.
+
+```json
+"price": "fetch(url).data.items[0].price ?? 0.0"
+```
+
 Everything else stays typed: `j + 1` does not load, but `j.as_int() + 1`
 does. `json` inputs and outputs pass JSON through unchanged, and `null` is a
 valid `json` input. Any value may be passed to a host function parameter
@@ -280,7 +315,7 @@ Every operator and method is defined once, in
 * `prec` is the binding strength of a binary operator (higher binds
   tighter). Unary operators bind tighter than every binary operator, and
   `.`, `[]` and calls bind tightest. `"assoc": "none"` forbids chaining
-  (`a < b < c`), and `"lazy": true` evaluates the right side only when needed.
+  (`a < b < c`), and `"lazy": true` evaluates the right side only when needed, and `"lazy": "all"` passes every operand unevaluated (`??` uses it to catch missing data on its left).
 * `sig` lists parameter types and the result type. `T` and `U` are type
   variables. `fn<A, R>` is a lambda argument taking `A` and returning `R`.
 * Overloads are tried in order and the first one that accepts the argument

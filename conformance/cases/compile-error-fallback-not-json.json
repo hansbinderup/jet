@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: fallback-not-json",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "x": "int"
+    },
+    "steps": {
+      "a": "x ?? 2"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "??"
+}

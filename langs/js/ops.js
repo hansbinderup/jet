@@ -282,6 +282,93 @@ function replace(s, from, to) {
 // jet:op split
 function split(s, sep) { return sep === "" ? chars(s) : s.split(sep); }
 
+// ---------------------------------------------------------------- dates
+// Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
+// calendar, years 0000-9999. Conversions follow Howard Hinnant's days_from_civil.
+
+const DAY = 86400;
+const MIN_TIME = -62167219200;  // 0000-01-01T00:00:00Z
+const MAX_TIME = 253402300799;  // 9999-12-31T23:59:59Z
+const fdiv = (a, b) => Math.floor(a / b);
+const mod = (a, b) => a - b * fdiv(a, b);
+const pad = (n, w) => String(n).padStart(w, "0");
+const isLeap = (y) => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+const monthDays = (y, m) => [31, isLeap(y) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+
+function daysFromCivil(y, m, d) {
+  y -= m <= 2 ? 1 : 0;
+  const era = fdiv(y, 400), yoe = y - era * 400;
+  const doy = fdiv(153 * (m + (m > 2 ? -3 : 9)) + 2, 5) + d - 1;
+  const doe = yoe * 365 + fdiv(yoe, 4) - fdiv(yoe, 100) + doy;
+  return era * 146097 + doe - 719468;
+}
+
+function civilFromDays(z) {
+  z += 719468;
+  const era = fdiv(z, 146097), doe = z - era * 146097;
+  const yoe = fdiv(doe - fdiv(doe, 1460) + fdiv(doe, 36524) - fdiv(doe, 146096), 365);
+  const doy = doe - (365 * yoe + fdiv(yoe, 4) - fdiv(yoe, 100));
+  const mp = fdiv(5 * doy + 2, 153);
+  const d = doy - fdiv(153 * mp + 2, 5) + 1, m = mp < 10 ? mp + 3 : mp - 9;
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, d];
+}
+
+function civil(t, what) {
+  if (t < MIN_TIME || t > MAX_TIME) fail(`${what}: time ${t} is outside years 0000-9999`);
+  return civilFromDays(fdiv(t, DAY));
+}
+
+const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+// jet:op time_of_string
+function time_of_string(s) {
+  const m = ISO.exec(s);
+  const bad = () => fail(`time('${s}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z`);
+  if (!m) bad();
+  const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1, 7).map((x) => (x === undefined ? undefined : Number(x)));
+  if (mo < 1 || mo > 12 || d < 1 || d > monthDays(y, mo) || h > 23 || mi > 59 || sec > 59) bad();
+  let offset = 0;
+  if (m[7] && m[7] !== "Z") {
+    const oh = Number(m[7].slice(1, 3)), om = Number(m[7].slice(4, 6));
+    if (oh > 23 || om > 59) bad();
+    offset = (m[7][0] === "-" ? -1 : 1) * (oh * 3600 + om * 60);
+  }
+  return daysFromCivil(y, mo, d) * DAY + h * 3600 + mi * 60 + sec - offset;
+}
+
+// jet:op date_of_time
+function date_of_time(t) { const [y, m, d] = civil(t, "date()"); return `${pad(y, 4)}-${pad(m, 2)}-${pad(d, 2)}`; }
+// jet:op datetime_of_time
+function datetime_of_time(t) {
+  const s = mod(t, DAY);
+  return `${date_of_time(t)}T${pad(fdiv(s, 3600), 2)}:${pad(fdiv(s, 60) % 60, 2)}:${pad(s % 60, 2)}Z`;
+}
+// jet:op year
+function year(t) { return civil(t, "year()")[0]; }
+// jet:op month
+function month(t) { return civil(t, "month()")[1]; }
+// jet:op day
+function day(t) { return civil(t, "day()")[2]; }
+// jet:op hour
+function hour(t) { return fdiv(mod(t, DAY), 3600); }
+// jet:op minute
+function minute(t) { return fdiv(mod(t, 3600), 60); }
+// jet:op second
+function second(t) { return mod(t, 60); }
+// jet:op weekday
+function weekday(t) { return mod(fdiv(t, DAY) + 3, 7) + 1; }  // 1970-01-01 was a Thursday
+// jet:op add_days
+function add_days(t, n) { return checkInt(t + checkInt(n * DAY)); }
+// jet:op add_months
+function add_months(t, n) {
+  const [y, m, d] = civil(t, "add_months()");
+  const total = y * 12 + (m - 1) + n, ny = fdiv(total, 12), nm = mod(total, 12) + 1;
+  if (ny < 0 || ny > 9999) fail(`add_months(): result is outside years 0000-9999`);
+  return daysFromCivil(ny, nm, Math.min(d, monthDays(ny, nm))) * DAY + mod(t, DAY);
+}
+// jet:op days_between
+function days_between(a, b) { return fdiv(b, DAY) - fdiv(a, DAY); }
+
 // ---------------------------------------------------------------- json
 
 const isObject = (j) => typeof j === "object" && j !== null && !Array.isArray(j);
@@ -289,14 +376,17 @@ const kind = (j) => (j === null ? "null" : Array.isArray(j) ? "array" : typeof j
 
 // jet:op json_at
 function json_at(j, i) {
+  if (j === null) failMissing(`json [${i}]: got null`);
   if (!Array.isArray(j)) fail(`json [${i}]: expected an array, got ${kind(j)}`);
-  return index(j, i);
+  if (i < 0 || i >= j.length) failMissing(`index ${i} out of range for list of size ${j.length}`);
+  return j[i];
 }
 
 // jet:op json_key
 function json_key(j, k) {
+  if (j === null) failMissing(`json .${k}: got null`);
   if (!isObject(j)) fail(`json .${k}: expected an object, got ${kind(j)}`);
-  if (!Object.prototype.hasOwnProperty.call(j, k)) fail(`json has no key '${k}'`);
+  if (!Object.prototype.hasOwnProperty.call(j, k)) failMissing(`json has no key '${k}'`);
   return j[k];
 }
 
@@ -339,6 +429,30 @@ function json_as_string(j) { return typeof j === "string" ? j : fail(`json as_st
 
 // jet:op json_as_list
 function json_as_list(j) { return Array.isArray(j) ? j : fail(`json as_list(): got ${kind(j)}`); }
+
+// ---------------------------------------------------------------- ?? (fallback)
+
+/** The left json value, or undefined if it is null or missing (JetMissing from a json access). */
+function present(left) {
+  try {
+    const v = left();
+    return v === null ? undefined : v;
+  } catch (e) {
+    if (e instanceof JetMissing) return undefined;
+    throw e;
+  }
+}
+
+// jet:op coalesce_json
+function coalesce_json(left, right) { const v = present(left); return v === undefined ? right() : v; }
+// jet:op coalesce_bool
+function coalesce_bool(left, right) { const v = present(left); return v === undefined ? right() : json_as_bool(v); }
+// jet:op coalesce_int
+function coalesce_int(left, right) { const v = present(left); return v === undefined ? right() : json_as_int(v); }
+// jet:op coalesce_double
+function coalesce_double(left, right) { const v = present(left); return v === undefined ? right() : json_as_double(v); }
+// jet:op coalesce_string
+function coalesce_string(left, right) { const v = present(left); return v === undefined ? right() : json_as_string(v); }
 
 // ---------------------------------------------------------------- math
 
