@@ -161,13 +161,19 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
   Release PRs are opened with the workflow token, so CI does not run on them;
   that is fine, since they only change versions and the changelog.
 - **npm**: trusted publishing (no token) can only be set up for a package
-  that exists, so publish the first version by hand: download
-  `jet-runtime-X.Y.Z.tgz` from the release and run `npm publish jet-runtime-X.Y.Z.tgz`.
-  Then on npmjs.com, under the package's *Settings > Trusted Publisher*, add
-  GitHub Actions with repository `hansbinderup/jet` and workflow `release.yml`,
-  and set the repository variable `NPM_PUBLISH` to `true`
-  (*Settings > Secrets and variables > Actions > Variables*). Later releases
-  publish themselves, with provenance.
+  that exists, so the first publish needs a token:
+  1. On npmjs.com, open your profile picture > **Access Tokens** >
+     **Generate New Token**. Tick **Bypass two-factor authentication**, set
+     **Permissions** to **Read and write (publish and stage)** for **All
+     Packages** (the package doesn't exist yet), and pick a short expiration.
+  2. In the repository, under *Settings > Secrets and variables > Actions*,
+     add the secret `NPM_TOKEN` with the token, and the variable
+     `NPM_PUBLISH` set to `true`.
+  3. Merge a release PR: the publish job publishes `jet-runtime`.
+  4. Then on npmjs.com, under the package's *Settings > Trusted Publisher*,
+     add GitHub Actions with repository `hansbinderup/jet` and workflow
+     `release.yml`, and delete the token and the `NPM_TOKEN` secret. Later
+     releases publish without a token, with provenance.
 
 ### Adding a language package
 

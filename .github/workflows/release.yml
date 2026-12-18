@@ -7,7 +7,7 @@
 # runs the publish job below:
 #   * attaches jet.hpp, jet.js, jet-cpp-X.Y.Z.tar.gz and jet-runtime-X.Y.Z.tgz
 #   * publishes jet-runtime to npm, once the repository variable NPM_PUBLISH is "true"
-#     (npm trusted publishing: no token, see CONTRIBUTING.md "Releasing")
+#     (npm trusted publishing, or the NPM_TOKEN secret; see CONTRIBUTING.md "Releasing")
 #
 # Every language is released together with one version, since they all
 # implement the same spec.
@@ -75,4 +75,9 @@ jobs:
       - name: Publish to npm
         if: vars.NPM_PUBLISH == 'true'
         working-directory: dist/packages/js
+        env:
+          # Optional: a granular npm token, needed for the very first publish (trusted
+          # publishing can only be set up for a package that exists). Without it, npm
+          # uses trusted publishing.
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --access public
