@@ -1,0 +1,30 @@
+{
+  "$comment": "C# language pack (.NET 8+, System.Text.Json). Operators live in Ops.cs as ordinary tagged methods; Support.cs and Jet.cs.in hold the rest.",
+  "template": "Jet.cs.in",
+  "ops": "Ops.cs",
+  "output": "csharp/Jet.cs",
+  "comment": "//",
+  "line_directive": "#line {line} \"../../{file}\"",
+  "formats": {
+    "binary": "            ({token}, {prec}, {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "resolve": "            ({key}, {op}, {rule}, {fnret}), // {id}",
+    "eval_case": "            case {index}: {{ {bind} return {result}; }} // {id}",
+    "arg_bind": "var a{i} = Ev(n.Args[{i}], env, lc);",
+    "arg_ref": "a{i}",
+    "arg_lazy": "Ev(n.Args[{i}], env, lc)",
+    "arg_lambda": "Lambda(n.Args[{i}], env, lc)",
+    "call": "{id}({args})",
+    "thunk": "() => {expr}"
+  },
+  "extract": {
+    "bool": "(bool){v}!",
+    "int": "(long){v}!",
+    "double": "D({v})",
+    "string": "(string){v}!",
+    "list": "(List<object?>){v}!",
+    "any": "{v}",
+    "json": "{v}"
+  }
+}

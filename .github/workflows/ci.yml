@@ -71,6 +71,18 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python generator/generate.py python && python conformance/run-py.py
 
+  csharp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - run: npm run test:csharp
+
   packages:
     runs-on: ubuntu-latest
     steps:
