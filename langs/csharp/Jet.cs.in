@@ -93,6 +93,7 @@ public sealed class JetProgram
     public const string Version = @@VERSION@@;
 
     private readonly Loaded _p;
+    private readonly Conv[] _convs;  // one per input, made once at load time
 
     /// <summary>Load a Jet program from JSON text. Throws <see cref="JetException"/> if it is invalid.</summary>
     /// <param name="source">The Jet program as JSON text.</param>
@@ -113,6 +114,8 @@ public sealed class JetProgram
             throw first;
         }
         _p = loaded.Program!;
+        var cache = new Dictionary<string, Conv>();
+        _convs = _p.Inputs.Select(inp => Conv.For(inp.Type, _p.Records, cache)).ToArray();
     }
 
     /// <summary>
@@ -134,7 +137,20 @@ public sealed class JetProgram
     public IReadOnlyList<string> OutputNames => _p.Outputs.Select(o => o.Name).ToList();
 
     /// <summary>Evaluate with an inputs object. Returns the outputs object. Throws <see cref="JetRuntimeException"/>.</summary>
-    public JsonObject Evaluate(JsonNode? inputs) => Run(Data.FromNode(inputs));
+    public JsonObject Evaluate(JsonNode? inputs)
+    {
+        if (inputs is not JsonObject given) throw Error("inputs must be an object");
+        var env = new List<object?>(_p.Inputs.Count + _p.Steps.Count);
+        var lc = new object?[_p.LocalCount];
+        for (int i = 0; i < _p.Inputs.Count; i++)
+        {
+            var inp = _p.Inputs[i];
+            if (given.TryGetPropertyValue(inp.Name, out var v)) env.Add(Data.Convert(_convs[i], v, null, inp.Name, 0, 1));
+            else if (inp.Fallback != null) env.Add(Ops.Ev(inp.Fallback, env, lc));
+            else Fail($"missing input '{inp.Name}'");
+        }
+        return Finish(env, lc);
+    }
 
     /// <summary>Evaluate with inputs given as JSON text. Returns the outputs object. Throws <see cref="JetRuntimeException"/>.</summary>
     public JsonObject Evaluate(string inputsJson)
@@ -155,6 +171,11 @@ public sealed class JetProgram
             else if (inp.Fallback != null) env.Add(Ops.Ev(inp.Fallback, env, lc));
             else Fail($"missing input '{inp.Name}'");
         }
+        return Finish(env, lc);
+    }
+
+    private JsonObject Finish(List<object?> env, object?[] lc)
+    {
         foreach (var s in _p.Steps) env.Add(Ops.Ev(s, env, lc));
         var out_ = new JsonObject();
         foreach (var o in _p.Outputs) out_[o.Name] = Data.Output(o.Type, env[o.Slot], _p.Records);
@@ -184,6 +205,62 @@ internal sealed record Input(string Name, string Type, TNode? Fallback);
 internal sealed record Output(string Name, int Slot, string Type);
 internal sealed record Loaded(Dictionary<string, List<Field>> Records, List<Input> Inputs, List<TNode> Steps,
                               List<Output> Outputs, int LocalCount);
+/// <summary>
+/// How to turn input JSON of one type into a value, worked out once at load time instead of for
+/// every value. Converters refer to each other, so a record can contain a list of itself.
+/// </summary>
+internal sealed class Conv
+{
+    internal enum Kind { Bool, Int, Double, Str, Json, List, Record }
+    internal Kind K;
+    internal string Type = "";
+    internal Conv? Elem;
+    internal (string Name, Conv Conv)[] Fields = Array.Empty<(string, Conv)>();
+
+    internal static Conv For(string t, Dictionary<string, List<Field>> records, Dictionary<string, Conv> cache)
+    {
+        if (cache.TryGetValue(t, out var known)) return known;
+        var c = new Conv { Type = t };
+        cache[t] = c;  // before filling in, so a record that contains itself finds itself
+        switch (t)
+        {
+            case "bool": c.K = Kind.Bool; break;
+            case "int": c.K = Kind.Int; break;
+            case "double": c.K = Kind.Double; break;
+            case "string": c.K = Kind.Str; break;
+            case "json": c.K = Kind.Json; break;
+            default:
+                if (Lang.IsList(t))
+                {
+                    c.K = Kind.List;
+                    c.Elem = For(Lang.El(t), records, cache);
+                }
+                else
+                {
+                    c.K = Kind.Record;
+                    c.Fields = records[t].Select(f => (f.Name, For(f.Type, records, cache))).ToArray();
+                }
+                break;
+        }
+        return c;
+    }
+}
+
+/// <summary>Where a list or record sits in the inputs; only turned into text for an error message.</summary>
+internal sealed class InputPath
+{
+    internal readonly InputPath? Parent;
+    internal readonly string? Field;
+    internal readonly int Index;
+    internal InputPath(InputPath? parent, string? field, int index) { Parent = parent; Field = field; Index = index; }
+    internal static string Show(InputPath? parent, string? field, int index)
+    {
+        string head = parent == null ? "" : Show(parent.Parent, parent.Field, parent.Index);
+        if (parent == null) return field!;
+        return field != null ? $"{head}.{field}" : $"{head}[{index}]";
+    }
+}
+
 internal sealed record CustomFn(List<string> Params, string Ret, Func<JsonArray, JsonNode?> Fn);
 
 internal enum NodeKind { Lit, List, Global, Local, Field, Cond, Op, Custom, Lambda }
@@ -320,9 +397,9 @@ internal static class Data
             case JsonValueKind.False: return false;
             case JsonValueKind.Number:
             {
-                string raw = e.GetRawText();
-                if (raw.IndexOfAny(new[] { '.', 'e', 'E' }) < 0 && e.TryGetInt64(out long l)) return l;
-                return double.Parse(raw, NumberStyles.Float, CultureInfo.InvariantCulture);
+                // TryGetInt64 only accepts a plain integer: no fraction or exponent, in range.
+                if (e.TryGetInt64(out long l)) return l;
+                return double.Parse(e.GetRawText(), NumberStyles.Float, CultureInfo.InvariantCulture);
             }
             default: return null;
         }
@@ -442,6 +519,53 @@ internal static class Data
         var rec = new Dictionary<string, object?>();
         foreach (var f in records[t]) rec[f.Name] = Widen(f.Type, o[f.Name], records);
         return rec;
+    }
+
+    /// <summary>
+    /// Converts input JSON straight into a value of the converter's type, in one pass. (parent, field,
+    /// index) say where the value is, and are only formatted if it is rejected.
+    /// </summary>
+    internal static object? Convert(Conv c, JsonNode? node, InputPath? parent, string? field, int index, int depth)
+    {
+        switch (c.K)
+        {
+            case Conv.Kind.Json: return FromNode(node);
+            case Conv.Kind.List:
+            {
+                // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: nested too deeply (more than {Lang.MaxDepth} levels)");
+                if (node is not JsonArray a) throw Error($"{InputPath.Show(parent, field, index)}: expected list");
+                var here = new InputPath(parent, field, index);
+                var xs = new List<object?>(a.Count);
+                for (int i = 0; i < a.Count; i++) xs.Add(Convert(c.Elem!, a[i], here, null, i, depth + 1));
+                return xs;
+            }
+            case Conv.Kind.Record:
+            {
+                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: nested too deeply (more than {Lang.MaxDepth} levels)");
+                if (node is not JsonObject o) throw Error($"{InputPath.Show(parent, field, index)}: expected {c.Type}");
+                var here = new InputPath(parent, field, index);
+                var rec = new Dictionary<string, object?>(c.Fields.Length);
+                foreach (var (name, fc) in c.Fields)
+                {
+                    if (!o.TryGetPropertyValue(name, out var fv)) Fail($"{InputPath.Show(parent, field, index)}: missing field '{name}'");
+                    rec[name] = Convert(fc, fv, here, name, 0, depth + 1);
+                }
+                return rec;
+            }
+        }
+        // A primitive: read it as a plain value, then check it as Check does.
+        var v = FromNode(node);
+        switch (c.K)
+        {
+            case Conv.Kind.Bool: if (v is not bool) Fail($"{InputPath.Show(parent, field, index)}: expected bool"); return v;
+            case Conv.Kind.Int:
+                if (v is long) return v;
+                if (v is double d && WholeInt(d)) return (long)d;
+                throw Error($"{InputPath.Show(parent, field, index)}: expected int");
+            case Conv.Kind.Double: if (v is not (long or double)) Fail($"{InputPath.Show(parent, field, index)}: expected double"); return v is double ? v : Ops.D(v);
+            default: if (v is not string) Fail($"{InputPath.Show(parent, field, index)}: expected string"); return v;
+        }
     }
 
     /// <summary>Check a value against a declared type; returns it with ints in double places as doubles.</summary>
