@@ -4,8 +4,9 @@
     python3 demo/build.py            writes dist/demo/jet-sandbox.html
 
 Generates dist/js/jet.js first, then fills the placeholders in
-demo/sandbox.html with the runtime, demo/functions.js and the examples in
-demo/examples/. The result needs no server and no build tools: open it
+demo/sandbox.html with the runtime, demo/functions.js, the examples in
+demo/examples/, the language spec (for the reference view) and the page's
+own scripts in demo/app/. The result needs no server and no build tools: open it
 straight from disk. Standard library only.
 """
 
@@ -20,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 OUT = ROOT / "dist" / "demo" / "jet-sandbox.html"
+# The page's scripts, in load order. They share one module scope.
+APP_FILES = ["common.js", "result.js", "playground.js", "builder.js", "reference.js", "main.js"]
 
 
 def as_script(source: str) -> str:
@@ -33,6 +36,8 @@ def main() -> int:
     subprocess.run([sys.executable, str(ROOT / "generator" / "generate.py"), "js"], check=True)
     runtime = (ROOT / "dist" / "js" / "jet.js").read_text(encoding="utf-8")
     functions = (DEMO / "functions.js").read_text(encoding="utf-8")
+    spec = json.loads((ROOT / "spec" / "jet.spec.json").read_text(encoding="utf-8"))
+    app = "\n".join(f"// ---- demo/app/{name} ----\n" + (DEMO / "app" / name).read_text(encoding="utf-8") for name in APP_FILES)
 
     examples = []
     for path in sorted((DEMO / "examples").glob("*.json")):
@@ -48,6 +53,8 @@ def main() -> int:
         "/*@@JET_JS@@*/": as_script(runtime),
         "/*@@FUNCTIONS_JS@@*/": as_script(functions),
         "/*@@EXAMPLES@@*/[]": json.dumps(examples, ensure_ascii=False).replace("</", "<\\/"),
+        "/*@@SPEC@@*/{}": json.dumps(spec, ensure_ascii=False).replace("</", "<\\/"),
+        "/*@@APP_JS@@*/": as_script(app),
     }
     for slot, text in fills.items():
         if page.count(slot) != 1:

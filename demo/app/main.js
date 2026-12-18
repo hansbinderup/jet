@@ -1,0 +1,61 @@
+// Views and routing. Hashes:
+//   #<example-id>     an example        #s=…       a shared editor rule
+//   #build            the builder       #build=…   a shared builder rule
+//   #reference[/id]   the reference
+
+const view = { current: "play" };
+
+function go(name, { keepHash = false, ref = "" } = {}) {
+  view.current = name;
+  for (const v of ["play", "build", "ref"]) $(`view-${v}`).hidden = v !== name;
+  for (const a of document.querySelectorAll(".nav a")) a.setAttribute("aria-current", a.dataset.view === name ? "page" : "false");
+  document.body.dataset.view = name;
+  if (name === "build" && !builder.rendered) { builder.rendered = true; builder.render(); }
+  if (name === "ref") reference.scrollTo(ref);
+  if (!keepHash) {
+    if (name === "build") setHash("build");
+    else if (name === "ref") setHash(ref ? `reference/${ref}` : "reference");
+    else if (play.example) setHash(play.example.id);
+  }
+}
+
+function route() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith("s=")) {
+    try {
+      const { p, i } = JSON.parse(b64.dec(h.slice(2)));
+      loadExample(null, { program: p, inputs: i });
+    } catch { toast("That link could not be read"); loadExample(EXAMPLES[0]); }
+    return go("play", { keepHash: true });
+  }
+  if (h === "build" || h.startsWith("build=")) {
+    if (h.startsWith("build=")) {
+      try { builder.set(JSON.parse(b64.dec(h.slice(6)))); builder.rendered = true; } catch { toast("That link could not be read"); }
+    }
+    return go("build", { keepHash: true });
+  }
+  if (h === "reference" || h.startsWith("reference/")) return go("ref", { keepHash: true, ref: h.slice(10) });
+  const ex = EXAMPLES.find((e) => e.id === h);
+  if (ex || !play.example) loadExample(ex ?? EXAMPLES[0]);
+  go("play", { keepHash: true });
+}
+
+async function share() {
+  const hash = view.current === "build" ? builder.shareHash() : playShareHash();
+  setHash(hash);
+  try { await navigator.clipboard.writeText(location.href); toast("Link copied"); }
+  catch { toast("The link is in the address bar"); }
+}
+
+$("version").textContent = VERSION;
+$("share").addEventListener("click", share);
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); view.current === "build" ? builder.run() : playRun(); }
+  if (e.key === "/" && view.current === "ref" && document.activeElement?.tagName !== "INPUT") { e.preventDefault(); $("ref-search").focus(); }
+});
+window.addEventListener("hashchange", route);
+
+renderFunctionsBox();
+renderExampleList();
+builder.init();
+route();
