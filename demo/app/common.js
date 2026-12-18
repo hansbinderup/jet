@@ -126,7 +126,7 @@ const prefs = {
 
 // ---------- multi-line code editor (textarea over a highlighted <pre>) ----------
 class Editor {
-  constructor(host, { exprKeys = false, label, onChange }) {
+  constructor(host, { exprKeys = false, label, onChange, complete = null }) {
     this.exprKeys = exprKeys;
     this.errLines = new Set();
     host.innerHTML = `<div class="gutter" aria-hidden="true"></div><div class="code"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="${esc(label)}"></textarea></div>`;
@@ -136,6 +136,7 @@ class Editor {
     this.ta.addEventListener("input", () => { this.render(); onChange(); });
     this.ta.addEventListener("scroll", () => this.sync());
     this.ta.addEventListener("keydown", (e) => this.key(e));
+    if (complete) attachCompletion(host, "textarea", complete);
   }
   get value() { return this.ta.value; }
   set value(v) { this.ta.value = v; this.errLines = new Set(); this.render(); this.ta.scrollTop = 0; this.ta.scrollLeft = 0; this.sync(); }

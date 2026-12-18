@@ -13,6 +13,7 @@ version (see [Versions](#versions)).
 demo/sandbox.html         the page: markup and CSS, with @@ placeholders
 demo/app/*.js             the page's scripts (one module scope, order in build.py):
                             common.js      highlighting, JSON formatting, the code editor
+                            autocomplete.js  the completion popup (suggestions from editor/completion.js)
                             result.js      output rendering and the Pretty / JSON toggle
                             playground.js  the Examples view
                             builder.js     the Build your own view
@@ -21,6 +22,7 @@ demo/app/*.js             the page's scripts (one module scope, order in build.p
                             docs.js        the Docs view and the version picker
                             search.js      site search (Ctrl K, ⌘K or /)
                             main.js        views and routing
+editor/completion.js      code completion for any editor; inlined as JetCompletion (see editor/README.md)
 demo/docs.json            the docs sidebar: sections and the Markdown file for each page
 demo/markdown.py          the small Markdown renderer build.py uses for the docs
 demo/functions.js         host functions the sandbox registers (matches, fetch, ...)
