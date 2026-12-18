@@ -342,6 +342,7 @@ class Checker {
     this.customs = customs;   // name -> { params, ret, fn } registered by the host
     this.locals = 0;          // number of lambda slots allocated
     this.constant = false;    // true while checking an input default
+    this.values = new Set();  // every input and step name, checked or not, for hints
   }
 
   check(a, scope) {
@@ -364,7 +365,7 @@ class Checker {
         const g = this.globals.get(a.name);
         if (g && g.type === FAILED) throw new Skipped(`'${a.name}' is invalid`, a.pos);
         if (g) return { k: "global", slot: g.slot, t: g.type };
-        throw new JetError(`unknown name '${a.name}'`, a.pos, "unknown_name", suggest(a.name, [...scope.keys(), ...this.globals.keys()]));
+        throw new JetError(`unknown name '${a.name}'`, a.pos, "unknown_name", suggest(a.name, [...scope.keys(), ...this.values]));
       }
       case "field": {
         const obj = this.check(a.obj, scope);
@@ -718,6 +719,7 @@ function load(source, options) {
   for (const [name, spec] of Object.entries(failed(inputSpecs) ? {} : inputSpecs)) {
     const where = `inputs.${name}`;
     if (!declare(name, where)) continue;
+    checker.values.add(name);
     const input = at(where, () => {
       if (typeof spec !== "string") throw new JetError('expected a type string, e.g. "int" or "bool = false"');
       const eq = spec.indexOf("=");
@@ -750,6 +752,7 @@ function load(source, options) {
   const stepSpecs = obj(p.steps, "steps");
   for (const [name, src] of Object.entries(failed(stepSpecs) ? {} : stepSpecs)) {
     if (!declare(name, `steps.${name}`)) continue;
+    checker.values.add(name);
     sources.set(name, typeof src === "string" ? src : "");
     asts.set(name, at(`steps.${name}`, () => {
       if (typeof src !== "string") throw new JetError("expected an expression string");

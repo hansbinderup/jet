@@ -641,6 +641,7 @@ public:
 
     std::size_t locals = 0;
     bool constant = false;
+    std::set<std::string> values;  // every input and step name, checked or not, for hints
 
     Node check(const Ast& a, const Scope& scope) {
         switch (a.k) {
@@ -666,7 +667,7 @@ public:
             }
             std::vector<std::string> known;
             for (const auto& kv : scope) known.push_back(kv.first);
-            for (const auto& kv : globals_) known.push_back(kv.first);
+            known.insert(known.end(), values.begin(), values.end());
             throw Error("unknown name '" + a.name + "'", a.pos, "unknown_name", suggest(a.name, known));
         }
         case Ast::Field: {
@@ -1227,6 +1228,7 @@ private:
             const json& spec = item.value();
             const std::string where = "inputs." + name;
             if (!declare(name, where)) continue;
+            checker.values.insert(name);
             const std::string text = spec.is_string() ? spec.template get<std::string>() : std::string();
             std::optional<Input> input = at(where, [&] {
                 if (!spec.is_string()) throw Error("expected a type string, e.g. \"int\" or \"bool = false\"");
@@ -1262,6 +1264,7 @@ private:
             const std::string name = item.key();
             const json& src = item.value();
             if (!declare(name, "steps." + name)) continue;
+            checker.values.insert(name);
             sources[name] = src.is_string() ? src.template get<std::string>() : std::string();
             asts.emplace(name, at("steps." + name, [&] {
                 if (!src.is_string()) throw Error("expected an expression string");
