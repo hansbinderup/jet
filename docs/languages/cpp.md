@@ -43,7 +43,23 @@ matches before 1.0, since a minor release may change things.
 **Without CMake**: download [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp),
 put it on your include path as `jet/jet.hpp`, and make nlohmann/json available.
 
-vcpkg and Conan packages are planned; both will use the same tarball.
+**vcpkg**: each release also has `jet-vcpkg-port-X.Y.Z.tar.gz`, a vcpkg
+port named `jet-lang` that installs the same tarball. Unpack it into a folder
+of overlay ports and install it:
+
+```sh
+mkdir -p ports && tar -xzf jet-vcpkg-port-X.Y.Z.tar.gz -C ports
+vcpkg install jet-lang --overlay-ports=ports
+```
+
+In manifest mode, add `"jet-lang"` to the `dependencies` in your
+`vcpkg.json` and point `vcpkg-configuration.json` at the folder:
+`{ "overlay-ports": ["./ports"] }`. Either way, CMake uses it like this:
+
+```cmake
+find_package(jet CONFIG REQUIRED)
+target_link_libraries(app PRIVATE jet::jet)
+```
 
 ## Load and evaluate
 

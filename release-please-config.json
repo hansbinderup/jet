@@ -66,6 +66,11 @@
           "path": "packages/python/pyproject.toml",
           "jsonpath": "$.project.version"
         },
+        {
+          "type": "json",
+          "path": "packages/vcpkg/jet-lang/vcpkg.json",
+          "jsonpath": "$['version-semver']"
+        },
         "packages/cpp/CMakeLists.txt",
         "docs/languages/cpp.md"
       ]

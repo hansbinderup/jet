@@ -142,7 +142,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 Every language is released together with one version, since they all
 implement the same spec. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
-`packages/cpp/CMakeLists.txt` and the CMake
+`packages/cpp/CMakeLists.txt`, `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
@@ -152,7 +152,8 @@ Release assets:
 | File | What |
 |---|---|
 | `jet.hpp` | C++ single header |
-| `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg, Conan |
+| `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg |
+| `jet-vcpkg-port-X.Y.Z.tar.gz` | vcpkg port `jet-lang` for that tarball, its SHA512 filled in (for `--overlay-ports`) |
 | `jet.js` | JavaScript single module |
 | `jet-lang-runtime-X.Y.Z.tgz` | the npm package, as published |
 | `jet_runtime.py` | Python single module |
@@ -161,7 +162,9 @@ Release assets:
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
 `packages/*/example` can install, compile and run against them. Building the
-Python package needs `pip install build`.
+Python package needs `pip install build`. `scripts/test-vcpkg.sh` then installs
+the vcpkg port (with the tarball you just built) and builds the C++ example
+against it; it needs `VCPKG_ROOT`.
 
 ### One-time setup
 
