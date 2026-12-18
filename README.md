@@ -1,14 +1,30 @@
+<div align="center">
+
 # Jet
 
-**Jet (JSON Expression Transpiler)** is a small, readable logic language that
-lives in JSON. You write rules by hand, upload them, and a device evaluates
-them directly:
+**Readable logic in JSON. Write rules by hand, ship them to any device, evaluate them anywhere.**
+
+[![CI](https://github.com/hansbinderup/jet/actions/workflows/ci.yml/badge.svg)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver)](https://github.com/hansbinderup/jet/releases)
+
+[**Try it in the browser**](https://hansbinderup.github.io/jet/) ·
+[Language reference](SPEC.md) ·
+[Languages](#languages) ·
+[Contributing](CONTRIBUTING.md)
+
+</div>
+
+---
+
+Jet (JSON Expression Transpiler) is a small, typed expression language that
+lives inside JSON. Rules stay readable for the people who write them, and
+every runtime loads the JSON directly: no compile step, no build server.
 
 ```json
 {
   "jet": "0.1",
-  "types":   { "Order": { "price": "double", "qty": "int" } },
-  "inputs":  { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
+  "types":  { "Order": { "price": "double", "qty": "int" } },
+  "inputs": { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
   "steps": {
     "total":       "orders.map(o => o.price * o.qty).sum()",
     "is_domestic": "country in ['DK', 'SE', 'NO']",
@@ -19,106 +35,108 @@ them directly:
 }
 ```
 
-The language is described in [SPEC.md](SPEC.md).
+## Why Jet
 
-## Try it in the browser
+- **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
+- **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
+- **The same answer everywhere.** Every runtime passes one shared conformance suite.
+- **One file per language.** Drop in a single header or module. No other dependencies, apart from nlohmann/json for C++.
+- **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
 
-The **Jet sandbox** runs at **https://hansbinderup.github.io/jet/**. It is a
-single HTML page with the JavaScript runtime built in: pick one of the
-examples, edit the rule or its inputs, and the outputs update as you type.
-It is rebuilt from `main` on every push.
+## Languages
 
-To build it yourself, run `python3 demo/build.py` (or `npm run demo`) and
-open `dist/demo/jet-sandbox.html`. It needs no server, so it opens straight
-from disk.
+| Language | Runtime | Needs | Status | Docs |
+|---|---|---|---|---|
+| **C++17** | [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp) | [nlohmann/json](https://github.com/nlohmann/json) | ✅ Available | [Guide](docs/languages/cpp.md) |
+| **JavaScript** | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | nothing | ✅ Available | [Guide](docs/languages/javascript.md) |
+| **.NET** | | | 🗓️ Planned | |
+| **Rust** | | | 🗓️ Planned | |
+| **Python** | | | 🗓️ Planned | |
 
-The examples live in [`demo/examples/`](demo/examples), one JSON file each;
-see [demo/README.md](demo/README.md) to add one.
+Every runtime is a single file attached to each
+[release](https://github.com/hansbinderup/jet/releases). Want another
+language? See [adding a language](CONTRIBUTING.md).
 
-## Using it
+## Quick start
 
-Each release ships one self-contained runtime file per language. You don't
-need anything else from this repository.
-
-**C++17** (`jet.hpp`, depends only on [nlohmann/json](https://github.com/nlohmann/json)):
+<table>
+<tr><th>C++</th><th>JavaScript</th></tr>
+<tr>
+<td>
 
 ```cpp
 #include <jet/jet.hpp>
 
-jet::Program rules = jet::Program::parse(rules_text);  // throws jet::Error if the rules are invalid
-nlohmann::json out = rules.evaluate(inputs);           // throws jet::RuntimeError
+auto rules = jet::Program::parse(text);
+nlohmann::json out = rules.evaluate(inputs);
 ```
 
-**JavaScript** (`jet.js`, no dependencies, ES module):
+</td>
+<td>
 
 ```js
 import { Program } from "./jet.js";
 
-const rules = new Program(rulesJson);   // throws JetError if the rules are invalid
-const out = rules.evaluate(inputs);     // throws JetRuntimeError
+const rules = new Program(json);
+const out = rules.evaluate(inputs);
 ```
 
-**Your own functions** (regex, lookups, anything) can be registered with a
-signature and called from rules like methods:
+</td>
+</tr>
+</table>
 
-```cpp
-jet::Functions fns;
-fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> nlohmann::json {
-    return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
-});
-auto rules = jet::Program::parse(rules_text, fns);   // rules: "email.matches('^[^@]+@')"
+Load once, then evaluate as often as you like. Each guide covers errors,
+your own functions and how types map to JSON.
+
+## What's in the language
+
+| | |
+|---|---|
+| **Types** | `bool`, `int`, `double`, `string`, `list<T>`, your own records, and `json` for untyped data |
+| **Logic** | `if … then … else`, `c ? a : b`, `&&`, `\|\|`, `!`, `in` |
+| **Arithmetic** | `+ - * / %`, comparisons, string and list `+` |
+| **Lists** | `map`, `filter`, `all`, `any`, `sum`, `size`, indexing, lambdas `x => …` |
+| **Math** | `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `round(x, n)`, `pow`, `sqrt` |
+| **Conversions** | `int()`, `double()`, `string()` |
+| **json** | `j.key`, `j[0]`, `get`, `has`, `keys`, `is_null`, `as_int()` and friends |
+| **Your functions** | Typed host functions, e.g. `email.matches('^.+@')` |
+
+Every function works both ways: `max(a, b)` or `a.max(b)`. Steps can refer to
+each other in any order. The [language reference](SPEC.md) has the details.
+
+## Try it
+
+The **[Jet sandbox](https://hansbinderup.github.io/jet/)** runs the JavaScript
+runtime in your browser. Pick an example, edit the rule or its inputs, and the
+outputs update as you type. The examples live in
+[`demo/examples/`](demo/examples); [demo/README.md](demo/README.md) shows how
+to add one.
+
+## How it works
+
+The runtimes are generated, so adding a language or an operator stays small.
+
+```mermaid
+flowchart LR
+  spec["spec/jet.spec.json<br/>every operator and its types"] --> gen
+  packs["langs/&lt;lang&gt;/<br/>tagged functions + core"] --> gen
+  gen["generator/"] --> hpp["jet.hpp"]
+  gen --> js["jet.js"]
+  gen --> more["…"]
+  cases["conformance/cases"] -. tests .-> hpp & js
 ```
 
-Functions can also return untyped data as `json`, which rules can then pick apart, e.g.
-`"url.fetch().data.items[0].price.as_double()"`.
-
-```js
-const rules = new Program(rulesJson, {
-  functions: { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } },
-});
-```
-
-Loading parses and type-checks the rules once, so a bad upload fails right
-away with a message such as `steps.total, column 12: unknown name 'qty'`.
-After that, `evaluate` can run as often as you like.
-
-## How the runtimes are made
-
-The runtimes are generated. Nobody edits `jet.hpp` or `jet.js` directly.
-
-```
-spec/jet.spec.json      every operator and method: token, precedence, type signatures
-langs/<lang>/ops.*      one ordinary, tagged function per operator, e.g. `// jet:op add_int`
-langs/<lang>/*.in       the rest of that runtime: parser, type checker, evaluator, JSON in/out
-generator/              checks every spec entry is implemented in every language, then assembles dist/<lang>/...
-conformance/cases/      shared test cases every runtime must pass
-```
-
-The generator also precomputes type checking (`generator/resolve.py`), so
-the runtimes only look calls up in a table.
-
-* **Adding an operator** means one entry in the spec and one tagged function
-  per language.
-* **Adding a language** means a new `langs/<lang>/` plus a conformance runner.
+- **Adding an operator** means one spec entry and one tagged function per language.
+- **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) walks through both.
 
 ## Development
 
-Requires Python 3.9+ to generate, Node.js 20+ for the JS tests, and CMake plus
-a C++17 compiler for the C++ tests.
+You need Python 3.9+, Node.js 20+, and CMake with a C++17 compiler.
 
 ```sh
-python3 generator/generate.py          # writes dist/js/jet.js and dist/cpp/include/jet/jet.hpp
-npm run test:js                        # generate + run the conformance suite on jet.js
-npm run demo                           # build the sandbox page: dist/demo/jet-sandbox.html
-npm run test:cpp                       # generate + build + run the conformance suite on jet.hpp
+npm run test:js     # generate jet.js and run the conformance suite
+npm run test:cpp    # generate jet.hpp, build and run the conformance suite
+npm run demo        # build the sandbox: dist/demo/jet-sandbox.html
 ```
-
-## Status
-
-v0.1 covers values, arithmetic, comparisons, `if`, list iteration (`map`,
-`filter`, `all`, `any`, `sum`, `size`), math (`abs`, `min`, `max`, `clamp`,
-`floor`, `ceil`, `round`, `pow`, `sqrt`), conversions (`int`, `double`,
-`string`), a `json` type for untyped data, and host functions. Methods can be
-called either way: `max(a, b)` or `a.max(b)`.
