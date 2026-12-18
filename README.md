@@ -41,7 +41,7 @@ every runtime loads the JSON directly: no compile step, no build server.
 - **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
 - **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
 - **The same answer everywhere.** Every runtime passes one shared conformance suite.
-- **One file per language.** No dependencies, apart from nlohmann/json for C++.
+- **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
 - **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
 - **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
 
@@ -53,7 +53,7 @@ every runtime loads the JSON directly: no compile step, no build server.
 | ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) | `npm install @jet-lang/runtime` | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | [JavaScript guide](docs/languages/javascript.md) |
 | ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | `pip install jet-lang-runtime` | [`jet_runtime.py`](https://github.com/hansbinderup/jet/releases/latest/download/jet_runtime.py) | [Python guide](docs/languages/python.md) |
 | ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | `dotnet add package JetLang.Runtime` | [`Jet.cs`](https://github.com/hansbinderup/jet/releases/latest/download/Jet.cs) | [.NET guide](docs/languages/csharp.md) |
-| ![Rust](https://img.shields.io/badge/Rust-planned-475569?logo=rust&logoColor=white) | planned | | |
+| ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | `cargo add jet-lang-runtime` | [`jet.rs`](https://github.com/hansbinderup/jet/releases/latest/download/jet.rs) + [serde_json](https://crates.io/crates/serde_json) | [Rust guide](docs/languages/rust.md) |
 
 The single files are attached to every
 [release](https://github.com/hansbinderup/jet/releases).
@@ -106,6 +106,18 @@ using Jet;
 
 var rules = new JetProgram(text);
 var output = rules.Evaluate(inputs);
+```
+
+</details>
+
+<details>
+<summary><b>Rust</b></summary>
+
+```rust
+use jet_lang_runtime::Program;
+
+let rules = Program::new(&text)?;
+let out = rules.evaluate(&inputs)?;
 ```
 
 </details>
