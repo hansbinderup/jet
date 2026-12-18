@@ -10,11 +10,17 @@ try {
 }
 
 // A valid rule can still fail on bad input while it runs.
-const split = new Program(readFileSync("split.jet.json", "utf8"));
-console.log(JSON.stringify(split.evaluate({ bill: 100, people: 4 })));   // {"share":25}
 try {
-  split.evaluate({ bill: 100, people: 0 });
+  const split = new Program(readFileSync("split.jet.json", "utf8"));
+  for (const inputs of [{ bill: 100, people: 4 }, { bill: 100, people: 0 }]) {
+    try {
+      console.log(JSON.stringify(split.evaluate(inputs)));   // {"share":25}
+    } catch (e) {
+      if (!(e instanceof JetRuntimeError)) throw e;
+      console.log(`failed: ${e.message}`);                    // failed: division by zero
+    }
+  }
 } catch (e) {
-  if (!(e instanceof JetRuntimeError)) throw e;
-  console.log(`failed: ${e.message}`);     // failed: division by zero
+  if (!(e instanceof JetError)) throw e;
+  console.log(`rejected: ${e.message}`);
 }

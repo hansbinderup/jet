@@ -23,10 +23,16 @@ from the latest release and put it next to your code.
 
 ```python
 # Load once: parses and type-checks the rules. Accepts a dict or a JSON string.
-rules = Program(rules_json)
+try:
+    rules = Program(rules_json)
+except JetError as e:
+    return report(f"rule rejected: {e}")
 
 # Evaluate as often as you like.
-out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0.0}
+try:
+    out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0.0}
+except JetRuntimeError as e:
+    report(f"evaluation failed: {e}")
 ```
 
 `rules.input_names` and `rules.output_names` list what the program expects
@@ -74,10 +80,15 @@ Rules call them like methods (`email.matches('...')`) or like functions
 ```python
 import re
 
-rules = Program(rules_json, functions={
+functions = {
     "matches": {"sig": "string, string -> bool", "fn": lambda a: re.search(a[1], a[0]) is not None},
     "lookup":  {"sig": "string -> json",         "fn": lambda a: cache.get(a[0])},
-})
+}
+
+try:
+    rules = Program(rules_json, functions=functions)
+except JetError as e:
+    report(str(e))   # e.g. a call with the wrong argument types
 ```
 
 A `(sig, fn)` tuple works too. Signatures are checked when the rules load, so

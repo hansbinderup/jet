@@ -19,11 +19,16 @@ int main() {
     }
 
     // A valid rule can still fail on bad input while it runs.
-    const jet::Program split{read_json("split.jet.json")};
-    std::cout << split.evaluate({{"bill", 100}, {"people", 4}}).dump() << '\n';   // {"share":25}
     try {
-        split.evaluate({{"bill", 100}, {"people", 0}});
-    } catch (const jet::RuntimeError& e) {
-        std::cout << "failed: " << e.what() << '\n';     // failed: division by zero
+        const jet::Program split{read_json("split.jet.json")};
+        for (const json& inputs : {json{{"bill", 100}, {"people", 4}}, json{{"bill", 100}, {"people", 0}}}) {
+            try {
+                std::cout << split.evaluate(inputs).dump() << '\n';   // {"share":25}
+            } catch (const jet::RuntimeError& e) {
+                std::cout << "failed: " << e.what() << '\n';         // failed: division by zero
+            }
+        }
+    } catch (const jet::Error& e) {
+        std::cout << "rejected: " << e.what() << '\n';
     }
 }

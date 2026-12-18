@@ -5,7 +5,7 @@
 const CODE_LANGS = { js: "js", javascript: "js", mjs: "js", ts: "js", typescript: "js", python: "python", py: "python",
   cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", rust: "rust", rs: "rust", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
 const LANG_LABELS = { json: "JSON", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", python: "Python", py: "Python",
-  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML" };
+  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML", pseudo: "Pseudo code" };
 
 /** Shell and similar: comments only. */
 function highlightShell(src) {

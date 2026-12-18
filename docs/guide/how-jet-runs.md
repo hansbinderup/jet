@@ -51,152 +51,31 @@ to each program, so the app only reloads a rule when it actually changed. Load
 the new version before you replace the old one: if it fails, report it and
 keep running the version you have.
 
-```js tab
-import { Program, JetError } from "@jet-lang/runtime";
+In pseudo code (each language guide under **Runtimes** has the exact names
+for its runtime):
 
-const rules = new Map();   // id -> { version, program }
+```pseudo
+rules = {}                                   // id -> { version, program }
 
 // When the server sends a rule: load it once.
-export function update(id, version, text) {
-  if (rules.get(id)?.version === version) return;
-  try {
-    rules.set(id, { version, program: new Program(text) });
-  } catch (e) {
-    if (!(e instanceof JetError)) throw e;
-    report(id, version, e.message);   // the old version keeps running
-  }
-}
+function update(id, version, text)
+  if rules[id] exists and rules[id].version == version
+    return                                   // nothing changed, keep the loaded program
+  try
+    program = Program(text)                  // parse and type check
+    rules[id] = { version, program }         // swap only after it loaded
+  catch load error e
+    report(id, version, e)                   // the old version keeps running
 
 // On every call: no parsing, no type checking.
-export function run(id, inputs) {
-  return rules.get(id).program.evaluate(inputs);
-}
-```
-
-```python tab
-from jet_runtime import Program, JetError
-
-rules: dict[str, tuple[str, Program]] = {}   # id -> (version, program)
-
-# When the server sends a rule: load it once.
-def update(rule_id: str, version: str, text: str) -> None:
-    if rule_id in rules and rules[rule_id][0] == version:
-        return
-    try:
-        rules[rule_id] = (version, Program(text))
-    except JetError as e:
-        report(rule_id, version, str(e))   # the old version keeps running
-
-# On every call: no parsing, no type checking.
-def run(rule_id: str, inputs: dict) -> dict:
-    return rules[rule_id][1].evaluate(inputs)
-```
-
-```cpp tab
-#include <jet/jet.hpp>
-#include <map>
-#include <memory>
-#include <mutex>
-#include <stdexcept>
-
-class RuleCache {
-public:
-    // When the server sends a rule: load it once, outside the lock.
-    void update(const std::string& id, const std::string& version, const std::string& text) {
-        if (auto cur = find(id); cur && cur->version == version) return;
-        try {
-            auto entry = std::make_shared<const Entry>(version, jet::Program::parse(text));
-            std::lock_guard lock(mutex_);
-            rules_[id] = std::move(entry);
-        } catch (const jet::Error& e) {
-            report(id, version, e.what());   // the old version keeps running
-        }
-    }
-
-    // On every call: no parsing, no type checking. Safe from any thread.
-    nlohmann::json run(const std::string& id, const nlohmann::json& inputs) const {
-        auto entry = find(id);
-        if (!entry) throw std::out_of_range("no rule named " + id);
-        return entry->program.evaluate(inputs);
-    }
-
-private:
-    struct Entry {
-        Entry(std::string v, jet::Program p) : version(std::move(v)), program(std::move(p)) {}
-        std::string version;
-        jet::Program program;
-    };
-
-    std::shared_ptr<const Entry> find(const std::string& id) const {
-        std::lock_guard lock(mutex_);
-        auto it = rules_.find(id);
-        return it == rules_.end() ? nullptr : it->second;
-    }
-
-    mutable std::mutex mutex_;
-    std::map<std::string, std::shared_ptr<const Entry>> rules_;
-};
-```
-
-```csharp tab
-using System.Collections.Concurrent;
-using System.Text.Json.Nodes;
-using Jet;
-
-public class RuleCache
-{
-    private readonly ConcurrentDictionary<string, (string Version, JetProgram Program)> _rules = new();
-
-    // When the server sends a rule: load it once.
-    public void Update(string id, string version, string text)
-    {
-        if (_rules.TryGetValue(id, out var cur) && cur.Version == version) return;
-        try
-        {
-            _rules[id] = (version, new JetProgram(text));
-        }
-        catch (JetException e)
-        {
-            Report(id, version, e.Message);   // the old version keeps running
-        }
-    }
-
-    // On every call: no parsing, no type checking. Safe from any thread.
-    public JsonObject Run(string id, JsonObject inputs) => _rules[id].Program.Evaluate(inputs);
-}
-```
-
-```rust tab
-use jet_lang_runtime::{JetRuntimeError, Program};
-use serde_json::{Map, Value};
-use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
-
-#[derive(Default)]
-pub struct RuleCache {
-    rules: RwLock<HashMap<String, (String, Arc<Program>)>>,   // id -> (version, program)
-}
-
-impl RuleCache {
-    /// When the server sends a rule: load it once, outside the lock.
-    pub fn update(&self, id: &str, version: &str, text: &str) {
-        if self.rules.read().unwrap().get(id).is_some_and(|(v, _)| v == version) {
-            return;
-        }
-        match Program::new(text) {
-            Ok(program) => {
-                self.rules.write().unwrap().insert(id.into(), (version.into(), Arc::new(program)));
-            }
-            Err(e) => report(id, version, &e.message),   // the old version keeps running
-        }
-    }
-
-    /// On every call: no parsing, no type checking. Safe from any thread.
-    pub fn run(&self, id: &str, inputs: &Value) -> Result<Map<String, Value>, JetRuntimeError> {
-        let program = self.rules.read().unwrap()[id].1.clone();   // a clone of the Arc, so the lock is released
-        program.evaluate(inputs)
-    }
-}
+function run(id, inputs)
+  if rules[id] does not exist
+    return nothing                           // no rule yet: fall back to a default
+  try
+    return rules[id].program.evaluate(inputs)
+  catch runtime error e
+    report(id, rules[id].version, e)         // bad inputs, such as dividing by zero
+    return nothing
 ```
 
 ## Check rules before they ship

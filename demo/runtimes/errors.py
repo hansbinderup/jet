@@ -10,9 +10,12 @@ except JetError as e:
     print(f"rejected: {e}")   # rejected: steps.fee, column 4: unknown name 'totl'
 
 # A valid rule can still fail on bad input while it runs.
-split = Program(Path("split.jet.json").read_text())
-print(json.dumps(split.evaluate({"bill": 100, "people": 4})))   # {"share": 25}
 try:
-    split.evaluate({"bill": 100, "people": 0})
-except JetRuntimeError as e:
-    print(f"failed: {e}")     # failed: division by zero
+    split = Program(Path("split.jet.json").read_text())
+    for inputs in ({"bill": 100, "people": 4}, {"bill": 100, "people": 0}):
+        try:
+            print(json.dumps(split.evaluate(inputs)))   # {"share": 25}
+        except JetRuntimeError as e:
+            print(f"failed: {e}")                       # failed: division by zero
+except JetError as e:
+    print(f"rejected: {e}")

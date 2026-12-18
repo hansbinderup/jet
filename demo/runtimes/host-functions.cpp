@@ -21,12 +21,20 @@ int main() {
         return std::regex_search(text, pattern);
     });
 
-    // Signatures are checked when the rule loads, before anything runs.
-    const jet::Program rules{read_json("signup.jet.json"), functions};
+    try {
+        // Signatures are checked when the rule loads, before anything runs.
+        const jet::Program rules{read_json("signup.jet.json"), functions};
 
-    const auto ok = rules.evaluate({{"email", " Ada@Example.com "}, {"username", "ada_l"}});
-    std::cout << ok.dump() << '\n';    // {"email_ok":true,"username_ok":true,"valid":true}
+        const auto ok = rules.evaluate({{"email", " Ada@Example.com "}, {"username", "ada_l"}});
+        std::cout << ok.dump() << '\n';    // {"email_ok":true,"username_ok":true,"valid":true}
 
-    const auto bad = rules.evaluate({{"email", "ada@example"}, {"username", "Ada L"}});
-    std::cout << bad.dump() << '\n';   // {"email_ok":false,"username_ok":false,"valid":false}
+        const auto bad = rules.evaluate({{"email", "ada@example"}, {"username", "Ada L"}});
+        std::cout << bad.dump() << '\n';   // {"email_ok":false,"username_ok":false,"valid":false}
+    } catch (const jet::Error& e) {
+        std::cerr << "rule rejected: " << e.what() << '\n';
+        return 1;
+    } catch (const jet::RuntimeError& e) {
+        std::cerr << "evaluation failed: " << e.what() << '\n';
+        return 1;
+    }
 }

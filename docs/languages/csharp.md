@@ -23,12 +23,28 @@ from the latest release and add it to your project.
 
 ```csharp
 // Load once: parses and type-checks the rules. Takes JSON text or a JsonNode.
-var rules = new JetProgram(File.ReadAllText("shipping.jet.json"));
+JetProgram rules;
+try
+{
+    rules = new JetProgram(File.ReadAllText("shipping.jet.json"));
+}
+catch (JetException e)
+{
+    Report($"rule rejected: {e.Message}");
+    return;
+}
 
 // Evaluate as often as you like. Inputs are a JsonObject (or JSON text); so are the outputs.
-JsonObject output = rules.Evaluate(new JsonObject { ["orders"] = new JsonArray(), ["country"] = "DK" });
-Console.WriteLine(output.ToJsonString());   // {"fee":39,"total":0}
-double fee = (double)output["fee"]!;
+try
+{
+    JsonObject output = rules.Evaluate(new JsonObject { ["orders"] = new JsonArray(), ["country"] = "DK" });
+    Console.WriteLine(output.ToJsonString());   // {"fee":39,"total":0}
+    double fee = (double)output["fee"]!;
+}
+catch (JetRuntimeException e)
+{
+    Report($"evaluation failed: {e.Message}");
+}
 ```
 
 `rules.InputNames` and `rules.OutputNames` list what the program expects and
@@ -82,11 +98,20 @@ the declared result type. Rules call them like methods
 ```csharp
 using System.Text.RegularExpressions;
 
-var rules = new JetProgram(rulesJson, new Dictionary<string, JetFunction>
+var functions = new Dictionary<string, JetFunction>
 {
     ["matches"] = new("string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!)),
     ["lookup"] = new("string -> json", a => cache.Get((string)a[0]!)),
-});
+};
+
+try
+{
+    var rules = new JetProgram(rulesJson, functions);
+}
+catch (JetException e)
+{
+    Report(e.Message);   // e.g. a call with the wrong argument types
+}
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
