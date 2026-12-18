@@ -45,7 +45,7 @@ fn fail_missing<T>(msg: impl Into<String>) -> R<T> {
 
 type Str = Arc<str>;
 type List = Arc<Vec<V>>;
-type Obj = Arc<Vec<(Str, V)>>;
+type Obj = Arc<[(Str, V)]>;
 
 /// A runtime value. Records and json objects are both `Obj` (records keep their declared field
 /// order); lists and json arrays are both `List`. A list<double> may hold `Int`s (an int list

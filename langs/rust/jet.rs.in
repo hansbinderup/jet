@@ -1307,7 +1307,7 @@ fn from_json(v: &Value) -> V {
         },
         Value::String(s) => V::Str(s.as_str().into()),
         Value::Array(xs) => V::List(Arc::new(xs.iter().map(from_json).collect())),
-        Value::Object(o) => V::Obj(Arc::new(o.iter().map(|(k, x)| (k.as_str().into(), from_json(x))).collect())),
+        Value::Object(o) => V::Obj(o.iter().map(|(k, x)| (k.as_str().into(), from_json(x))).collect()),
     }
 }
 
@@ -1417,14 +1417,30 @@ fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<
                 return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
             }
             let Value::Object(o) = v else { return fail(format!("{path}: expected {t}")) };
-            let mut rec = Vec::with_capacity(fields.len());
-            for (name, fc) in fields {
-                let Some(fv) = field(o, name) else {
-                    return fail(format!("{path}: missing field '{name}'"));
-                };
-                rec.push((name.clone(), convert(convs, *fc, fv, &Path::Field(path, name), depth + 1)?));
+            // Collecting a mapped slice iterator allocates the record once, at its final size; the
+            // first failure is kept aside and returned once the loop is done.
+            let mut failed = None;
+            let rec: Obj = fields
+                .iter()
+                .map(|(name, fc)| {
+                    let v = match field(o, name) {
+                        _ if failed.is_some() => V::Null, // already failing: skip the rest
+                        Some(fv) => convert(convs, *fc, fv, &Path::Field(path, name), depth + 1).unwrap_or_else(|e| {
+                            failed = Some(e);
+                            V::Null
+                        }),
+                        None => {
+                            failed = Some(Fail { msg: format!("{path}: missing field '{name}'"), missing: false });
+                            V::Null
+                        }
+                    };
+                    (name.clone(), v)
+                })
+                .collect();
+            match failed {
+                Some(e) => Err(e),
+                None => Ok(V::Obj(rec)),
             }
-            Ok(V::Obj(Arc::new(rec)))
         }
     }
 }
@@ -1506,7 +1522,7 @@ fn check_nested(t: &str, v: V, path: &Path, records: &Records, depth: usize) -> 
         };
         rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &Path::Field(path, &f.name), records, depth + 1)?));
     }
-    Ok(V::Obj(Arc::new(rec)))
+    Ok(V::Obj(rec.into()))
 }
 
 // ------------------------------------------------------------------ program loading
