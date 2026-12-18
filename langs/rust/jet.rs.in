@@ -1213,16 +1213,42 @@ fn lambda<'a>(n: &'a TNode, env: &'a [V], lc: &'a RefCell<Vec<V>>) -> impl Fn(V)
     }
 }
 
+/// Field i of the record that `obj` names (a name, or a field of one), without cloning the record;
+/// None when `obj` is any other expression.
+fn field_in_place(obj: &TNode, i: usize, env: &[V], locals: &[V]) -> Option<V> {
+    fn named<'a>(n: &TNode, env: &'a [V], locals: &'a [V]) -> Option<&'a V> {
+        match &n.k {
+            N::Global(slot) => Some(&env[*slot]),
+            N::Local(slot) => Some(&locals[*slot]),
+            N::Field(obj, i) => match named(obj, env, locals)? {
+                V::Obj(o) => Some(&o[*i].1),
+                _ => unreachable!("expected a record"),
+            },
+            _ => None,
+        }
+    }
+    match named(obj, env, locals)? {
+        V::Obj(o) => Some(o[i].1.clone()),
+        _ => unreachable!("expected a record"),
+    }
+}
+
 fn ev(n: &TNode, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
     match &n.k {
         N::Op(op, args) => ev_op(*op, args, env, lc),
         N::Global(slot) => Ok(env[*slot].clone()),
         N::Local(slot) => Ok(lc.borrow()[*slot].clone()),
         N::Lit(v) => Ok(v.clone()),
-        N::Field(obj, i) => match ev(obj, env, lc)? {
-            V::Obj(o) => Ok(o[*i].1.clone()),
-            _ => unreachable!("expected a record"),
-        },
+        N::Field(obj, i) => {
+            // Read the field in place when the record is a name, to skip cloning the whole record.
+            if let Some(v) = field_in_place(obj, *i, env, &lc.borrow()) {
+                return Ok(v);
+            }
+            match ev(obj, env, lc)? {
+                V::Obj(o) => Ok(o[*i].1.clone()),
+                _ => unreachable!("expected a record"),
+            }
+        }
         N::Cond(c, a, b) => {
             if ev(c, env, lc)?.bool() {
                 ev(a, env, lc)
