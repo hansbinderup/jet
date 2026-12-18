@@ -1,0 +1,115 @@
+{
+  "name": "List helpers reject empty lists and negative counts",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>",
+      "n": "int",
+      "which": "string"
+    },
+    "steps": {
+      "r": "if which == 'first' then xs.first() else if which == 'last' then xs.last() else if which == 'min' then xs.min() else if which == 'max' then xs.max() else if which == 'avg' then int(xs.avg()) else if which == 'take' then xs.take(n).size() else xs.skip(n).size()"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "cases": [
+    {
+      "name": "first ok",
+      "inputs": {
+        "xs": [
+          7
+        ],
+        "n": 0,
+        "which": "first"
+      },
+      "outputs": {
+        "r": 7
+      }
+    },
+    {
+      "name": "first empty",
+      "inputs": {
+        "xs": [],
+        "n": 0,
+        "which": "first"
+      },
+      "error": true
+    },
+    {
+      "name": "last empty",
+      "inputs": {
+        "xs": [],
+        "n": 0,
+        "which": "last"
+      },
+      "error": true
+    },
+    {
+      "name": "min empty",
+      "inputs": {
+        "xs": [],
+        "n": 0,
+        "which": "min"
+      },
+      "error": true
+    },
+    {
+      "name": "max empty",
+      "inputs": {
+        "xs": [],
+        "n": 0,
+        "which": "max"
+      },
+      "error": true
+    },
+    {
+      "name": "avg empty",
+      "inputs": {
+        "xs": [],
+        "n": 0,
+        "which": "avg"
+      },
+      "error": true
+    },
+    {
+      "name": "take zero",
+      "inputs": {
+        "xs": [
+          1,
+          2
+        ],
+        "n": 0,
+        "which": "take"
+      },
+      "outputs": {
+        "r": 0
+      }
+    },
+    {
+      "name": "take negative",
+      "inputs": {
+        "xs": [
+          1,
+          2
+        ],
+        "n": -1,
+        "which": "take"
+      },
+      "error": true
+    },
+    {
+      "name": "skip negative",
+      "inputs": {
+        "xs": [
+          1,
+          2
+        ],
+        "n": -1,
+        "which": "skip"
+      },
+      "error": true
+    }
+  ]
+}

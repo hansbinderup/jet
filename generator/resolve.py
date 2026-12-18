@@ -19,7 +19,9 @@ Result rules (each runtime implements these few cases, nothing else):
     el$0           element type of argument 0 (a list)
     join$0$1       common type of arguments 0 and 1 (may fail: no overload)
     list$fn        list of whatever the lambda returns
-Lambda parameters are always the element type of argument 0.
+Lambda parameters are always the element type of argument 0. A lambda's
+required result type may list alternatives, e.g. "int|double|string": the
+runtimes accept a lambda whose result is assignable to any of them.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ class ResolveError(Exception):
 
 
 # ---------------------------------------------------------------- types as tuples
-# ("prim", name) | ("list", t) | ("var", name) | ("fn", param, ret) | ("unknown",) | ("opaque",)
+# ("prim", name) | ("list", t) | ("var", name) | ("fn", param, ret) | ("union", [names]) | ("unknown",) | ("opaque",)
 
 def parse(src: str):
     toks, i = [], 0
@@ -66,6 +68,14 @@ def parse(src: str):
                 assert toks[pos] == ",", src
                 pos += 1
                 r = one()
+                if toks[pos] == "|":  # a lambda may return one of several primitives: fn<T, int|double>
+                    names = [show(r)]
+                    while toks[pos] == "|":
+                        pos += 1
+                        names.append(show(one()))
+                    if any(n not in PRIMS for n in names):
+                        raise ResolveError(f"spec: only primitives can be combined with '|' in '{src}'")
+                    r = ("union", names)
                 assert toks[pos] == ">", src
                 pos += 1
                 return ("fn", a, r)
@@ -104,6 +114,8 @@ def show(t) -> str:
         return t[1]
     if k == "fn":
         return f"fn<{show(t[1])}, {show(t[2])}>"
+    if k == "union":
+        return "|".join(t[1])
     return "?" if k == "unknown" else "*"
 
 

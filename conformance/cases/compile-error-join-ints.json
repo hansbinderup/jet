@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: join-ints",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.join(',')"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "join"
+}

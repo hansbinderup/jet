@@ -149,6 +149,21 @@ cannot be stored or returned.
 
 `all` and `any` stop at the first deciding element.
 
+More list helpers:
+
+| Method | Result | Meaning |
+|--------|--------|---------|
+| `xs.count(x => p)` | int | number of elements where `p` is true |
+| `xs.first()`, `xs.last()` | T | first or last element; error if empty |
+| `xs.reverse()` | list<T> | elements in reverse order |
+| `xs.take(n)`, `xs.skip(n)` | list<T> | the first `n` elements, or everything after them; `n` larger than the list is fine, negative is an error |
+| `xs.sort()` | list<T> | ascending; for lists of int, double or string (strings by code point, NaN last) |
+| `xs.sort_by(x => key)` | list<T> | ascending by `key`, which must be int, double or string; stable, so equal keys keep their order. Sort descending with `-key` or `.reverse()` |
+| `xs.distinct()` | list<T> | drops repeats, keeping the first of each; for lists of bool, int, double or string |
+| `xs.min()`, `xs.max()` | int or double | smallest or largest element; error if empty |
+| `xs.avg()` | double | arithmetic mean; error if empty |
+| `xs.join(sep)` | string | joins a list of strings with `sep` between them |
+
 ## 5.1 Function-call syntax, math and conversions
 
 Every method can also be called as a function with the receiver as the first

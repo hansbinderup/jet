@@ -1,0 +1,255 @@
+{
+  "name": "List helpers: count, first, last, reverse, take, skip, sort, sort_by, distinct, avg, min, max, join",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "name": "string",
+        "price": "double",
+        "qty": "int"
+      }
+    },
+    "inputs": {
+      "xs": "list<int>",
+      "ds": "list<double>",
+      "words": "list<string>",
+      "items": "list<Item>"
+    },
+    "steps": {
+      "n_even": "xs.count(x => x % 2 == 0)",
+      "head": "xs.first()",
+      "tail": "xs.last()",
+      "rev": "xs.reverse()",
+      "top2": "xs.take(2)",
+      "take_all": "xs.take(100)",
+      "rest": "xs.skip(2)",
+      "skip_all": "xs.skip(100)",
+      "sorted": "xs.sort()",
+      "sorted_d": "ds.sort()",
+      "sorted_w": "words.sort()",
+      "by_price": "items.sort_by(i => i.price).map(i => i.name)",
+      "by_qty_stable": "items.sort_by(i => i.qty).map(i => i.name)",
+      "by_name": "items.sort_by(i => i.name).map(i => i.name)",
+      "by_desc": "items.sort_by(i => -i.price).map(i => i.name)",
+      "uniq": "xs.distinct()",
+      "uniq_w": "words.distinct()",
+      "uniq_b": "xs.map(x => x > 2).distinct()",
+      "uniq_d": "[1, 1.0, 2.5, 2.5].distinct()",
+      "mean": "xs.avg()",
+      "mean_d": "ds.avg()",
+      "lo": "xs.min()",
+      "hi": "xs.max()",
+      "lo_d": "ds.min()",
+      "hi_d": "max(ds)",
+      "csv": "words.join(', ')",
+      "empty_join": "words.take(0).join('-')",
+      "promoted": "[1, 2.5].sort()",
+      "chain": "items.filter(i => i.qty > 0).sort_by(i => i.price * i.qty).reverse().take(1).map(i => i.name).join('')",
+      "free": "sort(reverse(xs))"
+    },
+    "outputs": [
+      "n_even",
+      "head",
+      "tail",
+      "rev",
+      "top2",
+      "take_all",
+      "rest",
+      "skip_all",
+      "sorted",
+      "sorted_d",
+      "sorted_w",
+      "by_price",
+      "by_qty_stable",
+      "by_name",
+      "by_desc",
+      "uniq",
+      "uniq_w",
+      "uniq_b",
+      "uniq_d",
+      "mean",
+      "mean_d",
+      "lo",
+      "hi",
+      "lo_d",
+      "hi_d",
+      "csv",
+      "empty_join",
+      "promoted",
+      "chain",
+      "free"
+    ]
+  },
+  "cases": [
+    {
+      "name": "basic",
+      "inputs": {
+        "xs": [
+          3,
+          1,
+          4,
+          1,
+          5,
+          9,
+          2,
+          6
+        ],
+        "ds": [
+          2.5,
+          -1.0,
+          0.25
+        ],
+        "words": [
+          "pear",
+          "Apple",
+          "apple",
+          "pear",
+          "éclair"
+        ],
+        "items": [
+          {
+            "name": "b",
+            "price": 2.0,
+            "qty": 1
+          },
+          {
+            "name": "a",
+            "price": 5.5,
+            "qty": 0
+          },
+          {
+            "name": "c",
+            "price": 1.25,
+            "qty": 1
+          }
+        ]
+      },
+      "outputs": {
+        "n_even": 3,
+        "head": 3,
+        "tail": 6,
+        "rev": [
+          6,
+          2,
+          9,
+          5,
+          1,
+          4,
+          1,
+          3
+        ],
+        "top2": [
+          3,
+          1
+        ],
+        "take_all": [
+          3,
+          1,
+          4,
+          1,
+          5,
+          9,
+          2,
+          6
+        ],
+        "rest": [
+          4,
+          1,
+          5,
+          9,
+          2,
+          6
+        ],
+        "skip_all": [],
+        "sorted": [
+          1,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          9
+        ],
+        "sorted_d": [
+          -1.0,
+          0.25,
+          2.5
+        ],
+        "sorted_w": [
+          "Apple",
+          "apple",
+          "pear",
+          "pear",
+          "éclair"
+        ],
+        "by_price": [
+          "c",
+          "b",
+          "a"
+        ],
+        "by_qty_stable": [
+          "a",
+          "b",
+          "c"
+        ],
+        "by_name": [
+          "a",
+          "b",
+          "c"
+        ],
+        "by_desc": [
+          "a",
+          "b",
+          "c"
+        ],
+        "uniq": [
+          3,
+          1,
+          4,
+          5,
+          9,
+          2,
+          6
+        ],
+        "uniq_w": [
+          "pear",
+          "Apple",
+          "apple",
+          "éclair"
+        ],
+        "uniq_b": [
+          true,
+          false
+        ],
+        "uniq_d": [
+          1.0,
+          2.5
+        ],
+        "mean": 3.875,
+        "mean_d": 0.5833333333333334,
+        "lo": 1,
+        "hi": 9,
+        "lo_d": -1.0,
+        "hi_d": 2.5,
+        "csv": "pear, Apple, apple, pear, éclair",
+        "empty_join": "",
+        "promoted": [
+          1.0,
+          2.5
+        ],
+        "chain": "b",
+        "free": [
+          1,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          9
+        ]
+      }
+    }
+  ]
+}

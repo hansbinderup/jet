@@ -1,0 +1,21 @@
+{
+  "name": "Compile error: sort-records",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "P": {
+        "x": "int"
+      }
+    },
+    "inputs": {
+      "ps": "list<P>"
+    },
+    "steps": {
+      "a": "ps.sort()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "sort"
+}

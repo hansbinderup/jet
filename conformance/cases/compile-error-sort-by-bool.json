@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: sort-by-bool",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.sort_by(x => x > 1)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "'sort_by' needs a lambda returning int or double or string, got bool"
+}

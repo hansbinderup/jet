@@ -152,6 +152,23 @@ inline const std::set<std::string>& methods() {
     return t;
 }
 
+/** A lambda's required result type may list alternatives: "int|double|string". */
+inline bool returns_one_of(const Ty& t, const std::string& wanted) {
+    std::size_t start = 0;
+    while (true) {
+        std::size_t bar = wanted.find('|', start);
+        if (assignable(t, wanted.substr(start, bar - start))) return true;
+        if (bar == std::string::npos) return false;
+        start = bar + 1;
+    }
+}
+
+/** "int|double|string" -> "int or double or string", for error messages. */
+inline std::string or_list(std::string wanted) {
+    for (std::size_t at; (at = wanted.find('|')) != std::string::npos;) wanted.replace(at, 1, " or ");
+    return wanted;
+}
+
 /** A precomputed overload choice: evaluator case, result rule, required lambda result type. */
 struct Resolved {
     std::size_t op;
@@ -700,8 +717,8 @@ private:
             Scope inner = scope;
             inner[lam.name] = Local{slot, param};
             Node body = check(lam.kids[0], inner);
-            if (*r.fnret && !assignable(body.t, r.fnret))
-                throw Error("'" + token + "' needs a lambda returning " + r.fnret + ", got " + body.t, lam.kids[0].pos);
+            if (*r.fnret && !returns_one_of(body.t, r.fnret))
+                throw Error("'" + token + "' needs a lambda returning " + or_list(r.fnret) + ", got " + body.t, lam.kids[0].pos);
             fn_type = body.t;
             Node l(Node::Lambda, "", Value(), slot);
             l.args.push_back(std::move(body));

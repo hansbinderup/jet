@@ -1,0 +1,69 @@
+{
+  "title": "List helpers",
+  "category": "Getting started",
+  "summary": "A small leaderboard: sort_by, reverse, take, count, distinct, avg, min, max, first and join. Edit the scores to see the ranking change.",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Score": {
+        "player": "string",
+        "team": "string",
+        "points": "int"
+      }
+    },
+    "inputs": {
+      "scores": "list<Score>",
+      "podium": "int = 3"
+    },
+    "steps": {
+      "ranked": "scores.sort_by(s => s.points).reverse()",
+      "top": "ranked.take(podium).map(s => s.player)",
+      "winner": "ranked.first().player",
+      "headline": "'Top ' + string(podium) + ': ' + top.join(', ')",
+      "teams": "scores.map(s => s.team).distinct().sort()",
+      "average": "round(scores.map(s => s.points).avg(), 1)",
+      "spread": "scores.map(s => s.points).max() - scores.map(s => s.points).min()",
+      "over_100": "scores.count(s => s.points > 100)",
+      "alphabetical": "sort(scores.map(s => s.player))"
+    },
+    "outputs": [
+      "winner",
+      "top",
+      "headline",
+      "teams",
+      "average",
+      "spread",
+      "over_100",
+      "alphabetical"
+    ]
+  },
+  "inputs": {
+    "scores": [
+      {
+        "player": "Ada",
+        "team": "red",
+        "points": 120
+      },
+      {
+        "player": "Linus",
+        "team": "blue",
+        "points": 95
+      },
+      {
+        "player": "Grace",
+        "team": "red",
+        "points": 140
+      },
+      {
+        "player": "Ken",
+        "team": "green",
+        "points": 80
+      },
+      {
+        "player": "Barbara",
+        "team": "blue",
+        "points": 110
+      }
+    ]
+  }
+}

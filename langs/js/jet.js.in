@@ -399,8 +399,9 @@ class Checker {
       }
       const slot = this.locals++;
       const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
-      if (hit.fnret && !assignable(body.t, hit.fnret)) {
-        throw new JetError(`'${token}' needs a lambda returning ${hit.fnret}, got ${body.t}`, x.body.pos ?? x.pos);
+      const wanted = hit.fnret ? hit.fnret.split("|") : [];  // e.g. "int|double|string": any of them
+      if (wanted.length && !wanted.some((w) => assignable(body.t, w))) {
+        throw new JetError(`'${token}' needs a lambda returning ${wanted.join(" or ")}, got ${body.t}`, x.body.pos ?? x.pos);
       }
       fnType = body.t;
       return { k: "lambda", slot, body };

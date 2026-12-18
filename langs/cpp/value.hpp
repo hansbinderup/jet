@@ -47,6 +47,7 @@ public:
         if (auto i = std::get_if<std::int64_t>(&v_)) return static_cast<double>(*i);
         return std::get<double>(v_);
     }
+    bool is_string() const { return std::holds_alternative<std::string>(v_); }
     const std::string& as_string() const { return std::get<std::string>(v_); }
     const List& as_list() const { return *std::get<std::shared_ptr<const List>>(v_); }
     const json& as_json() const { return *std::get<std::shared_ptr<const json>>(v_); }
