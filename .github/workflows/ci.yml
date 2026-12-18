@@ -55,6 +55,19 @@ jobs:
           python-version: "3.x"
       - run: npm run test:cpp
 
+  python:
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python generator/generate.py python && python conformance/run-py.py
+
   packages:
     runs-on: ubuntu-latest
     steps:
@@ -65,5 +78,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - run: pip install build
       - name: Build the packages and use them from small apps
         run: npm run test:packages
