@@ -29,9 +29,9 @@ demo/build.py             generates jet.js and fills the placeholders
 demo/build_site.py        builds every version for GitHub Pages (_site/)
 demo/check-examples.mjs   loads and evaluates every example; part of npm run test:js
 demo/check-docs.mjs       loads every rule shown in the docs; part of npm run test:js
-demo/runtimes/            the same small programs in JavaScript, Python, C++ and C#, with their rules
+demo/runtimes/            the same small programs in JavaScript, Python, C++, C# and Rust, with their rules
 demo/check-runtimes.mjs   runs them all and checks what they print (npm run test:runtime-examples,
-                          node demo/check-runtimes.mjs cpp for C++ and ... csharp for C#)
+                          node demo/check-runtimes.mjs cpp for C++, ... csharp for C#, ... rust for Rust)
 ```
 
 The page has five views, each with a link of its own:
@@ -98,10 +98,11 @@ To try it locally: `python3 demo/build_site.py --out /tmp/site/jet`, then
 
 Add an entry to `scenarios` in `demo/runtimes/runtimes.json` (id, title,
 summary, the rule files it reads, and what each language prints), then one
-file per language: `<id>.js`, `<id>.py`, `<id>.cpp` and `<id>.cs`. Each is a
+file per language: `<id>.js`, `<id>.py`, `<id>.cpp`, `<id>.cs` and `<id>.rs` (also listed as a
+`[[bin]]` in `demo/runtimes/Cargo.toml`). Each is a
 complete program that reads its rules from the current folder and imports the
 runtime as a user would (`@jet-lang/runtime`, `jet_runtime`, `<jet/jet.hpp>`,
-`using Jet;` in a console app with implicit usings).
+`using Jet;` in a console app with implicit usings, `jet_lang_runtime`).
 `demo/check-runtimes.mjs` runs each one in a temporary folder with its rule
 files and fails if it prints anything else, or if the languages disagree. A new
 language needs an entry in `languages` and a runner in that script.

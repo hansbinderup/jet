@@ -108,6 +108,9 @@ jobs:
       - name: Clippy
         if: matrix.toolchain == 'stable'
         run: cargo clippy --quiet --manifest-path conformance/rust/Cargo.toml --lib -- -D warnings
+      - name: Run the sandbox's runtime examples (Rust)
+        if: matrix.toolchain == 'stable'
+        run: node demo/check-runtimes.mjs rust
 
   packages:
     runs-on: ubuntu-latest
