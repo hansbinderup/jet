@@ -125,7 +125,14 @@ using Ty = std::string;
 inline bool is_prim(const Ty& t) { return t == "bool" || t == "int" || t == "double" || t == "string" || t == "json"; }
 inline bool is_list(const Ty& t) { return t.rfind("list<", 0) == 0; }
 inline Ty el(const Ty& t) { return is_list(t) ? t.substr(5, t.size() - 6) : Ty("?"); }
-inline Ty list_of(const Ty& t) { return "list<" + t + ">"; }
+inline Ty list_of(const Ty& t) {
+    // Types nest at most max_depth levels, so converting values can't exhaust the stack.
+    int depth = 2;
+    for (std::size_t i = 0; t.compare(i, 5, "list<") == 0; i += 5) ++depth;
+    if (depth > @@MAX_DEPTH@@)
+        throw Error("list type is nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+    return "list<" + t + ">";
+}
 inline bool has_unknown(const Ty& t) { return t.find('?') != Ty::npos; }
 
 /** Smallest type both `a` and `b` fit in (int widens to double, "?" fits anything); empty if none. */
@@ -183,12 +190,14 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
     while (!trimmed.empty() && is_space(trimmed.front())) trimmed.erase(0, 1);
     auto bad = [&]() { return Error("invalid type '" + trimmed + "'"); };
     auto next = [&]() -> std::string { return i < toks.size() ? toks[i++] : std::string(); };
-    std::function<Ty()> one = [&]() -> Ty {
+    std::function<Ty(int)> one = [&](int depth) -> Ty {
+        if (depth > @@MAX_DEPTH@@)
+            throw Error("type '" + trimmed + "' is nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
         std::string name = next();
         if (!valid_name(name)) throw bad();
         if (name == "list") {
             if (next() != "<") throw bad();
-            Ty t = one();
+            Ty t = one(depth + 1);
             if (next() != ">") throw bad();
             return list_of(t);
         }
@@ -197,7 +206,7 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
         known.insert(known.end(), records.begin(), records.end());
         throw Error("unknown type '" + name + "'", -1, "unknown_type", suggest(name, known));
     };
-    Ty t = one();
+    Ty t = one(1);
     if (i != toks.size()) throw bad();
     return t;
 }
@@ -449,6 +458,23 @@ private:
     std::vector<Token> toks_;
     std::size_t i_ = 0;
 
+    // Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here,
+    // in the checker or in the evaluator. Each parse function restores the depth it started at.
+    static constexpr int max_depth = @@MAX_DEPTH@@;
+    int depth_ = 0;
+    struct Nested {
+        int& depth;
+        int saved;
+        explicit Nested(int& d) : depth(d), saved(d) {}
+        ~Nested() { depth = saved; }
+        Nested(const Nested&) = delete;
+        Nested& operator=(const Nested&) = delete;
+    };
+    void deeper(int pos) {
+        if (++depth_ > max_depth)
+            throw syntax_error("expression is nested too deeply (more than " + std::to_string(max_depth) + " levels)", pos);
+    }
+
     const Token& peek(std::size_t off = 0) const { return toks_[std::min(i_ + off, toks_.size() - 1)]; }
     static bool is_op(const Token& t, const std::string& text) {
         return (t.kind == Token::Punct || t.kind == Token::Keyword) && t.text == text;
@@ -475,7 +501,9 @@ private:
     }
 
     Ast expr() {
+        Nested nested(depth_);
         const Token t = peek();
+        deeper(t.pos);
         if (accept("if")) {
             Ast c = expr();
             expect("then");
@@ -496,12 +524,14 @@ private:
     }
 
     Ast binary(int min) {
+        Nested nested(depth_);
         Ast l = unary();
         for (;;) {
             const Token t = peek();
             const BinaryOp* info = binary_info(t);
             if (!info || info->prec < min) return l;
             ++i_;
+            deeper(t.pos);
             Ast r = binary(info->prec + 1);
             l = node(Ast::Binary, t.pos, t.text, {std::move(l), std::move(r)});
             const BinaryOp* next = binary_info(peek());
@@ -511,18 +541,22 @@ private:
     }
 
     Ast unary() {
+        Nested nested(depth_);
         const Token t = peek();
         if (is_unary(t)) {
             ++i_;
+            deeper(t.pos);
             return node(Ast::Unary, t.pos, t.text, {unary()});
         }
         return postfix();
     }
 
     Ast postfix() {
+        Nested nested(depth_);
         Ast e = primary();
         for (;;) {
             const Token t = peek();
+            if (is_op(t, ".") || is_op(t, "[")) deeper(t.pos);
             if (accept(".")) {
                 const Token name = toks_[i_++];
                 if (name.kind != Token::Ident)
@@ -832,7 +866,7 @@ private:
 
 // ------------------------------------------------------------------ evaluator
 
-inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records);
+inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records, int depth = 1);
 inline json to_json(const Ty& t, const Value& v, const Records& records);
 
 struct Context {
@@ -899,7 +933,7 @@ inline Value eval(const Node& n, Context& c) {
 
 // ------------------------------------------------------------------ JSON boundary
 
-inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records) {
+inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records, int depth) {
     if (t == "bool") {
         if (!v.is_boolean()) fail(path + ": expected bool");
         return Value(v.get<bool>());
@@ -924,12 +958,14 @@ inline Value from_json(const Ty& t, const json& v, const std::string& path, cons
         return Value(v.get<std::string>());
     }
     if (t == "json") return Value(v);
+    // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+    if (depth > @@MAX_DEPTH@@) fail(path + ": nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
     if (is_list(t)) {
         if (!v.is_array()) fail(path + ": expected list");
         const Ty e = el(t);
         List out;
         out.reserve(v.size());
-        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(e, v[i], path + "[" + std::to_string(i) + "]", records));
+        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(e, v[i], path + "[" + std::to_string(i) + "]", records, depth + 1));
         return Value(std::move(out));
     }
     if (!v.is_object()) fail(path + ": expected " + t);
@@ -937,7 +973,7 @@ inline Value from_json(const Ty& t, const json& v, const std::string& path, cons
     for (const auto& f : records.at(t)) {
         auto it = v.find(f.name);
         if (it == v.end()) fail(path + ": missing field '" + f.name + "'");
-        out.push_back(from_json(f.type, *it, path + "." + f.name, records));
+        out.push_back(from_json(f.type, *it, path + "." + f.name, records, depth + 1));
     }
     return Value(std::move(out));
 }
@@ -1203,20 +1239,29 @@ private:
             }
         }
         if (problems.size() > before) return;
-        std::map<std::string, int> state;
-        std::function<void(const std::string&, std::vector<std::string>)> visit = [&](const std::string& name, std::vector<std::string> path) {
-            if (state[name] == 2) return;
+        // visit returns how deeply the record nests other records (1 for none).
+        std::map<std::string, int> state, heights;
+        const auto too_deep = [] {
+            return Error("records are nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+        };
+        std::function<int(const std::string&, std::vector<std::string>)> visit = [&](const std::string& name, std::vector<std::string> path) {
+            if (state[name] == 2) return heights[name];
             if (state[name] == 1) {
                 std::string cycle;
                 for (const auto& x : path) cycle += x + " -> ";
                 throw Error("record cycle: " + cycle + name, -1, "cycle");
             }
+            if (path.size() >= @@MAX_DEPTH@@) throw too_deep();
             state[name] = 1;
             path.push_back(name);
+            int height = 1;
             // A record directly containing itself could never be built; list<Self> is fine.
             for (const auto& f : records_[name])
-                if (records_.count(f.type)) visit(f.type, path);
+                if (records_.count(f.type)) height = std::max(height, 1 + visit(f.type, path));
+            if (height > @@MAX_DEPTH@@) throw too_deep();
             state[name] = 2;
+            heights[name] = height;
+            return height;
         };
         for (const auto& name : record_names)
             if (!at("types." + name, [&] { visit(name, {}); })) return;

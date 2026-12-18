@@ -64,6 +64,7 @@ const ops = (() => {
 })();
 
 const KEYWORDS = new Set([@@KEYWORDS@@]);
+const MAX_DEPTH = @@MAX_DEPTH@@;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // Binary operators: [token, precedence, non-associative]. Unary operators and method names.
@@ -86,26 +87,33 @@ const RESOLVE = new Map([
 const PRIMS = new Set(["bool", "int", "double", "string", "json"]);
 const isList = (t) => t.startsWith("list<");
 const el = (t) => (isList(t) ? t.slice(5, -1) : "?");
-const listOf = (t) => `list<${t}>`;
+const listOf = (t) => {
+  // Types nest at most MAX_DEPTH levels, so converting values can't exhaust the stack.
+  let depth = 2;
+  for (let i = 0; t.startsWith("list<", i); i += 5) depth++;
+  if (depth > MAX_DEPTH) throw new JetError(`list type is nested too deeply (more than ${MAX_DEPTH} levels)`);
+  return `list<${t}>`;
+};
 
 /** Parse and normalise a declared type string; `records` is the set of record names. */
 function parseType(src, records) {
   const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|\S/g) ?? [];
   let i = 0;
   const bad = () => new JetError(`invalid type '${src.trim()}'`);
-  const one = () => {
+  const one = (depth) => {
+    if (depth > MAX_DEPTH) throw new JetError(`type '${src.trim()}' is nested too deeply (more than ${MAX_DEPTH} levels)`);
     const name = toks[i++];
     if (name === undefined || !NAME.test(name)) throw bad();
     if (name === "list") {
       if (toks[i++] !== "<") throw bad();
-      const t = one();
+      const t = one(depth + 1);
       if (toks[i++] !== ">") throw bad();
       return listOf(t);
     }
     if (PRIMS.has(name) || records.has(name)) return name;
     throw new JetError(`unknown type '${name}'`, undefined, "unknown_type", suggest(name, [...PRIMS, ...records]));
   };
-  const t = one();
+  const t = one(1);
   if (i !== toks.length) throw bad();
   return t;
 }
@@ -229,8 +237,23 @@ function parse(src) {
   };
   const binInfo = (t) => (t.kind === "punct" || t.kind === "kw" ? BINARY.get(t.text) : undefined);
 
-  const expr = () => {
+  // Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here,
+  // in the checker or in the evaluator. A failed parse is thrown away, so depth only needs
+  // restoring on the way out of a normal return.
+  let depth = 0;
+  const deeper = (pos) => {
+    if (++depth > MAX_DEPTH) throw syntaxError(`expression is nested too deeply (more than ${MAX_DEPTH} levels)`, pos);
+  };
+  const nested = (fn) => (arg) => {
+    const saved = depth;
+    const result = fn(arg);
+    depth = saved;
+    return result;
+  };
+
+  const expr = nested(() => {
     const t = peek();
+    deeper(t.pos);
     if (accept("if")) {
       const c = expr();
       expect("then");
@@ -245,14 +268,15 @@ function parse(src) {
       return { k: "cond", c, a, b: expr(), pos: c.pos };
     }
     return c;
-  };
+  });
 
-  const binary = (min) => {
+  const binary = nested((min) => {
     let l = unary();
     for (;;) {
       const t = peek(), info = binInfo(t);
       if (!info || info.prec < min) return l;
       i++;
+      deeper(t.pos);
       const r = binary(info.prec + 1);
       l = { k: "binary", op: t.text, l, r, pos: t.pos };
       const next = binInfo(peek());
@@ -260,21 +284,23 @@ function parse(src) {
         throw syntaxError(`'${t.text}' and '${peek().text}' do not chain; use parentheses or &&`, peek().pos);
       }
     }
-  };
+  });
 
-  const unary = () => {
+  const unary = nested(() => {
     const t = peek();
     if ((t.kind === "punct" || t.kind === "kw") && UNARY.has(t.text)) {
       i++;
+      deeper(t.pos);
       return { k: "unary", op: t.text, arg: unary(), pos: t.pos };
     }
     return postfix();
-  };
+  });
 
-  const postfix = () => {
+  const postfix = nested(() => {
     let e = primary();
     for (;;) {
       const t = peek();
+      if (t.kind === "punct" && (t.text === "." || t.text === "[")) deeper(t.pos);
       if (accept(".")) {
         const name = toks[i++];
         if (name.kind !== "ident") throw syntaxError(`expected a name after '.' but found '${name.text}'`, name.pos);
@@ -286,7 +312,7 @@ function parse(src) {
         e = { k: "index", obj: e, index, pos: t.pos };
       } else return e;
     }
-  };
+  });
 
   const callArgs = () => {
     expect("(");
@@ -537,7 +563,7 @@ function evOp(n, env, locals) {
 
 // ------------------------------------------------------------------ inputs
 
-function checkValue(t, v, path, records) {
+function checkValue(t, v, path, records, depth = 1) {
   switch (t) {
     case "bool": if (typeof v !== "boolean") fail(`${path}: expected bool`); return v;
     case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
@@ -545,15 +571,17 @@ function checkValue(t, v, path, records) {
     case "string": if (typeof v !== "string") fail(`${path}: expected string`); return v;
     case "json": return v;
   }
+  // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+  if (depth > MAX_DEPTH) fail(`${path}: nested too deeply (more than ${MAX_DEPTH} levels)`);
   if (isList(t)) {
     if (!Array.isArray(v)) fail(`${path}: expected list`);
-    return v.map((x, i) => checkValue(el(t), x, `${path}[${i}]`, records));
+    return v.map((x, i) => checkValue(el(t), x, `${path}[${i}]`, records, depth + 1));
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t}`);
   const out = {};
   for (const f of records.get(t)) {
     if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
-    out[f.name] = checkValue(f.type, v[f.name], `${path}.${f.name}`, records);
+    out[f.name] = checkValue(f.type, v[f.name], `${path}.${f.name}`, records, depth + 1);
   }
   return out;
 }
@@ -682,18 +710,25 @@ function load(source, options) {
     })));
   }
   if (problems.length > before) return done();
-  const state = new Map();
+  // visit returns how deeply the record nests other records (1 for none).
+  const state = new Map(), heights = new Map();
+  const tooDeep = () => new JetError(`records are nested too deeply (more than ${MAX_DEPTH} levels)`);
   const visit = (name, path) => {
-    if (state.get(name) === 2) return;
+    if (state.get(name) === 2) return heights.get(name);
     if (state.get(name) === 1) {
       throw new JetError(`record cycle: ${[...path, name].join(" -> ")}`, undefined, "cycle");
     }
+    if (path.length >= MAX_DEPTH) throw tooDeep();
     state.set(name, 1);
+    let height = 1;
     for (const f of records.get(name)) {
       // A record directly containing itself could never be built; list<Self> is fine.
-      if (records.has(f.type)) visit(f.type, [...path, name]);
+      if (records.has(f.type)) height = Math.max(height, 1 + visit(f.type, [...path, name]));
     }
+    if (height > MAX_DEPTH) throw tooDeep();
     state.set(name, 2);
+    heights.set(name, height);
+    return height;
   };
   for (const name of recordNames) {
     if (failed(at(`types.${name}`, () => visit(name, [])))) return done();
