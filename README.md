@@ -57,7 +57,7 @@ every runtime loads the JSON directly: no compile step, no build server.
 
 Every runtime is a single file attached to each
 [release](https://github.com/hansbinderup/jet/releases), and is also
-packaged: `npm install jet-json` for JavaScript, and a CMake package
+packaged: `npm install jet-runtime` for JavaScript, and a CMake package
 (`jet::jet`, works with FetchContent) for C++. Want another
 language? See [adding a language](CONTRIBUTING.md).
 
@@ -79,7 +79,7 @@ nlohmann::json out = rules.evaluate(inputs);
 <td>
 
 ```js
-import { Program } from "jet-json";
+import { Program } from "jet-runtime";
 
 const rules = new Program(json);
 const out = rules.evaluate(inputs);
