@@ -5,12 +5,17 @@ and Node.js 20+.
 
 ## Install
 
-Download [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js)
-from the latest release and import it:
+```sh
+npm install jet-json
+```
 
 ```js
-import { Program, JetError, JetRuntimeError } from "./jet.js";
+import { Program, JetError, JetRuntimeError } from "jet-json";
 ```
+
+The package includes TypeScript types. Without npm, download
+[`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js)
+from the latest release and import it directly (`from "./jet.js"`).
 
 ## Load and evaluate
 

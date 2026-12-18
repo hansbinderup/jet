@@ -97,14 +97,86 @@ Copy the JavaScript pack (the smallest) and translate it:
 
 The new runtime is done when it passes every conformance case.
 
+## Commit messages
+
+PRs are rebase-merged, and releases are built from the commit messages on
+`main`, so every commit uses [Conventional Commits](https://www.conventionalcommits.org/):
+
+```
+<type>[(scope)][!]: <description>
+```
+
+| Type | Use for | In the changelog | Bumps |
+|---|---|---|---|
+| `feat` | a new operator, method, API or package | Features | minor |
+| `fix` | a bug fix | Bug fixes | patch |
+| `perf` | faster, same behaviour | Performance | patch |
+| `docs` | documentation only | Documentation | nothing |
+| `refactor`, `test`, `build`, `ci`, `chore`, `style` | everything else | hidden | nothing |
+
+Scopes are optional; use a language (`cpp`, `js`), `spec`, `generator`,
+`sandbox` or `conformance` when it helps. Add `!` for a breaking change
+(`feat(spec)!: ...`), or a `BREAKING CHANGE:` footer. Before 1.0 a breaking
+change bumps the minor version, not the major.
+
+CI checks every commit in a PR. Run the same check locally with
+`scripts/check-commits.sh origin/main..HEAD`.
+
 ## Releasing
 
-Either push a tag like `v0.2.0`, or start it by hand: **Actions > Release >
-Run workflow**, pick the branch and enter a version such as `0.2.0` (tick
-pre-release if it is one). A manual run tags that branch's latest commit as
-`v0.2.0`, and refuses a version that is already tagged.
+Releases are made by [release-please](https://github.com/googleapis/release-please)
+(`.github/workflows/release.yml`, configured in `release-please-config.json`):
 
-The release workflow generates the runtimes without line mapping, runs both
-suites, and attaches `jet.hpp` and `jet.js` to the GitHub release. The sandbox is
-published separately: `.github/workflows/pages.yml` rebuilds it on every
-push to `main` and deploys it to https://hansbinderup.github.io/jet/.
+1. On each push to `main` it opens or updates a PR named **chore: release X.Y.Z**
+   with the next version and the changelog so far.
+2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
+   GitHub release, and runs the publish job: it runs both suites, builds the
+   packages (`npm run package`), attaches them to the release, and publishes
+   to npm.
+
+Every language is released together with one version, since they all
+implement the same spec. The version lives in `version.txt`,
+`packages/js/package.json`, `packages/cpp/CMakeLists.txt` and the CMake
+snippet in `docs/languages/cpp.md`; release-please updates all of them, so
+don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
+footer to a commit.
+
+Release assets:
+
+| File | What |
+|---|---|
+| `jet.hpp` | C++ single header |
+| `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg, Conan |
+| `jet.js` | JavaScript single module |
+| `jet-json-X.Y.Z.tgz` | the npm package, as published |
+
+Packages are assembled from `packages/<lang>/` plus the generated runtime.
+`npm run test:packages` builds them and checks that the small apps in
+`packages/*/example` can install, compile and run against them.
+
+### One-time setup
+
+- **Release PRs**: in the repository settings, under *Actions > General*,
+  tick **Allow GitHub Actions to create and approve pull requests**.
+  Release PRs are opened with the workflow token, so CI does not run on them;
+  that is fine, since they only change versions and the changelog.
+- **npm**: trusted publishing (no token) can only be set up for a package
+  that exists, so publish the first version by hand: download
+  `jet-json-X.Y.Z.tgz` from the release and run `npm publish jet-json-X.Y.Z.tgz`.
+  Then on npmjs.com, under the package's *Settings > Trusted Publisher*, add
+  GitHub Actions with repository `hansbinderup/jet` and workflow `release.yml`,
+  and set the repository variable `NPM_PUBLISH` to `true`
+  (*Settings > Secrets and variables > Actions > Variables*). Later releases
+  publish themselves, with provenance.
+
+### Adding a language package
+
+Add `packages/<lang>/` with the package files, have `generator/package.py`
+copy the generated runtime into it, list its version file under
+`extra-files` in `release-please-config.json`, and add a publish step
+(NuGet, PyPI, crates.io, ...) to the publish job.
+
+## The sandbox
+
+The sandbox is published separately: `.github/workflows/pages.yml` rebuilds it
+on every push to `main` and deploys it to https://hansbinderup.github.io/jet/.
