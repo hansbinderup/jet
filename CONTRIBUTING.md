@@ -13,6 +13,21 @@ generator/              turns all of the above into dist/<lang>/...
 conformance/cases/      test cases every runtime must pass
 ```
 
+```mermaid
+flowchart LR
+  spec["spec/jet.spec.json<br/>every operator and its types"] --> gen
+  packs["langs/&lt;lang&gt;/<br/>tagged functions + core"] --> gen
+  gen["generator/"] --> hpp["jet.hpp"]
+  gen --> js["jet.js"]
+  gen --> py["jet_runtime.py"]
+  gen --> cs["Jet.cs"]
+  gen --> more["…"]
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs
+```
+
+- **Adding an operator** means one spec entry and one tagged function per language.
+- **Adding a language** means a new `langs/<lang>/` and a conformance runner.
+
 Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, and the .NET 8 SDK or newer.
 
 ```sh
