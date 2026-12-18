@@ -1,0 +1,33 @@
+{
+  "name": "validate() stops after problems in types",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "A": {
+        "b": "B"
+      },
+      "B": {
+        "a": "A"
+      },
+      "int": {
+        "x": "int"
+      }
+    },
+    "inputs": {
+      "q": "nope"
+    },
+    "steps": {
+      "s": "1"
+    },
+    "outputs": [
+      "s"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "types.int",
+      "message": "'int' is a built-in type"
+    }
+  ]
+}

@@ -74,6 +74,35 @@ static jet::Functions test_functions(const json& names) {
     return fns;
 }
 
+/** Compares validate() output with the suite's expectation; returns a reason, or "" if it matches. */
+static std::string check_problems(const json& suite, const std::vector<jet::Problem>& problems) {
+    json got = json::array();
+    for (const auto& p : problems) got.push_back(p.to_json());
+    const std::string show = got.dump();
+    if (suite.contains("problems")) {
+        const json& want = suite["problems"];
+        if (want.size() != got.size()) return "expected " + std::to_string(want.size()) + " problems, got " + show;
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            for (const char* key : {"code", "path", "line", "column", "hint"}) {
+                const json a = want[i].contains(key) ? want[i][key] : json();
+                const json b = got[i].contains(key) ? got[i][key] : json();
+                if (a != b) return "problem " + std::to_string(i) + ": expected " + key + " " + a.dump() + ", got " + show;
+            }
+            if (want[i].contains("message") &&
+                got[i]["message"].get<std::string>().find(want[i]["message"].get<std::string>()) == std::string::npos)
+                return "problem " + std::to_string(i) + ": expected message containing " + want[i]["message"].dump() + ", got " + show;
+        }
+        return "";
+    }
+    if (suite.contains("compile_error")) {
+        const std::string needle = suite["compile_error"].get<std::string>();
+        for (const auto& p : problems)
+            if ((p.path + ": " + p.message).find(needle) != std::string::npos) return "";
+        return "expected a problem containing '" + needle + "', got " + show;
+    }
+    return problems.empty() ? "" : "expected no problems, got " + show;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "usage: run-cpp <cases dir> [filter]\n";
@@ -92,9 +121,24 @@ int main(int argc, char** argv) {
         const std::string file = path.filename().string();
         std::ifstream in(path);
         const json suite = json::parse(in);
+        const jet::Functions functions = test_functions(suite.value("functions", json::array()));
+
+        // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
+        std::vector<jet::Problem> problems = suite.contains("source")
+            ? jet::validate_text(suite["source"].get<std::string>(), functions)
+            : jet::validate(suite["program"], functions);
+        if (std::string why = check_problems(suite, problems); !why.empty()) {
+            failures.push_back(file + ": validate: " + why);
+            continue;
+        }
+        if (suite.contains("problems")) {
+            ++passed;
+            continue;
+        }
+
         std::optional<jet::Program> program;
         try {
-            program.emplace(suite["program"], test_functions(suite.value("functions", json::array())));
+            program.emplace(suite["program"], functions);
         } catch (const jet::Error& e) {
             const std::string msg = e.what();
             if (suite.contains("compile_error") && msg.find(suite["compile_error"].get<std::string>()) != std::string::npos)

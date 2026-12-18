@@ -42,6 +42,7 @@ every runtime loads the JSON directly: no compile step, no build server.
 - **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
 - **The same answer everywhere.** Every runtime passes one shared conformance suite.
 - **One file per language.** Drop in a single header or module. No other dependencies, apart from nlohmann/json for C++.
+- **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
 - **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
 
 ## Languages

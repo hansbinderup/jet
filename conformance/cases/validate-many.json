@@ -1,0 +1,91 @@
+{
+  "name": "validate() reports every problem, sorted, with hints",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": {
+        "price": "double",
+        "qty": "int"
+      }
+    },
+    "inputs": {
+      "orders": "list<Order>",
+      "country": "strin",
+      "flag": "bool = 1"
+    },
+    "steps": {
+      "total": "orders.map(o => o.price * o.qnty).sum()",
+      "fee": "if total > 10 then 'a' else 3",
+      "x": "totl + 1",
+      "y": "'abc'.lenght()",
+      "z": "country + 1",
+      "w": "(1 +",
+      "loop": "loop2",
+      "loop2": "loop",
+      "dep": "total * 2",
+      "multi": "1 +\n  true"
+    },
+    "outputs": [
+      "fee",
+      "nope",
+      "dep"
+    ]
+  },
+  "problems": [
+    {
+      "code": "unknown_type",
+      "path": "inputs.country",
+      "hint": "did you mean 'string'?"
+    },
+    {
+      "code": "type_mismatch",
+      "path": "inputs.flag",
+      "line": 1,
+      "column": 7,
+      "message": "expected bool but got int"
+    },
+    {
+      "code": "cycle",
+      "path": "steps.loop",
+      "message": "circular reference: loop -> loop2 -> loop"
+    },
+    {
+      "code": "type_mismatch",
+      "path": "steps.multi",
+      "line": 1,
+      "column": 3
+    },
+    {
+      "code": "unknown_field",
+      "path": "steps.total",
+      "line": 1,
+      "column": 29,
+      "hint": "did you mean 'qty'?"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.w",
+      "line": 1,
+      "column": 5
+    },
+    {
+      "code": "unknown_name",
+      "path": "steps.x",
+      "line": 1,
+      "column": 1,
+      "hint": "did you mean 'total'?"
+    },
+    {
+      "code": "unknown_method",
+      "path": "steps.y",
+      "line": 1,
+      "column": 7,
+      "hint": "did you mean 'length'?"
+    },
+    {
+      "code": "unknown_name",
+      "path": "outputs[1]",
+      "message": "unknown name 'nope'"
+    }
+  ]
+}
