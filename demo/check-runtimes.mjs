@@ -1,0 +1,82 @@
+// Runs the runtime examples in demo/runtimes/ (the sandbox's "Use in your app" view). Each file
+// must print exactly the lines listed for its language under "prints" in runtimes.json, and every
+// language must print the same values (JSON compared by value, since key order and 271 vs 271.0
+// differ between languages).
+//
+//   node demo/check-runtimes.mjs              JavaScript and Python
+//   node demo/check-runtimes.mjs cpp          C++ only (builds with CMake into build/runtimes)
+//
+// Generate the runtimes first: python3 generator/generate.py js|python|cpp.
+// Each example runs in a fresh folder holding its rule files, as a reader would run it.
+
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const DIR = join(ROOT, "demo", "runtimes");
+const { languages, scenarios } = JSON.parse(readFileSync(join(DIR, "runtimes.json"), "utf8"));
+const wanted = process.argv.length > 2 ? process.argv.slice(2) : ["js", "python"];
+const python = process.platform === "win32" ? "python" : "python3";
+
+/** A line for comparing languages: JSON by value with sorted keys, anything else as is. */
+function normalize(line) {
+  const sortKeys = (v) => (v && typeof v === "object" && !Array.isArray(v)
+    ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : Array.isArray(v) ? v.map(sortKeys) : v);
+  try { return JSON.stringify(sortKeys(JSON.parse(line))); } catch { return line.trimEnd(); }
+}
+
+if (wanted.includes("cpp")) {
+  const build = join(ROOT, "build", "runtimes");
+  execFileSync("cmake", ["-S", DIR, "-B", build], { stdio: "inherit" });
+  execFileSync("cmake", ["--build", build], { stdio: "inherit" });
+}
+
+const run = {
+  js(source, cwd) {
+    const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
+    writeFileSync(join(cwd, "main.mjs"), source.replaceAll('"@jet-lang/runtime"', JSON.stringify(jet)));
+    return execFileSync(process.execPath, ["main.mjs"], { cwd, encoding: "utf8" });
+  },
+  python(source, cwd) {
+    writeFileSync(join(cwd, "main.py"), source);
+    const env = { ...process.env, PYTHONPATH: join(ROOT, "dist", "python") };
+    return execFileSync(python, ["main.py"], { cwd, env, encoding: "utf8" });
+  },
+  cpp(_source, cwd, id) {
+    return execFileSync(join(ROOT, "build", "runtimes", id), [], { cwd, encoding: "utf8" });
+  },
+};
+
+let failed = 0, passed = 0;
+for (const s of scenarios) {
+  const [first, ...rest] = languages;
+  for (const lang of rest) {
+    if (JSON.stringify(s.prints[lang.id].map(normalize)) !== JSON.stringify(s.prints[first.id].map(normalize))) {
+      failed++;
+      console.error(`FAIL ${s.id}: ${lang.name} prints different values than ${first.name} (see runtimes.json)`);
+    }
+  }
+  for (const lang of languages.filter((l) => wanted.includes(l.id))) {
+    const file = `${s.id}.${lang.ext}`;
+    const cwd = mkdtempSync(join(tmpdir(), "jet-example-"));
+    try {
+      for (const r of s.rules) copyFileSync(join(DIR, r), join(cwd, r));
+      const out = run[lang.id](readFileSync(join(DIR, file), "utf8"), cwd, s.id).trimEnd().split("\n");
+      const want = s.prints[lang.id];
+      if (JSON.stringify(out) !== JSON.stringify(want)) {
+        failed++;
+        console.error(`FAIL demo/runtimes/${file}\n  expected:\n    ${want.join("\n    ")}\n  printed:\n    ${out.join("\n    ")}`);
+      } else passed++;
+    } catch (e) {
+      failed++;
+      console.error(`FAIL demo/runtimes/${file}: ${e.stderr || e.message}`);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  }
+}
+console.log(`runtime examples: ${passed} passed, ${failed} failed (${wanted.join(", ")})`);
+process.exit(failed ? 1 : 0);

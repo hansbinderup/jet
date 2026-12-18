@@ -2,19 +2,22 @@
 //   #<example-id>     an example        #s=…       a shared editor rule
 //   #build            the builder       #build=…   a shared builder rule
 //   #reference[/id]   the reference
+//   #use[/lang][/id]  use in your app (runtime examples)
 
 const view = { current: "play" };
 
 function go(name, { keepHash = false, ref = "" } = {}) {
   view.current = name;
-  for (const v of ["play", "build", "ref"]) $(`view-${v}`).hidden = v !== name;
+  for (const v of ["play", "build", "ref", "use"]) $(`view-${v}`).hidden = v !== name;
   for (const a of document.querySelectorAll(".nav a")) a.setAttribute("aria-current", a.dataset.view === name ? "page" : "false");
   document.body.dataset.view = name;
   if (name === "build" && !builder.rendered) { builder.rendered = true; builder.render(); }
   if (name === "ref") reference.scrollTo(ref);
+  if (name === "use") runtimes.show(ref);
   if (!keepHash) {
     if (name === "build") setHash("build");
     else if (name === "ref") setHash(ref ? `reference/${ref}` : "reference");
+    else if (name === "use") setHash(ref ? `use/${ref}` : "use");
     else if (play.example) setHash(play.example.id);
   }
 }
@@ -35,6 +38,7 @@ function route() {
     return go("build", { keepHash: true });
   }
   if (h === "reference" || h.startsWith("reference/")) return go("ref", { keepHash: true, ref: h.slice(10) });
+  if (h === "use" || h.startsWith("use/")) return go("use", { keepHash: true, ref: h.slice(4) });
   const ex = EXAMPLES.find((e) => e.id === h);
   if (ex || !play.example) loadExample(ex ?? EXAMPLES[0]);
   go("play", { keepHash: true });

@@ -254,7 +254,7 @@
   .nav a:hover { color: var(--fg); }
   .nav a[aria-current="page"] { background: var(--muted); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
   body:not([data-view="play"]) .play-only { display: none !important; }
-  body[data-view="ref"] .run-only { display: none !important; }
+  body[data-view="ref"] .run-only, body[data-view="use"] .run-only { display: none !important; }
 
   /* ---------- segmented control ---------- */
   .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
@@ -385,7 +385,7 @@
   .code-out { margin: 0; padding: var(--space-3) var(--space-4); overflow: auto; background: var(--bg); font: var(--code-size)/var(--code-line) var(--font-mono); font-variant-ligatures: none; white-space: pre; flex: 1; }
 
   /* ---------- reference ---------- */
-  #view-ref { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+  #view-ref, #view-use { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
   .ref-side { border-right: 1px solid var(--border); background: var(--surface); padding: var(--space-4) var(--space-3); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
   .ref-side a { display: flex; justify-content: space-between; padding: 6px var(--space-2); border-radius: 7px; color: var(--fg-2); text-decoration: none; font-size: 14px; transition: background-color 150ms ease; border-left: 2px solid transparent; }
   .ref-side a:hover { background: var(--surface-2); color: var(--fg); }
@@ -450,6 +450,16 @@
   .err-chip { display: inline-block; font: 11px var(--font-mono); color: #fca5a5; background: var(--danger-bg); border-radius: 4px; padding: 0 6px; }
   .flash { box-shadow: 0 0 0 2px var(--accent); }
   .ref-foot { margin-top: var(--space-5); }
+  .t-cmt { color: #7c8aa0; font-style: italic; }
+  .use-top .seg button { height: 30px; padding: 0 14px; font-size: 13px; }
+  .use-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+  .snippet { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+  .snippet[hidden] { display: none; }
+  .snippet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 34px; padding: 2px var(--space-2) 2px var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .snippet-head.sub { border-top: 1px solid var(--border); min-height: 28px; }
+  .snippet-head .file { font: 12px var(--font-mono); color: var(--fg-muted); }
+  .snippet .code-block { border: 0; border-radius: 0; white-space: pre; }
+  .code-block.prints { color: var(--fg-2); background: var(--bg); }
 
   /* ---------- responsive ---------- */
   @media (max-width: 1100px) {
@@ -465,7 +475,7 @@
     .app > header { flex-wrap: wrap; height: auto; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
     .nav { order: 10; width: 100%; margin: 0; }
     .nav a { flex: 1; justify-content: center; }
-    #view-play, #view-ref { grid-template-columns: 1fr; }
+    #view-play, #view-ref, #view-use { grid-template-columns: 1fr; }
     aside { border-right: 0; border-bottom: 1px solid var(--border); max-height: 260px; }
     .ref-side { display: none; }
     .ref-top, .ref-inner { padding-left: var(--space-4); padding-right: var(--space-4); }
@@ -518,6 +528,7 @@
     <nav class="nav" aria-label="Sections">
       <a href="#shipping-fee" data-view="play" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg><span class="nav-text">Examples</span><span class="sr-only"> (examples)</span></a>
       <a href="#build" data-view="build"><svg class="icon"><use href="#i-hammer"/></svg><span class="nav-text">Build your own</span><span class="sr-only"> (build your own)</span></a>
+      <a href="#use" data-view="use"><svg class="icon"><use href="#i-code"/></svg><span class="nav-text">Use in your app</span><span class="sr-only"> (use in your app)</span></a>
       <a href="#reference" data-view="ref"><svg class="icon"><use href="#i-book"/></svg><span class="nav-text">Reference</span><span class="sr-only"> (reference)</span></a>
     </nav>
     <div class="header-spacer"></div>
@@ -675,6 +686,18 @@
       </div>
     </div>
   </div>
+  <!-- ===== Use in your app ===== -->
+  <div class="view" id="view-use" hidden>
+    <nav class="ref-side" id="use-toc" aria-label="Use in your app contents"></nav>
+    <div class="ref-main">
+      <div class="ref-top use-top">
+        <h1>Use Jet in your app</h1>
+        <p>The same programs in every runtime. Pick yours; the choice is remembered. Each one loads the rule shown next to it.</p>
+        <div class="seg" id="use-langs" role="group" aria-label="Runtime"></div>
+      </div>
+      <div class="ref-inner" id="use-content"></div>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 
@@ -683,9 +706,10 @@
 /*@@JET_JS@@*/
 // ---- sandbox host functions (demo/functions.js) ----
 /*@@FUNCTIONS_JS@@*/
-// ---- examples (demo/examples/*.json) and the language spec (spec/jet.spec.json) ----
+// ---- examples (demo/examples/*.json), the language spec (spec/jet.spec.json) and demo/runtimes/ ----
 const EXAMPLES = /*@@EXAMPLES@@*/[];
 const SPEC = /*@@SPEC@@*/{};
+const RUNTIMES = /*@@RUNTIMES@@*/{};
 // ---- the page (demo/app/*.js) ----
 /*@@APP_JS@@*/
 for (const slot of document.querySelectorAll(".format-slot")) slot.outerHTML = formatToggle();

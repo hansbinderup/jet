@@ -1,0 +1,14 @@
+{
+  "jet": "0.1",
+  "description": "Checks a signup form with the app's matches(text, regex) function",
+  "inputs": {
+    "email": "string",
+    "username": "string"
+  },
+  "steps": {
+    "email_ok": "email.trim().lower().matches('^[^@ ]+@[^@ ]+[.][a-z]{2,}$')",
+    "username_ok": "matches(username, '^[a-z0-9_]{3,16}$')",
+    "valid": "email_ok && username_ok"
+  },
+  "outputs": ["valid", "email_ok", "username_ok"]
+}
