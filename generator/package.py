@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Assemble the release packages from the generated runtimes.
+
+    python3 generator/package.py            generate every runtime, then package it
+
+Reads the version from version.txt (kept by release-please) and writes:
+
+    dist/packages/js/                  the npm package (publish with `npm publish` from here)
+    dist/packages/cpp/jet-cpp-<v>/     the CMake package, as it appears in the tarball
+    dist/release/jet-cpp-<v>.tar.gz    C++: CMake package (FetchContent, find_package, vcpkg, Conan)
+    dist/release/jet.hpp               C++: the single header, for copying by hand
+    dist/release/jet.js                JavaScript: the single module, for copying by hand
+    dist/release/jet-json-<v>.tgz      JavaScript: the npm package, as `npm pack` builds it
+
+Each package is its folder under packages/ plus the generated runtime.
+"""
+from __future__ import annotations
+
+import gzip
+import io
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DIST = ROOT / "dist"
+
+
+def copy_tree(src: Path, dst: Path, skip: set[str] = frozenset()) -> None:
+    for path in sorted(src.rglob("*")):
+        rel = path.relative_to(src)
+        if rel.parts[0] in skip or path.is_dir():
+            continue
+        (dst / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, dst / rel)
+
+
+def add_license(dst: Path) -> None:
+    for name in ("LICENSE", "LICENSE.md", "LICENSE.txt"):
+        if (ROOT / name).exists():
+            shutil.copy2(ROOT / name, dst / name)
+
+
+def tarball(folder: Path, out: Path) -> None:
+    """A reproducible .tar.gz of folder, with folder's name as the top directory."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.PAX_FORMAT) as tar:
+        for path in [folder, *sorted(folder.rglob("*"))]:
+            info = tar.gettarinfo(path, arcname=str(path.relative_to(folder.parent)))
+            info.mtime = 0
+            info.uid = info.gid = 0
+            info.uname = info.gname = ""
+            info.mode = 0o755 if path.is_dir() else 0o644
+            if path.is_file():
+                with path.open("rb") as f:
+                    tar.addfile(info, f)
+            else:
+                tar.addfile(info)
+    with out.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0, filename="") as gz:
+        gz.write(buf.getvalue())
+
+
+def main() -> int:
+    version = (ROOT / "version.txt").read_text().strip()
+    subprocess.run([sys.executable, str(ROOT / "generator" / "generate.py")], check=True)
+
+    packages = DIST / "packages"
+    release = DIST / "release"
+    shutil.rmtree(packages, ignore_errors=True)
+    shutil.rmtree(release, ignore_errors=True)
+    release.mkdir(parents=True)
+
+    # JavaScript: npm package
+    js = packages / "js"
+    copy_tree(ROOT / "packages" / "js", js, skip={"example"})
+    shutil.copy2(DIST / "js" / "jet.js", js / "jet.js")
+    add_license(js)
+    shutil.copy2(DIST / "js" / "jet.js", release / "jet.js")
+    subprocess.run(["npm", "pack", "--silent", "--pack-destination", str(release)], cwd=js, check=True,
+                   stdout=subprocess.DEVNULL)
+
+    # C++: CMake package
+    cpp = packages / "cpp" / f"jet-cpp-{version}"
+    copy_tree(ROOT / "packages" / "cpp", cpp, skip={"example"})
+    (cpp / "include" / "jet").mkdir(parents=True)
+    shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", cpp / "include" / "jet" / "jet.hpp")
+    add_license(cpp)
+    tarball(cpp, release / f"jet-cpp-{version}.tar.gz")
+    shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", release / "jet.hpp")
+
+    for path in sorted(release.iterdir()):
+        print(f"wrote {path.relative_to(ROOT)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

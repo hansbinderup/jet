@@ -1,0 +1,8 @@
+{
+  "name": "jet-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tsc && node main.js"
+  }
+}
