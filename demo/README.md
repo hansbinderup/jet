@@ -9,12 +9,30 @@ The live copy is at https://hansbinderup.github.io/jet/, rebuilt from `main`
 on every push by `.github/workflows/pages.yml`.
 
 ```
-demo/sandbox.html         the page (HTML, CSS and UI code) with @@ placeholders
+demo/sandbox.html         the page: markup and CSS, with @@ placeholders
+demo/app/*.js             the page's scripts (one module scope, order in build.py):
+                            common.js      highlighting, JSON formatting, the code editor
+                            result.js      output rendering and the Pretty / JSON toggle
+                            playground.js  the Examples view
+                            builder.js     the Build your own view
+                            reference.js   the Reference view, rendered from spec/jet.spec.json
+                            main.js        views and routing
 demo/functions.js         host functions the sandbox registers (matches, fetch, ...)
 demo/examples/*.json      one example each, listed in file-name order
 demo/build.py             generates jet.js and fills the placeholders
 demo/check-examples.mjs   loads and evaluates every example; part of npm run test:js
 ```
+
+The page has three views, each with a link of its own:
+
+* **Examples** (`#<example-id>`, or `#s=...` for a shared edit): the raw rule and
+  inputs in editors, with outputs shown as a table or as JSON.
+* **Build your own** (`#build`, or `#build=...` for a shared rule): a form for
+  inputs, steps and record types that writes the JSON and shows each step's
+  value or error as you type. "Remix in builder" opens any example here.
+* **Reference** (`#reference`, `#reference/<function>`): every operator and
+  function from `spec/jet.spec.json`, so a new spec entry shows up without
+  touching the page.
 
 ## Adding an example
 
