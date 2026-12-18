@@ -1,9 +1,10 @@
 # How Jet runs
 
 Jet splits the work in two. **Loading** a rule reads its JSON and type checks
-every step. **Evaluating** runs the loaded rule on a set of inputs. Loading is
-the slow part, so do it once per rule and keep the result. Evaluating is the
-fast part, so do it as often as you like.
+every step. **Evaluating** runs the loaded rule on a set of inputs. Both are
+fast: loading takes tens to hundreds of microseconds, evaluating a few. But
+loading does more work, so do it once per rule and keep the result, and
+evaluate as often as you like.
 
 ![Load once, evaluate many: the server sends a rule, the app loads it once into a Program, then evaluates that Program on every call.](../assets/load-once.svg)
 
@@ -28,12 +29,13 @@ evaluation.
 |---|---|---|
 | **What it does** | Parse, type check, prepare the steps | Run the steps on the inputs |
 | **How often** | Once per rule version | Every call |
-| **Typical cost** | Tens to hundreds of microseconds | A few microseconds for a typical rule |
+| **Typical time** | Tens to hundreds of microseconds | A few microseconds for a typical rule |
 | **Fails with** | A load error: the rule is wrong | A runtime error: the inputs are wrong, or division by zero |
 
 In the [benchmarks](../../README.md#performance), loading a rule costs about
 20 to 200 times as much as evaluating it once, depending on the runtime. So a
-rule that is loaded again for every call spends most of its time loading.
+rule that is loaded again for every call is still fast, but spends most of its
+time loading instead of evaluating.
 
 ## Evaluate many times
 
