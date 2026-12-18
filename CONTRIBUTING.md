@@ -1,7 +1,7 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`).
+`jet_runtime.py`, `Jet.cs`).
 This repository is how they are made:
 
 ```
@@ -13,12 +13,13 @@ generator/              turns all of the above into dist/<lang>/...
 conformance/cases/      test cases every runtime must pass
 ```
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler.
+Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, and the .NET 8 SDK or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
 npm run test:python # generate jet_runtime.py and run the suite
+npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 ```
 
 ## Add an operator or method
@@ -69,7 +70,7 @@ understands them. Anything between `jet:ide-only:begin` and
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js`, `npm run test:cpp` and `npm run test:python`.** If a language is missing
+**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python` and `npm run test:csharp`.** If a language is missing
 the implementation, the generator stops and names it:
 
 ```
@@ -135,14 +136,15 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 1. On each push to `main` it opens or updates a PR named **chore: release X.Y.Z**
    with the next version and the changelog so far.
 2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
-   GitHub release, and runs the publish job: it runs both suites, builds the
+   GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
-   to npm.
+   them to npm, PyPI and NuGet.
 
 Every language is released together with one version, since they all
 implement the same spec. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
-`packages/cpp/CMakeLists.txt`, `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
+`packages/csharp/JetLang.Runtime.csproj`, `packages/cpp/CMakeLists.txt`,
+`packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
@@ -158,13 +160,15 @@ Release assets:
 | `jet-lang-runtime-X.Y.Z.tgz` | the npm package, as published |
 | `jet_runtime.py` | Python single module |
 | `jet_lang_runtime-X.Y.Z-py3-none-any.whl`, `jet_lang_runtime-X.Y.Z.tar.gz` | the PyPI package (`jet-lang-runtime`), as published |
+| `Jet.cs` | C# single file |
+| `JetLang.Runtime.X.Y.Z.nupkg`, `JetLang.Runtime.X.Y.Z.snupkg` | the NuGet package and its symbols, as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
 `packages/*/example` can install, compile and run against them. Building the
-Python package needs `pip install build`. `scripts/test-vcpkg.sh` then installs
-the vcpkg port (with the tarball you just built) and builds the C++ example
-against it; it needs `VCPKG_ROOT`.
+Python package needs `pip install build`, and the NuGet package the .NET SDK.
+`scripts/test-vcpkg.sh` then installs the vcpkg port (with the tarball you just
+built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
 
 ### One-time setup
 
@@ -193,13 +197,28 @@ against it; it needs `VCPKG_ROOT`.
   `release.yml`, no environment. Then set the repository variable
   `PYPI_PUBLISH` to `true`. The next release creates the project and uploads
   the wheel and sdist.
+- **NuGet**: nuget.org allows trusted publishing before the first upload too.
+  1. On nuget.org, open your user name > **Trusted Publishing** and add a
+     policy: repository owner `hansbinderup`, repository `jet`, workflow file
+     `release.yml`, no environment. The policy covers every package you own,
+     new ones included.
+  2. In the repository, add the secret `NUGET_USER` with your nuget.org
+     profile name (not your email), and set the variable `NUGET_PUBLISH` to
+     `true`.
+  3. The next release pushes `JetLang.Runtime` and its symbols. The
+     publish job trades GitHub's OIDC token for a NuGet key that lasts an
+     hour, so there is no long-lived key to keep. A new policy may only be
+     active for 7 days until its first publish; restart it on the same page
+     if no release went out in time.
+  4. Optional: ask NuGet to reserve the `JetLang.` prefix (see "ID prefix
+     reservation" in the NuGet docs) so the package gets a verified badge.
 
 ### Adding a language package
 
 Add `packages/<lang>/` with the package files, have `generator/package.py`
 copy the generated runtime into it, list its version file under
 `extra-files` in `release-please-config.json`, and add a publish step
-(NuGet, PyPI, crates.io, ...) to the publish job.
+(crates.io, ...) to the publish job.
 
 ## The sandbox
 
