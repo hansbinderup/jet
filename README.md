@@ -52,20 +52,20 @@ every runtime loads the JSON directly: no compile step, no build server.
 | **C++17** | [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp) | [nlohmann/json](https://github.com/nlohmann/json) | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/cpp.md) |
 | **JavaScript** | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | nothing | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/javascript.md) |
 | **Python** | [`jet_runtime.py`](https://github.com/hansbinderup/jet/releases/latest/download/jet_runtime.py) | nothing (3.10+) | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/python.md) |
-| **.NET** | | | ![Planned](https://img.shields.io/badge/planned-475569) | |
+| **.NET** | [`Jet.cs`](https://github.com/hansbinderup/jet/releases/latest/download/Jet.cs) | nothing (.NET 8+) | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/csharp.md) |
 | **Rust** | | | ![Planned](https://img.shields.io/badge/planned-475569) | |
 
 Every runtime is a single file attached to each
 [release](https://github.com/hansbinderup/jet/releases), and is also
 packaged: `npm install @jet-lang/runtime` for JavaScript, `pip install jet-lang-runtime`
-(or `uv add jet-lang-runtime`) for Python, and a CMake package
-(`jet::jet`, works with FetchContent) for C++. Want another
+(or `uv add jet-lang-runtime`) for Python, `dotnet add package JetLang.Runtime`
+for .NET, and a CMake package (`jet::jet`, works with FetchContent) for C++. Want another
 language? See [adding a language](CONTRIBUTING.md).
 
 ## Quick start
 
 <table>
-<tr><th>C++</th><th>JavaScript</th><th>Python</th></tr>
+<tr><th>C++</th><th>JavaScript</th><th>Python</th><th>C#</th></tr>
 <tr>
 <td>
 
@@ -94,6 +94,16 @@ from jet_runtime import Program
 
 rules = Program(text)
 out = rules.evaluate(inputs)
+```
+
+</td>
+<td>
+
+```csharp
+using Jet;
+
+var rules = new JetProgram(text);
+var output = rules.Evaluate(inputs);
 ```
 
 </td>
@@ -148,6 +158,7 @@ read the same `SKILL.md` as instructions.
 | [C++ guide](docs/languages/cpp.md) | Install, load and evaluate, errors, your own functions |
 | [JavaScript guide](docs/languages/javascript.md) | Install, load and evaluate, errors, your own functions |
 | [Python guide](docs/languages/python.md) | Install, load and evaluate, errors, your own functions |
+| [.NET guide](docs/languages/csharp.md) | Install, load and evaluate, errors, your own functions |
 | [Sandbox examples](demo/README.md) | How the sandbox works and how to add an example |
 | [Contributing](CONTRIBUTING.md) | Adding an operator, adding a language, releasing |
 
@@ -162,8 +173,9 @@ flowchart LR
   gen["generator/"] --> hpp["jet.hpp"]
   gen --> js["jet.js"]
   gen --> py["jet_runtime.py"]
+  gen --> cs["Jet.cs"]
   gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs
 ```
 
 - **Adding an operator** means one spec entry and one tagged function per language.
@@ -173,12 +185,13 @@ flowchart LR
 
 ## Development
 
-You need Python 3.9+, Node.js 20+, and CMake with a C++17 compiler.
+You need Python 3.9+, Node.js 20+, CMake with a C++17 compiler, and the .NET 8 SDK or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp, build and run the conformance suite
 npm run test:python # generate jet_runtime.py and run the conformance suite
+npm run test:csharp # generate Jet.cs and run the conformance suite
 npm run demo        # build the sandbox: dist/demo/jet-sandbox.html
 ```
 
