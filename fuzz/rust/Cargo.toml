@@ -1,0 +1,29 @@
+# cargo-fuzz harness for the Rust runtime (dist/rust/jet.rs). Needs nightly and cargo-fuzz:
+#     python3 generator/generate.py rust
+#     scripts/fuzz.sh rust 60
+# See fuzz/README.md.
+[package]
+name = "jet-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[lib]
+name = "jet_lang_runtime"
+path = "../../dist/rust/jet.rs"
+
+[[bin]]
+name = "jet"
+path = "fuzz_targets/jet.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[workspace]
