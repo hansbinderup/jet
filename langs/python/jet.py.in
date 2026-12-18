@@ -789,6 +789,86 @@ def _check_value(t, v, path, records, depth=1):
     return out
 
 
+def _path(parent, key):
+    """Formats where a value sits in the inputs, e.g. orders[3].price. Only called to report a failure."""
+    if parent is None:
+        return key
+    base = _path(*parent)
+    return f"{base}[{key}]" if isinstance(key, int) else f"{base}.{key}"
+
+
+def _converter(t, records, cache):
+    """
+    Makes, once at load time, a function that checks input JSON of type t and returns it as a value:
+    conv(v, parent, key, depth), where (parent, key) says where v is for error messages. Paths are
+    only formatted when something fails, and type names are only looked at here, not per value.
+    """
+    if t in cache:
+        return cache[t]
+    if t == "bool":
+        def conv(v, parent, key, depth):
+            if v is True or v is False:
+                return v
+            fail(f"{_path(parent, key)}: expected bool")
+    elif t == "int":
+        def conv(v, parent, key, depth):
+            if type(v) is int and _INT_MIN <= v <= _INT_MAX:
+                return v
+            if isinstance(v, int) and not isinstance(v, bool) and _INT_MIN <= v <= _INT_MAX:
+                return int(v)
+            if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
+                return int(v)
+            fail(f"{_path(parent, key)}: expected int")
+    elif t == "double":
+        def conv(v, parent, key, depth):
+            if type(v) is float:
+                return v
+            if not _is_number(v):
+                fail(f"{_path(parent, key)}: expected double")
+            return float(v)
+    elif t == "string":
+        def conv(v, parent, key, depth):
+            if not isinstance(v, str):
+                fail(f"{_path(parent, key)}: expected string")
+            return v
+    elif t == "json":
+        def conv(v, parent, key, depth):
+            return v
+    elif _is_list(t):
+        elem = []  # filled in below, after this converter is cached, so recursive types find it
+
+        def conv(v, parent, key, depth):
+            # Records can contain lists of themselves, so data can nest without end; cap it like rules.
+            if depth > MAX_DEPTH:
+                fail(f"{_path(parent, key)}: nested too deeply (more than {MAX_DEPTH} levels)")
+            if not isinstance(v, (list, tuple)):
+                fail(f"{_path(parent, key)}: expected list")
+            e, here, d = elem[0], (parent, key), depth + 1
+            return [e(x, here, i, d) for i, x in enumerate(v)]
+        cache[t] = conv
+        elem.append(_converter(_el(t), records, cache))
+        return conv
+    else:
+        fields = []
+
+        def conv(v, parent, key, depth):
+            if depth > MAX_DEPTH:
+                fail(f"{_path(parent, key)}: nested too deeply (more than {MAX_DEPTH} levels)")
+            if not isinstance(v, dict):
+                fail(f"{_path(parent, key)}: expected {t}")
+            out, here, d = {}, (parent, key), depth + 1
+            for f, fc in fields:
+                if f not in v:
+                    fail(f"{_path(parent, key)}: missing field '{f}'")
+                out[f] = fc(v[f], here, f, d)
+            return out
+        cache[t] = conv
+        fields.extend((f, _converter(ft, records, cache)) for f, ft in records[t])
+        return conv
+    cache[t] = conv
+    return conv
+
+
 def _output(t, v, records):
     """A result as plain JSON data: doubles become floats even when computed from ints."""
     if t == "double":
@@ -1140,6 +1220,8 @@ class Program:
         self._steps = program["steps"]
         self._outputs = program["outputs"]
         self._local_count = program["local_count"]
+        cache: Dict[str, Any] = {}
+        self._convs = [_converter(t, self._records, cache) for _, t, _ in self._inputs]
 
     @property
     def input_names(self) -> List[str]:
@@ -1157,9 +1239,9 @@ class Program:
             fail("inputs must be an object")
         env = []
         lc = [None] * self._local_count
-        for name, t, fallback in self._inputs:
+        for (name, t, fallback), conv in zip(self._inputs, self._convs):
             if name in inputs:
-                env.append(_check_value(t, inputs[name], name, self._records))
+                env.append(conv(inputs[name], None, name, 1))
             elif fallback is not None:
                 env.append(ev(fallback, env, lc))
             else:
