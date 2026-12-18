@@ -7,11 +7,15 @@
     },
     "steps": {
       "a": "xs\n  .map(x => x * 2)\n  .filtr(x => x > 2)",
-      "b": "xs.map(y => y + z)"
+      "b": "xs.map(y => y + z)",
+      "c": "zeta + 1",
+      "zetas": "1"
     },
     "outputs": [
       "a",
-      "b"
+      "b",
+      "c",
+      "zetas"
     ]
   },
   "problems": [
@@ -27,6 +31,13 @@
       "path": "steps.b",
       "line": 1,
       "column": 17
+    },
+    {
+      "code": "unknown_name",
+      "path": "steps.c",
+      "line": 1,
+      "column": 1,
+      "hint": "did you mean 'zetas'?"
     }
   ]
 }
