@@ -1,0 +1,16 @@
+{
+  "name": "Compile error: length-list",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.length()"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "compile_error": "length"
+}

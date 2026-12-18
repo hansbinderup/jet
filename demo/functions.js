@@ -28,16 +28,6 @@ export const SANDBOX_FUNCTIONS = {
     doc: "true if the string matches the regular expression",
     fn: ([s, re]) => new RegExp(re).test(s),
   },
-  length: {
-    sig: "string -> int",
-    doc: "number of characters",
-    fn: ([s]) => [...s].length,
-  },
-  upper: {
-    sig: "string -> string",
-    doc: "the string in upper case",
-    fn: ([s]) => s.toUpperCase(),
-  },
   fetch: {
     sig: "string -> json",
     doc: "pretend HTTP GET; ?city=aarhus or lisbon returns a canned forecast",

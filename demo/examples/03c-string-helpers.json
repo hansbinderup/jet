@@ -1,0 +1,42 @@
+{
+  "title": "String helpers",
+  "category": "Getting started",
+  "summary": "Clean up and reshape text from a form: trim, lower, upper, replace, split, substring, starts_with, contains and length.",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "full_name": "string",
+      "email": "string",
+      "tags": "string",
+      "phone": "string"
+    },
+    "steps": {
+      "name": "full_name.trim()",
+      "parts": "name.split(' ').filter(p => p != '')",
+      "initials": "parts.map(p => p.substring(0, 1).upper()).join('')",
+      "email_clean": "email.trim().lower()",
+      "domain": "email_clean.substring(email_clean.index_of('@') + 1)",
+      "is_company": "!(domain in ['gmail.com', 'hotmail.com', 'outlook.com'])",
+      "tag_list": "tags.split(',').map(t => t.trim().lower()).filter(t => t.length() > 0).distinct()",
+      "digits": "phone.replace(' ', '').replace('-', '')",
+      "phone_ok": "digits.starts_with('+') && digits.length() >= 9",
+      "greeting": "'Hi ' + parts.first() + (if tag_list.any(t => t.contains('vip')) then ', welcome back!' else '!')"
+    },
+    "outputs": [
+      "initials",
+      "email_clean",
+      "domain",
+      "is_company",
+      "tag_list",
+      "digits",
+      "phone_ok",
+      "greeting"
+    ]
+  },
+  "inputs": {
+    "full_name": "  Ada   Lovelace ",
+    "email": " Ada@Analytical.Engines ",
+    "tags": "Math, VIP-early,  math ,,poetry",
+    "phone": "+44 20-7946 0958"
+  }
+}

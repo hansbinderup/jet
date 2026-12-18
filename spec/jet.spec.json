@@ -573,6 +573,130 @@
       ]
     },
     {
+      "name": "length",
+      "overloads": [
+        {
+          "id": "length",
+          "sig": "string -> int",
+          "doc": "Number of characters (Unicode code points)."
+        }
+      ]
+    },
+    {
+      "name": "upper",
+      "overloads": [
+        {
+          "id": "upper",
+          "sig": "string -> string",
+          "doc": "ASCII letters a-z in upper case; other characters unchanged."
+        }
+      ]
+    },
+    {
+      "name": "lower",
+      "overloads": [
+        {
+          "id": "lower",
+          "sig": "string -> string",
+          "doc": "ASCII letters A-Z in lower case; other characters unchanged."
+        }
+      ]
+    },
+    {
+      "name": "trim",
+      "overloads": [
+        {
+          "id": "trim",
+          "sig": "string -> string",
+          "doc": "Without leading and trailing ASCII whitespace (space, tab, newline, carriage return, form feed, vertical tab)."
+        }
+      ]
+    },
+    {
+      "name": "contains",
+      "overloads": [
+        {
+          "id": "contains",
+          "sig": "string, string -> bool",
+          "doc": "True if the second string occurs in the first."
+        }
+      ]
+    },
+    {
+      "name": "starts_with",
+      "overloads": [
+        {
+          "id": "starts_with",
+          "sig": "string, string -> bool",
+          "doc": "True if the string begins with the prefix."
+        }
+      ]
+    },
+    {
+      "name": "ends_with",
+      "overloads": [
+        {
+          "id": "ends_with",
+          "sig": "string, string -> bool",
+          "doc": "True if the string ends with the suffix."
+        }
+      ]
+    },
+    {
+      "name": "index_of",
+      "overloads": [
+        {
+          "id": "index_of",
+          "sig": "string, string -> int",
+          "doc": "Character index of the first occurrence, or -1."
+        }
+      ]
+    },
+    {
+      "name": "substring",
+      "overloads": [
+        {
+          "id": "substring_from",
+          "sig": "string, int -> string",
+          "doc": "Characters from start to the end.",
+          "errors": [
+            "start out of range"
+          ]
+        },
+        {
+          "id": "substring",
+          "sig": "string, int, int -> string",
+          "doc": "Characters from start up to (not including) end.",
+          "errors": [
+            "start or end out of range"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "replace",
+      "overloads": [
+        {
+          "id": "replace",
+          "sig": "string, string, string -> string",
+          "doc": "Replaces every occurrence of the second string with the third, left to right.",
+          "errors": [
+            "empty search string"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "split",
+      "overloads": [
+        {
+          "id": "split",
+          "sig": "string, string -> list<string>",
+          "doc": "Pieces between separators; an empty separator splits into characters."
+        }
+      ]
+    },
+    {
       "name": "get",
       "overloads": [
         {

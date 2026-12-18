@@ -164,6 +164,22 @@ More list helpers:
 | `xs.avg()` | double | arithmetic mean; error if empty |
 | `xs.join(sep)` | string | joins a list of strings with `sep` between them |
 
+String helpers. Positions and lengths count characters (Unicode code points),
+so `'a😀b'.length()` is 3.
+
+| Method | Result | Meaning |
+|--------|--------|---------|
+| `s.length()` | int | number of characters |
+| `s.upper()`, `s.lower()` | string | changes ASCII letters only; `'straße'.upper()` is `'STRAßE'` |
+| `s.trim()` | string | drops leading and trailing ASCII whitespace |
+| `s.contains(t)`, `s.starts_with(t)`, `s.ends_with(t)` | bool | substring tests; the empty string is in every string |
+| `s.index_of(t)` | int | position of the first `t`, or -1 |
+| `s.substring(start)`, `s.substring(start, end)` | string | characters from `start` up to, not including, `end`; out of range is an error |
+| `s.replace(from, to)` | string | replaces every `from`, left to right; an empty `from` is an error |
+| `s.split(sep)` | list<string> | pieces between each `sep` (`'a,,b'` gives `['a', '', 'b']`); an empty `sep` splits into characters |
+
+Join a list back with `xs.join(sep)`.
+
 ## 5.1 Function-call syntax, math and conversions
 
 Every method can also be called as a function with the receiver as the first

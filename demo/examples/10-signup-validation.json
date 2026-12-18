@@ -1,8 +1,8 @@
 {
   "title": "Signup form validation",
   "category": "Host functions",
-  "summary": "The app registers matches(string, regex) and the rules call it like a method. This page registers a few sandbox functions, listed under Host functions.",
-  "functions": ["matches", "length"],
+  "summary": "The app registers matches(string, regex) and the rules call it like a method, next to built-ins such as trim, lower, length and contains. This page registers a few sandbox functions, listed under Host functions.",
+  "functions": ["matches"],
   "program": {
     "jet": "0.1",
     "inputs": {
@@ -12,9 +12,9 @@
       "accepted_terms": "bool"
     },
     "steps": {
-      "email_ok": "email.matches('^[^@ ]+@[^@ ]+[.][a-z]{2,}$')",
+      "email_ok": "email.trim().lower().matches('^[^@ ]+@[^@ ]+[.][a-z]{2,}$')",
       "username_ok": "username.matches('^[a-z0-9_]{3,16}$')",
-      "password_ok": "password.length() >= 10 && password.matches('[0-9]') && password.matches('[A-Z]')",
+      "password_ok": "password.length() >= 10 && !password.contains(username) && password.matches('[0-9]') && password.matches('[A-Z]')",
       "errors": "(if email_ok then [] else ['email']) + (if username_ok then [] else ['username']) + (if password_ok then [] else ['password']) + (if accepted_terms then [] else ['terms'])",
       "valid": "errors.size() == 0"
     },

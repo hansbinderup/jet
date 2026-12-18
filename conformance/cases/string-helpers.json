@@ -1,0 +1,130 @@
+{
+  "name": "String helpers: length, upper, lower, trim, contains, starts_with, ends_with, index_of, substring, replace, split",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string"
+    },
+    "steps": {
+      "len": "s.length()",
+      "len_emoji": "'a😀b'.length()",
+      "up": "s.upper()",
+      "low": "'ÅBC Def'.lower()",
+      "up_free": "upper('straße')",
+      "trimmed": "'  \\t hi there \\n'.trim()",
+      "trim_empty": "'   '.trim()",
+      "has": "s.contains('wör')",
+      "has_empty": "s.contains('')",
+      "no": "s.contains('xyz')",
+      "starts": "s.starts_with('hé')",
+      "ends": "s.ends_with('😀')",
+      "not_starts": "s.starts_with('world')",
+      "idx": "s.index_of('wörld')",
+      "idx_emoji": "s.index_of('😀')",
+      "idx_missing": "s.index_of('q')",
+      "sub": "s.substring(6, 11)",
+      "sub_from": "s.substring(12)",
+      "sub_empty": "s.substring(3, 3)",
+      "sub_all": "s.substring(0, s.length())",
+      "rep": "'a-b-c'.replace('-', ' + ')",
+      "rep_overlap": "'aaaa'.replace('aa', 'b')",
+      "rep_grow": "'ab'.replace('a', 'aa')",
+      "parts": "'a,b,,c'.split(',')",
+      "parts_none": "'abc'.split(';')",
+      "parts_empty_input": "''.split(',')",
+      "chars": "'hé😀'.split('')",
+      "parts_multi": "'one::two::three'.split('::')",
+      "slug": "s.lower().replace(' ', '-')",
+      "csv_round_trip": "'x,y,z'.split(',').join(',')"
+    },
+    "outputs": [
+      "len",
+      "len_emoji",
+      "up",
+      "low",
+      "up_free",
+      "trimmed",
+      "trim_empty",
+      "has",
+      "has_empty",
+      "no",
+      "starts",
+      "ends",
+      "not_starts",
+      "idx",
+      "idx_emoji",
+      "idx_missing",
+      "sub",
+      "sub_from",
+      "sub_empty",
+      "sub_all",
+      "rep",
+      "rep_overlap",
+      "rep_grow",
+      "parts",
+      "parts_none",
+      "parts_empty_input",
+      "chars",
+      "parts_multi",
+      "slug",
+      "csv_round_trip"
+    ]
+  },
+  "cases": [
+    {
+      "name": "unicode",
+      "inputs": {
+        "s": "héllo wörld 😀"
+      },
+      "outputs": {
+        "len": 13,
+        "len_emoji": 3,
+        "up": "HéLLO WöRLD 😀",
+        "low": "Åbc def",
+        "up_free": "STRAßE",
+        "trimmed": "hi there",
+        "trim_empty": "",
+        "has": true,
+        "has_empty": true,
+        "no": false,
+        "starts": true,
+        "ends": true,
+        "not_starts": false,
+        "idx": 6,
+        "idx_emoji": 12,
+        "idx_missing": -1,
+        "sub": "wörld",
+        "sub_from": "😀",
+        "sub_empty": "",
+        "sub_all": "héllo wörld 😀",
+        "rep": "a + b + c",
+        "rep_overlap": "bb",
+        "rep_grow": "aab",
+        "parts": [
+          "a",
+          "b",
+          "",
+          "c"
+        ],
+        "parts_none": [
+          "abc"
+        ],
+        "parts_empty_input": [
+          ""
+        ],
+        "chars": [
+          "h",
+          "é",
+          "😀"
+        ],
+        "parts_multi": [
+          "one",
+          "two",
+          "three"
+        ],
+        "slug": "héllo-wörld-😀",
+        "csv_round_trip": "x,y,z"
+      }
+    }
+  ]
+}
