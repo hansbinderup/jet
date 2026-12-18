@@ -13,6 +13,21 @@ python3 bench/report.py compare build/bench-base build/bench   # change between 
 
 A runtime whose tools aren't installed is skipped.
 
+## The chart in the main README
+
+The [Performance](../README.md#performance) section of the main README and
+its chart, [`docs/assets/benchmarks.svg`](../docs/assets/benchmarks.svg), are
+generated from a run. After a change that moves the numbers, run every
+runtime on one machine and regenerate both:
+
+```sh
+npm run bench
+npm run bench:readme       # or: python3 bench/readme.py build/bench --machine "an M2 MacBook Air"
+```
+
+Commit the SVG and README together. Only the part between
+`<!-- bench:start -->` and `<!-- bench:end -->` is rewritten.
+
 | Runtime | Harness | Needs |
 |---------|---------|-------|
 | C++ | [Google Benchmark](https://github.com/google/benchmark) (`bench/cpp`) | CMake; Google Benchmark and nlohmann/json from the system, or downloaded |
