@@ -1,0 +1,13 @@
+{
+  "name": "A double literal past the double range is a syntax error",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "big": "1e999 + 1.0"
+    },
+    "outputs": ["big"]
+  },
+  "problems": [
+    { "code": "syntax", "path": "steps.big", "line": 1, "column": 1, "message": "double literal out of range" }
+  ]
+}
