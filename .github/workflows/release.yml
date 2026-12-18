@@ -5,8 +5,8 @@
 # (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
 # bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
 # runs the publish job below:
-#   * attaches jet.hpp, jet.js, jet-cpp-X.Y.Z.tar.gz and jet-json-X.Y.Z.tgz
-#   * publishes jet-json to npm, once the repository variable NPM_PUBLISH is "true"
+#   * attaches jet.hpp, jet.js, jet-cpp-X.Y.Z.tar.gz and jet-runtime-X.Y.Z.tgz
+#   * publishes jet-runtime to npm, once the repository variable NPM_PUBLISH is "true"
 #     (npm trusted publishing: no token, see CONTRIBUTING.md "Releasing")
 #
 # Every language is released together with one version, since they all

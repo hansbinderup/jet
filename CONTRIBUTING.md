@@ -148,7 +148,7 @@ Release assets:
 | `jet.hpp` | C++ single header |
 | `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg, Conan |
 | `jet.js` | JavaScript single module |
-| `jet-json-X.Y.Z.tgz` | the npm package, as published |
+| `jet-runtime-X.Y.Z.tgz` | the npm package, as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
@@ -162,7 +162,7 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
   that is fine, since they only change versions and the changelog.
 - **npm**: trusted publishing (no token) can only be set up for a package
   that exists, so publish the first version by hand: download
-  `jet-json-X.Y.Z.tgz` from the release and run `npm publish jet-json-X.Y.Z.tgz`.
+  `jet-runtime-X.Y.Z.tgz` from the release and run `npm publish jet-runtime-X.Y.Z.tgz`.
   Then on npmjs.com, under the package's *Settings > Trusted Publisher*, add
   GitHub Actions with repository `hansbinderup/jet` and workflow `release.yml`,
   and set the repository variable `NPM_PUBLISH` to `true`
