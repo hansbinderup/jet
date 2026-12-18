@@ -1,9 +1,17 @@
-# Builds the Jet sandbox from main and publishes it on GitHub Pages:
-# https://hansbinderup.github.io/jet/
+# Builds the docs site and publishes it on GitHub Pages: https://hansbinderup.github.io/jet/
+#
+# Every version has its own copy: dev/ is main, vX.Y.Z/ is each release that has the docs
+# site, latest/ is the newest release, and the root sends visitors there. The version
+# picker on the page reads versions.json. See demo/build_site.py.
+#
+# It runs after the Release workflow (which runs on every push to main), so a new release
+# tag already exists when the site is built.
 name: Pages
 
 on:
-  push:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -12,7 +20,7 @@ permissions:
   pages: write
   id-token: write
 
-# One deploy at a time; a newer push replaces a queued one.
+# One deploy at a time; a newer run waits for the one in progress.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -22,18 +30,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0   # every release tag is built
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Test and build the sandbox
+      - name: Test main and build every version
         run: |
           npm run test:js
-          npm run demo
-          mkdir -p _site
-          cp dist/demo/jet-sandbox.html _site/index.html
+          python3 demo/build_site.py --out _site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
