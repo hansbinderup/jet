@@ -1,0 +1,12 @@
+{
+  "name": "jet-bench-js",
+  "private": true,
+  "type": "module",
+  "description": "Benchmarks for the JavaScript runtime; see bench/README.md",
+  "scripts": {
+    "bench": "node --expose-gc bench.mjs"
+  },
+  "devDependencies": {
+    "mitata": "1.0.34"
+  }
+}

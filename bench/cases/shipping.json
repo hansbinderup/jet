@@ -1,0 +1,31 @@
+{
+  "name": "shipping",
+  "description": "Small: the shipping fee rule from examples/, with a three-line basket",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": { "price": "double", "qty": "int" }
+    },
+    "inputs": {
+      "orders": "list<Order>",
+      "country": "string",
+      "is_member": "bool = false"
+    },
+    "steps": {
+      "total": "orders.map(o => o.price * o.qty).sum()",
+      "is_domestic": "country in ['DK', 'SE', 'NO']",
+      "free_ship": "is_member || total >= 500",
+      "fee": "if free_ship then 0 else if is_domestic then 39 else 99"
+    },
+    "outputs": ["fee", "total"]
+  },
+  "outputs": {"fee": 39, "total": 320},
+  "inputs": {
+    "orders": [
+      { "price": 120.5, "qty": 2 },
+      { "price": 30, "qty": 1 },
+      { "price": 12.25, "qty": 4 }
+    ],
+    "country": "SE"
+  }
+}

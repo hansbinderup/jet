@@ -1,0 +1,33 @@
+{
+  "name": "top-sellers-10k",
+  "description": "Heavy: sort_by, take, distinct, sort and string building over 10,000 orders",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Order": { "id": "int", "category": "string", "price": "double", "qty": "int", "shipped": "bool" }
+    },
+    "inputs": {
+      "orders": "list<Order>"
+    },
+    "steps": {
+      "top": "orders.filter(o => o.shipped).sort_by(o => -(o.price * o.qty)).take(10).map(o => o.id)",
+      "categories": "orders.map(o => o.category).distinct().sort()",
+      "labels": "orders.take(1000).map(o => o.category.upper() + '-' + string(o.id)).join(',').length()"
+    },
+    "outputs": ["top", "categories", "labels"]
+  },
+  "outputs": {"top": [3, 11, 19, 27, 35, 43, 51, 59, 67, 75], "categories": ["books", "food", "garden", "toys"], "labels": 9392},
+  "inputs": {
+    "orders": [
+      { "id": 1, "category": "books", "price": 19.95, "qty": 2, "shipped": true },
+      { "id": 2, "category": "food", "price": 4.5, "qty": 10, "shipped": false },
+      { "id": 3, "category": "toys", "price": 129, "qty": 1, "shipped": true },
+      { "id": 4, "category": "food", "price": 7.25, "qty": 3, "shipped": true },
+      { "id": 5, "category": "books", "price": 49.99, "qty": 3, "shipped": false },
+      { "id": 6, "category": "garden", "price": 15, "qty": 2, "shipped": true },
+      { "id": 7, "category": "toys", "price": 89.5, "qty": 1, "shipped": true },
+      { "id": 8, "category": "food", "price": 3.99, "qty": 4, "shipped": false }
+    ]
+  },
+  "scale": { "orders": 10000 }
+}
