@@ -99,8 +99,11 @@ def param_kind(t: str) -> str:
     raise GenError(f"spec: unsupported parameter type '{t}'")
 
 
+BOOLS = ("true", "false")
+
+
 def fill(template: str, **fields) -> str:
-    """Replace {name} placeholders; '{{' and '}}' are literal braces."""
+    """Replace {name} placeholders; '{{' and '}}' are literal braces. Booleans print as BOOLS."""
 
     def sub(m: re.Match) -> str:
         tok = m.group(0)
@@ -112,7 +115,7 @@ def fill(template: str, **fields) -> str:
         if key not in fields:
             raise GenError(f"template field '{{{key}}}' is not available here")
         v = fields[key]
-        return ("true" if v else "false") if isinstance(v, bool) else str(v)
+        return (BOOLS[0] if v else BOOLS[1]) if isinstance(v, bool) else str(v)
 
     return re.sub(r"\{\{|\}\}|\{([A-Za-z0-9_]+)\}", sub, template)
 
@@ -127,6 +130,8 @@ def quote(s: str, escapes: dict | None = None) -> str:
 
 
 def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives: bool = False) -> str:
+    global BOOLS
+    BOOLS = tuple(pack.get("bools", ("true", "false")))
     all_rows = rows(spec)
     fmt: dict = pack["formats"]
     escapes = pack.get("string_escapes", {})
@@ -210,6 +215,12 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     out: list[str] = []
     for n, line in enumerate(template.split("\n")):
         replaced = re.sub(r"@@([A-Z_]+)(?::([\w.\-/]+))?@@", slot, line)
+        indent = line[:len(line) - len(line.lstrip())]
+        if indent and line.lstrip().startswith("@@"):
+            # A slot that starts an indented line is a block: indent every line of it
+            # (Python needs this; spliced files are written unindented).
+            replaced = "\n".join(indent + x if x.strip() and i else x
+                                  for i, x in enumerate(replaced.split("\n")))
         out.append(replaced)
         # With line directives on (development builds), compiler errors point at the
         # template or the pack file you edit instead of the generated output.
