@@ -1,6 +1,5 @@
 {
-  "name": "jet-lang",
-  "version": "0.1.0",
+  "name": "jet-repo",
   "description": "Jet (JSON Expression Transpiler): a readable, CEL-like logic language in JSON",
   "private": true,
   "type": "module",
@@ -8,6 +7,8 @@
     "generate": "python3 generator/generate.py",
     "test:js": "python3 generator/generate.py js && node conformance/run-js.mjs && node demo/check-examples.mjs",
     "test:cpp": "python3 generator/generate.py cpp --line-directives && cmake -S conformance/cpp -B build/cpp && cmake --build build/cpp && ctest --test-dir build/cpp --output-on-failure",
-    "demo": "python3 demo/build.py"
+    "demo": "python3 demo/build.py",
+    "package": "python3 generator/package.py",
+    "test:packages": "python3 generator/package.py && npm --prefix packages/js/example install --no-save --no-package-lock typescript dist/release/jet-json-$(cat version.txt).tgz && npm --prefix packages/js/example test && cmake -S packages/cpp/example -B build/cpp-example -DJET_TARBALL=$PWD/dist/release/jet-cpp-$(cat version.txt).tar.gz && cmake --build build/cpp-example && ctest --test-dir build/cpp-example --output-on-failure"
   }
 }
