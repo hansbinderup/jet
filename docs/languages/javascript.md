@@ -38,6 +38,24 @@ try {
 }
 ```
 
+## Validating rules in an editor
+
+`validate` checks a program without throwing and returns every problem, so a
+rule builder can underline them all at once. It takes the same `functions`
+option as `Program`.
+
+```js
+import { validate } from "./jet.js";
+
+const problems = validate(rulesJson);   // [] when the rules are fine
+// [{ code: "unknown_field", message: "Order has no field 'qnty'", path: "steps.total",
+//    line: 1, column: 29, hint: "did you mean 'qty'?" }]
+```
+
+A `JetError` thrown by `new Program(...)` carries the same fields (`code`,
+`path`, `line`, `column`, `hint`) plus `problems`, the full list. The codes
+are listed in [SPEC.md](../../SPEC.md#validation).
+
 ## Your own functions
 
 Pass `functions` when loading. Each one has a signature and a function that

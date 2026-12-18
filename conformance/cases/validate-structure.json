@@ -1,0 +1,15 @@
+{
+  "name": "validate() reports structural problems",
+  "program": {
+    "jet": "0.1",
+    "inptus": {}
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "program",
+      "message": "unknown key 'inptus'",
+      "hint": "did you mean 'inputs'?"
+    }
+  ]
+}

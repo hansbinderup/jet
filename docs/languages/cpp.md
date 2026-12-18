@@ -55,6 +55,24 @@ try {
 }
 ```
 
+## Validating rules in an editor
+
+`jet::validate` checks a program without throwing and returns every problem,
+so a rule builder can underline them all at once. `jet::validate_text` does
+the same for JSON text.
+
+```cpp
+std::vector<jet::Problem> problems = jet::validate(rules_json, fns);   // empty when the rules are fine
+for (const auto& p : problems)
+    std::cout << p.path << ":" << p.line << ":" << p.column << " " << p.message << "\n";
+nlohmann::json report = nlohmann::json::array();
+for (const auto& p : problems) report.push_back(p.to_json());   // same shape as every other runtime
+```
+
+`jet::Error`, thrown by loading, carries the first one as `problem` and all of
+them as `problems`. The codes are listed in
+[SPEC.md](../../SPEC.md#validation).
+
 ## Your own functions
 
 Register functions with a name, a signature and a callable. Arguments arrive

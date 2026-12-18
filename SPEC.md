@@ -263,6 +263,46 @@ declared as `json`. Built-in type names (`bool`, `int`, `double`, `string`,
   abort the whole evaluation. Generated code and runtimes throw or return an
   error; they never return partial outputs.
 
+### Validation
+
+Every runtime also has `validate(program)`, for editors and tools that build
+rules. Instead of stopping at the first load error it reports all of them,
+and it never throws for problems in the program. An empty list means the
+program loads. Each problem has the same JSON shape in every runtime:
+
+```json
+{ "code": "unknown_field", "message": "Order has no field 'qnty'",
+  "path": "steps.total", "line": 1, "column": 29, "hint": "did you mean 'qty'?" }
+```
+
+* `path` is where in the program: `program`, `types.Order`, `inputs.flag`,
+  `steps.total`, `outputs[1]`.
+* `line` and `column` (1-based) point into that expression. They are left out
+  when the problem has no position, e.g. a missing key.
+* `hint`, when present, suggests a fix. Unknown names, fields, methods, types
+  and top-level keys get "did you mean" hints, using the closest known name
+  within an edit distance of a third of its length.
+* `code` is one of:
+
+| Code | Meaning |
+|------|---------|
+| `invalid_json` | the text is not JSON |
+| `invalid_program` | wrong shape: unknown key, wrong version, bad name, duplicate, missing section |
+| `unknown_type` | a type that is neither built in nor in `types` |
+| `syntax` | the expression doesn't parse |
+| `unknown_name`, `unknown_field`, `unknown_method` | the name doesn't exist |
+| `type_mismatch` | no overload for these types, a non-bool condition, different branch types, ... |
+| `invalid_call` | a call without arguments, or a lambda passed to a host function |
+| `not_constant` | an input default that isn't a literal |
+| `shadowing` | a lambda parameter that hides another name |
+| `cycle` | steps or records that refer to themselves |
+
+Problems are sorted by section (program, types, inputs, steps, outputs), then
+path, then position. A step that uses a step or input that failed is not
+reported again. A problem in `types` ends the check, since everything after
+depends on the records. Loading a program throws the first problem, with
+every problem attached.
+
 ## 7. How operators are defined
 
 Every operator and method is defined once, in

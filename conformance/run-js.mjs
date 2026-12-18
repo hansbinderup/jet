@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 const root = resolve(import.meta.dirname, "..");
 const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
 const filter = process.argv[3];
-const { Program, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
+const { Program, JetError, JetRuntimeError, validate } = await import(pathToFileURL(runtime).href);
 
 const FETCH_URL = "https://api.example/items";
 const FETCH_RESPONSE = {
@@ -42,15 +42,50 @@ function same(a, b) {
   return a === b;
 }
 
+/** Compares validate() output with the suite's expectation; returns a reason, or undefined if it matches. */
+function checkProblems(suite, problems) {
+  const show = JSON.stringify(problems);
+  if (suite.problems) {
+    if (problems.length !== suite.problems.length) return `expected ${suite.problems.length} problems, got ${show}`;
+    for (const [i, want] of suite.problems.entries()) {
+      const got = problems[i];
+      for (const key of ["code", "path", "line", "column", "hint"]) {
+        if (got[key] !== want[key]) return `problem ${i}: expected ${key} ${JSON.stringify(want[key])}, got ${show}`;
+      }
+      if (want.message !== undefined && !got.message.includes(want.message)) return `problem ${i}: expected message containing '${want.message}', got ${show}`;
+    }
+    return undefined;
+  }
+  if (suite.compile_error) {
+    const hit = problems.some((p) => `${p.path}: ${p.message}`.includes(suite.compile_error) || p.message.includes(suite.compile_error));
+    return hit ? undefined : `expected a problem containing '${suite.compile_error}', got ${show}`;
+  }
+  return problems.length ? `expected no problems, got ${show}` : undefined;
+}
+
 let passed = 0;
 const failures = [];
 const dir = join(root, "conformance/cases");
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filter || f.includes(filter))).sort()) {
   const suite = JSON.parse(readFileSync(join(dir, file), "utf8"));
+  const functions = Object.fromEntries((suite.functions ?? []).map((f) => [f, TEST_FUNCTIONS[f]]));
+  const source = suite.source ?? suite.program;  // "source": raw text, for invalid JSON
+
+  // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
+  const problems = validate(source, { functions });
+  const vproblem = checkProblems(suite, problems);
+  if (vproblem) {
+    failures.push(`${file}: validate: ${vproblem}`);
+    continue;
+  }
+  if (suite.problems) {
+    passed++;
+    continue;
+  }
+
   let program;
   try {
-    const functions = Object.fromEntries((suite.functions ?? []).map((f) => [f, TEST_FUNCTIONS[f]]));
-    program = new Program(suite.program, { functions });
+    program = new Program(source, { functions });
   } catch (e) {
     if (suite.compile_error && e instanceof JetError && e.message.includes(suite.compile_error)) passed++;
     else failures.push(`${file}: load: ${e.name}: ${e.message}`);

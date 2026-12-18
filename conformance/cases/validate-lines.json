@@ -1,0 +1,32 @@
+{
+  "name": "validate() counts lines and columns inside an expression",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs\n  .map(x => x * 2)\n  .filtr(x => x > 2)",
+      "b": "xs.map(y => y + z)"
+    },
+    "outputs": [
+      "a",
+      "b"
+    ]
+  },
+  "problems": [
+    {
+      "code": "unknown_method",
+      "path": "steps.a",
+      "line": 3,
+      "column": 4,
+      "hint": "did you mean 'filter'?"
+    },
+    {
+      "code": "unknown_name",
+      "path": "steps.b",
+      "line": 1,
+      "column": 17
+    }
+  ]
+}

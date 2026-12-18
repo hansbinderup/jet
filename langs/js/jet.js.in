@@ -9,13 +9,49 @@
 
 export const VERSION = @@VERSION@@;
 
-/** The program is invalid (syntax, unknown name, type mismatch, ...). */
+/**
+ * The program is invalid (syntax, unknown name, type mismatch, ...).
+ * `code` is a stable category (see SPEC.md, "Validation"), `pos` the 0-based offset in the
+ * expression, and once located: `path` ("steps.total"), 1-based `line` and `column`, and an
+ * optional `hint`. A Program constructor throws the first problem; `problems` lists all of them.
+ */
 export class JetError extends Error {
-  constructor(message, pos) {
+  constructor(message, pos, code = "invalid_program", hint) {
     super(message);
     this.name = "JetError";
     this.pos = pos;
+    this.code = code;
+    if (hint) this.hint = hint;
   }
+}
+
+/** A step that uses a name whose own definition failed: not reported again. */
+class Skipped extends JetError {}
+
+/**
+ * The closest candidate to `name` for a "did you mean" hint: edit distance at most
+ * max(1, length / 3) and less than the name's length; ties go to the alphabetically first.
+ */
+function suggest(name, candidates) {
+  const limit = Math.min(Math.max(1, Math.floor(name.length / 3)), name.length - 1);
+  let best, bestD = limit + 1;
+  for (const c of candidates) {
+    const d = distance(name, c);
+    if (d < bestD || (d === bestD && best !== undefined && c < best)) { best = c; bestD = d; }
+  }
+  return best === undefined ? undefined : `did you mean '${best}'?`;
+}
+
+function distance(a, b) {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur.push(Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+    }
+    prev = cur;
+  }
+  return prev[b.length];
 }
 
 @@INCLUDE:support.js@@
@@ -67,7 +103,7 @@ function parseType(src, records) {
       return listOf(t);
     }
     if (PRIMS.has(name) || records.has(name)) return name;
-    throw new JetError(`unknown type '${name}'`);
+    throw new JetError(`unknown type '${name}'`, undefined, "unknown_type", suggest(name, [...PRIMS, ...records]));
   };
   const t = one();
   if (i !== toks.length) throw bad();
@@ -105,6 +141,8 @@ const PUNCT = [...new Set([...STRUCTURAL, ...BINARY.keys(), ...UNARY])]
   .filter((p) => !/^[A-Za-z_]/.test(p))
   .sort((a, b) => b.length - a.length);
 
+const syntaxError = (message, pos) => new JetError(message, pos, "syntax");
+
 function tokenize(src) {
   const toks = [];
   let i = 0;
@@ -130,11 +168,11 @@ function tokenize(src) {
         }
       }
       const text = src.slice(start, i);
-      if (/[A-Za-z_]/.test(src[i] ?? "")) throw new JetError(`invalid number '${text}${src[i]}'`, start);
-      if (/^0[0-9]/.test(text)) throw new JetError(`invalid number '${text}' (leading zero)`, start);
+      if (/[A-Za-z_]/.test(src[i] ?? "")) throw syntaxError(`invalid number '${text}${src[i]}'`, start);
+      if (/^0[0-9]/.test(text)) throw syntaxError(`invalid number '${text}' (leading zero)`, start);
       const v = Number(text);
-      if (dbl && !Number.isFinite(v)) throw new JetError(`double literal out of range: ${text}`, start);
-      if (!dbl && !Number.isSafeInteger(v)) throw new JetError(`integer literal out of range: ${text}`, start);
+      if (dbl && !Number.isFinite(v)) throw syntaxError(`double literal out of range: ${text}`, start);
+      if (!dbl && !Number.isSafeInteger(v)) throw syntaxError(`integer literal out of range: ${text}`, start);
       toks.push({ kind: dbl ? "double" : "int", text, v, pos: start });
       continue;
     }
@@ -148,7 +186,7 @@ function tokenize(src) {
       i++;
       let s = "";
       for (;;) {
-        if (i >= src.length) throw new JetError("unterminated string", start);
+        if (i >= src.length) throw syntaxError("unterminated string", start);
         const ch = src[i];
         if (ch === c) { i++; break; }
         if (ch !== "\\") { s += ch; i++; continue; }
@@ -161,16 +199,16 @@ function tokenize(src) {
         else if (e === "u") {
           const m = /^\{([0-9A-Fa-f]{1,6})\}/.exec(src.slice(i));
           const cp = m ? parseInt(m[1], 16) : -1;
-          if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw new JetError("invalid \\u escape, expected \\u{XXXX}", i - 2);
+          if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw syntaxError("invalid \\u escape, expected \\u{XXXX}", i - 2);
           s += String.fromCodePoint(cp);
           i += m[0].length;
-        } else throw new JetError(`invalid escape '\\${e ?? ""}'`, i - 2);
+        } else throw syntaxError(`invalid escape '\\${e ?? ""}'`, i - 2);
       }
       toks.push({ kind: "string", text: src.slice(start, i), v: s, pos: start });
       continue;
     }
     const p = PUNCT.find((x) => src.startsWith(x, i));
-    if (!p) throw new JetError(`unexpected character '${c}'`, start);
+    if (!p) throw syntaxError(`unexpected character '${c}'`, start);
     toks.push({ kind: "punct", text: p, pos: start });
     i += p.length;
   }
@@ -187,7 +225,7 @@ function parse(src) {
   const isOp = (t, text) => (t.kind === "punct" || t.kind === "kw") && t.text === text;
   const accept = (text) => (isOp(peek(), text) ? (i++, true) : false);
   const expect = (text) => {
-    if (!accept(text)) throw new JetError(`expected '${text}' but found '${peek().text}'`, peek().pos);
+    if (!accept(text)) throw syntaxError(`expected '${text}' but found '${peek().text}'`, peek().pos);
   };
   const binInfo = (t) => (t.kind === "punct" || t.kind === "kw" ? BINARY.get(t.text) : undefined);
 
@@ -219,7 +257,7 @@ function parse(src) {
       l = { k: "binary", op: t.text, l, r, pos: t.pos };
       const next = binInfo(peek());
       if (info.nonassoc && next && next.prec === info.prec) {
-        throw new JetError(`'${t.text}' and '${peek().text}' do not chain; use parentheses or &&`, peek().pos);
+        throw syntaxError(`'${t.text}' and '${peek().text}' do not chain; use parentheses or &&`, peek().pos);
       }
     }
   };
@@ -239,7 +277,7 @@ function parse(src) {
       const t = peek();
       if (accept(".")) {
         const name = toks[i++];
-        if (name.kind !== "ident") throw new JetError(`expected a name after '.' but found '${name.text}'`, name.pos);
+        if (name.kind !== "ident") throw syntaxError(`expected a name after '.' but found '${name.text}'`, name.pos);
         if (isOp(peek(), "(")) e = { k: "call", obj: e, name: name.text, args: callArgs(), pos: name.pos };
         else e = { k: "field", obj: e, name: name.text, pos: name.pos };
       } else if (accept("[")) {
@@ -287,11 +325,11 @@ function parse(src) {
       }
       return { k: "list", items, pos: t.pos };
     }
-    throw new JetError(t.kind === "eof" ? "unexpected end of expression" : `unexpected '${t.text}'`, t.pos);
+    throw syntaxError(t.kind === "eof" ? "unexpected end of expression" : `unexpected '${t.text}'`, t.pos);
   };
 
   const e = expr();
-  if (peek().kind !== "eof") throw new JetError(`unexpected '${peek().text}'`, peek().pos);
+  if (peek().kind !== "eof") throw syntaxError(`unexpected '${peek().text}'`, peek().pos);
   return e;
 }
 
@@ -314,18 +352,19 @@ class Checker {
         let t = "?";
         items.forEach((x, n) => {
           const j = join(t, x.t);
-          if (!j) throw new JetError(`list items have different types: ${t} and ${x.t}`, a.items[n].pos);
+          if (!j) throw new JetError(`list items have different types: ${t} and ${x.t}`, a.items[n].pos, "type_mismatch");
           t = j;
         });
         return { k: "list", items, t: listOf(t) };
       }
       case "name": {
-        if (this.constant) throw new JetError(`a default value must be a literal, but uses '${a.name}'`, a.pos);
+        if (this.constant) throw new JetError(`a default value must be a literal, but uses '${a.name}'`, a.pos, "not_constant");
         const local = scope.get(a.name);
         if (local) return { k: "local", slot: local.slot, t: local.type };
         const g = this.globals.get(a.name);
+        if (g && g.type === FAILED) throw new Skipped(`'${a.name}' is invalid`, a.pos);
         if (g) return { k: "global", slot: g.slot, t: g.type };
-        throw new JetError(`unknown name '${a.name}'`, a.pos);
+        throw new JetError(`unknown name '${a.name}'`, a.pos, "unknown_name", suggest(a.name, [...scope.keys(), ...this.globals.keys()]));
       }
       case "field": {
         const obj = this.check(a.obj, scope);
@@ -335,15 +374,18 @@ class Checker {
           return { k: "op", op: hit.op, args: [obj, { k: "lit", v: a.name, t: "string" }], t: hit.rule };
         }
         const f = this.records.get(obj.t)?.find((x) => x.name === a.name);
-        if (!f) throw new JetError(`${obj.t} has no field '${a.name}'`, a.pos);
+        if (!f) {
+          const fields = this.records.get(obj.t)?.map((x) => x.name) ?? [];
+          throw new JetError(`${obj.t} has no field '${a.name}'`, a.pos, "unknown_field", suggest(a.name, fields));
+        }
         return { k: "field", obj, name: a.name, t: f.type };
       }
       case "cond": {
         const c = this.check(a.c, scope);
-        if (c.t !== "bool") throw new JetError(`condition must be bool, got ${c.t}`, a.c.pos);
+        if (c.t !== "bool") throw new JetError(`condition must be bool, got ${c.t}`, a.c.pos, "type_mismatch");
         const x = this.check(a.a, scope), y = this.check(a.b, scope);
         const t = join(x.t, y.t);
-        if (!t) throw new JetError(`'then' and 'else' have different types: ${x.t} and ${y.t}`, a.pos);
+        if (!t) throw new JetError(`'then' and 'else' have different types: ${x.t} and ${y.t}`, a.pos, "type_mismatch");
         return { k: "cond", c, a: x, b: y, t };
       }
       case "binary": return this.resolve("binary", a.op, [a.l, a.r], scope, a.pos);
@@ -351,17 +393,17 @@ class Checker {
       case "index": return this.resolve("index", "[]", [a.obj, a.index], scope, a.pos);
       case "call": {
         const args = a.obj ? [a.obj, ...a.args] : a.args;
-        if (args.length === 0) throw new JetError(`'${a.name}' needs at least one argument`, a.pos);
+        if (args.length === 0) throw new JetError(`'${a.name}' needs at least one argument`, a.pos, "invalid_call");
         return this.resolve("method", a.name, args, scope, a.pos);
       }
     }
-    throw new JetError(`unexpected ${a.k}`, a.pos);
+    throw new JetError(`unexpected ${a.k}`, a.pos, "syntax");
   }
 
   /** A call to a function registered by the host: arguments must fit its declared signature. */
   custom(name, custom, argAsts, scope, pos) {
     const lambda = argAsts.find((x) => x.k === "lambda");
-    if (lambda) throw new JetError(`'${name}' is a host function and cannot take a lambda`, lambda.pos);
+    if (lambda) throw new JetError(`'${name}' is a host function and cannot take a lambda`, lambda.pos, "invalid_call");
     const args = argAsts.map((x) => this.check(x, scope));
     // Any value can be handed to a json parameter.
     const ok = args.length === custom.params.length &&
@@ -369,7 +411,7 @@ class Checker {
     if (!ok) {
       const got = args.map((x) => x.t);
       throw new JetError(`no '${name}' method for ${got[0]}${got.length > 1 ? ` with (${got.slice(1).join(", ")})` : ""}; ` +
-        `expected ${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`, pos);
+        `expected ${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`, pos, "type_mismatch");
     }
     return { k: "custom", name, fn: custom.fn, records: this.records, args, t: custom.ret };
   }
@@ -378,30 +420,30 @@ class Checker {
   resolve(kind, token, argAsts, scope, pos) {
     if (kind === "method" && !METHODS.has(token)) {
       const custom = this.customs.get(token);
-      if (!custom) throw new JetError(`unknown method '${token}'`, pos);
+      if (!custom) throw new JetError(`unknown method '${token}'`, pos, "unknown_method", suggest(token, [...METHODS, ...this.customs.keys()]));
       return this.custom(token, custom, argAsts, scope, pos);
     }
     const args = argAsts.map((x) => (x.k === "lambda" ? x : this.check(x, scope)));
     const types = args.map((x) => (x.k === "lambda" ? "fn" : x.t));
     const hit = RESOLVE.get(`${kind}:${token}(${types.map((t) => (t === "fn" ? t : shape(t))).join(",")})`);
     const noMatch = () => kind === "method"
-      ? new JetError(`no '${token}' method for ${types[0]}${types.length > 1 ? ` with (${types.slice(1).join(", ")})` : ""}`, pos)
-      : new JetError(`cannot apply '${token}' to ${types.join(" and ")}`, pos);
+      ? new JetError(`no '${token}' method for ${types[0]}${types.length > 1 ? ` with (${types.slice(1).join(", ")})` : ""}`, pos, "type_mismatch")
+      : new JetError(`cannot apply '${token}' to ${types.join(" and ")}`, pos, "type_mismatch");
     if (!hit) throw noMatch();
 
     let fnType;
     const out = args.map((x) => {
       if (x.k !== "lambda") return x;
       const param = el(types[0]);
-      if (param.includes("?")) throw new JetError("cannot infer the element type of '[]' here", pos);
+      if (param.includes("?")) throw new JetError("cannot infer the element type of '[]' here", pos, "type_mismatch");
       if (scope.has(x.param) || this.globals.has(x.param)) {
-        throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos);
+        throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos, "shadowing");
       }
       const slot = this.locals++;
       const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
       const wanted = hit.fnret ? hit.fnret.split("|") : [];  // e.g. "int|double|string": any of them
       if (wanted.length && !wanted.some((w) => assignable(body.t, w))) {
-        throw new JetError(`'${token}' needs a lambda returning ${wanted.join(" or ")}, got ${body.t}`, x.body.pos ?? x.pos);
+        throw new JetError(`'${token}' needs a lambda returning ${wanted.join(" or ")}, got ${body.t}`, x.body.pos ?? x.pos, "type_mismatch");
       }
       fnType = body.t;
       return { k: "lambda", slot, body };
@@ -459,7 +501,7 @@ function callCustom(n, env, locals) {
     if (e instanceof JetRuntimeError) throw e;
     fail(`${n.name}() failed: ${e instanceof Error ? e.message : String(e)}`);
   }
-  return validate(n.t, result, `${n.name}() result`, n.records);
+  return checkValue(n.t, result, `${n.name}() result`, n.records);
 }
 
 // ------------------------------------------------------------------ evaluator
@@ -494,7 +536,7 @@ function evOp(n, env, locals) {
 
 // ------------------------------------------------------------------ inputs
 
-function validate(t, v, path, records) {
+function checkValue(t, v, path, records) {
   switch (t) {
     case "bool": if (typeof v !== "boolean") fail(`${path}: expected bool`); return v;
     case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
@@ -504,13 +546,13 @@ function validate(t, v, path, records) {
   }
   if (isList(t)) {
     if (!Array.isArray(v)) fail(`${path}: expected list`);
-    return v.map((x, i) => validate(el(t), x, `${path}[${i}]`, records));
+    return v.map((x, i) => checkValue(el(t), x, `${path}[${i}]`, records));
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t}`);
   const out = {};
   for (const f of records.get(t)) {
     if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
-    out[f.name] = validate(f.type, v[f.name], `${path}.${f.name}`, records);
+    out[f.name] = checkValue(f.type, v[f.name], `${path}.${f.name}`, records);
   }
   return out;
 }
@@ -523,6 +565,248 @@ function isObject(v) {
   return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
+/** Type of a name whose definition failed to load; names that use it are skipped, not reported. */
+const FAILED = "!";
+
+/**
+ * Problem order, the same in every runtime: by section in reading order (program, types,
+ * inputs, steps, outputs), then by path, then by line and column.
+ */
+const SECTIONS = ["program", "types", "inputs", "steps", "outputs"];
+const section = (path) => SECTIONS.indexOf(path.split(/[.[]/)[0]);
+function byLocation(a, b) {
+  return section(a.path) - section(b.path) || cmpPath(a.path, b.path) ||
+    (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0);
+}
+const cmpPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Check a Jet program and report every problem instead of stopping at the first.
+ * Returns a list of { code, message, path, line?, column?, hint? }, sorted by path and position;
+ * an empty list means the program loads. Never throws for problems in the program itself.
+ * @param source Jet program as a parsed object or a JSON string.
+ * @param options.functions host functions, as for Program.
+ */
+export function validate(source, options = {}) {
+  return load(source, options).problems.map(problem).sort(byLocation);
+}
+
+function problem(e) {
+  const out = { code: e.code, message: e.bare ?? e.message, path: e.path };
+  if (e.line !== undefined) { out.line = e.line; out.column = e.column; }
+  if (e.hint) out.hint = e.hint;
+  return out;
+}
+
+/** Load and check a program, collecting problems. Returns { program, problems }. */
+function load(source, options) {
+  const problems = [];
+  let p = source;
+  if (typeof source === "string") {
+    try {
+      p = JSON.parse(source);
+    } catch (e) {
+      const err = new JetError(`not valid JSON: ${e.message}`, undefined, "invalid_json");
+      err.path = "program";
+      err.bare = err.message;
+      err.message = `program: ${err.message}`;
+      return { problems: [err] };
+    }
+  }
+
+  // Runs f; a JetError becomes a located problem and f's result is FAILED_RESULT.
+  // `text` is the expression that error positions point into, for line and column.
+  const FAILED_RESULT = Symbol("failed");
+  const at = (where, f, text) => {
+    try {
+      return f();
+    } catch (e) {
+      if (!(e instanceof JetError)) throw e;
+      if (!(e instanceof Skipped) && e.path === undefined) {
+        e.path = where;
+        e.where = where;  // older name for path, still read by the sandbox
+        e.bare = e.message;
+        let loc = "";
+        if (e.pos !== undefined) {
+          const before = (text ?? "").slice(0, e.pos);
+          e.line = before.split("\n").length;
+          e.column = e.pos - (before.lastIndexOf("\n") + 1) + 1;
+          loc = `${e.line > 1 ? `, line ${e.line}` : ""}, column ${e.column}`;
+        }
+        e.message = `${where}${loc}: ${e.message}`;
+        problems.push(e);
+      }
+      return FAILED_RESULT;
+    }
+  };
+  const failed = (v) => v === FAILED_RESULT;
+  const done = () => ({ problems });
+
+  if (failed(at("program", () => {
+    if (!isObject(p)) throw new JetError("expected an object");
+    for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw new JetError(`unknown key '${k}'`, undefined, "invalid_program", suggest(k, TOP_KEYS));
+    if (p.jet !== VERSION) throw new JetError(`expected "jet": "${VERSION}"`);
+  }))) return done();
+
+  const names = new Set();
+  const declare = (name, where) => !failed(at(where, () => {
+    if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`invalid name '${name}'`);
+    if (names.has(name)) throw new JetError(`'${name}' is declared more than once`);
+    names.add(name);
+  }));
+  const obj = (v, where) => at(where, () => {
+    if (!isObject(v)) throw new JetError("expected an object");
+    return v;
+  });
+
+  // Records. Problems here make every later check unreliable, so they end the check.
+  const before = problems.length;
+  const types = p.types === undefined ? {} : obj(p.types, "types");
+  if (failed(types)) return done();
+  const recordNames = new Set(Object.keys(types));
+  for (const name of recordNames) {
+    at(`types.${name}`, () => {
+      if (PRIMS.has(name) || name === "list") throw new JetError(`'${name}' is a built-in type`);
+    });
+    declare(name, `types.${name}`);
+  }
+  const records = new Map();
+  for (const [name, fields] of Object.entries(types)) {
+    const fs = obj(fields, `types.${name}`);
+    if (failed(fs)) continue;
+    records.set(name, Object.entries(fs).map(([f, ts]) => at(`types.${name}.${f}`, () => {
+      if (!NAME.test(f) || KEYWORDS.has(f)) throw new JetError(`invalid field name '${f}'`);
+      if (typeof ts !== "string") throw new JetError("expected a type string");
+      return { name: f, type: parseType(ts, recordNames) };
+    })));
+  }
+  if (problems.length > before) return done();
+  const state = new Map();
+  const visit = (name, path) => {
+    if (state.get(name) === 2) return;
+    if (state.get(name) === 1) {
+      throw new JetError(`record cycle: ${[...path, name].join(" -> ")}`, undefined, "cycle");
+    }
+    state.set(name, 1);
+    for (const f of records.get(name)) {
+      // A record directly containing itself could never be built; list<Self> is fine.
+      if (records.has(f.type)) visit(f.type, [...path, name]);
+    }
+    state.set(name, 2);
+  };
+  for (const name of recordNames) {
+    if (failed(at(`types.${name}`, () => visit(name, [])))) return done();
+  }
+
+  // Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
+  const globals = new Map();
+  const customs = new Map();
+  for (const [name, def] of Object.entries(options.functions ?? {})) {
+    if (!def || typeof def.fn !== "function") throw new JetError(`function '${name}': expected { sig, fn }`, undefined, "invalid_function");
+    try {
+      customs.set(name, { ...parseCustomSig(name, def.sig, recordNames), fn: def.fn });
+    } catch (e) {
+      if (e instanceof JetError) e.code = "invalid_function";
+      throw e;
+    }
+  }
+  const checker = new Checker(records, globals, customs);
+
+  // Inputs
+  const inputs = [];
+  const inputSpecs = p.inputs === undefined ? {} : obj(p.inputs, "inputs");
+  for (const [name, spec] of Object.entries(failed(inputSpecs) ? {} : inputSpecs)) {
+    const where = `inputs.${name}`;
+    if (!declare(name, where)) continue;
+    const input = at(where, () => {
+      if (typeof spec !== "string") throw new JetError('expected a type string, e.g. "int" or "bool = false"');
+      const eq = spec.indexOf("=");
+      const type = parseType(eq < 0 ? spec : spec.slice(0, eq), recordNames);
+      let fallback;
+      if (eq >= 0) {
+        try {
+          checker.constant = true;
+          fallback = checker.check(parse(spec.slice(eq + 1)), new Map());
+        } catch (e) {
+          if (e instanceof JetError && e.pos !== undefined) e.pos += eq + 1;
+          throw e;
+        } finally {
+          checker.constant = false;
+        }
+        if (!assignable(fallback.t, type)) {
+          throw new JetError(`expected ${type} but got ${fallback.t}`, eq + 1, "type_mismatch");
+        }
+      }
+      return { name, type, fallback };
+    }, typeof spec === "string" ? spec : "");
+    globals.set(name, { slot: globals.size, type: failed(input) ? FAILED : input.type });
+    if (!failed(input)) inputs.push(input);
+  }
+
+  // Steps: parse all of them, then check and evaluate in dependency order.
+  // (JSON objects are unordered, so declaration order means nothing.)
+  const asts = new Map();
+  const sources = new Map();
+  const stepSpecs = obj(p.steps, "steps");
+  for (const [name, src] of Object.entries(failed(stepSpecs) ? {} : stepSpecs)) {
+    if (!declare(name, `steps.${name}`)) continue;
+    sources.set(name, typeof src === "string" ? src : "");
+    asts.set(name, at(`steps.${name}`, () => {
+      if (typeof src !== "string") throw new JetError("expected an expression string");
+      return parse(src);
+    }, src));
+  }
+  const refs = (a, out) => {
+    if (a.k === "name" && asts.has(a.name)) out.add(a.name);
+    for (const key of ["l", "r", "arg", "obj", "index", "c", "a", "b", "body"]) if (a[key]) refs(a[key], out);
+    for (const key of ["items", "args"]) if (a[key]) a[key].forEach((x) => refs(x, out));
+    return out;
+  };
+  const steps = [];
+  const stepState = new Map();
+  const inCycle = new Set();
+  const addStep = (name, path) => {
+    if (stepState.get(name) === 2) return;
+    if (stepState.get(name) === 1) {
+      const members = path.slice(path.indexOf(name));
+      at(`steps.${name}`, () => {
+        throw new JetError(`circular reference: ${[...members, name].join(" -> ")}`, undefined, "cycle");
+      });
+      for (const m of members) inCycle.add(m);
+      return;
+    }
+    stepState.set(name, 1);
+    const ast = asts.get(name);
+    if (!failed(ast)) for (const d of [...refs(ast, new Set())].sort()) addStep(d, [...path, name]);
+    const node = failed(ast) || inCycle.has(name) ? FAILED_RESULT : at(`steps.${name}`, () => {
+      const n = checker.check(ast, new Map());
+      if (n.t.includes("?")) throw new JetError("cannot infer the element type of '[]' here", 0, "type_mismatch");
+      return n;
+    }, sources.get(name));
+    globals.set(name, { slot: globals.size, type: failed(node) ? FAILED : node.t });
+    if (!failed(node)) steps.push(node);
+    stepState.set(name, 2);
+  };
+  for (const name of [...asts.keys()].sort()) addStep(name, []);
+
+  // Outputs
+  const outputs = at("outputs", () => {
+    if (!Array.isArray(p.outputs)) throw new JetError("expected a list of names");
+    const seen = new Set();
+    return p.outputs.map((o, i) => at(`outputs[${i}]`, () => {
+      if (typeof o !== "string") throw new JetError("expected a name");
+      if (seen.has(o)) throw new JetError(`'${o}' is listed twice`);
+      seen.add(o);
+      const g = globals.get(o);
+      if (!g) throw new JetError(`unknown name '${o}'`, undefined, "unknown_name", suggest(o, globals.keys()));
+      return { name: o, slot: g.slot, type: g.type };
+    }));
+  });
+
+  if (problems.length) return done();
+  return { problems, program: { records, inputs, steps, outputs, localCount: checker.locals } };
+}
+
 /** A loaded, checked Jet program. Load once, evaluate many times. */
 export class Program {
   /**
@@ -532,154 +816,13 @@ export class Program {
    *   `fn` receives the arguments as an array of JSON values and returns a JSON value.
    */
   constructor(source, options = {}) {
-    const p = typeof source === "string" ? JSON.parse(source) : source;
-    const at = (where, f) => {
-      try { return f(); } catch (e) {
-        if (e instanceof JetError && !e.where) {
-          e.where = where;
-          e.message = `${where}${e.pos !== undefined ? `, column ${e.pos + 1}` : ""}: ${e.message}`;
-        }
-        throw e;
-      }
-    };
-    at("program", () => {
-      if (!isObject(p)) throw new JetError("expected an object");
-      for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw new JetError(`unknown key '${k}'`);
-      if (p.jet !== VERSION) throw new JetError(`expected "jet": "${VERSION}"`);
-    });
-
-    const names = new Set();
-    const declare = (name, where) => at(where, () => {
-      if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`invalid name '${name}'`);
-      if (names.has(name)) throw new JetError(`'${name}' is declared more than once`);
-      names.add(name);
-    });
-    const obj = (v, where) => at(where, () => {
-      if (!isObject(v)) throw new JetError("expected an object");
-      return v;
-    });
-
-    // Records
-    const types = p.types === undefined ? {} : obj(p.types, "types");
-    const recordNames = new Set(Object.keys(types));
-    for (const name of recordNames) {
-      if (PRIMS.has(name) || name === "list") throw new JetError(`types.${name}: '${name}' is a built-in type`);
-      declare(name, `types.${name}`);
+    const loaded = load(source, options);
+    if (loaded.problems.length) {
+      const first = loaded.problems[0];
+      first.problems = loaded.problems;
+      throw first;
     }
-    this.records = new Map();
-    for (const [name, fields] of Object.entries(types)) {
-      this.records.set(name, Object.entries(obj(fields, `types.${name}`)).map(([f, ts]) => at(`types.${name}.${f}`, () => {
-        if (!NAME.test(f) || KEYWORDS.has(f)) throw new JetError(`invalid field name '${f}'`);
-        if (typeof ts !== "string") throw new JetError("expected a type string");
-        return { name: f, type: parseType(ts, recordNames) };
-      })));
-    }
-    const state = new Map();
-    const visit = (name, path) => {
-      if (state.get(name) === 2) return;
-      if (state.get(name) === 1) {
-        throw new JetError(`types.${name}: record cycle: ${[...path, name].join(" -> ")}`);
-      }
-      state.set(name, 1);
-      for (const f of this.records.get(name)) {
-        // A record directly containing itself could never be built; list<Self> is fine.
-        if (this.records.has(f.type)) visit(f.type, [...path, name]);
-      }
-      state.set(name, 2);
-    };
-    for (const name of recordNames) visit(name, []);
-
-    const globals = new Map();
-    const customs = new Map();
-    for (const [name, def] of Object.entries(options.functions ?? {})) {
-      if (!def || typeof def.fn !== "function") throw new JetError(`function '${name}': expected { sig, fn }`);
-      customs.set(name, { ...parseCustomSig(name, def.sig, recordNames), fn: def.fn });
-    }
-    const checker = new Checker(this.records, globals, customs);
-
-    // Inputs
-    this.inputs = [];
-    for (const [name, spec] of Object.entries(p.inputs === undefined ? {} : obj(p.inputs, "inputs"))) {
-      const where = `inputs.${name}`;
-      declare(name, where);
-      const input = at(where, () => {
-        if (typeof spec !== "string") throw new JetError('expected a type string, e.g. "int" or "bool = false"');
-        const eq = spec.indexOf("=");
-        const type = parseType(eq < 0 ? spec : spec.slice(0, eq), recordNames);
-        let fallback;
-        if (eq >= 0) {
-          try {
-            checker.constant = true;
-            fallback = checker.check(parse(spec.slice(eq + 1)), new Map());
-          } catch (e) {
-            if (e instanceof JetError && e.pos !== undefined) e.pos += eq + 1;
-            throw e;
-          } finally {
-            checker.constant = false;
-          }
-          if (!assignable(fallback.t, type)) {
-            throw new JetError(`expected ${type} but got ${fallback.t}`, eq + 1);
-          }
-        }
-        return { name, type, fallback };
-      });
-      globals.set(name, { slot: globals.size, type: input.type });
-      this.inputs.push(input);
-    }
-
-    // Steps: parse all of them, then check and evaluate in dependency order.
-    // (JSON objects are unordered, so declaration order means nothing.)
-    const asts = new Map();
-    for (const [name, src] of Object.entries(obj(p.steps, "steps"))) {
-      declare(name, `steps.${name}`);
-      asts.set(name, at(`steps.${name}`, () => {
-        if (typeof src !== "string") throw new JetError("expected an expression string");
-        return parse(src);
-      }));
-    }
-    const refs = (a, out) => {
-      if (a.k === "name" && asts.has(a.name)) out.add(a.name);
-      for (const key of ["l", "r", "arg", "obj", "index", "c", "a", "b", "body"]) if (a[key]) refs(a[key], out);
-      for (const key of ["items", "args"]) if (a[key]) a[key].forEach((x) => refs(x, out));
-      return out;
-    };
-    this.steps = [];
-    const stepState = new Map();
-    const addStep = (name, path) => {
-      if (stepState.get(name) === 2) return;
-      if (stepState.get(name) === 1) {
-        const cycle = [...path.slice(path.indexOf(name)), name].join(" -> ");
-        const e = new JetError(`steps.${name}: circular reference: ${cycle}`);
-        e.where = `steps.${name}`;
-        throw e;
-      }
-      stepState.set(name, 1);
-      for (const d of [...refs(asts.get(name), new Set())].sort()) addStep(d, [...path, name]);
-      const node = at(`steps.${name}`, () => {
-        const n = checker.check(asts.get(name), new Map());
-        if (n.t.includes("?")) throw new JetError("cannot infer the element type of '[]' here", 0);
-        return n;
-      });
-      globals.set(name, { slot: globals.size, type: node.t });
-      this.steps.push(node);
-      stepState.set(name, 2);
-    };
-    for (const name of [...asts.keys()].sort()) addStep(name, []);
-
-    // Outputs
-    this.outputs = at("outputs", () => {
-      if (!Array.isArray(p.outputs)) throw new JetError("expected a list of names");
-      const seen = new Set();
-      return p.outputs.map((o, i) => at(`outputs[${i}]`, () => {
-        if (typeof o !== "string") throw new JetError("expected a name");
-        if (seen.has(o)) throw new JetError(`'${o}' is listed twice`);
-        seen.add(o);
-        const g = globals.get(o);
-        if (!g) throw new JetError(`unknown name '${o}'`);
-        return { name: o, slot: g.slot, type: g.type };
-      }));
-    });
-    this.localCount = checker.locals;
+    Object.assign(this, loaded.program);
   }
 
   /** Evaluate with an inputs object. Returns the outputs object. Throws JetRuntimeError. */
@@ -689,7 +832,7 @@ export class Program {
     const locals = new Array(this.localCount);
     for (const inp of this.inputs) {
       const v = Object.prototype.hasOwnProperty.call(inputs, inp.name) ? inputs[inp.name] : undefined;
-      if (v !== undefined) env.push(validate(inp.type, v, inp.name, this.records));
+      if (v !== undefined) env.push(checkValue(inp.type, v, inp.name, this.records));
       else if (inp.fallback) env.push(ev(inp.fallback, env, locals));
       else fail(`missing input '${inp.name}'`);
     }
