@@ -4,7 +4,7 @@
 # include/jet/jet.hpp. Use it with FetchContent, add_subdirectory, or install it
 # and use find_package(jet). See docs/languages/cpp.md.
 cmake_minimum_required(VERSION 3.14)
-project(jet VERSION 0.2.1 LANGUAGES CXX) # x-release-please-version
+project(jet VERSION 0.2.2 LANGUAGES CXX) # x-release-please-version
 
 include(GNUInstallDirs)
 

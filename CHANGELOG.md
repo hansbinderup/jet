@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/hansbinderup/jet/compare/v0.2.1...v0.2.2) (2026-12-18)
+
+
+### Bug fixes
+
+* **js:** publish the npm package as @jet-lang/runtime ([a8f931e](https://github.com/hansbinderup/jet/commit/a8f931e930022c51e8f5250a124d6620b52b92d0))
+
 ## [0.2.1](https://github.com/hansbinderup/jet/compare/v0.2.0...v0.2.1) (2026-12-18)
 
 
