@@ -30,8 +30,9 @@ its inputs, then change either side and watch the outputs update.
 
 > **Load once, evaluate many.** Both steps are fast. Loading a rule parses and
 > type checks it, which takes tens to hundreds of microseconds. Evaluating the
-> loaded rule takes a few. So an app loads each rule once, when it arrives, and evaluates it on
-> every call. [How Jet runs](how-jet-runs.md) shows the pattern, and
+> loaded rule takes a few. The rule stays the same while the data changes: an
+> app loads each rule once, when it arrives, then evaluates it on every new
+> sensor reading, request or form change. [How Jet runs](how-jet-runs.md) shows the pattern, and
 > [Use cases](use-cases.md) shows where it fits.
 
 ## Why Jet

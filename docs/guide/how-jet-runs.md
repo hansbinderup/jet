@@ -6,6 +6,13 @@ fast: loading takes tens to hundreds of microseconds, evaluating a few. But
 loading does more work, so do it once per rule and keep the result, and
 evaluate as often as you like.
 
+The rule and the data change at different speeds. The rule, its expressions,
+changes rarely: when someone edits it. The inputs change all the time: every
+sensor reading, request, order or form field is new data. So the app loads
+the rule once and then feeds the same `Program` fresh inputs, again and again.
+Each evaluation gives a new result for the new data, and that part takes only
+a few microseconds.
+
 ![Load once, evaluate many: the server sends a rule, the app loads it once into a Program, then evaluates that Program on every call.](../assets/load-once.svg)
 
 A typical setup looks like this:
@@ -38,6 +45,10 @@ rule that is loaded again for every call is still fast, but spends most of its
 time loading instead of evaluating.
 
 ## Evaluate many times
+
+This is the part that runs all the time, and it is very fast: a few
+microseconds for a typical rule. Pass new inputs on every call, such as the
+latest sensor reading or the current basket, and get the result for that data.
 
 A loaded `Program` holds no state between calls and never changes. Evaluating
 only checks the inputs against their declared types and runs the steps: no
