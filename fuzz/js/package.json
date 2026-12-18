@@ -1,0 +1,9 @@
+{
+  "name": "jet-fuzz-js",
+  "private": true,
+  "description": "Jazzer.js harness for the JavaScript runtime; see fuzz/README.md",
+  "type": "module",
+  "devDependencies": {
+    "@jazzer.js/core": "^4.0.0"
+  }
+}

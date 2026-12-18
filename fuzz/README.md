@@ -1,0 +1,68 @@
+# Fuzzing
+
+Rules are uploaded to apps at runtime, so a runtime must survive any program
+and any inputs: it may reject them, but never crash, hang or throw the wrong
+kind of error. Each runtime has a fuzzer that checks this with random input,
+built from real rules and mutated by [libFuzzer](https://llvm.org/docs/LibFuzzer.html).
+
+```sh
+scripts/fuzz.sh cpp 60   # runtime, seconds
+```
+
+CI runs every fuzzer for a minute on each pull request (`.github/workflows/fuzz.yml`).
+To fuzz for longer, run the **Fuzz** workflow by hand from the Actions tab
+and set the number of seconds.
+
+## The contract
+
+Every harness checks the same four things, so a bug found in one runtime is
+a bug in the same terms everywhere:
+
+1. `validate` never throws, whatever the bytes.
+2. Loading a program throws only the runtime's load error (`jet::Error`,
+   `JetError`, `JetException`; an `Err` in Rust).
+3. `validate` reports no problems exactly when loading succeeds.
+4. `evaluate` throws only the runtime's runtime error.
+
+On top of that, the C++ fuzzer runs under AddressSanitizer and
+UndefinedBehaviorSanitizer and the Rust one under AddressSanitizer with
+overflow checks, so memory errors, undefined behaviour and panics count too.
+Every harness registers the same host functions (`limit`, `count_keys`,
+`bad_result`, `boom`), so rules that call them load everywhere.
+
+## Input format
+
+One input is the program's JSON text, optionally followed by a NUL byte and
+the inputs as JSON text (`{}` when there is no NUL). The same files work for
+every fuzzer.
+
+`make-seeds.py` writes the starting corpus to `build/fuzz/seeds/`: one file
+per program and inputs pair from `conformance/cases/`, `demo/examples/` and
+`examples/`, plus everything in `regressions/`. It also writes
+`build/fuzz/jet.dict`, the keywords, operators and method names from the
+spec, which libFuzzer splices into inputs.
+
+## When a fuzzer finds a bug
+
+The input is saved as `build/fuzz/crashes/<lang>-crash-<sha1>` (in CI, as the
+`fuzz-crash-<lang>` artifact). Replay it by passing the file instead of the
+corpus directories, for example
+`build/fuzz-cpp/fuzz-cpp build/fuzz/crashes/cpp-crash-...`.
+
+Fix the bug, add a conformance case if the behaviour is part of the
+language, and copy the input into `regressions/` with a name that says what
+it was. Keep it under 4 KB (the fuzzers' `-max_len`). Every fuzzer runs every
+regression before it starts mutating.
+
+## Per runtime
+
+| Runtime | Harness | Engine | Needs |
+|---|---|---|---|
+| C++ | `cpp/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
+| JavaScript | `js/fuzz.js` | [Jazzer.js](https://github.com/CodeIntelligenceTesting/jazzer.js) | Node.js 20+ (installed by the script) |
+| Python | `python/fuzz.py` | [Atheris](https://github.com/google/atheris) | `pip install atheris` |
+| C# | `csharp/Program.cs` | [SharpFuzz](https://github.com/Metalnem/sharpfuzz) and libfuzzer-dotnet | .NET 8 SDK, clang (the script installs SharpFuzz and builds libfuzzer-dotnet) |
+| Rust | `rust/fuzz_targets/jet.rs` | [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), ASan | nightly Rust, `cargo install cargo-fuzz` |
+
+The corpus each fuzzer grows is kept in `build/fuzz/corpus-<lang>`; CI
+caches it, so coverage builds up from run to run.

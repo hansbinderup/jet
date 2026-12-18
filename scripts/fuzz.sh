@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|js|python|csharp|rust> [seconds, default 60]
+#
+# Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
+# harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
+# runs first, so an old bug that comes back fails straight away.
+#
+# The corpus the fuzzer grows is kept in build/fuzz/corpus-<lang> (CI caches it between runs).
+# An input that breaks the contract is saved as build/fuzz/crashes/<lang>-crash-<sha1> and the
+# script exits non-zero. See fuzz/README.md for what each runtime needs installed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+lang=${1:?usage: scripts/fuzz.sh <cpp|js|python|csharp|rust> [seconds]}
+seconds=${2:-60}
+out=build/fuzz
+corpus=$out/corpus-$lang
+mkdir -p "$corpus" "$out/crashes"
+
+python3 generator/generate.py "$lang" >/dev/null
+python3 fuzz/make-seeds.py "$out"
+
+# Flags every libFuzzer-based driver understands.
+flags=(-dict="$out/jet.dict" -max_total_time="$seconds" -max_len=4096 -timeout=10
+       -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix="$out/crashes/$lang-")
+
+case "$lang" in
+  cpp)
+    CXX=${CXX:-clang++} cmake -S fuzz/cpp -B build/fuzz-cpp >/dev/null
+    cmake --build build/fuzz-cpp
+    build/fuzz-cpp/fuzz-cpp "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  js)
+    npm --prefix fuzz/js install --no-save --no-package-lock --silent
+    fuzz/js/node_modules/.bin/jazzer fuzz/js/fuzz.js "$corpus" "$out/seeds" \
+      --includes jet.js --sync -- "${flags[@]}"
+    ;;
+  python)
+    python3 fuzz/python/fuzz.py "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  csharp)
+    # SharpFuzz instruments the runtime assembly; libfuzzer-dotnet drives it. libfuzzer-dotnet is
+    # one small C++ file, built here from a pinned commit rather than downloaded as a binary.
+    tools=build/tools
+    if [ ! -x "$tools/sharpfuzz" ]; then
+      dotnet tool install --tool-path "$tools" SharpFuzz.CommandLine --version 2.3.0
+    fi
+    if [ ! -x "$tools/libfuzzer-dotnet" ]; then
+      rev=bd39d4e88d715ab460a929943645be2a186cde52
+      curl -fsSL -o "$tools/libfuzzer-dotnet.cc" \
+        "https://raw.githubusercontent.com/Metalnem/libfuzzer-dotnet/$rev/libfuzzer-dotnet.cc"
+      ${CXX:-clang++} -fsanitize=fuzzer -O1 "$tools/libfuzzer-dotnet.cc" -o "$tools/libfuzzer-dotnet"
+    fi
+    rm -rf build/fuzz-csharp  # SharpFuzz instruments in place, so start from a fresh build
+    dotnet build --nologo -v quiet -c Release -o build/fuzz-csharp fuzz/csharp
+    "$tools/sharpfuzz" build/fuzz-csharp/JetLang.Runtime.dll
+    "$tools/libfuzzer-dotnet" --target_path=build/fuzz-csharp/Fuzz "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  rust)
+    # Needs a nightly toolchain and `cargo install cargo-fuzz`. Builds with ASan and overflow checks.
+    cargo +nightly fuzz run --fuzz-dir fuzz/rust jet "$corpus" "$out/seeds" -- "${flags[@]}"
+    ;;
+  *)
+    echo "unknown runtime '$lang'" >&2
+    exit 2
+    ;;
+esac

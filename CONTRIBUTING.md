@@ -39,6 +39,14 @@ npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
 ```
 
+Every runtime also has a fuzzer that throws random rules and inputs at it,
+and CI runs the C++ suite under AddressSanitizer and UBSan. See
+[fuzz/README.md](fuzz/README.md).
+
+```sh
+scripts/fuzz.sh cpp 60   # or js, python, csharp, rust; the number is seconds
+```
+
 ## Add an operator or method
 
 Say you want `xs.max()` for lists of numbers.
@@ -106,6 +114,8 @@ Copy the JavaScript pack (the smallest) and translate it:
      up in `@@RESOLVE@@`, then applying the result rule (`$0`, `el$0`,
      `join$0$1`, `list$fn`, or a literal type). See `generator/resolve.py`.
    * order steps by dependency and reject circular references
+   * cap nesting at `@@MAX_DEPTH@@` levels: expressions, types and input
+     data (see "Limits" in SPEC.md), so no rule can exhaust the stack
    * validate inputs, evaluate (the generated `@@EVAL_CASES@@` calls your
      ops), and convert outputs back to JSON
 3. **`langs/<lang>/pack.json`**: the template and output names, plus a few
@@ -117,6 +127,9 @@ Copy the JavaScript pack (the smallest) and translate it:
    does this to keep its ops private).
 4. **A conformance runner** under `conformance/` that loads every case and
    compares outputs (numbers by value). Add it to CI.
+5. **A fuzz harness** under `fuzz/<lang>/` that checks the shared contract
+   (see [fuzz/README.md](fuzz/README.md)), and a case for it in
+   `scripts/fuzz.sh` and `.github/workflows/fuzz.yml`.
 
 The new runtime is done when it passes every conformance case.
 

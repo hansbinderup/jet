@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- SharpFuzz harness for the C# runtime; run it with scripts/fuzz.sh csharp. See fuzz/README.md. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="runtime/**" />
+    <PackageReference Include="SharpFuzz" Version="2.3.0" />
+    <ProjectReference Include="runtime/JetRuntime.csproj" />
+  </ItemGroup>
+</Project>
