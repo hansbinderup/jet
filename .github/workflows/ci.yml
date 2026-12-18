@@ -1,15 +1,14 @@
 name: CI
 
+# Runs on pull requests only: main is protected, so everything on it has
+# already passed here.
 on:
-  push:
-    branches: [main]
   pull_request:
 
 jobs:
   # Releases are built from commit messages (see release.yml), and PRs are
   # rebase-merged, so every commit in a PR needs a conventional commit subject.
   commits:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
