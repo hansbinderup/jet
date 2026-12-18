@@ -1,6 +1,7 @@
 # Working on Jet
 
-Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`).
+Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
+`jet_runtime.py`).
 This repository is how they are made:
 
 ```
@@ -17,6 +18,7 @@ Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler.
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
+npm run test:python # generate jet_runtime.py and run the suite
 ```
 
 ## Add an operator or method
@@ -67,7 +69,7 @@ understands them. Anything between `jet:ide-only:begin` and
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js` and `npm run test:cpp`.** If a language is missing
+**4. Run `npm run test:js`, `npm run test:cpp` and `npm run test:python`.** If a language is missing
 the implementation, the generator stops and names it:
 
 ```
@@ -91,7 +93,10 @@ Copy the JavaScript pack (the smallest) and translate it:
 3. **`langs/<lang>/pack.json`**: the template and output names, plus a few
    format strings that tell the generator how to call an op, pass a lazy or
    lambda argument, and extract `bool/int/double/string/list` from a runtime
-   value.
+   value. `bools` sets how `true` and `false` are written (Python: `True`,
+   `False`). A slot that starts an indented template line is indented as a
+   block, so a pack can splice `ops` into a function body (the Python pack
+   does this to keep its ops private).
 4. **A conformance runner** under `conformance/` that loads every case and
    compares outputs (numbers by value). Add it to CI.
 
@@ -136,7 +141,8 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 
 Every language is released together with one version, since they all
 implement the same spec. The version lives in `version.txt`,
-`packages/js/package.json`, `packages/cpp/CMakeLists.txt` and the CMake
+`packages/js/package.json`, `packages/python/pyproject.toml`,
+`packages/cpp/CMakeLists.txt` and the CMake
 snippet in `docs/languages/cpp.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
@@ -149,10 +155,13 @@ Release assets:
 | `jet-cpp-X.Y.Z.tar.gz` | C++ CMake package (`jet::jet`), for FetchContent, find_package, vcpkg, Conan |
 | `jet.js` | JavaScript single module |
 | `jet-lang-runtime-X.Y.Z.tgz` | the npm package, as published |
+| `jet_runtime.py` | Python single module |
+| `jet_lang_runtime-X.Y.Z-py3-none-any.whl`, `jet_lang_runtime-X.Y.Z.tar.gz` | the PyPI package (`jet-lang-runtime`), as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
-`packages/*/example` can install, compile and run against them.
+`packages/*/example` can install, compile and run against them. Building the
+Python package needs `pip install build`.
 
 ### One-time setup
 
@@ -175,6 +184,12 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
      add GitHub Actions with repository `hansbinderup/jet` and workflow
      `release.yml`, and delete the token and the `NPM_TOKEN` secret. Later
      releases publish without a token, with provenance.
+- **PyPI**: PyPI allows trusted publishing before the first upload. On
+  pypi.org, under *Your projects > Publishing*, add a pending publisher:
+  project `jet-lang-runtime`, owner `hansbinderup`, repository `jet`, workflow
+  `release.yml`, no environment. Then set the repository variable
+  `PYPI_PUBLISH` to `true`. The next release creates the project and uploads
+  the wheel and sdist.
 
 ### Adding a language package
 
