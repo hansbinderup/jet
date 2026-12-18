@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0](https://github.com/hansbinderup/jet/compare/v0.2.2...v0.3.0) (2026-12-18)
+
+
+### Features
+
+* **python:** add the Python runtime ([bbc5449](https://github.com/hansbinderup/jet/commit/bbc5449d267246d3e7298ec8640a331624c1f9bf))
+* **python:** package jet-lang-runtime for PyPI ([371660b](https://github.com/hansbinderup/jet/commit/371660b63aee4daf7d1da3e3f97b90a482466392))
+
+
+### Documentation
+
+* **python:** add the Python guide ([cd8654a](https://github.com/hansbinderup/jet/commit/cd8654a957368dacbf50ca88d35bcc58e12b4fcb))
+
 ## [0.2.2](https://github.com/hansbinderup/jet/compare/v0.2.1...v0.2.2) (2026-12-18)
 
 
