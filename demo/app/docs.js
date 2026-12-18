@@ -3,9 +3,9 @@
 // such as "0.5.0"; the list of published versions is read from ../versions.json on GitHub Pages.
 
 const CODE_LANGS = { js: "js", javascript: "js", mjs: "js", ts: "js", typescript: "js", python: "python", py: "python",
-  cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
+  cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", rust: "rust", rs: "rust", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
 const LANG_LABELS = { json: "JSON", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", python: "Python", py: "Python",
-  cpp: "C++", csharp: "C#", cs: "C#", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML" };
+  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML" };
 
 /** Shell and similar: comments only. */
 function highlightShell(src) {

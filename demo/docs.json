@@ -22,7 +22,8 @@
         { "id": "javascript", "file": "docs/languages/javascript.md", "label": "JavaScript" },
         { "id": "python", "file": "docs/languages/python.md", "label": "Python" },
         { "id": "cpp", "file": "docs/languages/cpp.md", "label": "C++" },
-        { "id": "dotnet", "file": "docs/languages/csharp.md", "label": ".NET" }
+        { "id": "dotnet", "file": "docs/languages/csharp.md", "label": ".NET" },
+        { "id": "rust", "file": "docs/languages/rust.md", "label": "Rust" }
       ]
     },
     {
