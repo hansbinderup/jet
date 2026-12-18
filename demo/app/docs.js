@@ -175,6 +175,7 @@ const docs = {
       h.insertAdjacentHTML("beforeend", ` <a class="h-anchor" href="#docs/${esc(page.id)}/${esc(id)}" aria-label="Link to this section">#</a>`);
     }
     for (const t of prose.querySelectorAll("table")) t.classList.add("doc-table");
+    this.enhanceCards(prose);
     this.enhanceCode(prose);
     this.renderToc(page);
     this.banner();
@@ -212,6 +213,63 @@ const docs = {
     el.querySelector("button")?.addEventListener("click", (e) => versions.go(e.target.dataset.version));
   },
 
+  /** A list where every item starts with a bold link ("- **[Title](#x)**: text") becomes a grid of cards. */
+  enhanceCards(root) {
+    for (const ul of root.querySelectorAll("ul")) {
+      const items = [...ul.children];
+      const lead = (li) => {
+        const strong = li.firstChild;
+        return strong?.tagName === "STRONG" && strong.children.length === 1 && strong.firstElementChild.tagName === "A"
+          && strong.textContent === strong.firstElementChild.textContent;
+      };
+      if (items.length < 2 || !items.every(lead)) continue;
+      ul.className = "card-grid";
+      for (const li of items) {
+        const a = li.firstElementChild.firstElementChild;
+        li.firstElementChild.remove();
+        const text = li.innerHTML.replace(/^\s*:\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+        li.innerHTML = `<a class="use-card" href="${esc(a.getAttribute("href"))}"><strong>${a.innerHTML}${icon("right")}</strong><span>${text}</span></a>`;
+      }
+    }
+  },
+
+  /** Adjacent code blocks marked "tab" (```js tab) become one card with a tab per language. */
+  codeTabs(pre, lang, src) {
+    const label = LANG_LABELS[lang] ?? lang.toUpperCase();
+    let group = pre.previousElementSibling;
+    if (!group?.classList.contains("doc-tabs")) {
+      group = document.createElement("div");
+      group.className = "snippet doc-snippet doc-tabs";
+      group.innerHTML = `<div class="snippet-head"><div class="code-tabs" role="tablist" aria-label="Language"></div><span class="snippet-actions">
+        <button type="button" class="btn btn-ghost btn-xs" data-act="copy">${icon("copy")}Copy</button></span></div>`;
+      pre.before(group);
+      group.querySelector('[data-act="copy"]').addEventListener("click", () => {
+        copyText(group.querySelector("pre.code-block:not([hidden])").dataset.src, "Copied");
+      });
+      group.querySelector(".code-tabs").addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-lang]");
+        if (!b) return;
+        prefs.set("docs-lang", b.dataset.lang);
+        for (const g of document.querySelectorAll(".doc-tabs")) this.showTab(g, b.dataset.lang);
+      });
+    }
+    pre.dataset.src = src;
+    group.querySelector(".code-tabs").insertAdjacentHTML("beforeend",
+      `<button type="button" role="tab" data-lang="${esc(label)}">${esc(label)}</button>`);
+    group.append(pre);
+    this.showTab(group, prefs.get("docs-lang", ""));
+  },
+
+  showTab(group, label) {
+    const tabs = [...group.querySelectorAll(".code-tabs button")];
+    const pick = tabs.find((b) => b.dataset.lang === label) ?? tabs[0];
+    const pres = [...group.querySelectorAll("pre.code-block")];
+    tabs.forEach((b, k) => {
+      b.setAttribute("aria-selected", String(b === pick));
+      pres[k].hidden = b !== pick;
+    });
+  },
+
   enhanceCode(root) {
     let lastRule = null;
     for (const pre of [...root.querySelectorAll("pre.code-block")]) {
@@ -219,6 +277,12 @@ const docs = {
       const meta = pre.dataset.meta || "";
       const src = pre.textContent;
       pre.innerHTML = highlightBlock(src, lang);
+
+      if (meta === "tab") {
+        this.codeTabs(pre, lang, src);
+        lastRule = null;
+        continue;
+      }
 
       if (meta === "inputs" && lastRule) {
         lastRule.inputs = src;

@@ -159,9 +159,33 @@ def load_docs(site_version: str) -> dict:
             return f"{repo}/{kind}/{ref}/{target}" + (f"#{frag}" if frag else "")
         return link
 
+    svg_ids: dict[str, str] = {}
+
+    def imager(file: str):
+        def image(src: str, alt: str):
+            # Local SVGs (diagrams in docs/assets) are inlined, so they render in the single-page site
+            # the same as on GitHub. Other images show only their alt text.
+            if re.match(r"^[a-z]+:", src) or not src.endswith(".svg"):
+                return None
+            target = posixpath.normpath(posixpath.join(posixpath.dirname(file), src))
+            path = ROOT / target
+            if not path.is_file():
+                problems.append(f"{file}: image not found: {src}")
+                return None
+            svg = path.read_text(encoding="utf-8")
+            svg = re.sub(r"^\s*<\?xml[^>]*>\s*", "", svg)
+            if "<script" in svg or not svg.startswith("<svg"):
+                problems.append(f"{file}: {src} must be a plain SVG without scripts")
+                return None
+            for sid in re.findall(r'\sid="([^"]+)"', svg):    # every inlined SVG lands in one page
+                if svg_ids.setdefault(sid, target) != target:
+                    problems.append(f"{target}: id '{sid}' is also used in {svg_ids[sid]}; give each SVG its own id prefix")
+            return re.sub(r"^<svg([^>]*?)\s(?:width|height)=\"[^\"]*\"([^>]*?)\s(?:width|height)=\"[^\"]*\"", r"<svg\1\2", svg, count=1).strip()
+        return image
+
     out = []
     for p in pages:
-        doc = markdown.render(p["body"], linker(p["file"]))
+        doc = markdown.render(p["body"], linker(p["file"]), imager(p["file"]))
         out.append({
             "id": p["id"], "title": p["title"], "label": p["label"], "section": p["section"],
             "html": re.sub(r'<h([1-6]) id="', r'<h\1 id="d-', doc.html),   # page ids stay clear of the app's own

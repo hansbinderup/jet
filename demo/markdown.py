@@ -2,11 +2,13 @@
 
 It covers what the repository's Markdown uses: ATX headings, paragraphs, fenced
 code, pipe tables, nested bullet and numbered lists, block quotes, rules, code
-spans, links, bold and italics. Raw HTML is escaped, not passed through.
+spans, links, images, bold and italics. Raw HTML is escaped, not passed through.
 
-    render(text, link=fn) -> Doc(html, headings, text)
+    render(text, link=fn, image=fn) -> Doc(html, headings, text)
 
 `link(url)` rewrites every link target (return None to keep it as written).
+`image(src, alt)` returns the HTML for an image, or None to show only its alt
+text. A paragraph that is just one image becomes a <figure>.
 Headings get GitHub-style ids, so "5a. Host functions" becomes
 "5a-host-functions" and links written for GitHub keep working.
 """
@@ -19,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 LinkFn = Callable[[str], Optional[str]]
+ImageFn = Callable[[str, str], Optional[str]]
 
 
 @dataclass
@@ -54,8 +57,9 @@ class _Inline:
     CODE = re.compile(r"(`+)(.+?)\1", re.S)
     LINK = re.compile(r"(!?)\[((?:[^\[\]]|\[[^\]]*\])*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 
-    def __init__(self, link: LinkFn):
+    def __init__(self, link: LinkFn, image: ImageFn):
         self.link = link
+        self.image = image
 
     def __call__(self, text: str) -> str:
         # Code spans and links are swapped for placeholders first, so nothing inside them is touched.
@@ -74,8 +78,9 @@ class _Inline:
         text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|<>])", lambda m: keep(html.escape(m.group(1))), text)
 
         def link(m: re.Match) -> str:
-            if m.group(1):                       # images are left out of the site
-                return keep(html.escape(m.group(2)))
+            if m.group(1):
+                img = self.image(m.group(3), m.group(2))
+                return keep(img if img is not None else html.escape(m.group(2)))
             url = m.group(3)
             new = self.link(url)
             href = url if new is None else new
@@ -125,8 +130,8 @@ FENCE = re.compile(r"^( *)(```+|~~~+)\s*([\w+#.-]*)\s*(.*)$")
 
 
 class _Blocks:
-    def __init__(self, link: LinkFn):
-        self.inline = _Inline(link)
+    def __init__(self, link: LinkFn, image: ImageFn):
+        self.inline = _Inline(link, image)
         self.headings: list[Heading] = []
         self.ids: dict[str, int] = {}
         self.sections: list[dict] = [{"id": "", "title": "", "text": []}]
@@ -214,7 +219,11 @@ class _Blocks:
                 i += 1
             text = " ".join(para)
             self.add_text(strip_inline(text))
-            out.append(f"<p>{self.inline(text)}</p>")
+            body = self.inline(text)
+            if _Inline.LINK.fullmatch(text) and text.startswith("!") and body.startswith("<"):
+                out.append(f'<figure class="doc-figure">{body}</figure>')
+            else:
+                out.append(f"<p>{body}</p>")
         return "\n".join(out)
 
     def list(self, lines: list[str], i: int, indent: int) -> tuple[int, str]:
@@ -270,10 +279,10 @@ class _Blocks:
         return i, f"<{tag}{attr}>" + "".join(items) + f"</{tag}>"
 
 
-def render(text: str, link: LinkFn = lambda url: None) -> Doc:
+def render(text: str, link: LinkFn = lambda url: None, image: ImageFn = lambda src, alt: None) -> Doc:
     """Markdown to HTML."""
     lines = text.replace("\r\n", "\n").replace("\t", "    ").split("\n")
-    b = _Blocks(link)
+    b = _Blocks(link, image)
     out = b.render(lines)
     sections = [{**sec, "text": " ".join(sec["text"])} for sec in b.sections if sec["text"] or sec["id"]]
     return Doc(out, b.headings, sections)
