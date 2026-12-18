@@ -1,7 +1,7 @@
 // Examples view: pick an example, edit the raw rule and inputs, see the outputs.
 
 const play = { example: null, tab: "out", timer: 0 };
-const rules = new Editor($("rules-editor"), { exprKeys: true, label: "Rules (Jet program JSON)", onChange: playEdited });
+const rules = new Editor($("rules-editor"), { exprKeys: true, label: "Rules (Jet program JSON)", onChange: playEdited, complete: (text, pos) => completer.complete(text, pos) });
 const inputs = new Editor($("inputs-editor"), { label: "Inputs (JSON)", onChange: playEdited });
 
 function playEdited() {

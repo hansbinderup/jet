@@ -35,7 +35,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 OUT = ROOT / "dist" / "demo" / "jet-sandbox.html"
 # The page's scripts, in load order. They share one module scope.
-APP_FILES = ["common.js", "result.js", "playground.js", "builder.js", "reference.js", "runtimes.js", "docs.js", "search.js", "main.js"]
+APP_FILES = ["common.js", "autocomplete.js", "result.js", "playground.js", "builder.js", "reference.js", "runtimes.js", "docs.js", "search.js", "main.js"]
 # Hashes the page itself handles (see demo/app/main.js); docs may link to them as "#reference" etc.
 SITE_ROUTES = ("examples", "build", "reference", "use", "docs")
 
@@ -236,7 +236,10 @@ def main() -> int:
     functions = (DEMO / "functions.js").read_text(encoding="utf-8")
     spec = json.loads((ROOT / "spec" / "jet.spec.json").read_text(encoding="utf-8"))
     show_examples(spec)
-    app = "\n".join(f"// ---- demo/app/{name} ----\n" + (DEMO / "app" / name).read_text(encoding="utf-8") for name in APP_FILES)
+    # editor/completion.js is shared with other editors; here it lives in its own scope as JetCompletion.
+    completion = as_script((ROOT / "editor" / "completion.js").read_text(encoding="utf-8"))
+    app = f"// ---- editor/completion.js ----\nconst JetCompletion = (() => {{\n{completion}\nreturn {{ createCompleter }};\n}})();\n"
+    app += "\n".join(f"// ---- demo/app/{name} ----\n" + (DEMO / "app" / name).read_text(encoding="utf-8") for name in APP_FILES)
 
     examples = []
     for path in sorted((DEMO / "examples").glob("*.json")):

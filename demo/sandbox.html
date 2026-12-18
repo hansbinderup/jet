@@ -192,6 +192,43 @@
   .t-exstr { color: var(--syn-exstr); }
   .t-op { color: #fda4af; }
 
+  /* ---------- code completion popup (demo/app/autocomplete.js) ---------- */
+  .ac {
+    position: fixed; z-index: 60; width: 440px; max-width: calc(100vw - 16px);
+    background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px;
+    box-shadow: 0 12px 32px rgba(2, 6, 23, 0.6); overflow: hidden; font: 13px/1.4 var(--font-mono);
+  }
+  .ac[hidden] { display: none; }
+  .ac-list { list-style: none; margin: 0; padding: 4px; max-height: 232px; overflow-y: auto; }
+  .ac-list li {
+    display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 5px;
+    color: var(--fg-2); cursor: pointer; white-space: nowrap;
+  }
+  .ac-list li[aria-selected="true"] { background: var(--surface-2); color: var(--fg); box-shadow: inset 2px 0 0 var(--accent); }
+  .ac-label { flex: none; }
+  .ac-label b { color: var(--accent-hover); font-weight: 600; }
+  .ac-detail { margin-left: auto; padding-left: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-muted); font-size: 12px; }
+  .ac-kind {
+    flex: none; display: inline-grid; place-items: center; min-width: 22px; height: 18px; padding: 0 3px; border-radius: 4px;
+    font-size: 10.5px; font-weight: 700; color: #0b1220; background: var(--fg-muted);
+  }
+  .ac-kind.k-method, .ac-kind.k-function { background: var(--syn-method); }
+  .ac-kind.k-field, .ac-kind.k-key { background: var(--syn-key); }
+  .ac-kind.k-variable { background: var(--syn-lit); }
+  .ac-kind.k-input { background: var(--syn-num); }
+  .ac-kind.k-step { background: var(--syn-str); }
+  .ac-kind.k-keyword { background: var(--syn-kw); }
+  .ac-kind.k-type, .ac-kind.k-record { background: var(--syn-exstr); }
+  .ac-doc { border-top: 1px solid var(--border); padding: 8px 12px 10px; background: var(--surface-2); font: 12.5px/1.5 var(--font-sans); color: var(--fg-2); }
+  .ac-doc[hidden] { display: none; }
+  .ac-doc p { margin: 4px 0 0; }
+  .ac-sig { display: flex; flex-direction: column; gap: 2px; }
+  .ac-sig code, .ac-ex code { font: 12px var(--font-mono); color: var(--fg); }
+  .ac-ex { margin-top: 6px; display: flex; gap: 8px; align-items: baseline; }
+  .ac-ex span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
+  @media (prefers-reduced-motion: no-preference) { .ac:not([hidden]) { animation: ac-in 90ms ease-out; } }
+  @keyframes ac-in { from { opacity: 0; transform: translateY(-2px); } }
+
   /* ---------- result ---------- */
   .tabs { display: flex; gap: 2px; }
   .tab {

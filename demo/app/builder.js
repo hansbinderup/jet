@@ -37,6 +37,10 @@ const builder = {
     $("builder").addEventListener("change", (e) => this.onInput(e, true));
     $("builder").addEventListener("click", (e) => this.onClick(e));
     $("builder").addEventListener("keydown", (e) => this.onKey(e));
+    attachCompletion($("builder"), ".expr-in", (text, pos, field) => {
+      const step = this.state.steps[Number(field.dataset.f.split(".")[1])];
+      return completer.completeExpression(text, pos, { ...this.program(), step: step?.name.trim() });
+    });
     $("builder").addEventListener("focusin", (e) => {
       const row = e.target.closest("[data-step]");
       if (row && Number(row.dataset.step) !== this.focusStep) {
