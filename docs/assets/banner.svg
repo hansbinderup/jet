@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="t d">
+  <title id="t">Jet</title>
+  <desc id="d">Jet: readable logic in JSON. Example step: "fee": "if free_ship then 0 else 39"</desc>
+  <defs>
+    <radialGradient id="glow" cx="18%" cy="30%" r="70%">
+      <stop offset="0" stop-color="#22c55e" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#22c55e" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#1f2a44" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="16" fill="#0b1120"/>
+  <rect width="1200" height="320" rx="16" fill="url(#grid)" opacity="0.55"/>
+  <rect width="1200" height="320" rx="16" fill="url(#glow)"/>
+
+  <g font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+    <text x="72" y="150" fill="#f1f5f9" font-size="96" font-weight="700" letter-spacing="-2">Jet<tspan fill="#22c55e">.</tspan></text>
+    <text x="76" y="200" fill="#94a3b8" font-size="26">Readable logic in JSON.</text>
+    <text x="76" y="236" fill="#94a3b8" font-size="26">Write it by hand, evaluate it anywhere.</text>
+  </g>
+
+  <g transform="translate(620 70)">
+    <rect width="510" height="180" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <circle cx="22" cy="20" r="5" fill="#475569"/><circle cx="40" cy="20" r="5" fill="#475569"/><circle cx="58" cy="20" r="5" fill="#475569"/>
+    <g font-family="'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="17" font-variant-ligatures="none" xml:space="preserve" style="font-variant-ligatures:none">
+      <text x="24" y="66"><tspan fill="#64748b">"</tspan><tspan fill="#93c5fd">total</tspan><tspan fill="#64748b">": "</tspan><tspan fill="#e2e8f0">orders.</tspan><tspan fill="#67e8f9">map</tspan><tspan fill="#e2e8f0">(o =&gt; o.price).</tspan><tspan fill="#67e8f9">sum</tspan><tspan fill="#e2e8f0">()</tspan><tspan fill="#64748b">",</tspan></text>
+      <text x="24" y="100"><tspan fill="#64748b">"</tspan><tspan fill="#93c5fd">free</tspan><tspan fill="#64748b">":  "</tspan><tspan fill="#e2e8f0">is_member || total &gt;= </tspan><tspan fill="#fdba74">500</tspan><tspan fill="#64748b">",</tspan></text>
+      <text x="24" y="134"><tspan fill="#64748b">"</tspan><tspan fill="#93c5fd">fee</tspan><tspan fill="#64748b">":   "</tspan><tspan fill="#f472b6">if</tspan><tspan fill="#e2e8f0"> free </tspan><tspan fill="#f472b6">then</tspan><tspan fill="#fdba74"> 0 </tspan><tspan fill="#f472b6">else</tspan><tspan fill="#fdba74"> 39</tspan><tspan fill="#64748b">"</tspan></text>
+      <text x="24" y="162" fill="#22c55e" font-size="14">✓ fee = 39</text>
+    </g>
+  </g>
+</svg>

@@ -1,15 +1,16 @@
 <div align="center">
 
-# Jet
-
-**Readable logic in JSON. Write rules by hand, ship them to any device, evaluate them anywhere.**
+<img src="docs/assets/banner.svg" alt="Jet: readable logic in JSON. Write it by hand, evaluate it anywhere." width="100%">
 
 [![CI](https://github.com/hansbinderup/jet/actions/workflows/ci.yml/badge.svg)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver)](https://github.com/hansbinderup/jet/releases)
+[![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver&color=22c55e)](https://github.com/hansbinderup/jet/releases)
+[![Sandbox](https://img.shields.io/badge/sandbox-live-22c55e)](https://hansbinderup.github.io/jet/)
 
-[**Try it in the browser**](https://hansbinderup.github.io/jet/) ·
+<a href="https://hansbinderup.github.io/jet/"><img src="https://img.shields.io/badge/Try%20Jet%20in%20your%20browser-%E2%86%92-22c55e?style=for-the-badge&labelColor=0b1120" alt="Try Jet in your browser" height="36"></a>
+
 [Language reference](SPEC.md) ·
 [Languages](#languages) ·
+[Documentation](#documentation) ·
 [Contributing](CONTRIBUTING.md)
 
 </div>
@@ -47,11 +48,11 @@ every runtime loads the JSON directly: no compile step, no build server.
 
 | Language | Runtime | Needs | Status | Docs |
 |---|---|---|---|---|
-| **C++17** | [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp) | [nlohmann/json](https://github.com/nlohmann/json) | ✅ Available | [Guide](docs/languages/cpp.md) |
-| **JavaScript** | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | nothing | ✅ Available | [Guide](docs/languages/javascript.md) |
-| **.NET** | | | 🗓️ Planned | |
-| **Rust** | | | 🗓️ Planned | |
-| **Python** | | | 🗓️ Planned | |
+| **C++17** | [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp) | [nlohmann/json](https://github.com/nlohmann/json) | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/cpp.md) |
+| **JavaScript** | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | nothing | ![Available](https://img.shields.io/badge/available-22c55e) | [Guide](docs/languages/javascript.md) |
+| **.NET** | | | ![Planned](https://img.shields.io/badge/planned-475569) | |
+| **Rust** | | | ![Planned](https://img.shields.io/badge/planned-475569) | |
+| **Python** | | | ![Planned](https://img.shields.io/badge/planned-475569) | |
 
 Every runtime is a single file attached to each
 [release](https://github.com/hansbinderup/jet/releases). Want another
@@ -111,6 +112,16 @@ runtime in your browser. Pick an example, edit the rule or its inputs, and the
 outputs update as you type. The examples live in
 [`demo/examples/`](demo/examples); [demo/README.md](demo/README.md) shows how
 to add one.
+
+## Documentation
+
+| Guide | What's in it |
+|---|---|
+| [Language reference](SPEC.md) | Program format, types, every operator and method, errors |
+| [C++ guide](docs/languages/cpp.md) | Install, load and evaluate, errors, your own functions |
+| [JavaScript guide](docs/languages/javascript.md) | Install, load and evaluate, errors, your own functions |
+| [Sandbox examples](demo/README.md) | How the sandbox works and how to add an example |
+| [Contributing](CONTRIBUTING.md) | Adding an operator, adding a language, releasing |
 
 ## How it works
 
