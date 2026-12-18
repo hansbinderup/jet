@@ -118,6 +118,17 @@ outputs update as you type. The examples live in
 [`demo/examples/`](demo/examples); [demo/README.md](demo/README.md) shows how
 to add one.
 
+## Writing rules with AI
+
+The repository ships a [Claude Code](https://claude.com/claude-code) skill,
+[`.claude/skills/jet-rules`](.claude/skills/jet-rules/SKILL.md), that teaches
+an AI assistant to turn a description in words into a Jet rule. It covers the
+program shape, the functions, the usual mistakes, and a check script that
+validates the rule, evaluates sample inputs and prints a sandbox link to try
+the result. Open the repository in Claude Code and ask, e.g. "write a Jet rule
+that gives free shipping to members or orders over 500". Other assistants can
+read the same `SKILL.md` as instructions.
+
 ## Documentation
 
 | Guide | What's in it |
