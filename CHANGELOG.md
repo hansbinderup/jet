@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.4.0](https://github.com/hansbinderup/jet/compare/v0.3.0...v0.4.0) (2026-12-18)
+
+
+### Features
+
+* **cpp:** add a vcpkg port, jet-lang ([6f166d3](https://github.com/hansbinderup/jet/commit/6f166d38517e2c9917f8df7a4466fb1144e436a7))
+* **csharp:** add the C# runtime ([6975b5b](https://github.com/hansbinderup/jet/commit/6975b5bd374b0de634a489c7b87e138074ff9dbc))
+* **csharp:** package JetLang.Runtime for NuGet ([3e4def4](https://github.com/hansbinderup/jet/commit/3e4def4b78608818d61f90ba1f5914603efe3e62))
+
+
+### Documentation
+
+* **csharp:** add the .NET guide ([7c4507c](https://github.com/hansbinderup/jet/commit/7c4507c41df88642ad7c6326234c47834446b30f))
+* **demo:** add a "Use in your app" view with examples per runtime ([a6d066d](https://github.com/hansbinderup/jet/commit/a6d066d10fbea15efc5b9e8c885d001568dcb63b))
+* **demo:** show C# in the "Use in your app" view ([d675aca](https://github.com/hansbinderup/jet/commit/d675aca6d2fafcd4b10c7b348fdf1d2e62775af3))
+
 ## [0.3.0](https://github.com/hansbinderup/jet/compare/v0.2.2...v0.3.0) (2026-12-18)
 
 
