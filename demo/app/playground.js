@@ -146,8 +146,9 @@ function renderExampleList(filter = "") {
 
 function loadExample(ex, custom) {
   play.example = ex;
-  $("title").textContent = ex ? ex.title : "Shared rule";
-  $("summary").textContent = ex ? ex.summary : "Opened from a link. Edit it, then share it again.";
+  play.loaded = true;
+  $("title").textContent = ex ? ex.title : custom.title ?? "Shared rule";
+  $("summary").textContent = ex ? ex.summary : custom.summary ?? "Opened from a link. Edit it, then share it again.";
   $("reset").hidden = !ex;
   rules.value = custom ? custom.program : fmt(ex.program);
   inputs.value = custom ? custom.inputs : fmt(ex.inputs ?? {});

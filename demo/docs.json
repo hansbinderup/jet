@@ -1,0 +1,36 @@
+{
+  "repo": "https://github.com/hansbinderup/jet",
+  "site": "https://hansbinderup.github.io/jet/",
+  "sections": [
+    {
+      "title": "Getting started",
+      "pages": [
+        { "id": "introduction", "file": "docs/guide/introduction.md" },
+        { "id": "first-rule", "file": "docs/guide/first-rule.md" },
+        { "id": "writing-with-ai", "file": "docs/guide/writing-with-ai.md" }
+      ]
+    },
+    {
+      "title": "Language",
+      "pages": [
+        { "id": "spec", "file": "SPEC.md", "split": true, "label": "Overview" }
+      ]
+    },
+    {
+      "title": "Runtimes",
+      "pages": [
+        { "id": "javascript", "file": "docs/languages/javascript.md", "label": "JavaScript" },
+        { "id": "python", "file": "docs/languages/python.md", "label": "Python" },
+        { "id": "cpp", "file": "docs/languages/cpp.md", "label": "C++" },
+        { "id": "dotnet", "file": "docs/languages/csharp.md", "label": ".NET" }
+      ]
+    },
+    {
+      "title": "Project",
+      "pages": [
+        { "id": "changelog", "file": "CHANGELOG.md" },
+        { "id": "contributing", "file": "CONTRIBUTING.md", "label": "Contributing" }
+      ]
+    }
+  ]
+}

@@ -16,7 +16,7 @@ which runs the JavaScript runtime in the browser:
   [`spec/jet.spec.json`](spec/jet.spec.json), so it always matches the
   runtimes. Link one entry with `#reference/<name>`, e.g.
   [`#reference/sort_by`](https://hansbinderup.github.io/jet/#reference/sort_by).
-* [Examples](https://hansbinderup.github.io/jet/) runs worked rules that you
+* [Examples](https://hansbinderup.github.io/jet/#examples) runs worked rules that you
   can edit and share; their sources are in [`demo/examples/`](demo/examples).
 * [Build your own](https://hansbinderup.github.io/jet/#build) writes a program
   from a form and shows each step's value or error as you type.

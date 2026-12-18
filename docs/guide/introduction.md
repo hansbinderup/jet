@@ -1,0 +1,73 @@
+# Introduction
+
+Jet is a small, typed expression language that lives inside JSON. You write a
+rule as a JSON object: the **inputs** it takes, a few named **steps** that
+read like code, and the **outputs** to return. Every runtime loads that JSON
+directly and evaluates it. There is no compile step and no build server, so a
+rule can be edited in the cloud and sent to a device while it runs.
+
+```json
+{
+  "jet": "0.1",
+  "types":  { "Order": { "price": "double", "qty": "int" } },
+  "inputs": { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
+  "steps": {
+    "total":       "orders.map(o => o.price * o.qty).sum()",
+    "is_domestic": "country in ['DK', 'SE', 'NO']",
+    "free_ship":   "is_member || total >= 500",
+    "fee":         "if free_ship then 0 else if is_domestic then 39 else 99"
+  },
+  "outputs": ["fee", "total"]
+}
+```
+
+```json inputs
+{ "orders": [{ "price": 120, "qty": 2 }, { "price": 45.5, "qty": 1 }], "country": "DK" }
+```
+
+Press **Try it** on any rule in these docs to open it in the playground with
+its inputs, then change either side and watch the outputs update.
+
+## Why Jet
+
+- **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
+- **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
+- **The same answer everywhere.** Every runtime passes one shared conformance suite.
+- **One file per language.** Drop in a single header or module. No other dependencies, apart from nlohmann/json for C++.
+- **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
+- **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
+
+## What's in the language
+
+| | |
+|---|---|
+| **Types** | `bool`, `int`, `double`, `string`, `list<T>`, your own records, and `json` for untyped data |
+| **Logic** | `if … then … else`, `c ? a : b`, `&&`, `\|\|`, `!`, `in`, `??` fallback for missing data |
+| **Arithmetic** | `+ - * / %`, comparisons, list `+` |
+| **Lists** | `map`, `filter`, `all`, `any`, `count`, `sum`, `avg`, `min`, `max`, `sort_by`, `distinct`, `join`, lambdas `x => …` and more |
+| **Strings** | `length`, `upper`, `lower`, `trim`, `contains`, `starts_with`, `replace`, `split`, `+` and more |
+| **Math** | `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `round(x, n)`, `pow`, `sqrt` |
+| **Dates** | `time('2026-12-18T09:30Z')`, `date`, `datetime`, `year` … `weekday`, `add_days`, `add_months`, `days_between` |
+| **Your functions** | Typed host functions, e.g. `email.matches('^.+@')` |
+
+The [reference](#reference) lists every function with its signatures.
+
+## Runtimes
+
+| Language | Install | Guide |
+|---|---|---|
+| JavaScript | `npm install @jet-lang/runtime` | [JavaScript](../languages/javascript.md) |
+| Python | `pip install jet-lang-runtime` | [Python](../languages/python.md) |
+| C++17 | CMake package `jet::jet`, or the single header `jet.hpp` | [C++](../languages/cpp.md) |
+| .NET | `dotnet add package JetLang.Runtime` | [.NET](../languages/csharp.md) |
+
+Every runtime is also a single file attached to each
+[release](https://github.com/hansbinderup/jet/releases). The
+[Use in your app](#use) page shows the same programs side by side in each
+language.
+
+## Where next
+
+- [Your first rule](first-rule.md) walks through inputs, steps, lists and errors.
+- The [language specification](../../SPEC.md) has the exact rules for every type and operator.
+- The [examples](#examples) are worked rules you can edit and share.

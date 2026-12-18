@@ -1,0 +1,262 @@
+// Docs view: pages from demo/docs.json (rendered by build.py as DOCS), the sidebar, "On this page",
+// code blocks with Copy and Try it, and the version picker. SITE.version is "dev" or a release
+// such as "0.5.0"; the list of published versions is read from ../versions.json on GitHub Pages.
+
+const CODE_LANGS = { js: "js", javascript: "js", mjs: "js", ts: "js", typescript: "js", python: "python", py: "python",
+  cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
+const LANG_LABELS = { json: "JSON", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", python: "Python", py: "Python",
+  cpp: "C++", csharp: "C#", cs: "C#", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML" };
+
+/** Shell and similar: comments only. */
+function highlightShell(src) {
+  return src.split("\n").map((l) => {
+    const m = /^(\s*)(#.*)$/.exec(l);
+    return m ? esc(m[1]) + `<span class="t-cmt">${esc(m[2])}</span>` : esc(l).replace(/^(\s*)(\$ )/, '$1<span class="t-punc">$2</span>');
+  }).join("\n");
+}
+
+function highlightBlock(src, lang) {
+  if (lang === "json") return highlightJson(src, true);
+  const mapped = CODE_LANGS[lang];
+  if (mapped === "sh") return highlightShell(src);
+  if (mapped) return highlightCode(src, mapped);
+  return esc(src);
+}
+
+/** Example inputs for a program's required inputs, as formatted JSON. */
+function sampleInputs(program) {
+  const types = Object.entries(program.types ?? {}).map(([name, fields]) => ({
+    name, fields: Object.entries(fields).map(([n, t]) => ({ name: n, type: String(t) })),
+  }));
+  const parts = [];
+  for (const [name, spec] of Object.entries(program.inputs ?? {})) {
+    const { type, def } = splitInputSpec(String(spec));
+    if (def) continue;
+    const v = placeholderFor(type, types, 1);
+    if (v) parts.push(`${JSON.stringify(name)}: ${v}`);
+  }
+  try { return fmt(JSON.parse(`{${parts.join(",")}}`)); } catch { return "{}"; }
+}
+
+const versions = {
+  list: null,     // [{ id: "dev" | "0.5.0", path: "dev/", label }]
+  latest: null,
+
+  async load() {
+    this.render();
+    if (location.protocol === "file:") return;
+    try {
+      const res = await fetch(new URL("../versions.json", location.href), { cache: "no-cache" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!Array.isArray(data.versions) || !data.versions.some((v) => v.id === SITE.version)) return;
+      this.list = data.versions;
+      this.latest = data.latest ?? null;
+      this.render();
+      docs.banner();
+    } catch { /* opened outside GitHub Pages: only this version */ }
+  },
+
+  label(id) {
+    if (id === "dev") return "dev (main)";
+    return `v${id}${id === this.latest ? " (latest)" : ""}`;
+  },
+
+  render() {
+    const sel = $("version-select");
+    const list = this.list ?? [{ id: SITE.version }];
+    sel.innerHTML = list.map((v) => `<option value="${esc(v.id)}"${v.id === SITE.version ? " selected" : ""}>${esc(this.label(v.id))}</option>`).join("");
+    sel.disabled = list.length < 2;
+    sel.title = list.length < 2 ? "Other versions appear here once the site is published" : "Switch docs version";
+  },
+
+  go(id) {
+    const v = this.list?.find((x) => x.id === id);
+    if (!v || id === SITE.version) return;
+    location.href = new URL(`../${v.path}`, location.href).href + location.hash;
+  },
+};
+
+const docs = {
+  built: false,
+  page: null,
+  observer: null,
+
+  get pages() { return DOCS.pages; },
+  find(id) { return DOCS.pages.find((p) => p.id === id); },
+
+  build() {
+    if (this.built) return;
+    this.built = true;
+    $("docs-nav").innerHTML = DOCS.nav.map((s) => `
+      <div class="docs-group">
+        <h2>${esc(s.title)}</h2>
+        ${s.pages.map((id) => {
+          const p = this.find(id);
+          return `<a href="#docs/${esc(id)}" data-page="${esc(id)}">${esc(p.label)}</a>`;
+        }).join("")}
+      </div>`).join("") + `
+      <div class="docs-group">
+        <h2>Try it</h2>
+        <a href="#examples" class="ext">${icon("grid")}Examples</a>
+        <a href="#build" class="ext">${icon("hammer")}Build your own</a>
+        <a href="#use" class="ext">${icon("code")}Use in your app</a>
+        <a href="#reference" class="ext">${icon("braces")}Reference</a>
+      </div>`;
+    $("docs-menu").addEventListener("click", () => this.toggleMenu());
+    $("docs-nav").addEventListener("click", (e) => { if (e.target.closest("a")) this.toggleMenu(false); });
+  },
+
+  toggleMenu(open = !document.body.classList.contains("docs-menu-open")) {
+    document.body.classList.toggle("docs-menu-open", open);
+    $("docs-menu").setAttribute("aria-expanded", String(open));
+  },
+
+  /** Shows "page" or "page/anchor". */
+  show(ref = "") {
+    this.build();
+    const [pid, anchor = ""] = ref.split("/");
+    const page = this.find(pid) ?? this.pages[0];
+    if (page !== this.page) this.render(page);
+    const target = anchor && document.getElementById(`d-${anchor}`);
+    const main = $("docs-main");
+    if (target) {
+      target.scrollIntoView({ block: "start" });
+      target.classList.add("flash-text");
+      setTimeout(() => target.classList.remove("flash-text"), 1200);
+    } else if (!anchor) { main.scrollTop = 0; if (main.scrollHeight <= main.clientHeight) window.scrollTo(0, 0); }
+    document.title = `${page.title} · Jet docs`;
+  },
+
+  render(page) {
+    this.page = page;
+    const order = this.pages, k = order.indexOf(page);
+    const prev = order[k - 1], next = order[k + 1];
+    const isHome = k === 0;
+    for (const a of document.querySelectorAll("#docs-nav a[data-page]")) {
+      const on = a.dataset.page === page.id;
+      a.setAttribute("aria-current", on ? "page" : "false");
+      if (on) a.scrollIntoView({ block: "nearest" });
+    }
+    $("docs-menu-label").textContent = page.label;
+
+    const hero = isHome ? `
+      <div class="hero">
+        <p class="eyebrow">Jet ${esc(SITE.version === "dev" ? "dev" : `v${SITE.version}`)} · language ${esc(SPEC.version)}</p>
+        <h1>Readable logic in JSON</h1>
+        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: JavaScript, Python, C++ and .NET give the same answer.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#docs/first-rule">${icon("book-open")}Your first rule</a>
+          <a class="btn" href="#examples">${icon("play")}Open the playground</a>
+          <a class="btn" href="#use">${icon("code")}Use in your app</a>
+        </div>
+      </div>` : `
+      <p class="crumbs">${esc(page.section)}</p>
+      <h1>${esc(page.title)}</h1>`;
+
+    $("docs-article").innerHTML = `
+      <div id="docs-banner"></div>
+      ${hero}
+      <div class="prose">${page.html}</div>
+      <footer class="docs-foot">
+        <div class="docs-meta">
+          <a href="${esc(page.edit)}" target="_blank" rel="noopener">${icon("pencil")}Edit this page</a>
+          <a href="${esc(page.source)}" target="_blank" rel="noopener">${icon("file")}View source</a>
+        </div>
+        <nav class="pager" aria-label="Previous and next page">
+          ${prev ? `<a class="pager-link" href="#docs/${esc(prev.id)}"><span>Previous</span><strong>${icon("left")}${esc(prev.label)}</strong></a>` : "<span></span>"}
+          ${next ? `<a class="pager-link next" href="#docs/${esc(next.id)}"><span>Next</span><strong>${esc(next.label)}${icon("right")}</strong></a>` : "<span></span>"}
+        </nav>
+      </footer>`;
+
+    const prose = $("docs-article").querySelector(".prose");
+    for (const h of prose.querySelectorAll("h2[id], h3[id], h4[id]")) {
+      const id = h.id.slice(2);
+      h.insertAdjacentHTML("beforeend", ` <a class="h-anchor" href="#docs/${esc(page.id)}/${esc(id)}" aria-label="Link to this section">#</a>`);
+    }
+    for (const t of prose.querySelectorAll("table")) t.classList.add("doc-table");
+    this.enhanceCode(prose);
+    this.renderToc(page);
+    this.banner();
+  },
+
+  renderToc(page) {
+    const toc = page.toc.filter((h) => h.level === 2).length >= 8 ? page.toc.filter((h) => h.level === 2) : page.toc;
+    $("docs-toc").innerHTML = toc.length ? `
+      <h2>On this page</h2>
+      ${toc.map((h) => `<a href="#docs/${esc(page.id)}/${esc(h.id)}" data-id="${esc(h.id)}" class="lvl-${h.level}">${esc(h.text)}</a>`).join("")}` : "";
+    this.observer?.disconnect();
+    if (!toc.length || !("IntersectionObserver" in window)) return;
+    const seen = new Map();
+    this.observer = new IntersectionObserver((entries) => {
+      for (const e of entries) seen.set(e.target.id.slice(2), e.isIntersecting);
+      const first = toc.find((h) => seen.get(h.id));
+      if (!first) return;
+      for (const a of $("docs-toc").querySelectorAll("a")) a.classList.toggle("on", a.dataset.id === first.id);
+    }, { root: $("docs-main"), rootMargin: "0px 0px -60% 0px" });
+    for (const h of toc) { const el = document.getElementById(`d-${h.id}`); if (el) this.observer.observe(el); }
+  },
+
+  banner() {
+    const el = $("docs-banner");
+    if (!el) return;
+    const latest = versions.latest;
+    let html = "";
+    if (SITE.version === "dev" && latest) {
+      html = `${icon("alert")}<span>You're reading the docs for <strong>main</strong>, which may describe features that aren't released yet.</span> <button type="button" data-version="${esc(latest)}">Go to v${esc(latest)}</button>`;
+    } else if (SITE.version !== "dev" && latest && SITE.version !== latest) {
+      html = `${icon("alert")}<span>These docs are for <strong>v${esc(SITE.version)}</strong>. The latest release is v${esc(latest)}.</span> <button type="button" data-version="${esc(latest)}">Switch to v${esc(latest)}</button>`;
+    }
+    el.className = html ? "version-banner" : "";
+    el.innerHTML = html;
+    el.querySelector("button")?.addEventListener("click", (e) => versions.go(e.target.dataset.version));
+  },
+
+  enhanceCode(root) {
+    let lastRule = null;
+    for (const pre of [...root.querySelectorAll("pre.code-block")]) {
+      const lang = pre.dataset.lang || "";
+      const meta = pre.dataset.meta || "";
+      const src = pre.textContent;
+      pre.innerHTML = highlightBlock(src, lang);
+
+      if (meta === "inputs" && lastRule) {
+        lastRule.inputs = src;
+        const sub = document.createElement("div");
+        sub.className = "snippet-head sub";
+        sub.innerHTML = `<span class="file">Inputs</span>`;
+        lastRule.card.append(sub, pre);
+        continue;
+      }
+      let program = null;
+      if (lang === "json") {
+        try { const v = JSON.parse(src); if (v && typeof v === "object" && v.steps) program = v; } catch { /* a fragment */ }
+      }
+      const card = document.createElement("div");
+      card.className = "snippet doc-snippet";
+      const label = program ? "Rule" : (LANG_LABELS[lang] ?? lang.toUpperCase());
+      card.innerHTML = `<div class="snippet-head"><span class="file">${esc(label)}</span><span class="snippet-actions">
+        <button type="button" class="btn btn-ghost btn-xs" data-act="copy">${icon("copy")}Copy</button>
+        ${program ? `<button type="button" class="btn btn-try btn-xs" data-act="try">${icon("play")}Try it</button>` : ""}
+      </span></div>`;
+      if (!label) card.querySelector(".file").remove();
+      pre.replaceWith(card);
+      card.append(pre);
+      const entry = { card, program, inputs: null };
+      card.querySelector('[data-act="copy"]').addEventListener("click", () => copyText(src, "Copied"));
+      card.querySelector('[data-act="try"]')?.addEventListener("click", () => this.tryRule(entry, src));
+      lastRule = program ? entry : null;
+    }
+  },
+
+  tryRule(entry, src) {
+    const inputsText = entry.inputs ?? sampleInputs(entry.program);
+    loadExample(null, {
+      program: src, inputs: inputsText,
+      title: `From the docs: ${this.page.title}`,
+      summary: entry.inputs ? "Edit the rule or its inputs and the outputs update as you type." : "The inputs are made-up values for each type. Change them to see the outputs move.",
+    });
+    history.pushState(null, "", `#${playShareHash()}`);
+    go("play", { keepHash: true });
+  },
+};
