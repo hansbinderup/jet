@@ -343,7 +343,12 @@ inline std::vector<Token> tokenize(const std::string& src) {
             Token t{dbl ? Token::Double : Token::Int, text, start};
             if (dbl) {
                 // nlohmann's number parser is locale-independent.
-                t.d = json::parse(text).get<double>();
+                // It throws out_of_range for literals past the double range, like 1e999.
+                try {
+                    t.d = json::parse(text).get<double>();
+                } catch (const json::out_of_range&) {
+                    t.d = HUGE_VAL;
+                }
                 if (!std::isfinite(t.d)) throw syntax_error("double literal out of range: " + text, start);
             } else {
                 constexpr std::int64_t max_literal = (std::int64_t{1} << 53) - 1;
@@ -1090,7 +1095,7 @@ private:
     static json parse_json(const std::string& text) {
         try {
             return json::parse(text);
-        } catch (const json::parse_error& e) {
+        } catch (const json::exception& e) {
             const std::string message = std::string("not valid JSON: ") + e.what();
             Error err("program: " + message, -1, "invalid_json");
             err.problem.message = message;
@@ -1380,7 +1385,7 @@ inline std::vector<Problem> validate_text(const std::string& text, const Functio
     json p;
     try {
         p = json::parse(text);
-    } catch (const json::parse_error& e) {
+    } catch (const json::exception& e) {
         return {Problem{"invalid_json", std::string("not valid JSON: ") + e.what(), "program", 0, 0, ""}};
     }
     return validate(p, functions);
