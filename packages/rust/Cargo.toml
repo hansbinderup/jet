@@ -1,0 +1,19 @@
+[package]
+name = "jet-lang-runtime"
+version = "0.4.0"
+edition = "2021"
+rust-version = "1.70"
+description = "Jet runtime for Rust: load and evaluate readable, CEL-like rules written in JSON"
+license = "MIT"
+authors = ["Hans Binderup"]
+readme = "README.md"
+homepage = "https://hansbinderup.github.io/jet/"
+documentation = "https://github.com/hansbinderup/jet/blob/main/docs/languages/rust.md"
+repository = "https://github.com/hansbinderup/jet"
+keywords = ["jet", "rules", "rule-engine", "json", "expressions"]
+categories = ["parser-implementations"]
+include = ["src/lib.rs", "README.md", "LICENSE"]
+
+# src/lib.rs is the generated jet.rs; generator/package.py puts it there.
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }

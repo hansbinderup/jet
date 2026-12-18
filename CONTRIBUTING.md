@@ -155,12 +155,13 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
-   them to npm, PyPI and NuGet.
+   them to npm, PyPI, NuGet and crates.io.
 
 Every language is released together with one version, since they all
 implement the same spec. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
-`packages/csharp/JetLang.Runtime.csproj`, `packages/cpp/CMakeLists.txt`,
+`packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
+(and the example next to it), `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
@@ -179,11 +180,14 @@ Release assets:
 | `jet_lang_runtime-X.Y.Z-py3-none-any.whl`, `jet_lang_runtime-X.Y.Z.tar.gz` | the PyPI package (`jet-lang-runtime`), as published |
 | `Jet.cs` | C# single file |
 | `JetLang.Runtime.X.Y.Z.nupkg`, `JetLang.Runtime.X.Y.Z.snupkg` | the NuGet package and its symbols, as published |
+| `jet.rs` | Rust single source file |
+| `jet-lang-runtime-X.Y.Z.crate` | the crates.io crate, as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
 `packages/*/example` can install, compile and run against them. Building the
-Python package needs `pip install build`, and the NuGet package the .NET SDK.
+Python package needs `pip install build`, the NuGet package the .NET SDK, and
+the crate cargo.
 `scripts/test-vcpkg.sh` then installs the vcpkg port (with the tarball you just
 built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
 
@@ -229,13 +233,28 @@ built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
      if no release went out in time.
   4. Optional: ask NuGet to reserve the `JetLang.` prefix (see "ID prefix
      reservation" in the NuGet docs) so the package gets a verified badge.
+- **crates.io**: like npm, trusted publishing can only be set up for a crate
+  that exists, so the first publish needs a token:
+  1. On crates.io, open your avatar > **Account Settings** > **API Tokens** >
+     **New Token**. Give it the scopes **publish-new** and
+     **publish-update**, limit it to the crate `jet-lang-runtime`, and pick a
+     short expiration.
+  2. In the repository, add the secret `CARGO_REGISTRY_TOKEN` with the token,
+     and set the variable `CRATES_PUBLISH` to `true`.
+  3. Merge a release PR: the publish job publishes `jet-lang-runtime`.
+  4. Then on crates.io, under the crate's *Settings > Trusted Publishing*,
+     add GitHub with repository owner `hansbinderup`, repository `jet` and
+     workflow `release.yml`, no environment. Delete the token and the
+     `CARGO_REGISTRY_TOKEN` secret: later releases log in with
+     `rust-lang/crates-io-auth-action` and a token that lasts only for the
+     job.
 
 ### Adding a language package
 
 Add `packages/<lang>/` with the package files, have `generator/package.py`
 copy the generated runtime into it, list its version file under
 `extra-files` in `release-please-config.json`, and add a publish step
-(crates.io, ...) to the publish job.
+(Maven, ...) to the publish job.
 
 ## The docs site
 

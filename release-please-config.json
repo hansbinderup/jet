@@ -71,6 +71,12 @@
           "path": "packages/vcpkg/jet-lang/vcpkg.json",
           "jsonpath": "$['version-semver']"
         },
+        {
+          "type": "toml",
+          "path": "packages/rust/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        "packages/rust/example/Cargo.toml",
         "packages/csharp/JetLang.Runtime.csproj",
         "packages/cpp/CMakeLists.txt",
         "docs/languages/cpp.md"

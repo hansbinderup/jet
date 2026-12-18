@@ -21,8 +21,12 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/Jet.cs                .NET: the single C# file, for copying by hand
     dist/release/JetLang.Runtime.<v>.nupkg, JetLang.Runtime.<v>.snupkg
                                        .NET: the NuGet package and its symbols
+    dist/packages/rust/                the crate source (publish with `cargo publish` from here)
+    dist/release/jet.rs                Rust: the single source file, for copying by hand
+    dist/release/jet-lang-runtime-<v>.crate  Rust: the crate, as `cargo package` builds it
 
-Building the Python package needs `pip install build`, and the NuGet package the .NET SDK (8+).
+Building the Python package needs `pip install build`, the NuGet package the .NET SDK (8+),
+and the crate cargo.
 
 Each package is its folder under packages/ plus the generated runtime.
 """
@@ -151,6 +155,26 @@ def main() -> int:
         return 1
     subprocess.run(["dotnet", "pack", str(cs), "--configuration", "Release", "--output", str(release),
                     "--nologo", "--verbosity", "quiet"], check=True)
+
+    # Rust: crate (the generated jet.rs becomes src/lib.rs)
+    rs = packages / "rust"
+    cargo_toml = (ROOT / "packages" / "rust" / "Cargo.toml").read_text()
+    if f'\nversion = "{version}"\n' not in cargo_toml:
+        print(f"error: packages/rust/Cargo.toml must have version = \"{version}\" (version.txt); "
+              "release-please keeps them in step", file=sys.stderr)
+        return 1
+    copy_tree(ROOT / "packages" / "rust", rs, skip={"example", "target"})
+    (rs / "src").mkdir(parents=True)
+    shutil.copy2(DIST / "rust" / "jet.rs", rs / "src" / "lib.rs")
+    add_license(rs)
+    shutil.copy2(DIST / "rust" / "jet.rs", release / "jet.rs")
+    if shutil.which("cargo") is None:
+        print("error: building the crate needs cargo (https://rustup.rs)", file=sys.stderr)
+        return 1
+    # --allow-dirty: the crate is assembled outside git; packaging still builds it to verify.
+    subprocess.run(["cargo", "package", "--quiet", "--allow-dirty", "--manifest-path", str(rs / "Cargo.toml"),
+                    "--target-dir", str(ROOT / "build" / "rust-package")], check=True)
+    shutil.copy2(ROOT / "build" / "rust-package" / "package" / f"jet-lang-runtime-{version}.crate", release)
 
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")
