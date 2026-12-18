@@ -7,7 +7,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-jet-lang-runtime = "0.4.0" # x-release-please-version
+jet-lang-runtime = "0.5.0" # x-release-please-version
 serde_json = "1"
 
 [workspace]

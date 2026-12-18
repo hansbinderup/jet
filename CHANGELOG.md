@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.5.0](https://github.com/hansbinderup/jet/compare/v0.4.0...v0.5.0) (2026-12-18)
+
+
+### Features
+
+* **rust:** add the Rust runtime ([5521a13](https://github.com/hansbinderup/jet/commit/5521a13732438974ecae1cd7abffb19fdb78932b))
+* **rust:** package jet-lang-runtime for crates.io ([98e5385](https://github.com/hansbinderup/jet/commit/98e5385eece22e565ac0d48bc390a6f15cf39086))
+
+
+### Documentation
+
+* **demo:** show Rust in the "Use in your app" view ([847a327](https://github.com/hansbinderup/jet/commit/847a327c2e9201f4b3eff754a2db08b9b7e18c9a))
+* make the README user-facing ([d5bc7ae](https://github.com/hansbinderup/jet/commit/d5bc7aeb20c6dcf6b1f8e6bec75522c36861f2a7))
+* **rust:** add the Rust guide ([096e047](https://github.com/hansbinderup/jet/commit/096e0476911d26484ff51bf952b5b86280204d35))
+* **site:** turn the sandbox into a docs site ([d955dbe](https://github.com/hansbinderup/jet/commit/d955dbec2bb58196736dfe81fba0f2fd74dfc53a))
+
 ## [0.4.0](https://github.com/hansbinderup/jet/compare/v0.3.0...v0.4.0) (2026-12-18)
 
 
