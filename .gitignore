@@ -3,3 +3,5 @@ build/
 *.o
 dist/
 __pycache__/
+bin/
+obj/

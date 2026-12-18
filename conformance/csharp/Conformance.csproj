@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs the conformance suite against the generated C# runtime (dist/csharp/Jet.cs).
+       Run it with npm run test:csharp (see CONTRIBUTING.md). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Checks the runtime's doc comments too, as the NuGet build does. -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>CS1591</NoWarn>
+    <RollForward>Major</RollForward>
+    <JetRuntime Condition="'$(JetRuntime)' == ''">$(MSBuildThisFileDirectory)../../dist/csharp/Jet.cs</JetRuntime>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(JetRuntime)" Link="Jet.cs" />
+  </ItemGroup>
+</Project>
