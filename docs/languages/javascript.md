@@ -6,11 +6,11 @@ and Node.js 20+.
 ## Install
 
 ```sh
-npm install jet-runtime
+npm install @jet-lang/runtime
 ```
 
 ```js
-import { Program, JetError, JetRuntimeError } from "jet-runtime";
+import { Program, JetError, JetRuntimeError } from "@jet-lang/runtime";
 ```
 
 The package includes TypeScript types. Without npm, download

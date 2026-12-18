@@ -1,4 +1,4 @@
-# jet-runtime
+# @jet-lang/runtime
 
 The JavaScript runtime for [Jet](https://github.com/hansbinderup/jet): readable,
 CEL-like rules written in JSON, loaded and type-checked at runtime. One ES
@@ -6,11 +6,11 @@ module, no dependencies, with TypeScript types. Runs in modern browsers and
 Node.js 20+.
 
 ```sh
-npm install jet-runtime
+npm install @jet-lang/runtime
 ```
 
 ```js
-import { Program } from "jet-runtime";
+import { Program } from "@jet-lang/runtime";
 
 const rules = new Program({
   jet: "0.1",
