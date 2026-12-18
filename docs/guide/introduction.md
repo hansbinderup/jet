@@ -60,16 +60,15 @@ The [reference](#reference) lists every function with its signatures.
 
 ## Runtimes
 
-| Language | Install | Guide |
-|---|---|---|
-| JavaScript | `npm install @jet-lang/runtime` | [JavaScript](../languages/javascript.md) |
-| Python | `pip install jet-lang-runtime` | [Python](../languages/python.md) |
-| C++17 | CMake package `jet::jet`, or the single header `jet.hpp` | [C++](../languages/cpp.md) |
-| .NET | `dotnet add package JetLang.Runtime` | [.NET](../languages/csharp.md) |
+| Language | Package | Install | Guide |
+|---|---|---|---|
+| JavaScript | [@jet-lang/runtime](https://www.npmjs.com/package/@jet-lang/runtime) | `npm install @jet-lang/runtime` | [JavaScript](../languages/javascript.md) |
+| Python | [jet-lang-runtime](https://pypi.org/project/jet-lang-runtime/) | `pip install jet-lang-runtime` | [Python](../languages/python.md) |
+| C++17 | [jet-cpp](https://github.com/hansbinderup/jet/releases/latest) | CMake target `jet::jet` | [C++](../languages/cpp.md) |
+| .NET | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET](../languages/csharp.md) |
+| Rust | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust](../languages/rust.md) |
 
-Every runtime is also a single file attached to each
-[release](https://github.com/hansbinderup/jet/releases). The
-[Use in your app](#use) page shows the same programs side by side in each
+The [Use in your app](#use) page shows the same programs side by side in each
 language.
 
 ## Where next

@@ -9,7 +9,7 @@
 <a href="https://hansbinderup.github.io/jet/"><img src="https://img.shields.io/badge/Try%20Jet%20in%20your%20browser-%E2%86%92-22c55e?style=for-the-badge&labelColor=0b1120" alt="Try Jet in your browser" height="36"></a>
 
 [Install](#install) ·
-[Quick start](#quick-start) ·
+[Using it in your app](#using-it-in-your-app) ·
 [Performance](#performance) ·
 [Language reference](SPEC.md) ·
 [Contributing](CONTRIBUTING.md)
@@ -51,83 +51,22 @@ about 4 ms in C++, and in about 20 ms even in Python.
 
 ## Install
 
-| Language | Install | Or drop in one file | Guide |
+| Language | Package | Install | Guide |
 |---|---|---|---|
-| ![C++](https://img.shields.io/badge/C%2B%2B17-00599C?logo=cplusplus&logoColor=white) | CMake package `jet::jet` (FetchContent, `find_package`, vcpkg) | [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp) + [nlohmann/json](https://github.com/nlohmann/json) | [C++ guide](docs/languages/cpp.md) |
-| ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) | `npm install @jet-lang/runtime` | [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js) | [JavaScript guide](docs/languages/javascript.md) |
-| ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | `pip install jet-lang-runtime` | [`jet_runtime.py`](https://github.com/hansbinderup/jet/releases/latest/download/jet_runtime.py) | [Python guide](docs/languages/python.md) |
-| ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | `dotnet add package JetLang.Runtime` | [`Jet.cs`](https://github.com/hansbinderup/jet/releases/latest/download/Jet.cs) | [.NET guide](docs/languages/csharp.md) |
-| ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | `cargo add jet-lang-runtime` | [`jet.rs`](https://github.com/hansbinderup/jet/releases/latest/download/jet.rs) + [serde_json](https://crates.io/crates/serde_json) | [Rust guide](docs/languages/rust.md) |
+| ![C++](https://img.shields.io/badge/C%2B%2B17-00599C?logo=cplusplus&logoColor=white) | [jet-cpp](https://github.com/hansbinderup/jet/releases/latest) | CMake package `jet::jet` (FetchContent, `find_package`, vcpkg) | [C++ guide](docs/languages/cpp.md) |
+| ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) | [@jet-lang/runtime](https://www.npmjs.com/package/@jet-lang/runtime) | `npm install @jet-lang/runtime` | [JavaScript guide](docs/languages/javascript.md) |
+| ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | [jet-lang-runtime](https://pypi.org/project/jet-lang-runtime/) | `pip install jet-lang-runtime` | [Python guide](docs/languages/python.md) |
+| ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
+| ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
 
-The single files are attached to every
-[release](https://github.com/hansbinderup/jet/releases).
+## Using it in your app
 
-## Quick start
-
-Load a rule once, then evaluate it as often as you like.
-
-<details open>
-<summary><b>JavaScript</b></summary>
-
-```js
-import { Program } from "@jet-lang/runtime";
-
-const rules = new Program(json);
-const out = rules.evaluate(inputs);
-```
-
-</details>
-
-<details>
-<summary><b>C++</b></summary>
-
-```cpp
-#include <jet/jet.hpp>
-
-auto rules = jet::Program::parse(text);
-nlohmann::json out = rules.evaluate(inputs);
-```
-
-</details>
-
-<details>
-<summary><b>Python</b></summary>
-
-```python
-from jet_runtime import Program
-
-rules = Program(text)
-out = rules.evaluate(inputs)
-```
-
-</details>
-
-<details>
-<summary><b>C#</b></summary>
-
-```csharp
-using Jet;
-
-var rules = new JetProgram(text);
-var output = rules.Evaluate(inputs);
-```
-
-</details>
-
-<details>
-<summary><b>Rust</b></summary>
-
-```rust
-use jet_lang_runtime::Program;
-
-let rules = Program::new(&text)?;
-let out = rules.evaluate(&inputs)?;
-```
-
-</details>
-
-Each guide covers errors, validation, your own functions and how types map
-to JSON.
+Load a rule once, then evaluate it as often as you like. The
+[docs](https://hansbinderup.github.io/jet/#docs/how-jet-runs) explain how an
+app loads, caches and evaluates rules, and
+[Use in your app](https://hansbinderup.github.io/jet/#use) has complete
+programs for every language. Each language guide covers errors, validation,
+your own functions and how types map to JSON.
 
 ## What's in the language
 

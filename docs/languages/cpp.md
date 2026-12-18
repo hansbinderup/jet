@@ -67,11 +67,20 @@ target_link_libraries(app PRIVATE jet::jet)
 #include <jet/jet.hpp>
 
 // Load once: parses and type-checks the rules.
-jet::Program rules = jet::Program::parse(rules_text);   // or jet::Program(nlohmann::json)
+std::optional<jet::Program> rules;
+try {
+    rules = jet::Program::parse(rules_text);   // or jet::Program(nlohmann::json)
+} catch (const jet::Error& e) {
+    return report(std::string("rule rejected: ") + e.what());
+}
 
 // Evaluate as often as you like.
 nlohmann::json inputs = {{"orders", nlohmann::json::array()}, {"country", "DK"}};
-nlohmann::json out = rules.evaluate(inputs);            // {"fee": 39, "total": 0}
+try {
+    nlohmann::json out = rules->evaluate(inputs);   // {"fee": 39, "total": 0}
+} catch (const jet::RuntimeError& e) {
+    report(std::string("evaluation failed: ") + e.what());
+}
 ```
 
 A `Program` is immutable after loading, so one instance can be shared between
@@ -130,7 +139,11 @@ fns.add("fetch", "string -> json", [](const nlohmann::json& args) -> nlohmann::j
     return http_get_json(args[0].get<std::string>());   // untyped data, picked apart by the rules
 });
 
-auto rules = jet::Program::parse(rules_text, fns);
+try {
+    auto rules = jet::Program::parse(rules_text, fns);
+} catch (const jet::Error& e) {
+    report(e.what());   // e.g. a call with the wrong argument types
+}
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument

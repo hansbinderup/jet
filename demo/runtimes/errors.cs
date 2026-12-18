@@ -12,13 +12,22 @@ catch (JetException e)
 }
 
 // A valid rule can still fail on bad input while it runs.
-var split = new JetProgram(File.ReadAllText("split.jet.json"));
-Console.WriteLine(split.Evaluate(new JsonObject { ["bill"] = 100, ["people"] = 4 }).ToJsonString());   // {"share":25}
 try
 {
-    split.Evaluate(new JsonObject { ["bill"] = 100, ["people"] = 0 });
+    var split = new JetProgram(File.ReadAllText("split.jet.json"));
+    foreach (var people in new[] { 4, 0 })
+    {
+        try
+        {
+            Console.WriteLine(split.Evaluate(new JsonObject { ["bill"] = 100, ["people"] = people }).ToJsonString());   // {"share":25}
+        }
+        catch (JetRuntimeException e)
+        {
+            Console.WriteLine($"failed: {e.Message}");   // failed: division by zero
+        }
+    }
 }
-catch (JetRuntimeException e)
+catch (JetException e)
 {
-    Console.WriteLine($"failed: {e.Message}");     // failed: division by zero
+    Console.WriteLine($"rejected: {e.Message}");
 }

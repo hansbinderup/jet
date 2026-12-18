@@ -21,10 +21,21 @@ from the latest release and import it directly (`from "./jet.js"`).
 
 ```js
 // Load once: parses and type-checks the rules. Accepts an object or a JSON string.
-const rules = new Program(rulesJson);
+let rules;
+try {
+  rules = new Program(rulesJson);
+} catch (e) {
+  if (!(e instanceof JetError)) throw e;
+  return report(`rule rejected: ${e.message}`);
+}
 
 // Evaluate as often as you like.
-const out = rules.evaluate({ orders: [], country: "DK" });   // { fee: 39, total: 0 }
+try {
+  const out = rules.evaluate({ orders: [], country: "DK" });   // { fee: 39, total: 0 }
+} catch (e) {
+  if (!(e instanceof JetRuntimeError)) throw e;
+  report(`evaluation failed: ${e.message}`);
+}
 ```
 
 ## Errors
@@ -69,12 +80,17 @@ Rules call them like methods (`email.matches('...')`) or like functions
 (`matches(email, '...')`).
 
 ```js
-const rules = new Program(rulesJson, {
-  functions: {
-    matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
-    lookup:  { sig: "string -> json",         fn: ([key]) => cache.get(key) ?? null },
-  },
-});
+const functions = {
+  matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
+  lookup:  { sig: "string -> json",         fn: ([key]) => cache.get(key) ?? null },
+};
+
+try {
+  const rules = new Program(rulesJson, { functions });
+} catch (e) {
+  if (!(e instanceof JetError)) throw e;
+  report(e.message);   // e.g. a call with the wrong argument types
+}
 ```
 
 Signatures are checked when the rules load, so a call with the wrong argument
