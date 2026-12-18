@@ -5,11 +5,13 @@
 # (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
 # bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
 # runs the publish job below:
-#   * attaches jet.hpp, jet.js, jet_runtime.py and the C++, npm and PyPI packages
+#   * attaches jet.hpp, jet.js, jet_runtime.py, Jet.cs and the C++, npm, PyPI and NuGet packages
 #   * publishes @jet-lang/runtime to npm, once the repository variable NPM_PUBLISH is "true"
 #     (npm trusted publishing, or the NPM_TOKEN secret; see CONTRIBUTING.md "Releasing")
 #   * publishes jet-lang-runtime to PyPI, once the repository variable PYPI_PUBLISH is "true"
 #     (PyPI trusted publishing, no token; see CONTRIBUTING.md "Releasing")
+#   * publishes JetLang.Runtime to NuGet, once the repository variable NUGET_PUBLISH is "true"
+#     (NuGet trusted publishing with the NUGET_USER secret, no API key; see CONTRIBUTING.md "Releasing")
 #
 # Every language is released together with one version, since they all
 # implement the same spec.
@@ -46,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # upload release assets
-      id-token: write   # npm trusted publishing and provenance
+      id-token: write   # trusted publishing (npm, PyPI, NuGet) and npm provenance
     env:
       TAG: ${{ needs.release-please.outputs.tag }}
       VERSION: ${{ needs.release-please.outputs.version }}
@@ -62,11 +64,15 @@ jobs:
           # Trusted publishing needs npm 11.5.1+, which ships with Node 24.
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
       - name: Test
         run: |
           npm run test:js
           npm run test:cpp
           npm run test:python
+          npm run test:csharp
       - name: Build and check the packages
         run: |
           pip install build
@@ -93,3 +99,15 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/pypi
+      - name: Log in to NuGet
+        if: vars.NUGET_PUBLISH == 'true'
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ secrets.NUGET_USER }}   # nuget.org profile name; trades the OIDC token for a 1-hour key
+      - name: Publish to NuGet
+        if: vars.NUGET_PUBLISH == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        # Pushes the .snupkg symbols next to the .nupkg too.
+        run: dotnet nuget push "dist/release/JetLang.Runtime.$VERSION.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
