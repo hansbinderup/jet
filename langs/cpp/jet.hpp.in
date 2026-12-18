@@ -866,7 +866,24 @@ private:
 
 // ------------------------------------------------------------------ evaluator
 
-inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records, int depth = 1);
+/**
+ * Where a value sits in the inputs, e.g. orders[3].price, for error messages. Built as a chain on the
+ * stack and only turned into a string when something fails, so converting good input allocates nothing.
+ */
+struct Path {
+    const std::string* root = nullptr;  // an input name or "fn() result"
+    const Path* parent = nullptr;
+    const std::string* field = nullptr;  // set for a record field, else this is a list index
+    std::size_t index = 0;
+
+    std::string str() const {
+        if (root) return *root;
+        std::string s = parent->str();
+        return field ? s + "." + *field : s + "[" + std::to_string(index) + "]";
+    }
+};
+
+inline Value from_json(const Ty& t, const json& v, const Path& path, const Records& records, int depth = 1);
 inline json to_json(const Ty& t, const Value& v, const Records& records);
 
 struct Context {
@@ -924,7 +941,8 @@ inline Value eval(const Node& n, Context& c) {
         } catch (const std::exception& e) {
             fail(h.name + "() failed: " + e.what());
         }
-        return from_json(h.ret, result, h.name + "() result", c.records);
+        const std::string where = h.name + "() result";
+        return from_json(h.ret, result, Path{&where}, c.records);
     }
     case Node::Lambda: break;
     }
@@ -933,9 +951,10 @@ inline Value eval(const Node& n, Context& c) {
 
 // ------------------------------------------------------------------ JSON boundary
 
-inline Value from_json(const Ty& t, const json& v, const std::string& path, const Records& records, int depth) {
+inline Value from_json(const Ty& t, const json& v, const Path& at, const Records& records, int depth) {
+    const auto path = [&] { return at.str(); };
     if (t == "bool") {
-        if (!v.is_boolean()) fail(path + ": expected bool");
+        if (!v.is_boolean()) fail(path() + ": expected bool");
         return Value(v.get<bool>());
     }
     if (t == "int") {
@@ -947,33 +966,35 @@ inline Value from_json(const Ty& t, const json& v, const std::string& path, cons
             if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
                 return Value(static_cast<std::int64_t>(d));
         }
-        fail(path + ": expected int");
+        fail(path() + ": expected int");
     }
     if (t == "double") {
-        if (!v.is_number()) fail(path + ": expected double");
+        if (!v.is_number()) fail(path() + ": expected double");
         return Value(v.get<double>());
     }
     if (t == "string") {
-        if (!v.is_string()) fail(path + ": expected string");
+        if (!v.is_string()) fail(path() + ": expected string");
         return Value(v.get<std::string>());
     }
     if (t == "json") return Value(v);
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-    if (depth > @@MAX_DEPTH@@) fail(path + ": nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+    if (depth > @@MAX_DEPTH@@) fail(path() + ": nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
     if (is_list(t)) {
-        if (!v.is_array()) fail(path + ": expected list");
+        if (!v.is_array()) fail(path() + ": expected list");
         const Ty e = el(t);
         List out;
         out.reserve(v.size());
-        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(e, v[i], path + "[" + std::to_string(i) + "]", records, depth + 1));
+        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(e, v[i], Path{nullptr, &at, nullptr, i}, records, depth + 1));
         return Value(std::move(out));
     }
-    if (!v.is_object()) fail(path + ": expected " + t);
+    if (!v.is_object()) fail(path() + ": expected " + t);
+    const auto& fields = records.at(t);
     List out;
-    for (const auto& f : records.at(t)) {
+    out.reserve(fields.size());
+    for (const auto& f : fields) {
         auto it = v.find(f.name);
-        if (it == v.end()) fail(path + ": missing field '" + f.name + "'");
-        out.push_back(from_json(f.type, *it, path + "." + f.name, records, depth + 1));
+        if (it == v.end()) fail(path() + ": missing field '" + f.name + "'");
+        out.push_back(from_json(f.type, *it, Path{nullptr, &at, &f.name}, records, depth + 1));
     }
     return Value(std::move(out));
 }
@@ -1062,7 +1083,7 @@ public:
         Context c{env, locals, hosts_, records_};
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
-            if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(in.type, *it, in.name, records_));
+            if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(in.type, *it, Path{&in.name}, records_));
             else if (it != inputs.end()) fail(in.name + ": expected " + in.type);
             else if (in.fallback) env.push_back(eval(*in.fallback, c));
             else fail("missing input '" + in.name + "'");
