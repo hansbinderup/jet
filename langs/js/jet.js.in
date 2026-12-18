@@ -586,6 +586,61 @@ function checkValue(t, v, path, records, depth = 1) {
   return out;
 }
 
+/** Where a value sits in the inputs, e.g. orders[3].price; only formatted to report a failure. */
+function showPath(parent, key) {
+  if (parent === null) return key;
+  const base = showPath(parent[0], parent[1]);
+  return typeof key === "number" ? `${base}[${key}]` : `${base}.${key}`;
+}
+
+/**
+ * Makes, once at load time, a function that checks input JSON of type t and returns it as a value:
+ * conv(v, parent, key, depth), where (parent, key) says where v is for error messages. Paths are only
+ * formatted when something fails, and type names are only looked at here, not for every value.
+ */
+function converter(t, records, cache) {
+  if (cache.has(t)) return cache.get(t);
+  let conv;
+  switch (t) {
+    case "bool": conv = (v, parent, key) => (typeof v === "boolean" ? v : fail(`${showPath(parent, key)}: expected bool`)); break;
+    case "int": conv = (v, parent, key) => (Number.isSafeInteger(v) ? v : fail(`${showPath(parent, key)}: expected int`)); break;
+    case "double": conv = (v, parent, key) => (typeof v === "number" ? v : fail(`${showPath(parent, key)}: expected double`)); break;
+    case "string": conv = (v, parent, key) => (typeof v === "string" ? v : fail(`${showPath(parent, key)}: expected string`)); break;
+    case "json": conv = (v) => v; break;
+    default: {
+      // Filled in after this converter is cached, so a record that contains a list of itself finds it.
+      let elem = null;
+      const names = [], convs = [];
+      const list = isList(t);
+      conv = (v, parent, key, depth) => {
+        // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+        if (depth > MAX_DEPTH) fail(`${showPath(parent, key)}: nested too deeply (more than ${MAX_DEPTH} levels)`);
+        const here = [parent, key];
+        if (list) {
+          if (!Array.isArray(v)) fail(`${showPath(parent, key)}: expected list`);
+          const out = new Array(v.length);
+          for (let i = 0; i < v.length; i++) out[i] = elem(v[i], here, i, depth + 1);
+          return out;
+        }
+        if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${showPath(parent, key)}: expected ${t}`);
+        const out = {};
+        for (let i = 0; i < names.length; i++) {
+          const name = names[i];
+          if (!Object.prototype.hasOwnProperty.call(v, name)) fail(`${showPath(parent, key)}: missing field '${name}'`);
+          out[name] = convs[i](v[name], here, name, depth + 1);
+        }
+        return out;
+      };
+      cache.set(t, conv);
+      if (list) elem = converter(el(t), records, cache);
+      else for (const f of records.get(t)) { names.push(f.name); convs.push(converter(f.type, records, cache)); }
+      return conv;
+    }
+  }
+  cache.set(t, conv);
+  return conv;
+}
+
 // ------------------------------------------------------------------ program
 
 const TOP_KEYS = new Set(["jet", "description", "types", "inputs", "steps", "outputs"]);
@@ -861,6 +916,8 @@ export class Program {
       throw first;
     }
     Object.assign(this, loaded.program);
+    const cache = new Map();
+    this.convs = this.inputs.map((inp) => converter(inp.type, this.records, cache));
   }
 
   /** Evaluate with an inputs object. Returns the outputs object. Throws JetRuntimeError. */
@@ -868,9 +925,10 @@ export class Program {
     if (!isObject(inputs)) fail("inputs must be an object");
     const env = [];
     const locals = new Array(this.localCount);
-    for (const inp of this.inputs) {
+    for (let i = 0; i < this.inputs.length; i++) {
+      const inp = this.inputs[i];
       const v = Object.prototype.hasOwnProperty.call(inputs, inp.name) ? inputs[inp.name] : undefined;
-      if (v !== undefined) env.push(checkValue(inp.type, v, inp.name, this.records));
+      if (v !== undefined) env.push(this.convs[i](v, null, inp.name, 1));
       else if (inp.fallback) env.push(ev(inp.fallback, env, locals));
       else fail(`missing input '${inp.name}'`);
     }
