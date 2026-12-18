@@ -1,29 +1,38 @@
 // Views and routing. Hashes:
+//   (none), #docs     the docs home     #docs/<page>[/<heading>]   a docs page
+//   #examples         the first example
 //   #<example-id>     an example        #s=…       a shared editor rule
 //   #build            the builder       #build=…   a shared builder rule
 //   #reference[/id]   the reference
 //   #use[/lang][/id]  use in your app (runtime examples)
 
-const view = { current: "play" };
+const view = { current: "docs" };
+const VIEW_TITLES = { play: "Examples · Jet", build: "Build your own · Jet", ref: "Reference · Jet", use: "Use in your app · Jet" };
 
 function go(name, { keepHash = false, ref = "" } = {}) {
   view.current = name;
-  for (const v of ["play", "build", "ref", "use"]) $(`view-${v}`).hidden = v !== name;
+  for (const v of ["docs", "play", "build", "ref", "use"]) $(`view-${v}`).hidden = v !== name;
   for (const a of document.querySelectorAll(".nav a")) a.setAttribute("aria-current", a.dataset.view === name ? "page" : "false");
   document.body.dataset.view = name;
   if (name === "build" && !builder.rendered) { builder.rendered = true; builder.render(); }
   if (name === "ref") reference.scrollTo(ref);
   if (name === "use") runtimes.show(ref);
+  if (name === "docs") docs.show(ref);
+  else document.title = VIEW_TITLES[name];
+  if (name !== "docs") docs.toggleMenu?.(false);
   if (!keepHash) {
     if (name === "build") setHash("build");
     else if (name === "ref") setHash(ref ? `reference/${ref}` : "reference");
     else if (name === "use") setHash(ref ? `use/${ref}` : "use");
+    else if (name === "docs") setHash(ref ? `docs/${ref}` : "");
     else if (play.example) setHash(play.example.id);
   }
 }
 
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
+  if (h === "" || h === "docs" || h.startsWith("docs/")) return go("docs", { keepHash: true, ref: h.slice(5) });
+  if (h === "examples") { if (!play.loaded) loadExample(EXAMPLES[0]); return go("play"); }
   if (h.startsWith("s=")) {
     try {
       const { p, i } = JSON.parse(b64.dec(h.slice(2)));
@@ -51,7 +60,7 @@ async function share() {
   catch { toast("The link is in the address bar"); }
 }
 
-$("version").textContent = VERSION;
+$("version-select").addEventListener("change", (e) => versions.go(e.target.value));
 $("share").addEventListener("click", share);
 document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); view.current === "build" ? builder.run() : playRun(); }
@@ -62,4 +71,6 @@ window.addEventListener("hashchange", route);
 renderFunctionsBox();
 renderExampleList();
 builder.init();
+search.init();
+versions.load();
 route();
