@@ -393,6 +393,110 @@ inline std::string join(const List& xs, const std::string& sep) {
     return out;
 }
 
+// ---------------------------------------------------------------- strings
+// Strings are UTF-8. Positions and lengths count Unicode code points.
+
+inline bool is_continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
+
+inline std::int64_t code_points(const std::string& s, std::size_t bytes) {
+    std::int64_t n = 0;
+    for (std::size_t i = 0; i < bytes; ++i)
+        if (!is_continuation(s[i])) ++n;
+    return n;
+}
+
+/** Byte offset of code point number cp (cp may equal the length: the end). */
+inline std::size_t byte_offset(const std::string& s, std::int64_t cp) {
+    std::size_t i = 0;
+    for (; i < s.size(); ++i)
+        if (!is_continuation(s[i]) && cp-- == 0) return i;
+    return i;
+}
+
+inline bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v'; }
+
+// jet:op length
+inline std::int64_t length(const std::string& s) { return code_points(s, s.size()); }
+
+// jet:op upper
+inline std::string upper(std::string s) {
+    for (auto& c : s)
+        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    return s;
+}
+
+// jet:op lower
+inline std::string lower(std::string s) {
+    for (auto& c : s)
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    return s;
+}
+
+// jet:op trim
+inline std::string trim(const std::string& s) {
+    std::size_t a = 0, b = s.size();
+    while (a < b && is_space(s[a])) ++a;
+    while (b > a && is_space(s[b - 1])) --b;
+    return s.substr(a, b - a);
+}
+
+// jet:op contains
+inline bool contains(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
+
+// jet:op starts_with
+inline bool starts_with(const std::string& s, const std::string& prefix) { return s.compare(0, prefix.size(), prefix) == 0; }
+
+// jet:op ends_with
+inline bool ends_with(const std::string& s, const std::string& suffix) {
+    return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// jet:op index_of
+inline std::int64_t index_of(const std::string& s, const std::string& part) {
+    std::size_t at = s.find(part);
+    return at == std::string::npos ? -1 : code_points(s, at);
+}
+
+// jet:op substring
+inline std::string substring(const std::string& s, std::int64_t start, std::int64_t end) {
+    std::int64_t n = length(s);
+    if (start < 0 || end > n || start > end)
+        fail("substring(" + std::to_string(start) + ", " + std::to_string(end) + ") out of range for a string of length " +
+             std::to_string(n));
+    std::size_t a = byte_offset(s, start);
+    return s.substr(a, byte_offset(s, end) - a);
+}
+
+// jet:op substring_from
+inline std::string substring_from(const std::string& s, std::int64_t start) { return substring(s, start, length(s)); }
+
+// jet:op replace
+inline std::string replace(const std::string& s, const std::string& from, const std::string& to) {
+    if (from.empty()) fail("replace(): empty search string");
+    std::string out;
+    std::size_t pos = 0;
+    for (std::size_t at; (at = s.find(from, pos)) != std::string::npos; pos = at + from.size()) out.append(s, pos, at - pos).append(to);
+    return out.append(s, pos, std::string::npos);
+}
+
+// jet:op split
+inline List split(const std::string& s, const std::string& sep) {
+    List out;
+    if (sep.empty()) {
+        for (std::size_t i = 0; i < s.size();) {
+            std::size_t j = i + 1;
+            while (j < s.size() && is_continuation(s[j])) ++j;
+            out.push_back(Value(s.substr(i, j - i)));
+            i = j;
+        }
+        return out;
+    }
+    std::size_t pos = 0;
+    for (std::size_t at; (at = s.find(sep, pos)) != std::string::npos; pos = at + sep.size()) out.push_back(Value(s.substr(pos, at - pos)));
+    out.push_back(Value(s.substr(pos)));
+    return out;
+}
+
 // ---------------------------------------------------------------- json
 
 inline std::string kind(const json& j) {

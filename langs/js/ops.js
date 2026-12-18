@@ -234,6 +234,54 @@ function max_list_double(xs) { return extreme(xs, "max()", Math.max); }
 // jet:op join
 function join(xs, sep) { return xs.join(sep); }
 
+// ---------------------------------------------------------------- strings
+// Positions and lengths count Unicode code points, not UTF-16 units.
+
+const chars = (s) => [...s];
+const cpIndex = (s, unitIndex) => (unitIndex < 0 ? -1 : chars(s.slice(0, unitIndex)).length);
+const isSpace = (c) => c === " " || c === "\t" || c === "\n" || c === "\r" || c === "\f" || c === "\v";
+
+// jet:op length
+function length(s) { return chars(s).length; }
+// jet:op upper
+function upper(s) { return s.replace(/[a-z]+/g, (m) => m.toUpperCase()); }
+// jet:op lower
+function lower(s) { return s.replace(/[A-Z]+/g, (m) => m.toLowerCase()); }
+// jet:op trim
+function trim(s) {
+  let a = 0, b = s.length;
+  while (a < b && isSpace(s[a])) a++;
+  while (b > a && isSpace(s[b - 1])) b--;
+  return s.slice(a, b);
+}
+// jet:op contains
+function contains(s, part) { return s.includes(part); }
+// jet:op starts_with
+function starts_with(s, prefix) { return s.startsWith(prefix); }
+// jet:op ends_with
+function ends_with(s, suffix) { return s.endsWith(suffix); }
+// jet:op index_of
+function index_of(s, part) { return cpIndex(s, s.indexOf(part)); }
+
+// jet:op substring_from
+function substring_from(s, start) { return substring(s, start, length(s)); }
+// jet:op substring
+function substring(s, start, end) {
+  const cs = chars(s);
+  if (start < 0 || end > cs.length || start > end) {
+    fail(`substring(${start}, ${end}) out of range for a string of length ${cs.length}`);
+  }
+  return cs.slice(start, end).join("");
+}
+
+// jet:op replace
+function replace(s, from, to) {
+  if (from === "") fail("replace(): empty search string");
+  return s.split(from).join(to);
+}
+// jet:op split
+function split(s, sep) { return sep === "" ? chars(s) : s.split(sep); }
+
 // ---------------------------------------------------------------- json
 
 const isObject = (j) => typeof j === "object" && j !== null && !Array.isArray(j);
