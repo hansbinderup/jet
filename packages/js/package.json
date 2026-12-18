@@ -1,8 +1,16 @@
 {
   "name": "jet-json",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Jet runtime for JavaScript: load and evaluate readable, CEL-like rules written in JSON",
-  "keywords": ["jet", "rules", "rule-engine", "json", "expressions", "cel", "jsonlogic"],
+  "keywords": [
+    "jet",
+    "rules",
+    "rule-engine",
+    "json",
+    "expressions",
+    "cel",
+    "jsonlogic"
+  ],
   "license": "MIT",
   "author": "Hans Binderup",
   "homepage": "https://hansbinderup.github.io/jet/",
@@ -21,7 +29,10 @@
   },
   "main": "./jet.js",
   "types": "./jet.d.ts",
-  "files": ["jet.js", "jet.d.ts"],
+  "files": [
+    "jet.js",
+    "jet.d.ts"
+  ],
   "sideEffects": false,
   "engines": {
     "node": ">=20"
