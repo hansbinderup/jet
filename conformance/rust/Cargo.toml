@@ -1,0 +1,23 @@
+# Runs the conformance suite against the generated Rust runtime (dist/rust/jet.rs).
+#
+#     python3 generator/generate.py rust && cargo run --manifest-path conformance/rust/Cargo.toml [-- filter]
+[package]
+name = "jet-conformance"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.70"
+publish = false
+
+[lib]
+name = "jet_lang_runtime"
+path = "../../dist/rust/jet.rs"
+
+[[bin]]
+name = "conformance"
+path = "main.rs"
+
+[dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+regex = "1"
+
+[workspace]

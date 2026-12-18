@@ -1,7 +1,7 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`, `Jet.cs`).
+`jet_runtime.py`, `Jet.cs`, `jet.rs`).
 This repository is how they are made:
 
 ```
@@ -21,20 +21,22 @@ flowchart LR
   gen --> js["jet.js"]
   gen --> py["jet_runtime.py"]
   gen --> cs["Jet.cs"]
+  gen --> rs["jet.rs"]
   gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py & cs
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs
 ```
 
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, and the .NET 8 SDK or newer.
+Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, and Rust 1.70 or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
 npm run test:python # generate jet_runtime.py and run the suite
 npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
+npm run test:rust   # generate jet.rs and run the suite
 ```
 
 ## Add an operator or method
@@ -85,7 +87,7 @@ understands them. Anything between `jet:ide-only:begin` and
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python` and `npm run test:csharp`.** If a language is missing
+**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp` and `npm run test:rust`.** If a language is missing
 the implementation, the generator stops and names it:
 
 ```
