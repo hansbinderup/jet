@@ -235,7 +235,11 @@ copy the generated runtime into it, list its version file under
 `extra-files` in `release-please-config.json`, and add a publish step
 (crates.io, ...) to the publish job.
 
-## The sandbox
+## The docs site
 
-The sandbox is published separately: `.github/workflows/pages.yml` rebuilds it
-on every push to `main` and deploys it to https://hansbinderup.github.io/jet/.
+The docs and the sandbox are one page, published on GitHub Pages at
+https://hansbinderup.github.io/jet/ by `.github/workflows/pages.yml`, which runs
+after every Release run. Each release keeps its own copy (`vX.Y.Z/`), `dev/` is
+`main`, and the version picker switches between them. The pages come from the
+Markdown files listed in `demo/docs.json`; [demo/README.md](demo/README.md)
+explains how to add one.

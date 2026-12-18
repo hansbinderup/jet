@@ -1,12 +1,13 @@
-# Jet sandbox
+# Jet docs and sandbox
 
-A static page for trying Jet in the browser. `python3 demo/build.py` writes
+One static page with the docs, the language reference and a playground for
+trying Jet in the browser. `python3 demo/build.py` writes
 `dist/demo/jet-sandbox.html`: one self-contained file with the generated
-`jet.js`, the examples and the sandbox host functions inlined, so it opens
-straight from disk (no server, no `npm install`).
+`jet.js`, the docs pages, the examples and the sandbox host functions inlined,
+so it opens straight from disk (no server, no `npm install`).
 
-The live copy is at https://hansbinderup.github.io/jet/, rebuilt from `main`
-on every push by `.github/workflows/pages.yml`.
+The live site is at https://hansbinderup.github.io/jet/, with one copy per
+version (see [Versions](#versions)).
 
 ```
 demo/sandbox.html         the page: markup and CSS, with @@ placeholders
@@ -17,20 +18,30 @@ demo/app/*.js             the page's scripts (one module scope, order in build.p
                             builder.js     the Build your own view
                             reference.js   the Reference view, rendered from spec/jet.spec.json
                             runtimes.js    the Use in your app view, from demo/runtimes/
+                            docs.js        the Docs view and the version picker
+                            search.js      site search (Ctrl K, ⌘K or /)
                             main.js        views and routing
+demo/docs.json            the docs sidebar: sections and the Markdown file for each page
+demo/markdown.py          the small Markdown renderer build.py uses for the docs
 demo/functions.js         host functions the sandbox registers (matches, fetch, ...)
 demo/examples/*.json      one example each, listed in file-name order
 demo/build.py             generates jet.js and fills the placeholders
+demo/build_site.py        builds every version for GitHub Pages (_site/)
 demo/check-examples.mjs   loads and evaluates every example; part of npm run test:js
+demo/check-docs.mjs       loads every rule shown in the docs; part of npm run test:js
 demo/runtimes/            the same small programs in JavaScript, Python, C++ and C#, with their rules
 demo/check-runtimes.mjs   runs them all and checks what they print (npm run test:runtime-examples,
                           node demo/check-runtimes.mjs cpp for C++ and ... csharp for C#)
 ```
 
-The page has four views, each with a link of its own:
+The page has five views, each with a link of its own:
 
-* **Examples** (`#<example-id>`, or `#s=...` for a shared edit): the raw rule and
-  inputs in editors, with outputs shown as a table or as JSON.
+* **Docs** (the start page, `#docs/<page>`, `#docs/<page>/<heading>`): the
+  guides, the language specification split into one page per section, the
+  runtime guides, the changelog and contributing notes. Every rule shown in
+  the docs has a **Try it** button that opens it in the playground.
+* **Examples** (`#examples`, `#<example-id>`, or `#s=...` for a shared edit): the
+  raw rule and inputs in editors, with outputs shown as a table or as JSON.
 * **Build your own** (`#build`, or `#build=...` for a shared rule): a form for
   inputs, steps and record types that writes the JSON and shows each step's
   value or error as you type. "Remix in builder" opens any example here.
@@ -41,6 +52,47 @@ The page has four views, each with a link of its own:
 * **Reference** (`#reference`, `#reference/<function>`): every operator and
   function from `spec/jet.spec.json`, so a new spec entry shows up without
   touching the page.
+
+Search (Ctrl K, ⌘K or `/`) looks through the docs, the reference and the
+examples at once.
+
+## Adding a docs page
+
+Write the page in Markdown anywhere in the repository (guides live in
+`docs/guide/`) and add it to a section in `demo/docs.json`:
+
+```json
+{ "id": "my-page", "file": "docs/guide/my-page.md", "label": "Short sidebar name" }
+```
+
+The page's `# Title` becomes its heading; `label` is optional. A file with
+`"split": true` becomes one page per `##` section (that is how `SPEC.md` is
+shown). Write links the way GitHub expects them: links to another docs file
+or heading (`../../SPEC.md#6-errors`) become links inside the site, links to
+other files in the repository go to GitHub at the matching tag, and
+`#reference/...`, `#use`, `#examples` and `#build` open those views. The build
+fails on a link to a missing file or heading.
+
+A ```` ```json ```` block that holds a whole rule gets a **Try it** button. Put
+a ```` ```json inputs ```` block right after it to choose its inputs (otherwise
+the playground makes up a value for each required input), and mark a rule that
+is meant to fail to load with ```` ```json load-error ````.
+`demo/check-docs.mjs` loads every such rule, so a language change that breaks
+the docs fails CI.
+
+## Versions
+
+`.github/workflows/pages.yml` runs `demo/build_site.py` after every Release
+run. It builds `main` into `dev/`, every release tag that has the docs site
+(`demo/docs.json`) into `vX.Y.Z/` with that tag's own `build.py`, and copies the
+newest release to `latest/`. The root page forwards to `latest/` (or `dev/`
+before the first such release) and keeps the `#hash`, so older links such as
+`https://hansbinderup.github.io/jet/#shipping-fee` still work. The version
+picker reads `versions.json` and opens the same page in another version; older
+versions and `dev` show a banner that points to the latest release.
+
+To try it locally: `python3 demo/build_site.py --out /tmp/site/jet`, then
+`python3 -m http.server -d /tmp/site` and open http://localhost:8000/jet/.
 
 ## Adding a runtime example
 
@@ -79,4 +131,6 @@ other example must evaluate. Run `npm run test:js` to check.
 The page follows a dark developer-tool style (JetBrains Mono and IBM Plex
 Sans, a green run accent), picked with the
 [ui-ux-pro-max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)
-design system generator.
+design system generator. The docs follow its "API developer portal" pattern:
+a sidebar, a readable 760px text column, "On this page", search first, copyable
+code, an interactive playground and a version switcher.
