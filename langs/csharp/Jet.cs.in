@@ -290,6 +290,13 @@ internal static class Data
             error = e.Message;
             return null;
         }
+        catch (InvalidOperationException e)
+        {
+            // Reading a string that escapes half a surrogate pair ("\ud83c") throws this; the
+            // C++ and Rust runtimes reject such text as invalid JSON too.
+            error = e.Message;
+            return null;
+        }
     }
 
     internal static object? FromElement(JsonElement e)
