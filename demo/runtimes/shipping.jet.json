@@ -1,0 +1,19 @@
+{
+  "jet": "0.1",
+  "description": "Shipping fee for an order basket",
+  "types": {
+    "Order": { "price": "double", "qty": "int" }
+  },
+  "inputs": {
+    "orders": "list<Order>",
+    "country": "string",
+    "is_member": "bool = false"
+  },
+  "steps": {
+    "total": "orders.map(o => o.price * o.qty).sum()",
+    "is_domestic": "country in ['DK', 'SE', 'NO']",
+    "free_ship": "is_member || total >= 500",
+    "fee": "if free_ship then 0 else if is_domestic then 39 else 99"
+  },
+  "outputs": ["fee", "total"]
+}

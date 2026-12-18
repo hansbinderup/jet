@@ -31,6 +31,8 @@ jobs:
         with:
           node-version: "22"
       - run: npm run test:js
+      - name: Run the sandbox's runtime examples (JavaScript and Python)
+        run: npm run test:runtime-examples
       - run: npm run demo
       - uses: actions/upload-artifact@v4
         with:
@@ -53,6 +55,8 @@ jobs:
         with:
           python-version: "3.x"
       - run: npm run test:cpp
+      - name: Run the sandbox's runtime examples (C++)
+        run: node demo/check-runtimes.mjs cpp
 
   python:
     strategy:

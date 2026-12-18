@@ -6,7 +6,7 @@
 Generates dist/js/jet.js first, then fills the placeholders in
 demo/sandbox.html with the runtime, demo/functions.js, the examples in
 demo/examples/, the language spec (for the reference view) and the page's
-own scripts in demo/app/. The result needs no server and no build tools: open it
+own scripts in demo/app/, and the runtime examples in demo/runtimes/. The result needs no server and no build tools: open it
 straight from disk. Standard library only.
 """
 
@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 OUT = ROOT / "dist" / "demo" / "jet-sandbox.html"
 # The page's scripts, in load order. They share one module scope.
-APP_FILES = ["common.js", "result.js", "playground.js", "builder.js", "reference.js", "main.js"]
+APP_FILES = ["common.js", "result.js", "playground.js", "builder.js", "reference.js", "runtimes.js", "main.js"]
 
 
 def as_script(source: str) -> str:
@@ -30,6 +30,28 @@ def as_script(source: str) -> str:
     source = re.sub(r"^export ", "", source, flags=re.M)  # its exports are only used by this page
     source = re.sub(r"^import .*$", "", source, flags=re.M)
     return source.replace("</script", "<\\/script")
+
+
+def load_runtimes() -> dict:
+    """demo/runtimes/runtimes.json with each scenario's code (per language) and rule files filled in."""
+    folder = DEMO / "runtimes"
+    data = json.loads((folder / "runtimes.json").read_text(encoding="utf-8"))
+    version = (ROOT / "version.txt").read_text(encoding="utf-8").strip()
+    for lang in data["languages"]:
+        lang["install"] = "\n".join(lang["install"]).replace("{version}", version)
+    rules = {}
+    for s in data["scenarios"]:
+        s["code"] = {}
+        for lang in data["languages"]:
+            path = folder / f"{s['id']}.{lang['ext']}"
+            if not path.exists():
+                raise SystemExit(f"{path.relative_to(ROOT)}: missing (every scenario needs every language)")
+            s["code"][lang["id"]] = path.read_text(encoding="utf-8")
+        for name in s["rules"]:
+            rules[name] = (folder / name).read_text(encoding="utf-8")
+        s["rules"] = [{"name": name, "text": rules[name]} for name in s["rules"]]
+    data["rules"] = rules
+    return data
 
 
 def main() -> int:
@@ -48,11 +70,14 @@ def main() -> int:
         ex["id"] = re.sub(r"^\d+[a-z]?-", "", path.stem)
         examples.append(ex)
 
+    runtimes = load_runtimes()
+
     page = (DEMO / "sandbox.html").read_text(encoding="utf-8")
     fills = {
         "/*@@JET_JS@@*/": as_script(runtime),
         "/*@@FUNCTIONS_JS@@*/": as_script(functions),
         "/*@@EXAMPLES@@*/[]": json.dumps(examples, ensure_ascii=False).replace("</", "<\\/"),
+        "/*@@RUNTIMES@@*/{}": json.dumps(runtimes, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@SPEC@@*/{}": json.dumps(spec, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@APP_JS@@*/": as_script(app),
     }

@@ -1,0 +1,12 @@
+{
+  "jet": "0.1",
+  "description": "Splits a bill evenly",
+  "inputs": {
+    "bill": "int",
+    "people": "int"
+  },
+  "steps": {
+    "share": "bill / people"
+  },
+  "outputs": ["share"]
+}

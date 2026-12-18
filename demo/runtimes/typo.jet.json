@@ -1,0 +1,15 @@
+{
+  "jet": "0.1",
+  "description": "A broken copy of the shipping rule: two typos",
+  "types": {
+    "Order": { "price": "double", "qty": "int" }
+  },
+  "inputs": {
+    "orders": "list<Order>"
+  },
+  "steps": {
+    "total": "orders.map(o => o.price * o.qnty).sum()",
+    "fee": "if totl >= 500 then 0 else 39"
+  },
+  "outputs": ["fee", "total"]
+}
