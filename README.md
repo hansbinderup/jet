@@ -96,7 +96,7 @@ your own functions and how types map to JSON.
 | **Types** | `bool`, `int`, `double`, `string`, `list<T>`, your own records, and `json` for untyped data |
 | **Logic** | `if … then … else`, `c ? a : b`, `&&`, `\|\|`, `!`, `in` |
 | **Arithmetic** | `+ - * / %`, comparisons, string and list `+` |
-| **Lists** | `map`, `filter`, `all`, `any`, `sum`, `size`, indexing, lambdas `x => …` |
+| **Lists** | `map`, `filter`, `all`, `any`, `count`, `sum`, `avg`, `min`, `max`, `size`, `first`, `last`, `take`, `skip`, `sort`, `sort_by`, `reverse`, `distinct`, `join`, indexing, lambdas `x => …` |
 | **Math** | `abs`, `min`, `max`, `clamp`, `floor`, `ceil`, `round`, `round(x, n)`, `pow`, `sqrt` |
 | **Conversions** | `int()`, `double()`, `string()` |
 | **json** | `j.key`, `j[0]`, `get`, `has`, `keys`, `is_null`, `as_int()` and friends |

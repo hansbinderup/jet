@@ -167,6 +167,73 @@ function all(xs, f) { return xs.every(f); }
 // jet:op any
 function any(xs, f) { return xs.some(f); }
 
+// ---------------------------------------------------------------- list helpers
+
+const nonEmpty = (xs, what) => { if (xs.length === 0) fail(`${what}: empty list`); return xs; };
+const count_ok = (n, what) => { if (n < 0) fail(`${what}: negative count ${n}`); return n; };
+// Ascending order for numbers (NaN last) and strings (by code point).
+const ascending = (a, b) => {
+  if (typeof a === "string") return cmpStr(a, b);
+  if (Number.isNaN(a)) return Number.isNaN(b) ? 0 : 1;
+  if (Number.isNaN(b)) return -1;
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+const sorted = (xs) => [...xs].sort(ascending);
+const unique = (xs) => [...new Set(xs)];
+const extreme = (xs, what, pick) => nonEmpty(xs, what).reduce((m, x) => (Number.isNaN(m) || Number.isNaN(x) ? NaN : pick(m, x)));
+
+// jet:op count
+function count(xs, f) { return xs.reduce((n, x) => (f(x) ? n + 1 : n), 0); }
+// jet:op first
+function first(xs) { return nonEmpty(xs, "first()")[0]; }
+// jet:op last
+function last(xs) { return nonEmpty(xs, "last()")[xs.length - 1]; }
+// jet:op reverse
+function reverse(xs) { return [...xs].reverse(); }
+// jet:op take
+function take(xs, n) { return xs.slice(0, count_ok(n, "take()")); }
+// jet:op skip
+function skip(xs, n) { return xs.slice(count_ok(n, "skip()")); }
+
+// jet:op sort_int
+function sort_int(xs) { return sorted(xs); }
+// jet:op sort_double
+function sort_double(xs) { return sorted(xs); }
+// jet:op sort_string
+function sort_string(xs) { return sorted(xs); }
+// jet:op sort_by
+function sort_by(xs, f) {
+  const keyed = xs.map((x) => [f(x), x]);
+  keyed.sort((a, b) => ascending(a[0], b[0]));  // Array#sort is stable
+  return keyed.map(([, x]) => x);
+}
+
+// jet:op distinct_bool
+function distinct_bool(xs) { return unique(xs); }
+// jet:op distinct_int
+function distinct_int(xs) { return unique(xs); }
+// jet:op distinct_double
+function distinct_double(xs) { return unique(xs); }
+// jet:op distinct_string
+function distinct_string(xs) { return unique(xs); }
+
+// jet:op avg_int
+function avg_int(xs) { return nonEmpty(xs, "avg()").reduce((s, x) => s + x, 0) / xs.length; }
+// jet:op avg_double
+function avg_double(xs) { return nonEmpty(xs, "avg()").reduce((s, x) => s + x, 0) / xs.length; }
+
+// jet:op min_list_int
+function min_list_int(xs) { return extreme(xs, "min()", Math.min); }
+// jet:op min_list_double
+function min_list_double(xs) { return extreme(xs, "min()", Math.min); }
+// jet:op max_list_int
+function max_list_int(xs) { return extreme(xs, "max()", Math.max); }
+// jet:op max_list_double
+function max_list_double(xs) { return extreme(xs, "max()", Math.max); }
+
+// jet:op join
+function join(xs, sep) { return xs.join(sep); }
+
 // ---------------------------------------------------------------- json
 
 const isObject = (j) => typeof j === "object" && j !== null && !Array.isArray(j);

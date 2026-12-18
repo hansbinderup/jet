@@ -16,6 +16,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <algorithm>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -233,6 +234,163 @@ bool any(const List& xs, F f) {
     for (const auto& x : xs)
         if (f(x).as_bool()) return true;
     return false;
+}
+
+// ---------------------------------------------------------------- list helpers
+
+inline const List& non_empty(const List& xs, const char* what) {
+    if (xs.empty()) fail(std::string(what) + ": empty list");
+    return xs;
+}
+
+inline std::size_t count_arg(std::int64_t n, const char* what) {
+    if (n < 0) fail(std::string(what) + ": negative count " + std::to_string(n));
+    return static_cast<std::size_t>(n);
+}
+
+/** Ascending order for numbers (NaN last) and strings (by code point, i.e. UTF-8 bytes). */
+inline bool ascending(const Value& a, const Value& b) {
+    if (a.is_string()) return a.as_string() < b.as_string();
+    double x = a.as_double(), y = b.as_double();
+    if (std::isnan(x)) return false;
+    return std::isnan(y) || x < y;
+}
+
+inline List sorted(List xs) {
+    std::stable_sort(xs.begin(), xs.end(), ascending);
+    return xs;
+}
+
+/** Keeps the first of each value. Equal means ==, except that NaN equals NaN. */
+template <class Eq>
+List unique(const List& xs, Eq eq) {
+    List out;
+    for (const auto& x : xs)
+        if (std::none_of(out.begin(), out.end(), [&](const Value& y) { return eq(x, y); })) out.push_back(x);
+    return out;
+}
+
+inline bool same_double(const Value& a, const Value& b) {
+    double x = a.as_double(), y = b.as_double();
+    return x == y || (std::isnan(x) && std::isnan(y));
+}
+
+template <class Pick>
+double extreme(const List& xs, const char* what, Pick pick) {
+    double m = non_empty(xs, what)[0].as_double();
+    for (const auto& x : xs) {
+        double v = x.as_double();
+        m = std::isnan(m) || std::isnan(v) ? std::nan("") : pick(m, v);
+    }
+    return m;
+}
+
+template <class Pick>
+std::int64_t extreme_int(const List& xs, const char* what, Pick pick) {
+    std::int64_t m = non_empty(xs, what)[0].as_int();
+    for (const auto& x : xs) m = pick(m, x.as_int());
+    return m;
+}
+
+inline double mean(const List& xs) {
+    double s = 0;
+    for (const auto& x : non_empty(xs, "avg()")) s += x.as_double();
+    return s / static_cast<double>(xs.size());
+}
+
+// jet:op count
+template <class F>
+std::int64_t count(const List& xs, F f) {
+    std::int64_t n = 0;
+    for (const auto& x : xs)
+        if (f(x).as_bool()) ++n;
+    return n;
+}
+
+// jet:op first
+inline Value first(const List& xs) { return non_empty(xs, "first()").front(); }
+// jet:op last
+inline Value last(const List& xs) { return non_empty(xs, "last()").back(); }
+// jet:op reverse
+inline List reverse(const List& xs) { return List(xs.rbegin(), xs.rend()); }
+
+// jet:op take
+inline List take(const List& xs, std::int64_t n) {
+    std::size_t k = std::min(count_arg(n, "take()"), xs.size());
+    return List(xs.begin(), xs.begin() + static_cast<std::ptrdiff_t>(k));
+}
+
+// jet:op skip
+inline List skip(const List& xs, std::int64_t n) {
+    std::size_t k = std::min(count_arg(n, "skip()"), xs.size());
+    return List(xs.begin() + static_cast<std::ptrdiff_t>(k), xs.end());
+}
+
+// jet:op sort_int
+inline List sort_int(const List& xs) { return sorted(xs); }
+// jet:op sort_double
+inline List sort_double(const List& xs) { return sorted(xs); }
+// jet:op sort_string
+inline List sort_string(const List& xs) { return sorted(xs); }
+
+// jet:op sort_by
+template <class F>
+List sort_by(const List& xs, F f) {
+    std::vector<std::pair<Value, std::size_t>> keyed;
+    keyed.reserve(xs.size());
+    for (std::size_t i = 0; i < xs.size(); ++i) keyed.emplace_back(f(xs[i]), i);
+    std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return ascending(a.first, b.first); });
+    List out;
+    out.reserve(xs.size());
+    for (const auto& k : keyed) out.push_back(xs[k.second]);
+    return out;
+}
+
+// jet:op distinct_bool
+inline List distinct_bool(const List& xs) {
+    return unique(xs, [](const Value& a, const Value& b) { return a.as_bool() == b.as_bool(); });
+}
+// jet:op distinct_int
+inline List distinct_int(const List& xs) {
+    return unique(xs, [](const Value& a, const Value& b) { return a.as_int() == b.as_int(); });
+}
+// jet:op distinct_double
+inline List distinct_double(const List& xs) { return unique(xs, same_double); }
+// jet:op distinct_string
+inline List distinct_string(const List& xs) {
+    return unique(xs, [](const Value& a, const Value& b) { return a.as_string() == b.as_string(); });
+}
+
+// jet:op avg_int
+inline double avg_int(const List& xs) { return mean(xs); }
+// jet:op avg_double
+inline double avg_double(const List& xs) { return mean(xs); }
+
+// jet:op min_list_int
+inline std::int64_t min_list_int(const List& xs) {
+    return extreme_int(xs, "min()", [](std::int64_t a, std::int64_t b) { return a < b ? a : b; });
+}
+// jet:op min_list_double
+inline double min_list_double(const List& xs) {
+    return extreme(xs, "min()", [](double a, double b) { return a < b ? a : b; });
+}
+// jet:op max_list_int
+inline std::int64_t max_list_int(const List& xs) {
+    return extreme_int(xs, "max()", [](std::int64_t a, std::int64_t b) { return a > b ? a : b; });
+}
+// jet:op max_list_double
+inline double max_list_double(const List& xs) {
+    return extreme(xs, "max()", [](double a, double b) { return a > b ? a : b; });
+}
+
+// jet:op join
+inline std::string join(const List& xs, const std::string& sep) {
+    std::string out;
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        if (i) out += sep;
+        out += xs[i].as_string();
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------- json
