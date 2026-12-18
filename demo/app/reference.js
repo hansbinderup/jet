@@ -67,6 +67,27 @@ function groupOverloads(m) {
   return groups;
 }
 
+/** Example rows ("expr → result"), checked by conformance/cases/spec-examples.json. Each opens in the playground. */
+const refExamples = [];
+function exampleRows(examples, cls = "") {
+  if (!examples?.length) return "";
+  return `<div class="ex-list ${cls}">${examples.map((ex) => {
+    refExamples.push(ex);
+    return `<button type="button" class="ex-row" data-ex="${refExamples.length - 1}" title="Open in the playground">
+      <code class="ex-expr">${highlightExpr(ex.expr)}</code><span class="ex-out"><span class="ex-arrow" aria-label="gives">→</span><code class="ex-result">${highlightExpr(ex.shown ?? JSON.stringify(ex.result))}</code></span>
+      <span class="ex-try">${icon("play")}Try</span></button>`;
+  }).join("")}</div>`;
+}
+
+function tryExample(ex) {
+  const data = Object.fromEntries(Object.entries(SPEC.example_inputs ?? {}).filter(([k]) => !k.startsWith("$") && new RegExp(`\\b${k}\\b`).test(ex.expr)));
+  const program = { jet: SPEC.version, inputs: Object.fromEntries(Object.keys(data).map((k) => [k, "json"])), steps: { result: ex.expr }, outputs: ["result"] };
+  if (!Object.keys(data).length) delete program.inputs;
+  loadExample(null, { program: fmt(program), inputs: fmt(data), title: `Example: ${ex.expr}`, summary: "An example from the Reference. Change the expression and the output updates." });
+  history.pushState(null, "", `#${playShareHash()}`);
+  go("play", { keepHash: true });
+}
+
 const reference = {
   built: false,
 
@@ -88,7 +109,7 @@ const reference = {
       <a href="#reference/errors">Errors</a>`;
 
     const fnCard = (m) => `
-      <article class="fn-card" id="ref-${esc(m.name)}" data-search="${esc([m.name, ...m.overloads.flatMap((o) => [o.sig, o.doc ?? ""])].join(" ").toLowerCase())}">
+      <article class="fn-card" id="ref-${esc(m.name)}" data-search="${esc([m.name, ...m.overloads.flatMap((o) => [o.sig, o.doc ?? ""]), ...(m.examples ?? []).map((x) => x.expr)].join(" ").toLowerCase())}">
         <header>
           <h4><a href="#reference/${esc(m.name)}" class="anchor">${esc(m.name)}</a></h4>
           <button type="button" class="btn btn-ghost btn-xs" data-copy="${esc(usage(m.name, m.overloads[0].sig))}" title="Copy an example call">${icon("copy")}Copy</button>
@@ -101,27 +122,30 @@ const reference = {
             ${g.doc ? `<p>${esc(g.doc)}</p>` : ""}
             ${g.errors.length ? `<p class="errs">${g.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}</p>` : ""}
           </li>`).join("")}</ul>
+        ${exampleRows(m.examples)}
       </article>`;
+    const orderNote = SPEC.example_inputs?.order ? `<div class="ex-note"><p class="note">Examples that read <code>order</code> use this json input. Press an example to open it in the playground.</p><pre class="code-block">${highlightJson(fmt(SPEC.example_inputs.order))}</pre></div>` : "";
 
     const opRows = [];
+    const exCell = (k, op) => k === 0 ? `<td class="ex-cell" rowspan="${op.overloads.length}">${exampleRows(op.examples, "compact")}</td>` : "";
     for (const b of [...SPEC.binary].sort((x, y) => y.prec - x.prec)) {
       for (const [k, o] of b.overloads.entries()) {
         const { params: ps, result } = params(o.sig);
-        opRows.push(`<tr data-search="${esc(`${b.token} ${o.sig} ${o.doc ?? ""}`.toLowerCase())}">
+        opRows.push(`<tr data-search="${esc(`${b.token} ${o.sig} ${o.doc ?? ""}`.toLowerCase())}"${k === 0 ? ' class="op-first"' : ""}>
           <td class="tok">${k === 0 ? `<code>${esc(b.token)}</code>` : ""}</td>
           <td class="prec">${k === 0 ? b.prec : ""}</td>
           <td><code>${highlightType(ps[0])} <span class="t-op">${esc(b.token)}</span> ${highlightType(ps[1])}</code></td>
           <td><code>${highlightType(result)}</code></td>
-          <td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td></tr>`);
+          <td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td>${exCell(k, b)}</tr>`);
       }
     }
     for (const u of SPEC.unary) for (const [k, o] of u.overloads.entries()) {
       const { params: ps, result } = params(o.sig);
-      opRows.push(`<tr data-search="${esc(`${u.token} ${o.sig}`.toLowerCase())}"><td class="tok">${k === 0 ? `<code>${esc(u.token)}x</code>` : ""}</td><td class="prec">${k === 0 ? "unary" : ""}</td><td><code><span class="t-op">${esc(u.token)}</span>${highlightType(ps[0])}</code></td><td><code>${highlightType(result)}</code></td><td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td></tr>`);
+      opRows.push(`<tr data-search="${esc(`${u.token} ${o.sig}`.toLowerCase())}"${k === 0 ? ' class="op-first"' : ""}><td class="tok">${k === 0 ? `<code>${esc(u.token)}x</code>` : ""}</td><td class="prec">${k === 0 ? "unary" : ""}</td><td><code><span class="t-op">${esc(u.token)}</span>${highlightType(ps[0])}</code></td><td><code>${highlightType(result)}</code></td><td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td>${exCell(k, u)}</tr>`);
     }
     for (const [k, o] of SPEC.index.overloads.entries()) {
       const { params: ps, result } = params(o.sig);
-      opRows.push(`<tr data-search="${esc(`[] index ${o.sig} ${o.doc ?? ""}`.toLowerCase())}"><td class="tok">${k === 0 ? "<code>x[i]</code>" : ""}</td><td class="prec">${k === 0 ? "postfix" : ""}</td><td><code>${highlightType(ps[0])}<span class="t-punc">[</span>${highlightType(ps[1])}<span class="t-punc">]</span></code></td><td><code>${highlightType(result)}</code></td><td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td></tr>`);
+      opRows.push(`<tr data-search="${esc(`[] index ${o.sig} ${o.doc ?? ""}`.toLowerCase())}"${k === 0 ? ' class="op-first"' : ""}><td class="tok">${k === 0 ? "<code>x[i]</code>" : ""}</td><td class="prec">${k === 0 ? "postfix" : ""}</td><td><code>${highlightType(ps[0])}<span class="t-punc">[</span>${highlightType(ps[1])}<span class="t-punc">]</span></code></td><td><code>${highlightType(result)}</code></td><td>${esc(o.doc ?? "")}${o.errors?.length ? ` ${o.errors.map((e) => `<span class="err-chip">${esc(e)}</span>`).join("")}` : ""}</td>${exCell(k, SPEC.index)}</tr>`);
     }
 
     const sample = EXAMPLES[0]?.program;
@@ -168,13 +192,15 @@ const reference = {
       <section id="ref-operators" class="ref-sec">
         <h2>Operators</h2>
         <p class="lead">From loosest to tightest binding. Higher precedence binds tighter; <code>&&</code> and <code>||</code> only evaluate their right side when needed.</p>
-        <div class="table-wrap"><table class="ops"><thead><tr><th>Operator</th><th>Prec.</th><th>Operands</th><th>Result</th><th>Notes</th></tr></thead><tbody>${opRows.join("")}</tbody></table></div>
+        <div class="table-wrap"><table class="ops"><thead><tr><th>Operator</th><th>Prec.</th><th>Operands</th><th>Result</th><th>Notes</th><th>Examples</th></tr></thead><tbody>${opRows.join("")}</tbody></table></div>
+        ${orderNote}
       </section>
 
       ${usedGroups.map((g) => `
         <section id="ref-${g.id}" class="ref-sec">
           <h2>${g.title}</h2>
           ${g.blurb ? `<p class="lead">${esc(g.blurb)}</p>` : ""}
+          ${g.id === "json" ? orderNote : ""}
           <div class="fn-grid">${groups.get(g.id).map(fnCard).join("")}</div>
         </section>`).join("")}
 
@@ -194,6 +220,10 @@ const reference = {
       <p class="muted small ref-foot">Generated from <code>spec/jet.spec.json</code>. The full text is in <a class="link" href="https://github.com/hansbinderup/jet/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md</a>.</p>`;
 
     $("ref-search").addEventListener("input", (e) => this.filter(e.target.value));
+    $("ref-content").addEventListener("click", (e) => {
+      const row = e.target.closest(".ex-row");
+      if (row) tryExample(refExamples[+row.dataset.ex]);
+    });
   },
 
   filter(q) {

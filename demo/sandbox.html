@@ -448,6 +448,25 @@
   .problems .problem-at { font: var(--code-size) var(--font-mono); color: var(--fg-muted); }
   .problems .problem-hint { color: var(--accent); font-size: 12px; }
   .err-chip { display: inline-block; font: 11px var(--font-mono); color: #fca5a5; background: var(--danger-bg); border-radius: 4px; padding: 0 6px; }
+  .ex-list { display: flex; flex-direction: column; gap: 2px; margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border); }
+  .ex-list.compact { margin: 0; padding: 0; border: 0; }
+  .ex-row { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; width: 100%; padding: 4px 52px 4px 8px; border: 0; border-radius: 6px; background: transparent; text-align: left; cursor: pointer; font: 12.5px/1.6 var(--font-mono); font-variant-ligatures: none; color: var(--fg-2); transition: background-color 150ms ease; }
+  .ex-out { display: inline-flex; align-items: baseline; gap: 8px; white-space: nowrap; }
+  .ex-list.compact .ex-row { padding-left: 0; }
+  .ex-row:hover, .ex-row:focus-visible { background: var(--surface-2); }
+  .ex-list.compact .ex-row:hover, .ex-list.compact .ex-row:focus-visible { padding-left: 6px; }
+  .ex-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .ex-row code { font: inherit; background: none; padding: 0; white-space: pre-wrap; word-break: break-word; }
+  .ex-arrow { color: var(--fg-muted); }
+  .ex-result { padding: 0 6px !important; border-radius: 4px; background: var(--muted) !important; color: var(--fg); }
+  .ex-try { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: inline-flex; align-items: center; gap: 3px; font: 600 11px var(--font-sans); color: var(--accent-hover); opacity: 0; transition: opacity 150ms ease; }
+  .ex-try .icon { width: 12px; height: 12px; }
+  .ex-row:hover .ex-try, .ex-row:focus-visible .ex-try { opacity: 1; }
+  table.ops td.ex-cell { min-width: 240px; border-left: 1px solid var(--border); }
+  table.ops tr.op-first td { border-top: 1px solid var(--border-strong); }
+  .ex-note { margin: var(--space-3) 0 var(--space-4); }
+  .ex-note .note { margin: 0 0 var(--space-2); }
+  .ex-note .code-block { font-size: 12.5px; }
   .flash { box-shadow: 0 0 0 2px var(--accent); }
   .ref-foot { margin-top: var(--space-5); }
   .t-cmt { color: #7c8aa0; font-style: italic; }

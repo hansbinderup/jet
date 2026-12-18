@@ -56,13 +56,23 @@ Say you want `xs.max()` for lists of numbers.
 ```json
 { "name": "max", "overloads": [
     { "id": "max_int",    "sig": "list<int> -> int",       "errors": ["empty list"] },
-    { "id": "max_double", "sig": "list<double> -> double", "errors": ["empty list"] } ] }
+    { "id": "max_double", "sig": "list<double> -> double", "errors": ["empty list"] } ],
+  "examples": [
+    {"expr": "[4, 2, 8].max()", "result": 8},
+    {"expr": "[1.5, 0.5].max()", "result": 1.5} ] }
 ```
 
 The `id` is the name of the function every language must provide. Overloads
 are tried in order, and an `int` argument may be promoted to `double`. The
 generator works out type checking from the signatures. You don't touch any
 type-checking code.
+
+Every operator and method needs at least one example: an expression and the
+result it gives. The Reference page shows them, and
+`python3 generator/spec_examples.py` turns them into
+`conformance/cases/spec-examples.json`, so every runtime checks them.
+Examples may read the json input `order` from `example_inputs`. `npm run
+test:js` fails if you forget to regenerate the case file.
 
 **2. Implement it in every `langs/*/ops.*`**, tagged with the id:
 
