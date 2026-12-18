@@ -1,0 +1,4 @@
+jet-lang provides CMake targets:
+
+  find_package(jet CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE jet::jet)

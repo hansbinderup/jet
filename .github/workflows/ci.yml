@@ -84,3 +84,5 @@ jobs:
       - run: pip install build
       - name: Build the packages and use them from small apps
         run: npm run test:packages
+      - name: Install the vcpkg port and build the C++ example with it
+        run: scripts/test-vcpkg.sh

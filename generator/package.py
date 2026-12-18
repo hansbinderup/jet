@@ -7,7 +7,9 @@ Reads the version from version.txt (kept by release-please) and writes:
 
     dist/packages/js/                  the npm package (publish with `npm publish` from here)
     dist/packages/cpp/jet-cpp-<v>/     the CMake package, as it appears in the tarball
-    dist/release/jet-cpp-<v>.tar.gz    C++: CMake package (FetchContent, find_package, vcpkg, Conan)
+    dist/release/jet-cpp-<v>.tar.gz    C++: CMake package (FetchContent, find_package)
+    dist/packages/vcpkg/jet-lang/      the vcpkg port for that tarball (use with --overlay-ports)
+    dist/release/jet-vcpkg-port-<v>.tar.gz  C++: the vcpkg port, as a release asset
     dist/release/jet.hpp               C++: the single header, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
@@ -23,6 +25,7 @@ Each package is its folder under packages/ plus the generated runtime.
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import shutil
 import subprocess
@@ -95,6 +98,19 @@ def main() -> int:
     add_license(cpp)
     tarball(cpp, release / f"jet-cpp-{version}.tar.gz")
     shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", release / "jet.hpp")
+
+    # C++: vcpkg port, pinned to the tarball above by its SHA512
+    port_src = ROOT / "packages" / "vcpkg" / "jet-lang"
+    if f'"version-semver": "{version}"' not in (port_src / "vcpkg.json").read_text():
+        print(f"error: packages/vcpkg/jet-lang/vcpkg.json must have \"version-semver\": \"{version}\" "
+              "(version.txt); release-please keeps them in step", file=sys.stderr)
+        return 1
+    port = packages / "vcpkg" / "jet-lang"
+    copy_tree(port_src, port)
+    sha512 = hashlib.sha512((release / f"jet-cpp-{version}.tar.gz").read_bytes()).hexdigest()
+    portfile = port / "portfile.cmake"
+    portfile.write_text(portfile.read_text().replace("@JET_CPP_SHA512@", sha512))
+    tarball(port, release / f"jet-vcpkg-port-{version}.tar.gz")
 
     # Python: PyPI package (the module becomes jet_runtime/__init__.py, next to py.typed)
     py = packages / "python"
