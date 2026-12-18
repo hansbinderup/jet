@@ -82,6 +82,8 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - run: npm run test:csharp
+      - name: Run the sandbox's runtime examples (C#)
+        run: node demo/check-runtimes.mjs csharp
 
   packages:
     runs-on: ubuntu-latest

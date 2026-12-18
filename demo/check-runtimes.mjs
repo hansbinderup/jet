@@ -5,12 +5,13 @@
 //
 //   node demo/check-runtimes.mjs              JavaScript and Python
 //   node demo/check-runtimes.mjs cpp          C++ only (builds with CMake into build/runtimes)
+//   node demo/check-runtimes.mjs csharp       C# only (builds with dotnet into build/runtimes-csharp)
 //
-// Generate the runtimes first: python3 generator/generate.py js|python|cpp.
+// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp.
 // Each example runs in a fresh folder holding its rule files, as a reader would run it.
 
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -34,6 +35,32 @@ if (wanted.includes("cpp")) {
   execFileSync("cmake", ["--build", build], { stdio: "inherit" });
 }
 
+// Each C# example is a console app of its own (top-level statements), built against the generated
+// Jet.cs with the settings of `dotnet new console` (implicit usings, nullable).
+const csharpBuild = (id) => join(ROOT, "build", "runtimes-csharp", id);
+if (wanted.includes("csharp")) {
+  for (const s of scenarios) {
+    const dir = csharpBuild(s.id);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${s.id}.csproj`), `<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="${join(DIR, `${s.id}.cs`)}" />
+    <Compile Include="${join(ROOT, "dist", "csharp", "Jet.cs")}" />
+  </ItemGroup>
+</Project>
+`);
+    execFileSync("dotnet", ["build", dir, "--nologo", "--verbosity", "quiet", "--output", join(dir, "out")], { stdio: "inherit" });
+  }
+}
+
 const run = {
   js(source, cwd) {
     const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
@@ -47,6 +74,9 @@ const run = {
   },
   cpp(_source, cwd, id) {
     return execFileSync(join(ROOT, "build", "runtimes", id), [], { cwd, encoding: "utf8" });
+  },
+  csharp(_source, cwd, id) {
+    return execFileSync("dotnet", [join(csharpBuild(id), "out", `${id}.dll`)], { cwd, encoding: "utf8" });
   },
 };
 
