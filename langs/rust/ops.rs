@@ -9,7 +9,7 @@
 //   record -> V::Obj   json -> V (Null, Bool, Int, Double, Str, List or Obj)
 //   T (any element) -> V
 //   lazy operand -> &dyn Fn() -> R<value>
-//   fn<T, R> -> &dyn Fn(V) -> R<V> taking one element
+//   fn<T, R> -> &dyn Fn(&V) -> R<V> taking one element, borrowed
 //
 // Tagged functions are pub(super) so the evaluator can call them.
 // A function returns its value, or R<value> when it can fail (fail("...")).
@@ -290,15 +290,15 @@ pub(super) fn sum_double(xs: List) -> f64 {
 }
 
 // jet:op map
-pub(super) fn map(xs: List, f: &dyn Fn(V) -> R<V>) -> R<List> {
-    Ok(list(xs.iter().map(|x| f(x.clone())).collect::<R<Vec<V>>>()?))
+pub(super) fn map(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
+    Ok(list(xs.iter().map(f).collect::<R<Vec<V>>>()?))
 }
 
 // jet:op filter
-pub(super) fn filter(xs: List, f: &dyn Fn(V) -> R<V>) -> R<List> {
+pub(super) fn filter(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
     let mut out = Vec::new();
     for x in xs.iter() {
-        if truthy(f(x.clone()))? {
+        if truthy(f(x))? {
             out.push(x.clone());
         }
     }
@@ -306,9 +306,9 @@ pub(super) fn filter(xs: List, f: &dyn Fn(V) -> R<V>) -> R<List> {
 }
 
 // jet:op all
-pub(super) fn all(xs: List, f: &dyn Fn(V) -> R<V>) -> R<bool> {
+pub(super) fn all(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
     for x in xs.iter() {
-        if !truthy(f(x.clone()))? {
+        if !truthy(f(x))? {
             return Ok(false);
         }
     }
@@ -316,9 +316,9 @@ pub(super) fn all(xs: List, f: &dyn Fn(V) -> R<V>) -> R<bool> {
 }
 
 // jet:op any
-pub(super) fn any(xs: List, f: &dyn Fn(V) -> R<V>) -> R<bool> {
+pub(super) fn any(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
     for x in xs.iter() {
-        if truthy(f(x.clone()))? {
+        if truthy(f(x))? {
             return Ok(true);
         }
     }
@@ -414,10 +414,10 @@ fn extreme_int(xs: &List, what: &str, smaller: bool) -> R<i64> {
 }
 
 // jet:op count
-pub(super) fn count(xs: List, f: &dyn Fn(V) -> R<V>) -> R<i64> {
+pub(super) fn count(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<i64> {
     let mut n = 0;
     for x in xs.iter() {
-        if truthy(f(x.clone()))? {
+        if truthy(f(x))? {
             n += 1;
         }
     }
@@ -461,8 +461,8 @@ pub(super) fn sort_string(xs: List) -> List {
 }
 
 // jet:op sort_by
-pub(super) fn sort_by(xs: List, f: &dyn Fn(V) -> R<V>) -> R<List> {
-    let mut keyed = xs.iter().map(|x| Ok((f(x.clone())?, x.clone()))).collect::<R<Vec<(V, V)>>>()?;
+pub(super) fn sort_by(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
+    let mut keyed = xs.iter().map(|x| Ok((f(x)?, x.clone()))).collect::<R<Vec<(V, V)>>>()?;
     keyed.sort_by(|a, b| ascending(&a.0, &b.0));
     Ok(list(keyed.into_iter().map(|(_, x)| x).collect()))
 }
