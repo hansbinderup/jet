@@ -232,19 +232,47 @@ static int CountOk(long n, string what)
 }
 
 /// <summary>Sort order: numbers ascending with NaN last, strings by code point.</summary>
-static int Ascending(object? a, object? b)
+/// <summary>A stable sort (List.Sort is not stable).</summary>
+static List<object?> StableSort(IEnumerable<object?> xs)
 {
-    if (a is string s) return CmpStr(s, (string)b!);
-    if (a is long x && b is long y) return x.CompareTo(y);
-    double p = D(a), q = D(b);
-    if (double.IsNaN(p)) return double.IsNaN(q) ? 0 : 1;
-    if (double.IsNaN(q)) return -1;
-    return p.CompareTo(q);
+    var items = xs as List<object?> ?? new List<object?>(xs);
+    return SortByKeys(items, items.ToArray());
 }
 
-/// <summary>A stable sort (List.Sort is not stable).</summary>
-static List<object?> StableSort(IEnumerable<object?> xs) =>
-    L(xs.OrderBy(x => x, Comparer<object?>.Create(Ascending)).ToList());
+/// <summary>
+/// xs in ascending order of keys (one per element, all int, all string, or numbers), stable. Sorts an
+/// index array with the keys unboxed into a typed array, ties broken by position, which is much
+/// cheaper than LINQ's OrderBy with a comparer on boxed keys.
+/// </summary>
+static List<object?> SortByKeys(List<object?> xs, object?[] keys)
+{
+    int n = keys.Length;
+    var idx = new int[n];
+    for (int i = 0; i < n; i++) idx[i] = i;
+    if (Array.TrueForAll(keys, k => k is long))
+    {
+        var ks = Array.ConvertAll(keys, k => (long)k!);
+        Array.Sort(idx, (i, j) => { int c = ks[i].CompareTo(ks[j]); return c != 0 ? c : i.CompareTo(j); });
+    }
+    else if (Array.TrueForAll(keys, k => k is string))
+    {
+        var ks = Array.ConvertAll(keys, k => (string)k!);
+        Array.Sort(idx, (i, j) => { int c = CmpStr(ks[i], ks[j]); return c != 0 ? c : i.CompareTo(j); });
+    }
+    else
+    {
+        var ks = Array.ConvertAll(keys, k => D(k));
+        Array.Sort(idx, (i, j) =>
+        {
+            double p = ks[i], q = ks[j];
+            int c = double.IsNaN(p) ? (double.IsNaN(q) ? 0 : 1) : double.IsNaN(q) ? -1 : p.CompareTo(q);  // NaN last
+            return c != 0 ? c : i.CompareTo(j);
+        });
+    }
+    var out_ = new List<object?>(n);
+    foreach (int i in idx) out_.Add(xs[i]);
+    return out_;
+}
 
 static List<object?> Unique(IEnumerable<object?> xs)
 {
@@ -314,8 +342,9 @@ static List<object?> sort_string(List<object?> xs) => StableSort(xs);
 // jet:op sort_by
 static List<object?> sort_by(List<object?> xs, Func<object?, object?> f)
 {
-    var keyed = xs.Select(x => (Key: f(x), Value: x)).ToList();
-    return L(keyed.OrderBy(kx => kx.Key, Comparer<object?>.Create(Ascending)).Select(kx => kx.Value).ToList());
+    var keys = new object?[xs.Count];
+    for (int i = 0; i < keys.Length; i++) keys[i] = f(xs[i]);
+    return SortByKeys(xs, keys);
 }
 
 // jet:op distinct_bool
