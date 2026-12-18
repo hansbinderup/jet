@@ -17,8 +17,12 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/jet_runtime.py        Python: the single module, for copying by hand
     dist/release/jet_lang_runtime-<v>-py3-none-any.whl, jet_lang_runtime-<v>.tar.gz
                                        Python: the PyPI package (wheel and sdist)
+    dist/packages/csharp/              the NuGet package source
+    dist/release/Jet.cs                .NET: the single C# file, for copying by hand
+    dist/release/JetLang.Runtime.<v>.nupkg, JetLang.Runtime.<v>.snupkg
+                                       .NET: the NuGet package and its symbols
 
-Building the Python package needs `pip install build`.
+Building the Python package needs `pip install build`, and the NuGet package the .NET SDK (8+).
 
 Each package is its folder under packages/ plus the generated runtime.
 """
@@ -130,6 +134,23 @@ def main() -> int:
         return 1
     subprocess.run([sys.executable, "-m", "build", "--outdir", str(release), str(py)], check=True,
                    stdout=subprocess.DEVNULL)
+
+    # .NET: NuGet package (the project file next to the generated Jet.cs)
+    cs = packages / "csharp"
+    csproj = (ROOT / "packages" / "csharp" / "JetLang.Runtime.csproj").read_text()
+    if f"<Version>{version}</Version>" not in csproj:
+        print(f"error: packages/csharp/JetLang.Runtime.csproj must have <Version>{version}</Version> (version.txt); "
+              "release-please keeps them in step", file=sys.stderr)
+        return 1
+    copy_tree(ROOT / "packages" / "csharp", cs, skip={"example", "bin", "obj"})
+    shutil.copy2(DIST / "csharp" / "Jet.cs", cs / "Jet.cs")
+    add_license(cs)
+    shutil.copy2(DIST / "csharp" / "Jet.cs", release / "Jet.cs")
+    if shutil.which("dotnet") is None:
+        print("error: building the NuGet package needs the .NET SDK (dotnet)", file=sys.stderr)
+        return 1
+    subprocess.run(["dotnet", "pack", str(cs), "--configuration", "Release", "--output", str(release),
+                    "--nologo", "--verbosity", "quiet"], check=True)
 
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")

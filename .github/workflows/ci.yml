@@ -93,6 +93,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
       - run: pip install build
       - name: Build the packages and use them from small apps
         run: npm run test:packages

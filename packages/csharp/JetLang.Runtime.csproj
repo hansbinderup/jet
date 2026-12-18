@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The NuGet package JetLang.Runtime. generator/package.py copies this folder next to the
+       generated Jet.cs and runs dotnet pack; see CONTRIBUTING.md, "Releasing". -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Jet</RootNamespace>
+    <AssemblyName>JetLang.Runtime</AssemblyName>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+
+    <PackageId>JetLang.Runtime</PackageId>
+    <Version>0.3.0</Version><!-- x-release-please-version -->
+    <Authors>Hans Binderup</Authors>
+    <Copyright>Copyright (c) 2026 Hans Binderup</Copyright>
+    <Description>Jet runtime for .NET: load and evaluate readable, CEL-like rules written in JSON.</Description>
+    <PackageTags>jet;rules;rule-engine;json;expressions;cel;jsonlogic</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://hansbinderup.github.io/jet/</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/hansbinderup/jet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="example/**" />
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <None Include="LICENSE" Pack="true" PackagePath="/" Condition="Exists('LICENSE')" />
+  </ItemGroup>
+</Project>
