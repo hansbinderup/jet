@@ -4,16 +4,27 @@ Every runtime is measured on the same rules in [`cases/`](cases), so the
 numbers can be compared across languages and across commits.
 
 ```sh
-npm run bench                      # generate, run C++ and JavaScript, print a table
+npm run bench                          # generate, run every runtime, print a table
 bench/run.sh dist build/bench orders   # only cases whose file name contains "orders"
+RUNTIMES="cpp rust" bench/run.sh       # only some runtimes
 python3 bench/report.py show build/bench
 python3 bench/report.py compare build/bench-base build/bench   # change between two runs
 ```
 
-The C++ benchmarks need CMake; Google Benchmark and nlohmann/json are used
-from the system if installed, otherwise downloaded. The JavaScript ones need
-Node 22 and install [mitata](https://github.com/evanwashere/mitata) into
-`bench/js`.
+A runtime whose tools aren't installed is skipped.
+
+| Runtime | Harness | Needs |
+|---------|---------|-------|
+| C++ | [Google Benchmark](https://github.com/google/benchmark) (`bench/cpp`) | CMake; Google Benchmark and nlohmann/json from the system, or downloaded |
+| JavaScript | [mitata](https://github.com/evanwashere/mitata) (`bench/js`) | Node 22 |
+| Python | `timeit` and `tracemalloc` (`bench/python`) | Python 3.10+ |
+| Rust | a small timer and a counting allocator (`bench/rust`) | cargo |
+| C# | `Stopwatch` and `GC.GetAllocatedBytesForCurrentThread` (`bench/csharp`) | .NET 8 SDK |
+
+Python, Rust and C# use small hand-written harnesses (median of 7 rounds of
+at least 100 ms each) instead of pytest-benchmark, criterion or
+BenchmarkDotNet: they build in seconds, need no extra packages and write the
+shared result format directly.
 
 ## What is measured
 
@@ -27,11 +38,12 @@ Each case is measured in two phases:
 
 And memory, per run of a phase:
 
-- C++: a counting `operator new` gives the number of allocations
-  (`allocs`), the bytes allocated in total (`allocated`) and the most bytes in
-  use at once (`peak`). These are exact, so any change is real.
-- JavaScript: mitata's heap growth per iteration (`heap/op`). It depends on
-  the garbage collector, so treat it as a rough guide.
+| Column | Meaning | Runtimes |
+|--------|---------|----------|
+| `allocs` | number of allocations | C++, Rust (exact) |
+| `allocated` | bytes allocated in total | C++, Rust, C# (exact) |
+| `peak` | most bytes in use at once | C++, Rust (exact), Python (tracemalloc) |
+| `heap/op` | heap growth per iteration | JavaScript (depends on the garbage collector, so a rough guide) |
 
 Before timing, every harness checks that the program gives the case's
 `outputs`, so a benchmark never measures a broken run.
@@ -59,31 +71,44 @@ To add a case, write the file with `program`, `inputs` and the expected
 
 ## In CI
 
-[`bench.yml`](../.github/workflows/bench.yml) runs on every pull request. It
-generates the runtimes from both the pull request and its base, measures both
-with this branch's harness on the same runner, and writes the change to the
-job summary. A figure more than 10% worse gets a warning on the pull request
-but doesn't fail the check: shared runners are noisy, so re-run before
-trusting a time change. Allocation counts don't depend on the machine.
+Benchmarks don't run on pull requests. Start
+[`bench.yml`](../.github/workflows/bench.yml) by hand from the Actions tab
+(**Benchmarks**, then **Run workflow**) on the branch to measure. It
+generates the runtimes from that branch and from **compare with** (`main` by
+default; leave it empty to only measure), measures both with the branch's
+harness on the same runner, and writes the change to the job summary.
+Figures more than 10% worse get a warning. Shared runners are noisy, so
+re-run before trusting a time change; allocation counts don't depend on the
+machine.
 
 ## First results
 
-C++ (g++ 13, Release) and Node 22 on a 4-core cloud container, 2026-12-18.
-Times are means; your machine will differ, but the ratios hold.
+All five runtimes on a 4-core cloud container, 2026-12-18 (g++ 13 Release,
+Node 22, Python 3.13, Rust stable, .NET 8). Your machine will differ, but the
+ratios hold.
 
-| Case | Phase | C++ | JavaScript |
-|------|-------|----:|-----------:|
-| shipping | load | 21 µs, 249 allocs | 173 µs |
-| shipping | evaluate | 1.3 µs, 21 allocs | 1.4 µs |
-| checkout | load | 84 µs, 724 allocs | 346 µs |
-| checkout | evaluate | 8.0 µs, 78 allocs | 6.4 µs |
-| orders-10k | load | 44 µs, 464 allocs | 215 µs |
-| orders-10k | evaluate | 10.3 ms, 89k allocs, 9.2 MiB | 9.9 ms |
-| top-sellers-10k | evaluate | 8.2 ms, 89k allocs, 9.4 MiB | 8.7 ms |
+Evaluate, the hot path:
+
+| Case | C++ | Rust | C# | JavaScript | Python |
+|------|----:|-----:|---:|-----------:|-------:|
+| shipping | 1.4 µs, 21 allocs | 2.3 µs, 57 allocs | 3.1 µs | 1.5 µs | 7.9 µs |
+| checkout | 7.8 µs, 78 allocs | 15 µs, 317 allocs | 17 µs | 7.7 µs | 35 µs |
+| orders-10k | 10 ms, 89k allocs, 9.2 MiB | 19 ms, 280k allocs, 14 MiB | 19 ms, 22 MiB | 11 ms | 48 ms |
+| top-sellers-10k | 7.9 ms, 89k allocs, 9.4 MiB | 16 ms, 288k allocs, 15 MiB | 49 ms, 18 MiB | 12 ms | 21 ms |
+
+Load (parse and check):
+
+| Case | C++ | Rust | C# | JavaScript | Python |
+|------|----:|-----:|---:|-----------:|-------:|
+| shipping | 22 µs | 24 µs | 23 µs | 30 to 170 µs | 220 µs |
+| checkout | 84 µs | 86 µs | 176 µs | 350 to 550 µs | 670 µs |
 
 What stands out:
 
-- C++ is no faster than JavaScript at evaluating, and allocates about 9
-  allocations and 950 bytes per order in the 10k cases. Converting the
-  inputs into the runtime's values and copying them is the likely cost.
-- Loading in JavaScript takes 5 to 8 times longer than in C++.
+- The compiled runtimes are no faster than JavaScript at evaluating. C++
+  makes about 9 allocations per order in the 10k cases and Rust about 28, so
+  converting the inputs into the runtime's own values, and copying them, is
+  the likely cost.
+- C# is slow at `top-sellers-10k` (sorting), slower even than Python.
+- Loading in JavaScript is 5 to 10 times slower than in C++ and varies a lot
+  between runs.

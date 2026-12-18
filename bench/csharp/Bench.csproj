@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Benchmarks the C# runtime (dist/csharp/Jet.cs) on bench/cases; see bench/README.md.
+       Run it with bench/run.sh, which builds it in Release mode. Pass
+       -p:JetRuntime=path/to/Jet.cs to measure another copy of the runtime. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RollForward>Major</RollForward>
+    <TieredPGO>true</TieredPGO>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <JetRuntime Condition="'$(JetRuntime)' == ''">$(MSBuildThisFileDirectory)../../dist/csharp/Jet.cs</JetRuntime>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(JetRuntime)" Link="Jet.cs" />
+  </ItemGroup>
+</Project>

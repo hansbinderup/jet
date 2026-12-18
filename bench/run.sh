@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Runs every runtime's benchmarks and writes one result file per runtime.
+# Runs the benchmarks of every runtime and writes one result file per runtime.
 # Usage: bench/run.sh [dist dir] [results dir] [filter]
 #   dist dir     generated runtimes to measure (default: dist, made by generator/generate.py)
 #   results dir  where cpp.json, js.json, ... go (default: build/bench)
+#   filter       only cases whose file name contains it
+# RUNTIMES="cpp js" limits the runtimes; one whose tools aren't installed is skipped.
 # Then: python3 bench/report.py show build/bench
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -10,16 +12,50 @@ dist=$(cd "${1:-$root/dist}" && pwd)
 mkdir -p "${2:-$root/build/bench}"
 out=$(cd "${2:-$root/build/bench}" && pwd)
 filter=${3:-}
-build=$root/build/bench-cpp-$(echo "$dist" | cksum | cut -d' ' -f1)
+cases=$root/bench/cases
+tag=$(echo "$dist" | cksum | cut -d' ' -f1)  # separate builds per dist dir
 
-echo "::group::C++"
-cmake -S "$root/bench/cpp" -B "$build" -DCMAKE_BUILD_TYPE=Release -DJET_INCLUDE_DIR="$dist/cpp/include" >/dev/null
-cmake --build "$build" -j >/dev/null
-"$build/bench-cpp" --benchmark_repetitions=5 --benchmark_report_aggregates_only=true \
-  --benchmark_out="$out/cpp.json" --benchmark_out_format=json "$root/bench/cases" $filter
-echo "::endgroup::"
+have() {
+  if command -v "$1" >/dev/null; then return 0; fi
+  echo "skipping $2: $1 not found" >&2
+  return 1
+}
 
-echo "::group::JavaScript"
-npm --prefix "$root/bench/js" ci --no-audit --no-fund --silent
-node --expose-gc "$root/bench/js/bench.mjs" --runtime "$dist/js/jet.js" --json "$out/js.json" $filter
-echo "::endgroup::"
+for runtime in ${RUNTIMES:-cpp js python rust csharp}; do
+  echo "::group::$runtime"
+  case $runtime in
+    cpp)
+      if have cmake C++; then
+        build=$root/build/bench-cpp-$tag
+        cmake -S "$root/bench/cpp" -B "$build" -DCMAKE_BUILD_TYPE=Release -DJET_INCLUDE_DIR="$dist/cpp/include" >/dev/null
+        cmake --build "$build" -j >/dev/null
+        "$build/bench-cpp" --benchmark_repetitions=5 --benchmark_report_aggregates_only=true \
+          --benchmark_out="$out/cpp.json" --benchmark_out_format=json "$cases" $filter
+      fi ;;
+    js)
+      if have node JavaScript; then
+        npm --prefix "$root/bench/js" ci --no-audit --no-fund --silent
+        node --expose-gc "$root/bench/js/bench.mjs" --runtime "$dist/js/jet.js" --json "$out/js.json" $filter
+      fi ;;
+    python)
+      if have python3 Python; then
+        python3 "$root/bench/python/bench.py" --runtime "$dist/python/jet_runtime.py" --json "$out/python.json" $filter
+      fi ;;
+    rust)
+      if have cargo Rust; then
+        # bench/rust/Cargo.toml builds build/bench-rust/jet.rs, so copy the runtime to measure there.
+        mkdir -p "$root/build/bench-rust"
+        cp "$dist/rust/jet.rs" "$root/build/bench-rust/jet.rs"
+        cargo run --quiet --release --manifest-path "$root/bench/rust/Cargo.toml" --target-dir "$root/build/bench-rust/target-$tag" \
+          -- "$cases" --json "$out/rust.json" $filter
+      fi ;;
+    csharp)
+      if have dotnet C#; then
+        build=$root/build/bench-csharp-$tag
+        dotnet build -c Release --nologo -v quiet "$root/bench/csharp" -p:JetRuntime="$dist/csharp/Jet.cs" -o "$build" >/dev/null
+        dotnet "$build/Bench.dll" "$cases" --json "$out/csharp.json" $filter
+      fi ;;
+    *) echo "unknown runtime $runtime" >&2; exit 2 ;;
+  esac
+  echo "::endgroup::"
+done
