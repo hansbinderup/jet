@@ -6,8 +6,9 @@
 //   node demo/check-runtimes.mjs              JavaScript and Python
 //   node demo/check-runtimes.mjs cpp          C++ only (builds with CMake into build/runtimes)
 //   node demo/check-runtimes.mjs csharp       C# only (builds with dotnet into build/runtimes-csharp)
+//   node demo/check-runtimes.mjs rust         Rust only (builds with cargo into build/runtimes-rust)
 //
-// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp.
+// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp|rust.
 // Each example runs in a fresh folder holding its rule files, as a reader would run it.
 
 import { execFileSync } from "node:child_process";
@@ -61,6 +62,12 @@ if (wanted.includes("csharp")) {
   }
 }
 
+// The Rust examples are binaries of one cargo package (demo/runtimes/Cargo.toml) using the generated jet.rs.
+const rustBuild = join(ROOT, "build", "runtimes-rust");
+if (wanted.includes("rust")) {
+  execFileSync("cargo", ["build", "--quiet", "--manifest-path", join(DIR, "Cargo.toml"), "--target-dir", rustBuild], { stdio: "inherit" });
+}
+
 const run = {
   js(source, cwd) {
     const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
@@ -77,6 +84,9 @@ const run = {
   },
   csharp(_source, cwd, id) {
     return execFileSync("dotnet", [join(csharpBuild(id), "out", `${id}.dll`)], { cwd, encoding: "utf8" });
+  },
+  rust(_source, cwd, id) {
+    return execFileSync(join(rustBuild, "debug", id), [], { cwd, encoding: "utf8" });
   },
 };
 

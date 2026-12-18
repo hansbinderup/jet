@@ -1,0 +1,34 @@
+# Builds the Rust examples shown in the sandbox's "Use in your app" view against the generated
+# jet.rs. demo/check-runtimes.mjs rust builds and runs them; see demo/README.md.
+[package]
+name = "jet-runtime-examples"
+version = "0.0.0"
+edition = "2021"
+publish = false
+autobins = false
+
+[lib]
+name = "jet_lang_runtime"
+path = "../../dist/rust/jet.rs"
+
+[[bin]]
+name = "load-and-evaluate"
+path = "load-and-evaluate.rs"
+
+[[bin]]
+name = "host-functions"
+path = "host-functions.rs"
+
+[[bin]]
+name = "errors"
+path = "errors.rs"
+
+[[bin]]
+name = "validate"
+path = "validate.rs"
+
+[dependencies]
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[workspace]

@@ -7,6 +7,7 @@ const CODE_KEYWORDS = {
   python: "import|from|as|def|return|if|elif|else|for|in|not|and|or|is|try|except|raise|with|class|lambda|pass",
   cpp: "using|namespace|return|if|else|for|while|try|catch|throw|const|auto|int|void|bool|char|struct|class|public|private|static|inline|template|typename",
   csharp: "using|namespace|new|var|return|if|else|for|foreach|in|while|try|catch|throw|class|record|public|private|static|void|bool|int|long|double|string|object",
+  rust: "use|fn|let|mut|pub|struct|enum|impl|match|if|else|for|in|while|loop|return|move|as|dyn|ref|Ok|Err|Some|None",
 };
 const CODE_LITERALS = /^(true|false|null|None|True|False|nullptr|undefined)$/;
 
