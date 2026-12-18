@@ -167,28 +167,28 @@ Median time per run on a 4-core cloud container, 2026-12-18. Fastest in **bold**
 
 | Case | C++ | Rust | C# | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | **836 ns** | 1.24 µs | 2.14 µs | 1.41 µs | 4.76 µs |
-| `checkout` | **4.07 µs** | 7.06 µs | 11.5 µs | 4.39 µs | 19.2 µs |
-| `orders-10k` | **4.86 ms** | 8.44 ms | 12.5 ms | 6.57 ms | 20.9 ms |
-| `top-sellers-10k` | **3.66 ms** | 6.21 ms | 9.43 ms | 5.78 ms | 13.9 ms |
+| `shipping` | **773 ns** | 1.13 µs | 2.13 µs | 885 ns | 4.72 µs |
+| `checkout` | **3.84 µs** | 5.84 µs | 10.8 µs | 4.26 µs | 19.1 µs |
+| `orders-10k` | **3.97 ms** | 6.58 ms | 14.4 ms | 6.45 ms | 20.1 ms |
+| `top-sellers-10k` | **2.76 ms** | 4.35 ms | 9.66 ms | 4.41 ms | 11.5 ms |
 
 **Load**: parse the rule's JSON text and type check it.
 
 | Case | C++ | Rust | C# | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | 23.9 µs | **22.8 µs** | 24.1 µs | 254 µs | 239 µs |
-| `checkout` | 85.8 µs | **84.0 µs** | 207 µs | 354 µs | 716 µs |
-| `orders-10k` | 47.0 µs | 48.4 µs | **43.1 µs** | 221 µs | 409 µs |
-| `top-sellers-10k` | **34.1 µs** | 43.2 µs | 35.8 µs | 309 µs | 375 µs |
+| `shipping` | 22.5 µs | **22.1 µs** | 22.2 µs | 166 µs | 224 µs |
+| `checkout` | **85.9 µs** | 86.2 µs | 111 µs | 333 µs | 702 µs |
+| `orders-10k` | 46.2 µs | 52.7 µs | **41.2 µs** | 211 µs | 410 µs |
+| `top-sellers-10k` | **32.3 µs** | 42.5 µs | 32.8 µs | 210 µs | 325 µs |
 
 **Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
 
 | Case | C++ | Rust | C# | Python |
 |---|---:|---:|---:|---:|
-| `shipping` | 1016 B peak · 18 allocs | 1.04 KiB peak · 19 allocs | 3.77 KiB allocated | 1.86 KiB peak |
-| `checkout` | 4.06 KiB peak · 42 allocs | 4.63 KiB peak · 75 allocs | 16.1 KiB allocated | 4.06 KiB peak |
-| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.5 MiB peak · 30,066 allocs | 11.7 MiB allocated | 2.45 MiB peak |
-| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.6 MiB peak · 38,433 allocs | 7 MiB allocated | 2.89 MiB peak |
+| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 1.86 KiB peak |
+| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 4.06 KiB peak |
+| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 2.45 MiB peak |
+| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 2.89 MiB peak |
 
 </details>
 
