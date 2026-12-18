@@ -1316,10 +1316,28 @@ fn to_json(t: &str, v: &V, records: &Records) -> Value {
 /// Check a value against a declared type; returns it with ints in double places as doubles and
 /// record fields in declared order.
 fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
-    check_nested(t, v, path, records, 1)
+    check_nested(t, v, &Path::Root(path), records, 1)
 }
 
-fn check_nested(t: &str, v: V, path: &str, records: &Records, depth: usize) -> R<V> {
+/// Where a value sits in the inputs, e.g. orders[3].price, for error messages. A chain on the
+/// stack that is only formatted when something fails, so checking good input allocates nothing.
+enum Path<'a> {
+    Root(&'a str),
+    Index(&'a Path<'a>, usize),
+    Field(&'a Path<'a>, &'a str),
+}
+
+impl std::fmt::Display for Path<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Path::Root(s) => f.write_str(s),
+            Path::Index(p, i) => write!(f, "{p}[{i}]"),
+            Path::Field(p, name) => write!(f, "{p}.{name}"),
+        }
+    }
+}
+
+fn check_nested(t: &str, v: V, path: &Path, records: &Records, depth: usize) -> R<V> {
     match t {
         "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: expected bool")) },
         "int" => {
@@ -1349,17 +1367,18 @@ fn check_nested(t: &str, v: V, path: &str, records: &Records, depth: usize) -> R
         let e = el(t);
         let mut out = Vec::with_capacity(xs.len());
         for (i, x) in xs.iter().enumerate() {
-            out.push(check_nested(e, x.clone(), &format!("{path}[{i}]"), records, depth + 1)?);
+            out.push(check_nested(e, x.clone(), &Path::Index(path, i), records, depth + 1)?);
         }
         return Ok(V::List(Arc::new(out)));
     }
     let V::Obj(o) = v else { return fail(format!("{path}: expected {t}")) };
-    let mut rec = Vec::new();
-    for f in &records[t] {
+    let fields = &records[t];
+    let mut rec = Vec::with_capacity(fields.len());
+    for f in fields {
         let Some((_, fv)) = o.iter().rev().find(|(k, _)| **k == *f.name) else {
             return fail(format!("{path}: missing field '{}'", f.name));
         };
-        rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &format!("{path}.{}", f.name), records, depth + 1)?));
+        rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &Path::Field(path, &f.name), records, depth + 1)?));
     }
     Ok(V::Obj(Arc::new(rec)))
 }
