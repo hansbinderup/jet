@@ -1,12 +1,12 @@
-// Examples view: pick an example, edit the raw rule and inputs, see the outputs.
+// The sandbox's JSON mode: edit the raw rule and inputs, see the outputs.
+// Also renders the explorer (your draft and the examples). See sandbox.js.
 
-const play = { example: null, tab: "out", timer: 0 };
+const play = { tab: "out", timer: 0 };
 const rules = new Editor($("rules-editor"), { exprKeys: true, label: "Rules (Jet program JSON)", onChange: playEdited, complete: (text, pos) => completer.complete(text, pos) });
 const inputs = new Editor($("inputs-editor"), { label: "Inputs (JSON)", onChange: playEdited });
 
 function playEdited() {
-  const ex = play.example;
-  $("modified").classList.toggle("on", !!ex && (rules.value !== fmt(ex.program) || inputs.value !== fmt(ex.inputs ?? {})));
+  sandbox.markEdited();
   if ($("auto").checked) {
     clearTimeout(play.timer);
     play.timer = setTimeout(playRun, 250);
@@ -125,7 +125,13 @@ function renderExampleList(filter = "") {
     cats.get(ex.category).push(ex);
   }
   const nav = $("examples");
-  nav.innerHTML = cats.size ? "" : `<p class="ex-empty">No examples match.</p>`;
+  nav.innerHTML = `
+    <div class="cat yours">
+      <h2>Your rule</h2>
+      <a class="ex-btn draft" href="#draft" data-id="@draft" aria-current="${sandbox.id() === "@draft"}" title="Your own rule, saved in this browser">${icon("pencil")}Draft<small>saved here</small></a>
+      <button type="button" class="ex-new" id="new-rule">${icon("plus")}New blank rule</button>
+    </div>` + (cats.size ? "" : `<p class="ex-empty">No examples match.</p>`);
+  $("new-rule").addEventListener("click", () => sandbox.newRule());
   for (const [cat, list] of cats) {
     const sec = document.createElement("div");
     sec.className = "cat";
@@ -137,24 +143,16 @@ function renderExampleList(filter = "") {
       a.textContent = ex.title;
       a.title = ex.summary;
       a.dataset.id = ex.id;
-      a.setAttribute("aria-current", String(ex === play.example));
+      a.setAttribute("aria-current", String(ex.id === sandbox.id()));
       sec.append(a);
     }
     nav.append(sec);
   }
 }
 
+/** Opens an example, or a custom rule ({ program, inputs } as JSON text, title, summary). */
 function loadExample(ex, custom) {
-  play.example = ex;
-  play.loaded = true;
-  $("title").textContent = ex ? ex.title : custom.title ?? "Shared rule";
-  $("summary").textContent = ex ? ex.summary : custom.summary ?? "Opened from a link. Edit it, then share it again.";
-  $("reset").hidden = !ex;
-  rules.value = custom ? custom.program : fmt(ex.program);
-  inputs.value = custom ? custom.inputs : fmt(ex.inputs ?? {});
-  $("modified").classList.toggle("on", false);
-  for (const b of document.querySelectorAll(".ex-btn")) b.setAttribute("aria-current", String(b.dataset.id === ex?.id));
-  playRun();
+  sandbox.open(ex ? { kind: "example", ex } : { kind: "custom", ...custom });
 }
 
 function setPlayTab(tab) {
@@ -175,17 +173,7 @@ function renderFunctionsBox() {
   }).join("");
 }
 
-$("run").addEventListener("click", () => (view.current === "build" ? builder.run() : playRun()));
-$("reset").addEventListener("click", () => play.example && loadExample(play.example));
 $("tab-out").addEventListener("click", () => setPlayTab("out"));
 $("tab-steps").addEventListener("click", () => setPlayTab("steps"));
 $("filter").addEventListener("input", (e) => renderExampleList(e.target.value));
 $("auto").addEventListener("change", (e) => e.target.checked && playRun());
-$("remix").addEventListener("click", () => {
-  let program, data;
-  try { program = JSON.parse(rules.value); data = JSON.parse(inputs.value || "{}"); } catch {
-    return toast("Fix the JSON first, then open it in the builder");
-  }
-  builder.fromProgram(program, data);
-  go("build");
-});

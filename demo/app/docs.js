@@ -98,8 +98,7 @@ const docs = {
       </div>`).join("") + `
       <div class="docs-group">
         <h2>Try it</h2>
-        <a href="#examples" class="ext">${icon("grid")}Examples</a>
-        <a href="#build" class="ext">${icon("hammer")}Build your own</a>
+        <a href="#sandbox" class="ext">${icon("flask")}Sandbox</a>
         <a href="#use" class="ext">${icon("code")}Use in your app</a>
         <a href="#reference" class="ext">${icon("braces")}Reference</a>
       </div>`;
@@ -147,7 +146,7 @@ const docs = {
         <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: JavaScript, Python, C++ and .NET give the same answer.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#docs/first-rule">${icon("book-open")}Your first rule</a>
-          <a class="btn" href="#examples">${icon("play")}Open the playground</a>
+          <a class="btn" href="#sandbox">${icon("flask")}Open the sandbox</a>
           <a class="btn" href="#use">${icon("code")}Use in your app</a>
         </div>
       </div>` : `

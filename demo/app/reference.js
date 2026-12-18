@@ -67,13 +67,13 @@ function groupOverloads(m) {
   return groups;
 }
 
-/** Example rows ("expr → result"), checked by conformance/cases/spec-examples.json. Each opens in the playground. */
+/** Example rows ("expr → result"), checked by conformance/cases/spec-examples.json. Each opens in the sandbox. */
 const refExamples = [];
 function exampleRows(examples, cls = "") {
   if (!examples?.length) return "";
   return `<div class="ex-list ${cls}">${examples.map((ex) => {
     refExamples.push(ex);
-    return `<button type="button" class="ex-row" data-ex="${refExamples.length - 1}" title="Open in the playground">
+    return `<button type="button" class="ex-row" data-ex="${refExamples.length - 1}" title="Open in the sandbox">
       <code class="ex-expr">${highlightExpr(ex.expr)}</code><span class="ex-out"><span class="ex-arrow" aria-label="gives">→</span><code class="ex-result">${highlightExpr(ex.shown ?? JSON.stringify(ex.result))}</code></span>
       <span class="ex-try">${icon("play")}Try</span></button>`;
   }).join("")}</div>`;
@@ -124,7 +124,7 @@ const reference = {
           </li>`).join("")}</ul>
         ${exampleRows(m.examples)}
       </article>`;
-    const orderNote = SPEC.example_inputs?.order ? `<div class="ex-note"><p class="note">Examples that read <code>order</code> use this json input. Press an example to open it in the playground.</p><pre class="code-block">${highlightJson(fmt(SPEC.example_inputs.order))}</pre></div>` : "";
+    const orderNote = SPEC.example_inputs?.order ? `<div class="ex-note"><p class="note">Examples that read <code>order</code> use this json input. Press an example to open it in the sandbox.</p><pre class="code-block">${highlightJson(fmt(SPEC.example_inputs.order))}</pre></div>` : "";
 
     const opRows = [];
     const exCell = (k, op) => k === 0 ? `<td class="ex-cell" rowspan="${op.overloads.length}">${exampleRows(op.examples, "compact")}</td>` : "";

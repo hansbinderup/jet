@@ -127,6 +127,12 @@
   .ex-btn:hover { background: var(--surface-2); color: var(--fg); }
   .ex-btn[aria-current="true"] { background: var(--muted); color: var(--fg); border-left-color: var(--accent); border-radius: 0 7px 7px 0; }
   .ex-empty { color: var(--fg-muted); font-size: 14px; padding: 0 var(--space-2); }
+  .ex-btn.draft { display: flex; align-items: center; gap: var(--space-2); }
+  .ex-btn.draft .icon { color: var(--accent); }
+  .ex-btn.draft small { margin-left: auto; font: 500 11px var(--font-mono); color: var(--fg-muted); }
+  .ex-new { display: flex; align-items: center; gap: var(--space-2); width: 100%; margin-top: 2px; padding: 7px var(--space-2); border: 1px dashed var(--border); border-radius: 7px; background: transparent; color: var(--fg-muted); font-size: 14px; transition: border-color 150ms ease, color 150ms ease; }
+  .ex-new:hover { color: var(--fg); border-color: var(--border-strong); }
+  .cat.yours { padding-bottom: var(--space-4); border-bottom: 1px solid var(--border); }
   .fn-list { margin-top: var(--space-5); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
   .fn-list h2 { margin: 0 0 var(--space-2); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-muted); }
   .fn-list p { margin: 0 0 var(--space-2); font-size: 13px; color: var(--fg-muted); }
@@ -138,11 +144,19 @@
   /* ---------- main ---------- */
   main { overflow: auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
   .intro { display: flex; align-items: flex-start; gap: var(--space-4); }
+  .intro-text { min-width: 0; flex: 1; }
   .intro h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
   .intro p { margin: var(--space-1) 0 0; color: var(--fg-muted); max-width: 72ch; }
-  .intro .btn { margin-left: auto; flex: none; }
+  .intro-actions { display: flex; align-items: center; gap: var(--space-2); flex: none; }
+  .seg-mode { padding: 2px; }
+  .seg-mode button { height: 28px; padding: 0 12px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+  .seg-mode button[aria-pressed="true"] { background: var(--muted); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
+  .seg-mode .icon { width: 14px; height: 14px; }
+  body[data-mode="form"] .json-only { display: none !important; }
+
   .modified { display: none; margin-left: var(--space-2); font: 500 11px var(--font-mono); color: var(--warn); vertical-align: middle; }
   .modified.on { display: inline; }
+  .modified.draft { color: var(--fg-muted); }
   .grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: var(--space-4); flex: 1; min-height: 520px; }
   .col { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; min-height: 0; }
   .panel {
@@ -321,12 +335,8 @@
   .json-out .copy-json { position: absolute; top: -4px; right: 0; }
 
   /* ---------- builder ---------- */
-  #view-build { overflow: auto; }
-  .build-wrap { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(340px, 1fr); gap: var(--space-5); padding: var(--space-5); max-width: 1600px; margin: 0 auto; align-items: start; }
-  .build-intro { grid-column: 1 / -1; display: flex; gap: var(--space-4); align-items: flex-end; flex-wrap: wrap; }
-  .build-intro h1 { margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; }
-  .build-intro p { margin: var(--space-1) 0 0; color: var(--fg-muted); max-width: 70ch; }
-  .build-intro .spacer { flex: 1; }
+  .build-wrap { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: var(--space-4); align-items: start; }
+  .build-wrap[hidden] { display: none; }
   select.select {
     height: 34px; padding: 0 30px 0 var(--space-3); border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2);
     color: var(--fg-2); font-size: 14px; cursor: pointer; appearance: none;
@@ -416,8 +426,8 @@
   .add-row { display: flex; gap: var(--space-2); }
   .add-btn { flex: 1; height: 36px; border: 1px dashed var(--border-strong); border-radius: 8px; background: transparent; color: var(--fg-muted); font-size: 14px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; gap: 6px; transition: all 150ms ease; }
   .add-btn:hover { color: var(--fg); border-color: var(--fg-muted); background: var(--surface-2); }
-  .b-side { position: sticky; top: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
-  .b-side .panel { max-height: calc(50vh - 60px); }
+  .b-side { position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+  .b-side .panel { max-height: calc(50vh - 110px); }
   .b-side .result { min-height: 120px; }
   .code-out { margin: 0; padding: var(--space-3) var(--space-4); overflow: auto; background: var(--bg); font: var(--code-size)/var(--code-line) var(--font-mono); font-variant-ligatures: none; white-space: pre; flex: 1; }
 
@@ -716,13 +726,11 @@
     main { padding: var(--space-4); overflow: visible; }
     .header-link span, .toggle span, .btn kbd, .brand small, .nav-text { display: none; }
     .intro { flex-direction: column; }
-    .intro .btn { margin-left: 0; }
-    .build-wrap { padding: var(--space-4); }
+    .intro-actions { flex-wrap: wrap; }
     .inputs-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
     .b-head { display: none; }
     .inputs-grid .row-actions { grid-column: 1 / -1; justify-content: flex-end; }
     .steps-grid { grid-template-columns: minmax(0, 1fr); }
-    .build-intro .select { width: 100%; }
     .steps-grid .eq { display: none; }
     .steps-grid + .b-msg { padding-left: 2px; }
     .progress .hint { margin-left: 0; width: 100%; }
@@ -760,6 +768,9 @@
   <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></symbol>
   <symbol id="i-github" viewBox="0 0 24 24"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></symbol>
+  <symbol id="i-flask" viewBox="0 0 24 24"><path d="M10 2v7.527a2 2 0 0 1-.211.896L4.72 20.55a1 1 0 0 0 .9 1.45h12.76a1 1 0 0 0 .9-1.45l-5.069-10.127A2 2 0 0 1 14 9.527V2"/><path d="M8.5 2h7"/><path d="M7 16h10"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></symbol>
   <symbol id="i-wand" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/></symbol>
 </svg>
 <div class="app">
@@ -769,14 +780,13 @@
     <select class="select version-select" id="version-select"></select>
     <nav class="nav" aria-label="Sections">
       <a href="#docs" data-view="docs" aria-current="page" title="Docs"><svg class="icon"><use href="#i-book-open"/></svg><span class="nav-text">Docs</span><span class="sr-only"> (docs)</span></a>
-      <a href="#examples" data-view="play" title="Examples"><svg class="icon"><use href="#i-grid"/></svg><span class="nav-text">Examples</span><span class="sr-only"> (examples)</span></a>
-      <a href="#build" data-view="build" title="Build your own"><svg class="icon"><use href="#i-hammer"/></svg><span class="nav-text">Build your own</span><span class="sr-only"> (build your own)</span></a>
+      <a href="#sandbox" data-view="play" title="Sandbox"><svg class="icon"><use href="#i-flask"/></svg><span class="nav-text">Sandbox</span><span class="sr-only"> (sandbox)</span></a>
       <a href="#use" data-view="use" title="Use in your app"><svg class="icon"><use href="#i-code"/></svg><span class="nav-text">Use in your app</span><span class="sr-only"> (use in your app)</span></a>
       <a href="#reference" data-view="ref" title="Reference"><svg class="icon"><use href="#i-braces"/></svg><span class="nav-text">Reference</span><span class="sr-only"> (reference)</span></a>
     </nav>
     <div class="header-spacer"></div>
     <button class="search-btn" id="search-open" type="button" aria-label="Search the docs" aria-haspopup="dialog"><svg class="icon"><use href="#i-search"/></svg><span class="search-label">Search</span><kbd id="search-kbd" aria-hidden="true">Ctrl K</kbd></button>
-    <label class="toggle play-only" title="Re-run on every edit"><input type="checkbox" id="auto" checked><span>Live</span></label>
+    <label class="toggle play-only json-only" title="Re-run on every edit"><input type="checkbox" id="auto" checked><span>Live</span></label>
     <button class="btn run-only" id="share" type="button" title="Copy a link to this rule and its inputs"><svg class="icon"><use href="#i-link"/></svg>Share</button>
     <button class="btn btn-primary run-only" id="run" type="button"><svg class="icon"><use href="#i-play"/></svg>Run <kbd>Ctrl ⏎</kbd></button>
     <a class="gh-link" href="https://github.com/hansbinderup/jet" target="_blank" rel="noopener" title="Jet on GitHub"><svg class="icon"><use href="#i-github"/></svg><span class="sr-only">Jet on GitHub</span></a>
@@ -796,13 +806,13 @@
 
   <!-- ===== Examples ===== -->
   <div class="view" id="view-play" hidden>
-    <aside aria-label="Examples">
+    <aside class="explorer" aria-label="Rules">
       <div class="search">
         <svg class="icon"><use href="#i-search"/></svg>
         <label class="sr-only" for="filter">Filter examples</label>
         <input id="filter" type="search" placeholder="Filter examples" autocomplete="off">
       </div>
-      <nav id="examples" aria-label="Example list"></nav>
+      <nav id="examples" aria-label="Rules to open"></nav>
       <section class="fn-list" aria-labelledby="fn-title">
         <h2 id="fn-title">Host functions</h2>
         <p>Registered by this page and callable as methods, e.g. <code>email.matches('@')</code>.</p>
@@ -812,15 +822,21 @@
 
     <main>
       <div class="intro">
-        <div>
+        <div class="intro-text">
           <h1><span id="title"></span><span class="modified" id="modified">edited</span></h1>
           <p id="summary"></p>
         </div>
-        <button class="btn" id="remix" type="button" title="Open this rule in the guided builder"><svg class="icon"><use href="#i-wand"/></svg>Remix in builder</button>
-        <button class="btn" id="reset" type="button" title="Restore the example" style="margin-left: 0"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
+        <div class="intro-actions">
+          <div class="seg seg-mode" role="group" aria-label="Edit the rule as">
+            <button type="button" data-mode="form" aria-pressed="false" title="Edit with a guided form"><svg class="icon"><use href="#i-list"/></svg>Form</button>
+            <button type="button" data-mode="json" aria-pressed="true" title="Edit the raw JSON"><svg class="icon"><use href="#i-braces"/></svg>JSON</button>
+          </div>
+          <button class="btn" id="save-draft" type="button" title="Copy this rule into your draft, which this browser keeps"><svg class="icon"><use href="#i-save"/></svg>Save as draft</button>
+          <button class="btn" id="reset" type="button" title="Restore the example"><svg class="icon"><use href="#i-reset"/></svg>Reset</button>
+        </div>
       </div>
 
-      <div class="grid">
+      <div class="grid" id="ws-json">
         <section class="panel rules grow" aria-labelledby="rules-h">
           <div class="panel-head"><svg class="icon"><use href="#i-code"/></svg><span id="rules-h">Rules</span><span class="hint">Tab indents · Esc, Tab leaves</span></div>
           <div class="editor" id="rules-editor"></div>
@@ -845,82 +861,69 @@
           </section>
         </div>
       </div>
-    </main>
-  </div>
 
-  <!-- ===== Build your own ===== -->
-  <div class="view" id="view-build" hidden>
-    <div class="build-wrap" id="builder">
-      <div class="build-intro">
-        <div>
-          <h1>Build your own rule</h1>
-          <p>Fill in inputs and steps; Jet writes the JSON and checks every step as you type. Share it with a link when you're done.</p>
+      <div class="build-wrap" id="builder" hidden>
+        <div class="progress" aria-label="Progress">
+          <span class="step-chip" id="prog-inputs"><span class="n">1</span>Inputs</span><span class="sep" aria-hidden="true"></span>
+          <span class="step-chip" id="prog-steps"><span class="n">2</span>Steps</span><span class="sep" aria-hidden="true"></span>
+          <span class="step-chip" id="prog-outputs"><span class="n">3</span>Outputs</span>
+          <span class="hint" id="build-hint" aria-live="polite"></span>
         </div>
-        <div class="spacer"></div>
-        <label class="sr-only" for="build-start">Start from</label>
-        <select class="select" id="build-start"></select>
-      </div>
 
-      <div class="progress" aria-label="Progress">
-        <span class="step-chip" id="prog-inputs"><span class="n">1</span>Inputs</span><span class="sep" aria-hidden="true"></span>
-        <span class="step-chip" id="prog-steps"><span class="n">2</span>Steps</span><span class="sep" aria-hidden="true"></span>
-        <span class="step-chip" id="prog-outputs"><span class="n">3</span>Outputs</span>
-        <span class="hint" id="build-hint" aria-live="polite"></span>
-      </div>
-
-      <div class="b-col">
-        <section class="card" aria-labelledby="inputs-title">
-          <div class="card-head"><h2 id="inputs-title"><span class="n">1</span>Inputs</h2><p>What a device passes in, with a test value to try it.</p></div>
-          <div class="card-body">
-            <div id="inputs-body"></div>
-            <div class="add-row"><button type="button" class="add-btn" data-act="add-input"><svg class="icon"><use href="#i-plus"/></svg>Add input</button></div>
-          </div>
-        </section>
-
-        <section class="card" aria-labelledby="steps-title">
-          <div class="card-head"><h2 id="steps-title"><span class="n">2</span>Steps</h2><p>Named expressions. Press Enter in one to add the next.</p></div>
-          <div class="card-body">
-            <div id="steps-body"></div>
-            <div class="add-row"><button type="button" class="add-btn" data-act="add-step"><svg class="icon"><use href="#i-plus"/></svg>Add step</button></div>
-          </div>
-          <div class="helpers" id="helpers"></div>
-        </section>
-
-        <details class="card" id="types-card">
-          <summary class="card-head"><h2><svg class="icon chev"><use href="#i-right"/></svg>Record types</h2><span class="tag" id="types-count">optional</span><p>Shapes for objects in lists.</p></summary>
-          <div class="card-body">
-            <div id="types-body"></div>
-            <div class="add-row"><button type="button" class="add-btn" data-act="add-type"><svg class="icon"><use href="#i-plus"/></svg>Add record type</button></div>
-          </div>
-        </details>
-        <datalist id="type-list"></datalist>
-      </div>
-
-      <div class="b-side">
-        <section class="panel" aria-labelledby="bout-h">
-          <div class="panel-head">
-            <svg class="icon"><use href="#i-output"/></svg><span id="bout-h">Outputs</span>
-            <span class="format-slot" style="margin-left:auto"></span>
-            <span class="status" id="build-status" role="status"><span class="dot"></span><span>ready</span></span>
-          </div>
-          <div class="result" id="build-result" aria-live="polite"></div>
-        </section>
-        <section class="panel" aria-labelledby="bjson-h">
-          <div class="panel-head">
-            <svg class="icon"><use href="#i-code"/></svg><span id="bjson-h" class="sr-only">Generated JSON</span>
-            <div class="seg seg-sm" role="group" aria-label="Show">
-              <button type="button" data-ptab="rules" aria-pressed="true">Rule JSON</button>
-              <button type="button" data-ptab="inputs" aria-pressed="false">Test inputs</button>
+        <div class="b-col">
+          <section class="card" aria-labelledby="inputs-title">
+            <div class="card-head"><h2 id="inputs-title"><span class="n">1</span>Inputs</h2><p>What a device passes in, with a test value to try it.</p></div>
+            <div class="card-body">
+              <div id="inputs-body"></div>
+              <div class="add-row"><button type="button" class="add-btn" data-act="add-input"><svg class="icon"><use href="#i-plus"/></svg>Add input</button></div>
             </div>
-            <span style="margin-left:auto; display:flex; gap:4px">
-              <button type="button" class="btn btn-ghost btn-xs" id="build-copy"><svg class="icon"><use href="#i-copy"/></svg>Copy</button>
-              <button type="button" class="btn btn-ghost btn-xs" id="build-open"><svg class="icon"><use href="#i-code"/></svg>Open in editor</button>
-            </span>
-          </div>
-          <pre class="code-out" id="build-json"></pre>
-        </section>
+          </section>
+
+          <section class="card" aria-labelledby="steps-title">
+            <div class="card-head"><h2 id="steps-title"><span class="n">2</span>Steps</h2><p>Named expressions. Press Enter in one to add the next.</p></div>
+            <div class="card-body">
+              <div id="steps-body"></div>
+              <div class="add-row"><button type="button" class="add-btn" data-act="add-step"><svg class="icon"><use href="#i-plus"/></svg>Add step</button></div>
+            </div>
+            <div class="helpers" id="helpers"></div>
+          </section>
+
+          <details class="card" id="types-card">
+            <summary class="card-head"><h2><svg class="icon chev"><use href="#i-right"/></svg>Record types</h2><span class="tag" id="types-count">optional</span><p>Shapes for objects in lists.</p></summary>
+            <div class="card-body">
+              <div id="types-body"></div>
+              <div class="add-row"><button type="button" class="add-btn" data-act="add-type"><svg class="icon"><use href="#i-plus"/></svg>Add record type</button></div>
+            </div>
+          </details>
+          <datalist id="type-list"></datalist>
+        </div>
+
+        <div class="b-side">
+          <section class="panel" aria-labelledby="bout-h">
+            <div class="panel-head">
+              <svg class="icon"><use href="#i-output"/></svg><span id="bout-h">Outputs</span>
+              <span class="format-slot" style="margin-left:auto"></span>
+              <span class="status" id="build-status" role="status"><span class="dot"></span><span>ready</span></span>
+            </div>
+            <div class="result" id="build-result" aria-live="polite"></div>
+          </section>
+          <section class="panel" aria-labelledby="bjson-h">
+            <div class="panel-head">
+              <svg class="icon"><use href="#i-code"/></svg><span id="bjson-h" class="sr-only">Generated JSON</span>
+              <div class="seg seg-sm" role="group" aria-label="Show">
+                <button type="button" data-ptab="rules" aria-pressed="true">Rule JSON</button>
+                <button type="button" data-ptab="inputs" aria-pressed="false">Test inputs</button>
+              </div>
+              <span style="margin-left:auto; display:flex; gap:4px">
+                <button type="button" class="btn btn-ghost btn-xs" id="build-copy"><svg class="icon"><use href="#i-copy"/></svg>Copy</button>
+                <button type="button" class="btn btn-ghost btn-xs" data-mode-to="json"><svg class="icon"><use href="#i-braces"/></svg>Edit as JSON</button>
+              </span>
+            </div>
+            <pre class="code-out" id="build-json"></pre>
+          </section>
+        </div>
       </div>
-    </div>
+    </main>
   </div>
 
   <!-- ===== Reference ===== -->

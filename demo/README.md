@@ -15,8 +15,9 @@ demo/app/*.js             the page's scripts (one module scope, order in build.p
                             common.js      highlighting, JSON formatting, the code editor
                             autocomplete.js  the completion popup (suggestions from editor/completion.js)
                             result.js      output rendering and the Pretty / JSON toggle
-                            playground.js  the Examples view
-                            builder.js     the Build your own view
+                            playground.js  the sandbox's JSON mode and its explorer list
+                            builder.js     the sandbox's Form mode
+                            sandbox.js     the sandbox: which rule is open, Form / JSON switching, your draft
                             reference.js   the Reference view, rendered from spec/jet.spec.json
                             runtimes.js    the Use in your app view, from demo/runtimes/
                             docs.js        the Docs view and the version picker
@@ -41,12 +42,16 @@ The page has five views, each with a link of its own:
 * **Docs** (the start page, `#docs/<page>`, `#docs/<page>/<heading>`): the
   guides, the language specification split into one page per section, the
   runtime guides, the changelog and contributing notes. Every rule shown in
-  the docs has a **Try it** button that opens it in the playground.
-* **Examples** (`#examples`, `#<example-id>`, or `#s=...` for a shared edit): the
-  raw rule and inputs in editors, with outputs shown as a table or as JSON.
-* **Build your own** (`#build`, or `#build=...` for a shared rule): a form for
-  inputs, steps and record types that writes the JSON and shows each step's
-  value or error as you type. "Remix in builder" opens any example here.
+  the docs has a **Try it** button that opens it in the sandbox.
+* **Sandbox** (`#sandbox`, `#draft`, `#examples`, `#<example-id>`, `#s=...` for
+  a shared rule): one rule at a time. The explorer on the left opens your draft
+  (saved in this browser), a blank rule or an example. A Form / JSON switch
+  edits the same rule either way: Form is a guided editor for inputs, steps
+  and record types that shows each step's value or error as you type; JSON is
+  the raw rule and inputs in editors. Switching converts the rule, so nothing
+  is lost. **Save as draft** copies an example or a shared rule into your
+  draft. `#build` opens your draft in Form mode and `#build=...` a shared rule
+  in Form mode (both from before the two views were merged).
 * **Use in your app** (`#use`, `#use/<lang>`, `#use/<lang>/<section>`): install
   steps and a few programs (load and evaluate, your own functions, errors,
   validate) with a JavaScript / Python / C++ / C# picker. Every language does the
@@ -72,7 +77,7 @@ The page's `# Title` becomes its heading; `label` is optional. A file with
 shown). Write links the way GitHub expects them: links to another docs file
 or heading (`../../SPEC.md#6-errors`) become links inside the site, links to
 other files in the repository go to GitHub at the matching tag, and
-`#reference/...`, `#use`, `#examples` and `#build` open those views. The build
+`#reference/...`, `#use`, `#sandbox`, `#examples` and `#build` open those views. The build
 fails on a link to a missing file or heading.
 
 A ```` ```json ```` block that holds a whole rule gets a **Try it** button. Put
