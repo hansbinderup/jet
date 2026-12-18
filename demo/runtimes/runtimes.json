@@ -86,7 +86,8 @@
           "{\"fee\":39,\"total\":271.0}",
           "{\"fee\":0,\"total\":271.0}"
         ]
-      }
+      },
+      "throws": "Loading throws a load error if the rule is broken, and every evaluate throws a runtime error if the inputs are bad. Catch both in your app."
     },
     {
       "id": "host-functions",
@@ -116,12 +117,13 @@
           "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
-      }
+      },
+      "throws": "A rule that calls a function you didn't register, or calls one with the wrong types, fails to load. An exception inside your function becomes a runtime error."
     },
     {
       "id": "errors",
       "title": "Handle errors",
-      "summary": "Mistakes in a rule are caught when it loads, so a bad upload can be rejected. Bad input, such as dividing by zero, fails while evaluating.",
+      "summary": "The two kinds of error and how to catch them. A load error means the rule is wrong: reject it and keep the version you have. A runtime error means these inputs are wrong: the program is still fine for the next call.",
       "rules": [
         "typo.jet.json",
         "split.jet.json"

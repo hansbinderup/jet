@@ -12,29 +12,24 @@ dotnet add package JetLang.Runtime
 using System.Text.Json.Nodes;
 using Jet;
 
-try
-{
-    var rules = new JetProgram("""
-        {
-          "jet": "0.1",
-          "inputs": { "total": "double", "is_member": "bool = false" },
-          "steps": { "fee": "if is_member || total >= 500 then 0 else 39" },
-          "outputs": ["fee"]
-        }
-        """);
+// Throws JetException if the rule is broken.
+var rules = new JetProgram("""
+    {
+      "jet": "0.1",
+      "inputs": { "total": "double", "is_member": "bool = false" },
+      "steps": { "fee": "if is_member || total >= 500 then 0 else 39" },
+      "outputs": ["fee"]
+    }
+    """);
 
-    JsonObject outputs = rules.Evaluate(new JsonObject { ["total"] = 120 });
-    Console.WriteLine(outputs);  // {"fee":39}
-}
-catch (JetException e)          // the rule failed to load
-{
-    Console.Error.WriteLine(e.Message);
-}
-catch (JetRuntimeException e)   // the inputs failed to evaluate
-{
-    Console.Error.WriteLine(e.Message);
-}
+// Throws JetRuntimeException on bad inputs.
+JsonObject outputs = rules.Evaluate(new JsonObject { ["total"] = 120 });
+Console.WriteLine(outputs);  // {"fee":39}
 ```
+
+Both calls can throw. The guide's
+[Errors](https://github.com/hansbinderup/jet/blob/main/docs/languages/csharp.md#errors)
+section shows how to catch them.
 
 - [.NET guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/csharp.md)
 - [Language reference](https://github.com/hansbinderup/jet/blob/main/SPEC.md)

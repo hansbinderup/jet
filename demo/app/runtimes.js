@@ -78,6 +78,11 @@ const runtimes = {
         <section id="use-${esc(s.id)}" class="ref-sec">
           <h2>${esc(s.title)}</h2>
           <p class="lead">${esc(s.summary)}${s.example ? ` <a class="link" href="#${esc(s.example)}">Try the rule in the sandbox</a>.` : ""}</p>
+          ${s.throws ? `
+            <div class="callout callout-warn" role="note">
+              <p class="callout-title">${icon("alert")}Can throw</p>
+              <p>${esc(s.throws)} <a class="link" href="#use/errors">Handle errors</a> shows how.</p>
+            </div>` : ""}
           <div class="use-stack">
             ${RUNTIMES.languages.map((l) => `
               <div class="snippet lang-only" data-for="${esc(l.id)}">

@@ -69,14 +69,13 @@ function update(id, version, text)
 
 // On every call: no parsing, no type checking.
 function run(id, inputs)
-  if rules[id] does not exist
-    return nothing                           // no rule yet: fall back to a default
-  try
-    return rules[id].program.evaluate(inputs)
-  catch runtime error e
-    report(id, rules[id].version, e)         // bad inputs, such as dividing by zero
-    return nothing
+  return rules[id].program.evaluate(inputs)  // throws a runtime error on bad inputs
 ```
+
+> [!WARNING]
+> `evaluate` throws a runtime error when the inputs are wrong, such as a
+> missing input or a division by zero. The program is still fine for the next
+> call. The Errors section of each language guide shows how to catch it.
 
 ## Check rules before they ship
 
