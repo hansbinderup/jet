@@ -8,6 +8,19 @@ v0.1 deliberately covers only the basics: values, arithmetic, comparisons,
 conditionals (`if`) and iteration over lists (`for`). Everything else waits
 until these are solid on every target.
 
+Try everything here in the **[Jet sandbox](https://hansbinderup.github.io/jet/)**,
+which runs the JavaScript runtime in the browser:
+
+* [Reference](https://hansbinderup.github.io/jet/#reference) lists every
+  operator and function with its signatures, generated from
+  [`spec/jet.spec.json`](spec/jet.spec.json), so it always matches the
+  runtimes. Link one entry with `#reference/<name>`, e.g.
+  [`#reference/sort_by`](https://hansbinderup.github.io/jet/#reference/sort_by).
+* [Examples](https://hansbinderup.github.io/jet/) runs worked rules that you
+  can edit and share; their sources are in [`demo/examples/`](demo/examples).
+* [Build your own](https://hansbinderup.github.io/jet/#build) writes a program
+  from a form and shows each step's value or error as you type.
+
 ## 1. Program format
 
 A program is a JSON object, conventionally stored as `*.jet.json`:
@@ -222,7 +235,8 @@ argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
 | `string(x)` | string | from bool, int or double; doubles use the shortest text that reads back exactly, formatted like JavaScript (`3.0 -> '3'`, `1e21 -> '1e+21'`) |
 
 The full list of overloads, with error conditions, is in
-[`spec/jet.spec.json`](spec/jet.spec.json).
+[`spec/jet.spec.json`](spec/jet.spec.json), and readable in the sandbox's
+[Reference](https://hansbinderup.github.io/jet/#reference).
 
 ## 5a. Host functions
 
