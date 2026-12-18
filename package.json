@@ -1,6 +1,7 @@
 {
   "name": "jet-repo",
   "description": "Jet (JSON Expression Transpiler): a readable, CEL-like logic language in JSON",
+  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {

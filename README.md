@@ -156,3 +156,7 @@ npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp, build and run the conformance suite
 npm run demo        # build the sandbox: dist/demo/jet-sandbox.html
 ```
+
+## License
+
+[MIT](LICENSE)
