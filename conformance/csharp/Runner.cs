@@ -43,7 +43,7 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
 {
     string file = Path.GetFileName(path);
     if (filter != null && !file.Contains(filter)) continue;
-    var suite = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+    var suite = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { MaxDepth = 512 })!.AsObject();
     var functions = (suite["functions"]?.AsArray() ?? new JsonArray())
         .Select(f => (string)f!).ToDictionary(f => f, f => testFunctions[f]);
     // "source": raw text, for invalid JSON

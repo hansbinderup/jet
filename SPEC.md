@@ -352,6 +352,23 @@ reported again. A problem in `types` ends the check, since everything after
 depends on the records. Loading a program throws the first problem, with
 every problem attached.
 
+### Limits
+
+Rules are often uploaded at runtime, so no program or input may make a runtime
+run out of stack. Nesting is capped at 100 levels (`limits.max_depth` in
+[`spec/jet.spec.json`](spec/jet.spec.json)):
+
+* **Expressions.** Each `(...)`, `[...]`, `if`, call argument, lambda body
+  and unary operator counts one level, and so does each binary operator,
+  `.member` and `[index]` in a chain (`a + b + c` is three levels deep). A
+  deeper expression is a `syntax` problem.
+* **Types.** `list<...>` nesting, whether declared or produced by a step,
+  and records that contain other records. Deeper types are an
+  `invalid_program` problem.
+* **Input data.** Records can hold lists of themselves, so their data can nest
+  without end. Each list and record in an input or a host function result
+  counts one level; deeper data is a runtime error.
+
 ## 7. How operators are defined
 
 Every operator and method is defined once, in

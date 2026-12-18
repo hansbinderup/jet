@@ -347,7 +347,7 @@ internal static class Data
                 if (v.TryGetValue(out long l)) return l;
                 if (v.TryGetValue(out int i)) return (long)i;
                 if (v.TryGetValue(out double dbl)) return dbl;
-                using var doc = JsonDocument.Parse(v.ToJsonString());
+                using var doc = JsonDocument.Parse(v.ToJsonString(), DeepJson);
                 return FromElement(doc.RootElement);
             }
         }
@@ -364,8 +364,11 @@ internal static class Data
         if (!Finite(v)) return Build(v);
         var buffer = new System.Buffers.ArrayBufferWriter<byte>();
         using (var w = new Utf8JsonWriter(buffer)) Write(w, v);
-        return JsonNode.Parse(buffer.WrittenSpan);
+        return JsonNode.Parse(buffer.WrittenSpan, documentOptions: DeepJson);
     }
+
+    // System.Text.Json stops at 64 levels by default; values may nest deeper than that.
+    static readonly JsonDocumentOptions DeepJson = new() { MaxDepth = 512 };
 
     static bool Finite(object? v) => v switch
     {
@@ -435,7 +438,7 @@ internal static class Data
     }
 
     /// <summary>Check a value against a declared type; returns it with ints in double places as doubles.</summary>
-    internal static object? Check(string t, object? v, string path, Dictionary<string, List<Field>> records)
+    internal static object? Check(string t, object? v, string path, Dictionary<string, List<Field>> records, int depth = 1)
     {
         switch (t)
         {
@@ -448,12 +451,14 @@ internal static class Data
             case "string": if (v is not string) Fail($"{path}: expected string"); return v;
             case "json": return v;
         }
+        // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+        if (depth > Lang.MaxDepth) Fail($"{path}: nested too deeply (more than {Lang.MaxDepth} levels)");
         if (Lang.IsList(t))
         {
             if (v is not List<object?> xs) throw Error($"{path}: expected list");
             string e = Lang.El(t);
             var out_ = new List<object?>(xs.Count);
-            for (int i = 0; i < xs.Count; i++) out_.Add(Check(e, xs[i], $"{path}[{i}]", records));
+            for (int i = 0; i < xs.Count; i++) out_.Add(Check(e, xs[i], $"{path}[{i}]", records, depth + 1));
             return out_;
         }
         if (v is not Dictionary<string, object?> o) throw Error($"{path}: expected {t}");
@@ -461,7 +466,7 @@ internal static class Data
         foreach (var f in records[t])
         {
             if (!o.TryGetValue(f.Name, out var fv)) Fail($"{path}: missing field '{f.Name}'");
-            rec[f.Name] = Check(f.Type, fv, $"{path}.{f.Name}", records);
+            rec[f.Name] = Check(f.Type, fv, $"{path}.{f.Name}", records, depth + 1);
         }
         return rec;
     }
@@ -472,6 +477,7 @@ internal static class Data
 internal static class Lang
 {
     internal static readonly HashSet<string> Keywords = new() { @@KEYWORDS@@ };
+    internal const int MaxDepth = @@MAX_DEPTH@@;
     internal static readonly Regex NameRe = new(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant);
     internal static bool IsName(string s) => NameRe.IsMatch(s);
 
@@ -500,7 +506,14 @@ internal static class Lang
     internal static readonly string[] PrimOrder = { "bool", "int", "double", "string", "json" };
     internal static bool IsList(string t) => t.StartsWith("list<", StringComparison.Ordinal);
     internal static string El(string t) => IsList(t) ? t.Substring(5, t.Length - 6) : "?";
-    internal static string ListOf(string t) => $"list<{t}>";
+    internal static string ListOf(string t)
+    {
+        // Types nest at most MaxDepth levels, so converting values can't exhaust the stack.
+        int depth = 2;
+        for (int i = 0; string.CompareOrdinal(t, i, "list<", 0, 5) == 0; i += 5) depth++;
+        if (depth > MaxDepth) throw new JetException($"list type is nested too deeply (more than {MaxDepth} levels)");
+        return $"list<{t}>";
+    }
 
     static readonly Regex TypeToken = new(@"[A-Za-z_][A-Za-z0-9_]*|\S", RegexOptions.CultureInvariant);
 
@@ -510,21 +523,22 @@ internal static class Lang
         var toks = TypeToken.Matches(src).Select(m => m.Value).ToList();
         int i = 0;
         JetException Bad() => new($"invalid type '{src.Trim()}'");
-        string One()
+        string One(int depth)
         {
+            if (depth > MaxDepth) throw new JetException($"type '{src.Trim()}' is nested too deeply (more than {MaxDepth} levels)");
             string? name = i < toks.Count ? toks[i++] : null;
             if (name == null || !IsName(name)) throw Bad();
             if (name == "list")
             {
                 if (i >= toks.Count || toks[i++] != "<") throw Bad();
-                string t = One();
+                string t = One(depth + 1);
                 if (i >= toks.Count || toks[i++] != ">") throw Bad();
                 return ListOf(t);
             }
             if (Prims.Contains(name) || records.Contains(name)) return name;
             throw new JetException($"unknown type '{name}'", null, "unknown_type", Suggest(name, PrimOrder.Concat(records)));
         }
-        string result = One();
+        string result = One(1);
         if (i != toks.Count) throw Bad();
         return result;
     }
@@ -726,6 +740,23 @@ internal static class Lang
         readonly List<Tok> _toks;
         int _i;
 
+        // Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here,
+        // in the checker or in the evaluator. A failed parse is thrown away, so the depth is only
+        // restored on a normal return.
+        int _depth;
+        void Deeper(int pos)
+        {
+            if (++_depth > Lang.MaxDepth)
+                throw SyntaxError($"expression is nested too deeply (more than {Lang.MaxDepth} levels)", pos);
+        }
+        Ast Nested(Func<Ast> parse)
+        {
+            int saved = _depth;
+            var result = parse();
+            _depth = saved;
+            return result;
+        }
+
         public Parser(string src) => _toks = Tokenize(src);
 
         Tok Peek() => _toks[_i];
@@ -750,9 +781,12 @@ internal static class Lang
             return e;
         }
 
-        Ast Expr()
+        Ast Expr() => Nested(ExprBody);
+
+        Ast ExprBody()
         {
             var t = Peek();
+            Deeper(t.Pos);
             if (Accept("if"))
             {
                 var c = Expr();
@@ -771,7 +805,9 @@ internal static class Lang
             return cond;
         }
 
-        Ast BinaryExpr(int min)
+        Ast BinaryExpr(int min) => Nested(() => BinaryBody(min));
+
+        Ast BinaryBody(int min)
         {
             var l = UnaryExpr();
             for (;;)
@@ -780,6 +816,7 @@ internal static class Lang
                 var info = BinInfo(t);
                 if (info == null || info.Value.Prec < min) return l;
                 _i++;
+                Deeper(t.Pos);
                 var r = BinaryExpr(info.Value.Prec + 1);
                 l = new Ast { K = "binary", Op = t.Text, L = l, R = r, Pos = t.Pos };
                 var next = BinInfo(Peek());
@@ -788,23 +825,29 @@ internal static class Lang
             }
         }
 
-        Ast UnaryExpr()
+        Ast UnaryExpr() => Nested(UnaryBody);
+
+        Ast UnaryBody()
         {
             var t = Peek();
             if ((t.Kind == "punct" || t.Kind == "kw") && Unary.Contains(t.Text))
             {
                 _i++;
+                Deeper(t.Pos);
                 return new Ast { K = "unary", Op = t.Text, Arg = UnaryExpr(), Pos = t.Pos };
             }
             return Postfix();
         }
 
-        Ast Postfix()
+        Ast Postfix() => Nested(PostfixBody);
+
+        Ast PostfixBody()
         {
             var e = Primary();
             for (;;)
             {
                 var t = Peek();
+                if (t.Kind == "punct" && (t.Text == "." || t.Text == "[")) Deeper(t.Pos);
                 if (Accept("."))
                 {
                     var name = _toks[_i++];
@@ -1181,19 +1224,27 @@ internal static class Loader
             records[name] = fields;
         }
         if (problems.Count > before) return (null, Done());
+        // Visit returns how deeply the record nests other records (1 for none).
         var state = new Dictionary<string, int>();
-        void Visit(string name, List<string> path)
+        var heights = new Dictionary<string, int>();
+        JetException TooDeep() => new($"records are nested too deeply (more than {Lang.MaxDepth} levels)");
+        int Visit(string name, List<string> path)
         {
             state.TryGetValue(name, out int st);
-            if (st == 2) return;
+            if (st == 2) return heights[name];
             if (st == 1) throw new JetException($"record cycle: {string.Join(" -> ", path.Append(name))}", null, "cycle");
+            if (path.Count >= Lang.MaxDepth) throw TooDeep();
             state[name] = 1;
+            int height = 1;
             foreach (var f in records[name])
             {
                 // A record directly containing itself could never be built; list<Self> is fine.
-                if (records.ContainsKey(f.Type)) Visit(f.Type, path.Append(name).ToList());
+                if (records.ContainsKey(f.Type)) height = Math.Max(height, 1 + Visit(f.Type, path.Append(name).ToList()));
             }
+            if (height > Lang.MaxDepth) throw TooDeep();
             state[name] = 2;
+            heights[name] = height;
+            return height;
         }
         foreach (var name in recordNames)
             if (!Do($"types.{name}", () => Visit(name, new List<string>()))) return (null, Done());

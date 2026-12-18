@@ -1,0 +1,62 @@
+{
+  "name": "validate() reports nesting deeper than 100 levels",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": "int",
+      "xs": "list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<list<int>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>"
+    },
+    "steps": {
+      "paren": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "neg": "----------------------------------------------------------------------------------------------------a",
+      "chain": "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a",
+      "idx": "a[0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0][0]",
+      "lists": "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[a]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    },
+    "outputs": [
+      "paren"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "inputs.xs",
+      "message": "nested too deeply"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.chain",
+      "line": 1,
+      "column": 399,
+      "message": "nested too deeply"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.idx",
+      "line": 1,
+      "column": 297,
+      "message": "nested too deeply"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.lists",
+      "line": 1,
+      "column": 101,
+      "message": "nested too deeply"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.neg",
+      "line": 1,
+      "column": 100,
+      "message": "nested too deeply"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.paren",
+      "line": 1,
+      "column": 101,
+      "message": "nested too deeply"
+    }
+  ]
+}

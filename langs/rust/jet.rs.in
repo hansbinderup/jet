@@ -332,6 +332,7 @@ fn distance(a: &str, b: &str) -> usize {
 // ------------------------------------------------------------------ language tables
 
 const KEYWORDS: &[&str] = &[@@KEYWORDS@@];
+const MAX_DEPTH: usize = @@MAX_DEPTH@@;
 
 // Binary operators: (token, precedence, non-associative). Unary operators and method names.
 const BINARY: &[(&str, i32, bool)] = &[
@@ -386,6 +387,20 @@ fn el(t: &str) -> &str {
 fn list_of(t: &str) -> String {
     format!("list<{t}>")
 }
+/// list_of for types the checker builds: types nest at most MAX_DEPTH levels, so converting
+/// values can't exhaust the stack.
+fn nested_list_of(t: &str) -> L<String> {
+    let mut depth = 2;
+    let mut rest = t;
+    while let Some(inner) = rest.strip_prefix("list<") {
+        depth += 1;
+        rest = inner;
+    }
+    if depth > MAX_DEPTH {
+        return Err(err(format!("list type is nested too deeply (more than {MAX_DEPTH} levels)")));
+    }
+    Ok(list_of(t))
+}
 
 /// Parse and normalise a declared type string; `records` is the set of record names.
 fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
@@ -408,7 +423,10 @@ fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
         }
     }
     let bad = || err(format!("invalid type '{}'", src.trim()));
-    fn one(toks: &[String], i: &mut usize, records: &HashSet<String>, bad: &dyn Fn() -> LErr) -> L<String> {
+    fn one(src: &str, depth: usize, toks: &[String], i: &mut usize, records: &HashSet<String>, bad: &dyn Fn() -> LErr) -> L<String> {
+        if depth > MAX_DEPTH {
+            return Err(err(format!("type '{}' is nested too deeply (more than {MAX_DEPTH} levels)", src.trim())));
+        }
         let name = toks.get(*i).ok_or_else(bad)?.clone();
         *i += 1;
         if !is_name(&name) {
@@ -419,7 +437,7 @@ fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
                 return Err(bad());
             }
             *i += 1;
-            let t = one(toks, i, records, bad)?;
+            let t = one(src, depth + 1, toks, i, records, bad)?;
             if toks.get(*i).map(String::as_str) != Some(">") {
                 return Err(bad());
             }
@@ -433,7 +451,7 @@ fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
         Err(err_hint(format!("unknown type '{name}'"), None, "unknown_type", hint))
     }
     let mut i = 0;
-    let t = one(&toks, &mut i, records, &bad)?;
+    let t = one(src, 1, &toks, &mut i, records, &bad)?;
     if i != toks.len() {
         return Err(bad());
     }
@@ -685,7 +703,7 @@ enum A {
 }
 
 fn parse(src: &str) -> L<Ast> {
-    let mut p = Parser { toks: tokenize(src)?, i: 0 };
+    let mut p = Parser { toks: tokenize(src)?, i: 0, depth: 0 };
     let e = p.expr()?;
     if p.peek().kind != TK::Eof {
         return Err(syntax_error(format!("unexpected '{}'", p.peek().text), p.peek().pos));
@@ -693,9 +711,13 @@ fn parse(src: &str) -> L<Ast> {
     Ok(e)
 }
 
+// Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here, in
+// the checker or in the evaluator. A failed parse is thrown away, so `depth` is only restored on
+// a normal return.
 struct Parser {
     toks: Vec<Tok>,
     i: usize,
+    depth: usize,
 }
 
 fn is_op(t: &Tok, text: &str) -> bool {
@@ -731,8 +753,28 @@ impl Parser {
         Ok(())
     }
 
+    fn deeper(&mut self, pos: usize) -> L<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(syntax_error(format!("expression is nested too deeply (more than {MAX_DEPTH} levels)"), pos));
+        }
+        Ok(())
+    }
+
+    fn nested<T>(&mut self, parse: impl FnOnce(&mut Self) -> L<T>) -> L<T> {
+        let saved = self.depth;
+        let result = parse(self)?;
+        self.depth = saved;
+        Ok(result)
+    }
+
     fn expr(&mut self) -> L<Ast> {
+        self.nested(Self::expr_body)
+    }
+
+    fn expr_body(&mut self) -> L<Ast> {
         let pos = self.peek().pos;
+        self.deeper(pos)?;
         if self.accept("if") {
             let c = self.expr()?;
             self.expect("then")?;
@@ -753,6 +795,10 @@ impl Parser {
     }
 
     fn binary(&mut self, min: i32) -> L<Ast> {
+        self.nested(|p| p.binary_body(min))
+    }
+
+    fn binary_body(&mut self, min: i32) -> L<Ast> {
         let mut l = self.unary()?;
         loop {
             let t = self.peek().clone();
@@ -761,6 +807,7 @@ impl Parser {
                 return Ok(l);
             }
             self.i += 1;
+            self.deeper(t.pos)?;
             let r = self.binary(prec + 1)?;
             l = Ast { k: A::Binary(t.text.clone(), Box::new(l), Box::new(r)), pos: t.pos };
             if let Some((next, _)) = bin_info(self.peek()) {
@@ -773,9 +820,14 @@ impl Parser {
     }
 
     fn unary(&mut self) -> L<Ast> {
+        self.nested(Self::unary_body)
+    }
+
+    fn unary_body(&mut self) -> L<Ast> {
         let t = self.peek().clone();
         if (t.kind == TK::Punct || t.kind == TK::Kw) && UNARY.contains(&t.text.as_str()) {
             self.i += 1;
+            self.deeper(t.pos)?;
             let arg = self.unary()?;
             return Ok(Ast { k: A::Unary(t.text, Box::new(arg)), pos: t.pos });
         }
@@ -783,9 +835,16 @@ impl Parser {
     }
 
     fn postfix(&mut self) -> L<Ast> {
+        self.nested(Self::postfix_body)
+    }
+
+    fn postfix_body(&mut self) -> L<Ast> {
         let mut e = self.primary()?;
         loop {
             let pos = self.peek().pos;
+            if is_op(self.peek(), ".") || is_op(self.peek(), "[") {
+                self.deeper(pos)?;
+            }
             if self.accept(".") {
                 let name = self.toks[self.i].clone();
                 self.i += 1;
@@ -969,7 +1028,7 @@ impl Checker {
                     }
                     items.push(n);
                 }
-                Ok(TNode { k: N::List(items), t: list_of(&t) })
+                Ok(TNode { k: N::List(items), t: nested_list_of(&t)? })
             }
             A::Name(name) => {
                 if self.constant {
@@ -1131,7 +1190,7 @@ impl Checker {
             "$0" => Some(types[0].clone()),
             "el$0" => Some(el(&types[0]).to_string()),
             "join$0$1" => join_types(&types[0], &types[1]),
-            "list$fn" => Some(list_of(fn_type.as_deref().unwrap_or("?"))),
+            "list$fn" => Some(nested_list_of(fn_type.as_deref().unwrap_or("?"))?),
             _ => Some(rule.to_string()),
         };
         match t {
@@ -1257,6 +1316,10 @@ fn to_json(t: &str, v: &V, records: &Records) -> Value {
 /// Check a value against a declared type; returns it with ints in double places as doubles and
 /// record fields in declared order.
 fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
+    check_nested(t, v, path, records, 1)
+}
+
+fn check_nested(t: &str, v: V, path: &str, records: &Records, depth: usize) -> R<V> {
     match t {
         "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: expected bool")) },
         "int" => {
@@ -1277,12 +1340,16 @@ fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
         "json" => return Ok(v),
         _ => {}
     }
+    // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+    if depth > MAX_DEPTH {
+        return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+    }
     if is_list(t) {
         let V::List(xs) = v else { return fail(format!("{path}: expected list")) };
         let e = el(t);
         let mut out = Vec::with_capacity(xs.len());
         for (i, x) in xs.iter().enumerate() {
-            out.push(check_value(e, x.clone(), &format!("{path}[{i}]"), records)?);
+            out.push(check_nested(e, x.clone(), &format!("{path}[{i}]"), records, depth + 1)?);
         }
         return Ok(V::List(Arc::new(out)));
     }
@@ -1292,7 +1359,7 @@ fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
         let Some((_, fv)) = o.iter().rev().find(|(k, _)| **k == *f.name) else {
             return fail(format!("{path}: missing field '{}'", f.name));
         };
-        rec.push((Str::from(f.name.as_str()), check_value(&f.ty, fv.clone(), &format!("{path}.{}", f.name), records)?));
+        rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &format!("{path}.{}", f.name), records, depth + 1)?));
     }
     Ok(V::Obj(Arc::new(rec)))
 }
@@ -1456,26 +1523,36 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     if pr.list.len() > before || pr.list.iter().any(|p| p.path.starts_with("types")) {
         done!();
     }
-    fn visit(name: &str, path: &mut Vec<String>, state: &mut HashMap<String, u8>, records: &Records) -> L<()> {
+    /// Returns how deeply the record nests other records (1 for none); state holds 1 while a
+    /// record is being visited and its height plus one once done.
+    fn visit(name: &str, path: &mut Vec<String>, state: &mut HashMap<String, usize>, records: &Records) -> L<usize> {
+        let too_deep = || err(format!("records are nested too deeply (more than {MAX_DEPTH} levels)"));
         match state.get(name) {
-            Some(2) => return Ok(()),
+            Some(&done) if done > 1 => return Ok(done - 1),
             Some(1) => {
                 let cycle = path.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(" -> ");
                 return Err(err_at(format!("record cycle: {cycle}"), None, "cycle"));
             }
             _ => {}
         }
+        if path.len() >= MAX_DEPTH {
+            return Err(too_deep());
+        }
         state.insert(name.to_string(), 1);
         path.push(name.to_string());
+        let mut height = 1;
         for f in &records[name] {
             // A record directly containing itself could never be built; list<Self> is fine.
             if records.contains_key(&f.ty) {
-                visit(&f.ty, path, state, records)?;
+                height = height.max(1 + visit(&f.ty, path, state, records)?);
             }
         }
+        if height > MAX_DEPTH {
+            return Err(too_deep());
+        }
         path.pop();
-        state.insert(name.to_string(), 2);
-        Ok(())
+        state.insert(name.to_string(), height + 1);
+        Ok(height)
     }
     let mut state = HashMap::new();
     for name in types.keys() {

@@ -90,6 +90,7 @@ def _make_ops():
 ops = _make_ops()
 
 KEYWORDS = frozenset([@@KEYWORDS@@])
+MAX_DEPTH = @@MAX_DEPTH@@
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -138,6 +139,12 @@ def _el(t):
 
 
 def _list_of(t):
+    # Types nest at most MAX_DEPTH levels, so converting values can't exhaust the stack.
+    depth, i = 2, 0
+    while t.startswith("list<", i):
+        depth, i = depth + 1, i + 5
+    if depth > MAX_DEPTH:
+        raise JetError(f"list type is nested too deeply (more than {MAX_DEPTH} levels)")
     return f"list<{t}>"
 
 
@@ -149,8 +156,10 @@ def _parse_type(src, records):
     def bad():
         return JetError(f"invalid type '{src.strip()}'")
 
-    def one():
+    def one(depth):
         nonlocal i
+        if depth > MAX_DEPTH:
+            raise JetError(f"type '{src.strip()}' is nested too deeply (more than {MAX_DEPTH} levels)")
         name = toks[i] if i < len(toks) else None
         i += 1
         if name is None or not _is_name(name):
@@ -159,7 +168,7 @@ def _parse_type(src, records):
             if i >= len(toks) or toks[i] != "<":
                 raise bad()
             i += 1
-            t = one()
+            t = one(depth + 1)
             if i >= len(toks) or toks[i] != ">":
                 raise bad()
             i += 1
@@ -168,7 +177,7 @@ def _parse_type(src, records):
             return name
         raise JetError(f"unknown type '{name}'", None, "unknown_type", _suggest(name, [*PRIMS, *records]))
 
-    t = one()
+    t = one(1)
     if i != len(toks):
         raise bad()
     return t
@@ -333,10 +342,28 @@ def _tokenize(src):
 
 # ------------------------------------------------------------------ parser (precedence climbing)
 
+def _nested(parse):
+    """Restores the parser's nesting depth when `parse` returns normally (a failed parse is discarded)."""
+    def wrapper(self, *args):
+        saved = self.depth
+        result = parse(self, *args)
+        self.depth = saved
+        return result
+    return wrapper
+
+
 class _Parser:
+    # Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here,
+    # in the checker or in the evaluator.
     def __init__(self, src):
         self.toks = _tokenize(src)
         self.i = 0
+        self.depth = 0
+
+    def deeper(self, pos):
+        self.depth += 1
+        if self.depth > MAX_DEPTH:
+            raise _syntax_error(f"expression is nested too deeply (more than {MAX_DEPTH} levels)", pos)
 
     def peek(self):
         return self.toks[self.i]
@@ -370,8 +397,10 @@ class _Parser:
             raise _syntax_error(f"unexpected '{self.peek().text}'", self.peek().pos)
         return e
 
+    @_nested
     def expr(self):
         t = self.peek()
+        self.deeper(t.pos)
         if self.accept("if"):
             c = self.expr()
             self.expect("then")
@@ -385,6 +414,7 @@ class _Parser:
             return _Node("cond", c=c, a=a, b=self.expr(), pos=c.pos)
         return c
 
+    @_nested
     def binary(self, min_prec):
         left = self.unary()
         while True:
@@ -393,6 +423,7 @@ class _Parser:
             if info is None or info[0] < min_prec:
                 return left
             self.i += 1
+            self.deeper(t.pos)
             right = self.binary(info[0] + 1)
             left = _Node("binary", op=t.text, l=left, r=right, pos=t.pos)
             following = self.bin_info(self.peek())
@@ -400,17 +431,22 @@ class _Parser:
                 raise _syntax_error(f"'{t.text}' and '{self.peek().text}' do not chain; use parentheses or &&",
                                     self.peek().pos)
 
+    @_nested
     def unary(self):
         t = self.peek()
         if t.kind in ("punct", "kw") and t.text in UNARY:
             self.i += 1
+            self.deeper(t.pos)
             return _Node("unary", op=t.text, arg=self.unary(), pos=t.pos)
         return self.postfix()
 
+    @_nested
     def postfix(self):
         e = self.primary()
         while True:
             t = self.peek()
+            if t.kind == "punct" and t.text in (".", "["):
+                self.deeper(t.pos)
             if self.accept("."):
                 name = self.next()
                 if name.kind != "ident":
@@ -714,7 +750,7 @@ def _is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _check_value(t, v, path, records):
+def _check_value(t, v, path, records, depth=1):
     if t == "bool":
         if not isinstance(v, bool):
             fail(f"{path}: expected bool")
@@ -735,18 +771,21 @@ def _check_value(t, v, path, records):
         return v
     if t == "json":
         return v
+    # Records can contain lists of themselves, so data can nest without end; cap it like rules.
+    if depth > MAX_DEPTH:
+        fail(f"{path}: nested too deeply (more than {MAX_DEPTH} levels)")
     if _is_list(t):
         if not isinstance(v, (list, tuple)):
             fail(f"{path}: expected list")
         e = _el(t)
-        return [_check_value(e, x, f"{path}[{i}]", records) for i, x in enumerate(v)]
+        return [_check_value(e, x, f"{path}[{i}]", records, depth + 1) for i, x in enumerate(v)]
     if not isinstance(v, dict):
         fail(f"{path}: expected {t}")
     out = {}
     for f, ft in records[t]:
         if f not in v:
             fail(f"{path}: missing field '{f}'")
-        out[f] = _check_value(ft, v[f], f"{path}.{f}", records)
+        out[f] = _check_value(ft, v[f], f"{path}.{f}", records, depth + 1)
     return out
 
 
@@ -815,8 +854,10 @@ def _load(source, functions):
     if isinstance(source, (str, bytes, bytearray)):
         try:
             p = json.loads(source, parse_constant=_reject_constant)
-        except ValueError as e:
-            err = JetError(f"not valid JSON: {e}", None, "invalid_json")
+        except (ValueError, RecursionError) as e:
+            # Python's json module recurses, so very deeply nested text raises RecursionError.
+            reason = "nested too deeply" if isinstance(e, RecursionError) else e
+            err = JetError(f"not valid JSON: {reason}", None, "invalid_json")
             err.path = "program"
             err.bare = err.message
             err.message = f"program: {err.message}"
@@ -905,19 +946,27 @@ def _load(source, functions):
         records[name] = [at(f"types.{name}.{f}", lambda f=f, ts=ts: field(f, ts)) for f, ts in fs.items()]
     if len(problems) > before:
         return done()
-    state = {}
+    state, heights = {}, {}
 
     def visit(name, path):
+        """Returns how deeply the record nests other records (1 for none)."""
         if state.get(name) == 2:
-            return
+            return heights[name]
         if state.get(name) == 1:
             raise JetError(f"record cycle: {' -> '.join([*path, name])}", None, "cycle")
+        if len(path) >= MAX_DEPTH:
+            raise JetError(f"records are nested too deeply (more than {MAX_DEPTH} levels)")
         state[name] = 1
+        height = 1
         for _, ft in records[name]:
             # A record directly containing itself could never be built; list<Self> is fine.
             if ft in records:
-                visit(ft, [*path, name])
+                height = max(height, 1 + visit(ft, [*path, name]))
+        if height > MAX_DEPTH:
+            raise JetError(f"records are nested too deeply (more than {MAX_DEPTH} levels)")
         state[name] = 2
+        heights[name] = height
+        return height
 
     for name in record_names:
         if failed(at(f"types.{name}", lambda name=name: visit(name, []))):

@@ -191,6 +191,7 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
                    f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit."),
         "VERSION": string_literal(spec["version"]),
         "KEYWORDS": ", ".join(string_literal(k) for k in spec["keywords"]),
+        "MAX_DEPTH": str(spec["limits"]["max_depth"]),
         "BINARY": fmt.get("binary_sep", "\n").join(binary),
         "UNARY": fmt.get("unary_sep", ", ").join(unary),
         "METHODS": fmt.get("method_sep", ", ").join(methods),
