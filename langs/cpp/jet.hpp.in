@@ -250,9 +250,14 @@ inline std::string or_list(std::string wanted) {
     return wanted;
 }
 
+/** One name per operator overload, used by the resolve table and eval_op. */
+enum class Op : std::size_t {
+@@OP_ENUM@@
+};
+
 /** A precomputed overload choice: evaluator case, result rule, required lambda result type. */
 struct Resolved {
-    std::size_t op;
+    Op op;
     const char* rule;
     const char* fnret;
 };
@@ -751,7 +756,7 @@ public:
             if (obj.t == "json") {
                 // j.key is sugar for j['key'].
                 const Resolved& r = resolve_table().at("index:[](json,string)");
-                Node n(Node::Op, r.rule, Value(), r.op);
+                Node n(Node::Op, r.rule, Value(), static_cast<std::size_t>(r.op));
                 n.args.push_back(std::move(obj));
                 n.args.push_back(Node(Node::Lit, "string", Value(a.name)));
                 return n;
@@ -866,7 +871,7 @@ private:
         if (hit == resolve_table().end()) throw no_match();
         const Resolved& r = hit->second;
 
-        Node out(Node::Op, "", Value(), r.op);
+        Node out(Node::Op, "", Value(), static_cast<std::size_t>(r.op));
         Ty fn_type;
         for (std::size_t i = 0; i < args.size(); ++i) {
             if (args[i]) {
@@ -944,7 +949,7 @@ struct Fn {
 };
 
 inline Value eval_op(const Node& n, Context& c) {
-    switch (n.index) {
+    switch (static_cast<Op>(n.index)) {
 @@EVAL_CASES@@
     }
     throw std::logic_error("jet: unknown op");

@@ -74,6 +74,11 @@ const BINARY = new Map([
 const UNARY = new Set([@@UNARY@@]);
 const METHODS = new Set([@@METHODS@@]);
 
+// One name per operator overload, used by RESOLVE and evOp below.
+const Op = Object.freeze({
+@@OP_ENUM@@
+});
+
 // Overload resolution, precomputed by the generator: "kind:token(shapes)" -> [op, result rule, lambda result].
 // See generator/resolve.py for shapes and rules.
 const RESOLVE = new Map([
@@ -554,6 +559,8 @@ function ev(n, env, locals) {
   throw new Error(`unreachable: ${n.k}`);
 }
 
+// The cases are number literals (named in a comment) rather than Op.x: V8 compiles a switch over
+// literals into a jump table, but over property loads or consts into ~150 compares in a row.
 function evOp(n, env, locals) {
   switch (n.op) {
 @@EVAL_CASES@@

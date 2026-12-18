@@ -265,6 +265,12 @@ internal sealed record CustomFn(List<string> Params, string Ret, Func<JsonArray,
 
 internal enum NodeKind { Lit, List, Global, Local, Field, Cond, Op, Custom, Lambda }
 
+/// <summary>One name per operator overload, used by the resolve table and EvOp.</summary>
+internal enum Op
+{
+@@OP_ENUM@@
+}
+
 /// <summary>A checked, typed expression node: what the evaluator runs.</summary>
 internal sealed class TNode
 {
@@ -272,7 +278,7 @@ internal sealed class TNode
     public string T = "";
     public object? V;
     public int Slot;
-    public int Op;
+    public Op Op;
     public string? Name;
     public TNode? Obj, C, A, B, Body;
     public List<TNode> Args = new();
@@ -623,8 +629,8 @@ internal static class Lang
 
     // Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
     // See generator/resolve.py for shapes and rules.
-    internal static readonly Dictionary<string, (int Op, string Rule, string Fnret)> Resolve =
-        new (string Key, int Op, string Rule, string Fnret)[]
+    internal static readonly Dictionary<string, (Op Op, string Rule, string Fnret)> Resolve =
+        new (string Key, Op Op, string Rule, string Fnret)[]
         {
 @@RESOLVE@@
         }.ToDictionary(x => x.Key, x => (x.Op, x.Rule, x.Fnret), StringComparer.Ordinal);
