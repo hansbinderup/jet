@@ -28,9 +28,9 @@ rule can be edited in the cloud and sent to a device while it runs.
 Press **Try it** on any rule in these docs to open it in the playground with
 its inputs, then change either side and watch the outputs update.
 
-> **Load once, evaluate many.** Loading a rule parses and type checks it, and
-> takes tens to hundreds of microseconds. Evaluating the loaded rule takes a
-> few. So an app loads each rule once, when it arrives, and evaluates it on
+> **Load once, evaluate many.** Both steps are fast. Loading a rule parses and
+> type checks it, which takes tens to hundreds of microseconds. Evaluating the
+> loaded rule takes a few. So an app loads each rule once, when it arrives, and evaluates it on
 > every call. [How Jet runs](how-jet-runs.md) shows the pattern, and
 > [Use cases](use-cases.md) shows where it fits.
 

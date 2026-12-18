@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="468" viewBox="0 0 960 468" role="img" aria-labelledby="lo-t lo-d">
   <title id="lo-t">Load once, evaluate many</title>
-  <desc id="lo-d">Your server sends a rule. The app loads it once (parse and type check, the slow part) and keeps the Program in memory. After that every call only evaluates the Program, which takes microseconds. On a timeline, one load is followed by thousands of short evaluations; when a new version arrives it is loaded once and swapped in.</desc>
+  <desc id="lo-d">Your server sends a rule. The app loads it once (parse and type check: tens to hundreds of microseconds) and keeps the Program in memory. After that every call only evaluates the Program, which takes a few microseconds. On a timeline, one load is followed by thousands of short evaluations; when a new version arrives it is loaded once and swapped in.</desc>
   <defs>
     <pattern id="lo-grid" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M32 0H0V32" fill="none" stroke="#1f2a44" stroke-width="1"/>
@@ -54,7 +54,7 @@
       <g fill="none" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
         <path d="M20 75l4 4 7-8"/><path d="M20 101l4 4 7-8"/><path d="M20 127l4 4 7-8"/>
       </g>
-      <text x="18" y="166" fill="#fbbf24" font-size="13" font-weight="600">Slow · once per version</text>
+      <text x="18" y="166" fill="#fbbf24" font-size="13" font-weight="600">Tens of µs · once per version</text>
     </g>
     <path d="M462 176H494" stroke="#64748b" stroke-width="1.8" marker-end="url(#lo-arrow)"/>
 
@@ -96,7 +96,7 @@
       </g>
       <text x="18" y="118" fill="#cbd5e1" font-size="15">Every request, event</text>
       <text x="18" y="140" fill="#cbd5e1" font-size="15">or sensor reading</text>
-      <text x="18" y="166" fill="#4ade80" font-size="13" font-weight="600">Fast · microseconds</text>
+      <text x="18" y="166" fill="#4ade80" font-size="13" font-weight="600">A few µs · every call</text>
     </g>
 
     <!-- Timeline -->
