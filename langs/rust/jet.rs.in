@@ -119,6 +119,7 @@ pub struct Program {
     steps: Vec<TNode>,
     outputs: Vec<Output>,
     local_count: usize,
+    convs: Vec<Conv>,
 }
 
 impl std::fmt::Debug for Program {
@@ -181,7 +182,7 @@ impl Program {
         let lc = RefCell::new(vec![V::Null; self.local_count]);
         for inp in &self.inputs {
             let v = match given.get(&inp.name) {
-                Some(v) => check_value(&inp.ty, from_json(v), &inp.name, &self.records)?,
+                Some(v) => convert(&self.convs, inp.conv, v, &Path::Root(&inp.name), 1)?,
                 None => match &inp.fallback {
                     Some(f) => ev(f, &env, &lc)?,
                     None => return fail(format!("missing input '{}'", inp.name)),
@@ -947,6 +948,7 @@ struct Input {
     name: String,
     ty: String,
     fallback: Option<TNode>,
+    conv: usize, // index into Program::convs, set once the program has loaded
 }
 
 struct Output {
@@ -1313,6 +1315,94 @@ fn to_json(t: &str, v: &V, records: &Records) -> Value {
     Value::Object(records[t].iter().zip(o.iter()).map(|(f, (k, x))| (k.to_string(), to_json(&f.ty, x, records))).collect())
 }
 
+/// How to turn JSON of one type into a value, worked out once at load time instead of for every
+/// value. Converters refer to each other by index, so a record can contain a list of itself.
+enum Conv {
+    Bool,
+    Int,
+    Double,
+    Str,
+    Json,
+    List(usize),
+    Record(String, Vec<(Str, usize)>),
+}
+
+#[derive(Default)]
+struct Convs {
+    list: Vec<Conv>,
+    by_type: HashMap<String, usize>,
+}
+
+impl Convs {
+    fn get(&mut self, t: &str, records: &Records) -> usize {
+        if let Some(&i) = self.by_type.get(t) {
+            return i;
+        }
+        let i = self.list.len();
+        self.list.push(Conv::Json); // placeholder, so a record that contains itself finds itself
+        self.by_type.insert(t.to_string(), i);
+        self.list[i] = match t {
+            "bool" => Conv::Bool,
+            "int" => Conv::Int,
+            "double" => Conv::Double,
+            "string" => Conv::Str,
+            "json" => Conv::Json,
+            _ if is_list(t) => Conv::List(self.get(el(t), records)),
+            _ => Conv::Record(t.to_string(), records[t].iter().map(|f| (Str::from(f.name.as_str()), self.get(&f.ty, records))).collect()),
+        };
+        i
+    }
+}
+
+/// Converts input JSON straight into a value of the converter's type, or fails naming where.
+fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<V> {
+    match &convs[c] {
+        Conv::Bool => match v {
+            Value::Bool(b) => Ok(V::Bool(*b)),
+            _ => fail(format!("{path}: expected bool")),
+        },
+        Conv::Int => match from_json(v) {
+            V::Int(i) => Ok(V::Int(i)),
+            V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
+            _ => fail(format!("{path}: expected int")),
+        },
+        Conv::Double => match v {
+            Value::Number(n) => Ok(V::Double(n.as_f64().unwrap_or(f64::NAN))),
+            _ => fail(format!("{path}: expected double")),
+        },
+        Conv::Str => match v {
+            Value::String(s) => Ok(V::Str(s.as_str().into())),
+            _ => fail(format!("{path}: expected string")),
+        },
+        Conv::Json => Ok(from_json(v)),
+        Conv::List(e) => {
+            if depth > MAX_DEPTH {
+                return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+            }
+            let Value::Array(xs) = v else { return fail(format!("{path}: expected list")) };
+            let mut out = Vec::with_capacity(xs.len());
+            for (i, x) in xs.iter().enumerate() {
+                out.push(convert(convs, *e, x, &Path::Index(path, i), depth + 1)?);
+            }
+            Ok(V::List(Arc::new(out)))
+        }
+        Conv::Record(t, fields) => {
+            if depth > MAX_DEPTH {
+                return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+            }
+            let Value::Object(o) = v else { return fail(format!("{path}: expected {t}")) };
+            let mut rec = Vec::with_capacity(fields.len());
+            for (name, fc) in fields {
+                let Some(fv) = o.get(&**name) else {
+                    return fail(format!("{path}: missing field '{name}'"));
+                };
+                rec.push((name.clone(), convert(convs, *fc, fv, &Path::Field(path, name), depth + 1)?));
+            }
+            Ok(V::Obj(Arc::new(rec)))
+        }
+    }
+}
+
 /// Check a value against a declared type; returns it with ints in double places as doubles and
 /// record fields in declared order.
 fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
@@ -1640,7 +1730,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
                 }
                 fallback = Some(f);
             }
-            Ok(Input { name: name.clone(), ty, fallback })
+            Ok(Input { name: name.clone(), ty, fallback, conv: 0 })
         })();
         let slot = checker.globals.len();
         match pr.at(&where_, text, r) {
@@ -1813,5 +1903,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     if !pr.list.is_empty() {
         done!();
     }
-    Ok(Ok(Program { records, inputs, steps, outputs, local_count: checker.locals }))
+    let mut convs = Convs::default();
+    for inp in &mut inputs {
+        inp.conv = convs.get(&inp.ty, &records);
+    }
+    Ok(Ok(Program { records, inputs, steps, outputs, local_count: checker.locals, convs: convs.list }))
 }
