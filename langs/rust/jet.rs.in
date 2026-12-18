@@ -1419,13 +1419,23 @@ fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<
             let Value::Object(o) = v else { return fail(format!("{path}: expected {t}")) };
             let mut rec = Vec::with_capacity(fields.len());
             for (name, fc) in fields {
-                let Some(fv) = o.get(&**name) else {
+                let Some(fv) = field(o, name) else {
                     return fail(format!("{path}: missing field '{name}'"));
                 };
                 rec.push((name.clone(), convert(convs, *fc, fv, &Path::Field(path, name), depth + 1)?));
             }
             Ok(V::Obj(Arc::new(rec)))
         }
+    }
+}
+
+/// A field of an input object. Records are small, so comparing names in order beats hashing them;
+/// big objects still use the map's index.
+fn field<'a>(o: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    if o.len() <= 16 {
+        o.iter().find(|(k, _)| k.as_str() == name).map(|(_, v)| v)
+    } else {
+        o.get(name)
     }
 }
 
