@@ -11,6 +11,13 @@
       ]
     },
     {
+      "title": "Using Jet",
+      "pages": [
+        { "id": "how-jet-runs", "file": "docs/guide/how-jet-runs.md" },
+        { "id": "use-cases", "file": "docs/guide/use-cases.md" }
+      ]
+    },
+    {
       "title": "Language",
       "pages": [
         { "id": "spec", "file": "SPEC.md", "split": true, "label": "Overview" }

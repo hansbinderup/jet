@@ -28,6 +28,12 @@ rule can be edited in the cloud and sent to a device while it runs.
 Press **Try it** on any rule in these docs to open it in the playground with
 its inputs, then change either side and watch the outputs update.
 
+> **Load once, evaluate many.** Loading a rule parses and type checks it, and
+> takes tens to hundreds of microseconds. Evaluating the loaded rule takes a
+> few. So an app loads each rule once, when it arrives, and evaluates it on
+> every call. [How Jet runs](how-jet-runs.md) shows the pattern, and
+> [Use cases](use-cases.md) shows where it fits.
+
 ## Why Jet
 
 - **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
@@ -69,5 +75,6 @@ language.
 ## Where next
 
 - [Your first rule](first-rule.md) walks through inputs, steps, lists and errors.
+- [How Jet runs](how-jet-runs.md) and [Use cases](use-cases.md) show how apps use Jet.
 - The [language specification](../../SPEC.md) has the exact rules for every type and operator.
 - The [examples](#examples) are worked rules you can edit and share.

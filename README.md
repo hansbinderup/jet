@@ -47,6 +47,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 - **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
 - **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
 - **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
+- **Load once, evaluate many.** Load a rule when it arrives and evaluate it in microseconds on every call. See [how Jet runs](docs/guide/how-jet-runs.md) and the [use cases](docs/guide/use-cases.md).
 
 ## Install
 
