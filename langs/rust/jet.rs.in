@@ -14,7 +14,6 @@
 #![allow(clippy::result_large_err)] // JetError carries every problem; it is only built when loading fails
 
 use serde_json::{Map, Value};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
@@ -118,7 +117,6 @@ pub struct Program {
     inputs: Vec<Input>,
     steps: Vec<TNode>,
     outputs: Vec<Output>,
-    local_count: usize,
     convs: Vec<Conv>,
 }
 
@@ -179,19 +177,18 @@ impl Program {
     fn run(&self, inputs: &Value) -> R<Map<String, Value>> {
         let Value::Object(given) = inputs else { return fail("inputs must be an object") };
         let mut env: Vec<V> = Vec::with_capacity(self.inputs.len() + self.steps.len());
-        let lc = RefCell::new(vec![V::Null; self.local_count]);
         for inp in &self.inputs {
             let v = match given.get(&inp.name) {
                 Some(v) => convert(&self.convs, inp.conv, v, &Path::Root(&inp.name), 1)?,
                 None => match &inp.fallback {
-                    Some(f) => ev(f, &env, &lc)?,
+                    Some(f) => ev(f, &env, None)?,
                     None => return fail(format!("missing input '{}'", inp.name)),
                 },
             };
             env.push(v);
         }
         for s in &self.steps {
-            let v = ev(s, &env, &lc)?;
+            let v = ev(s, &env, None)?;
             env.push(v);
         }
         let mut out = Map::new();
@@ -1204,44 +1201,61 @@ impl Checker {
 
 // ------------------------------------------------------------------ evaluator
 
-fn lambda<'a>(n: &'a TNode, env: &'a [V], lc: &'a RefCell<Vec<V>>) -> impl Fn(V) -> R<V> + 'a {
+/// Lambda parameters in scope: a chain of frames on the Rust stack, innermost first. A frame
+/// borrows the element its lambda is visiting, so calling a lambda copies nothing.
+type Locals<'a> = Option<&'a Frame<'a>>;
+
+struct Frame<'a> {
+    slot: usize,
+    v: &'a V,
+    up: Locals<'a>,
+}
+
+fn local<'a>(mut lc: Locals<'a>, slot: usize) -> &'a V {
+    while let Some(f) = lc {
+        if f.slot == slot {
+            return f.v;
+        }
+        lc = f.up;
+    }
+    unreachable!("lambda parameter {slot} is not in scope")
+}
+
+fn lambda<'a>(n: &'a TNode, env: &'a [V], lc: Locals<'a>) -> impl Fn(&V) -> R<V> + 'a {
     let N::Lambda(slot, body) = &n.k else { unreachable!("expected a lambda") };
     let slot = *slot;
-    move |x| {
-        lc.borrow_mut()[slot] = x;
-        ev(body, env, lc)
-    }
+    move |x| ev(body, env, Some(&Frame { slot, v: x, up: lc }))
 }
 
 /// Field i of the record that `obj` names (a name, or a field of one), without cloning the record;
 /// None when `obj` is any other expression.
-fn field_in_place(obj: &TNode, i: usize, env: &[V], locals: &[V]) -> Option<V> {
-    fn named<'a>(n: &TNode, env: &'a [V], locals: &'a [V]) -> Option<&'a V> {
+fn field_in_place(obj: &TNode, i: usize, env: &[V], lc: Locals) -> Option<V> {
+    fn named<'a>(n: &TNode, env: &'a [V], lc: Locals<'a>) -> Option<&'a V> {
         match &n.k {
             N::Global(slot) => Some(&env[*slot]),
-            N::Local(slot) => Some(&locals[*slot]),
-            N::Field(obj, i) => match named(obj, env, locals)? {
+            N::Local(slot) => Some(local(lc, *slot)),
+            N::Field(obj, i) => match named(obj, env, lc)? {
                 V::Obj(o) => Some(&o[*i].1),
                 _ => unreachable!("expected a record"),
             },
             _ => None,
         }
     }
-    match named(obj, env, locals)? {
+    match named(obj, env, lc)? {
         V::Obj(o) => Some(o[i].1.clone()),
         _ => unreachable!("expected a record"),
     }
 }
 
-fn ev(n: &TNode, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+fn ev(n: &TNode, env: &[V], lc: Locals) -> R<V> {
     match &n.k {
         N::Op(op, args) => ev_op(*op, args, env, lc),
         N::Global(slot) => Ok(env[*slot].clone()),
-        N::Local(slot) => Ok(lc.borrow()[*slot].clone()),
+        N::Local(slot) => Ok(local(lc, *slot).clone()),
         N::Lit(v) => Ok(v.clone()),
         N::Field(obj, i) => {
             // Read the field in place when the record is a name, to skip cloning the whole record.
-            if let Some(v) = field_in_place(obj, *i, env, &lc.borrow()) {
+            if let Some(v) = field_in_place(obj, *i, env, lc) {
                 return Ok(v);
             }
             match ev(obj, env, lc)? {
@@ -1262,7 +1276,7 @@ fn ev(n: &TNode, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
     }
 }
 
-fn call_custom(c: &CustomCall, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+fn call_custom(c: &CustomCall, env: &[V], lc: Locals) -> R<V> {
     let mut args = Vec::with_capacity(c.args.len());
     for (a, p) in c.args.iter().zip(&c.params) {
         args.push(to_json(p, &ev(a, env, lc)?, &c.records));
@@ -1281,7 +1295,7 @@ fn call_custom(c: &CustomCall, env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
 
 // A lazy json operand is generated as `Ok(ev(..)?)`, like every other lazy operand.
 #[allow(unused_variables, clippy::needless_question_mark)]
-fn ev_op(op: usize, args: &[TNode], env: &[V], lc: &RefCell<Vec<V>>) -> R<V> {
+fn ev_op(op: usize, args: &[TNode], env: &[V], lc: Locals) -> R<V> {
     match op {
 @@EVAL_CASES@@
         _ => unreachable!("unknown op {op}"),
@@ -1959,5 +1973,5 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     for inp in &mut inputs {
         inp.conv = convs.get(&inp.ty, &records);
     }
-    Ok(Ok(Program { records, inputs, steps, outputs, local_count: checker.locals, convs: convs.list }))
+    Ok(Ok(Program { records, inputs, steps, outputs, convs: convs.list }))
 }
