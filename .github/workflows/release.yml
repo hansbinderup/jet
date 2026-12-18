@@ -1,77 +1,78 @@
-# Publishes a release with the generated runtimes attached. Two ways to start it:
-#   * push a tag like v0.1.0, or
-#   * run it by hand: Actions > Release > Run workflow, and enter a version such as
-#     0.1.0. That tags the chosen branch's latest commit as v0.1.0 and releases it.
+# Releases are made by release-please (https://github.com/googleapis/release-please).
+#
+# On every push to main it reads the conventional commit messages since the last
+# release and keeps a release PR open with the next version and its changelog
+# (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
+# bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
+# runs the publish job below:
+#   * attaches jet.hpp, jet.js, jet-cpp-X.Y.Z.tar.gz and jet-json-X.Y.Z.tgz
+#   * publishes jet-json to npm, once the repository variable NPM_PUBLISH is "true"
+#     (npm trusted publishing: no token, see CONTRIBUTING.md "Releasing")
+#
+# Every language is released together with one version, since they all
+# implement the same spec.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Version to release, e.g. 0.1.0 (tagged as v0.1.0)"
-        required: true
-        type: string
-      prerelease:
-        description: "Mark as a pre-release"
-        required: false
-        type: boolean
-        default: false
+    branches: [main]
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
+  release-please:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+      version: ${{ steps.rp.outputs.version }}
     steps:
-      - name: Work out the tag
-        id: tag
-        env:
-          EVENT: ${{ github.event_name }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          if [ "$EVENT" = "workflow_dispatch" ]; then
-            v="${VERSION#v}"
-            if ! printf '%s' "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
-              echo "::error::version must look like 1.2.3 or 1.2.3-rc.1, got '$VERSION'"
-              exit 1
-            fi
-            echo "name=v$v" >> "$GITHUB_OUTPUT"
-          else
-            echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          fi
+      - id: rp
+        uses: googleapis/release-please-action@v5
+
+  publish:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # upload release assets
+      id-token: write   # npm trusted publishing and provenance
+    env:
+      TAG: ${{ needs.release-please.outputs.tag }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+    steps:
       - uses: actions/checkout@v4
-      - name: Check the tag is new
-        if: github.event_name == 'workflow_dispatch'
-        env:
-          TAG: ${{ steps.tag.outputs.name }}
-        run: |
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
-            echo "::error::tag $TAG already exists"
-            exit 1
-          fi
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-      - name: Generate and test
+          # Trusted publishing needs npm 11.5.1+, which ships with Node 24.
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      - name: Test
         run: |
           npm run test:js
           npm run test:cpp
-      - name: Publish
+      - name: Build and check the packages
+        run: |
+          test "$(cat version.txt)" = "$VERSION" || { echo "::error::version.txt is $(cat version.txt), expected $VERSION"; exit 1; }
+          npm run test:packages
+      - name: Attach the packages to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.tag.outputs.name }}
-          PRERELEASE: ${{ inputs.prerelease && '--prerelease' || '' }}
-        run: |
-          cp dist/cpp/include/jet/jet.hpp jet.hpp
-          cp dist/js/jet.js jet.js
-          # --target creates the tag on the tested commit when it doesn't exist yet (manual runs).
-          gh release create "$TAG" jet.hpp jet.js $PRERELEASE \
-            --target "$GITHUB_SHA" \
-            --title "Jet $TAG" \
-            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies). Try Jet in the browser: https://hansbinderup.github.io/jet/"
+        run: gh release upload "$TAG" dist/release/* --clobber
+      - name: Publish to npm
+        if: vars.NPM_PUBLISH == 'true'
+        working-directory: dist/packages/js
+        run: npm publish --access public
