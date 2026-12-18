@@ -62,7 +62,6 @@ jobs:
         run: |
           npm run test:js
           npm run test:cpp
-          npm run demo
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,9 +70,8 @@ jobs:
         run: |
           cp dist/cpp/include/jet/jet.hpp jet.hpp
           cp dist/js/jet.js jet.js
-          cp dist/demo/jet-sandbox.html jet-sandbox.html
           # --target creates the tag on the tested commit when it doesn't exist yet (manual runs).
-          gh release create "$TAG" jet.hpp jet.js jet-sandbox.html $PRERELEASE \
+          gh release create "$TAG" jet.hpp jet.js $PRERELEASE \
             --target "$GITHUB_SHA" \
             --title "Jet $TAG" \
-            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies). jet-sandbox.html: try Jet in the browser, open it straight from disk."
+            --notes "Single-file runtimes generated from spec/jet.spec.json. C++17: jet.hpp (needs nlohmann/json). JavaScript: jet.js (ES module, no dependencies). Try Jet in the browser: https://hansbinderup.github.io/jet/"

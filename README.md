@@ -23,16 +23,14 @@ The language is described in [SPEC.md](SPEC.md).
 
 ## Try it in the browser
 
-The **Jet sandbox** is a single HTML page with the JavaScript runtime built
-in: pick one of the examples, edit the rule or its inputs, and the outputs
-update as you type. It needs no server, so you can open the file straight
-from disk.
+The **Jet sandbox** runs at **https://hansbinderup.github.io/jet/**. It is a
+single HTML page with the JavaScript runtime built in: pick one of the
+examples, edit the rule or its inputs, and the outputs update as you type.
+It is rebuilt from `main` on every push.
 
-* **From a release:** download
-  [`jet-sandbox.html`](https://github.com/hansbinderup/jet/releases/latest/download/jet-sandbox.html)
-  and open it in a browser.
-* **From this repository:** run `python3 demo/build.py` (or `npm run demo`)
-  and open `dist/demo/jet-sandbox.html`.
+To build it yourself, run `python3 demo/build.py` (or `npm run demo`) and
+open `dist/demo/jet-sandbox.html`. It needs no server, so it opens straight
+from disk.
 
 The examples live in [`demo/examples/`](demo/examples), one JSON file each;
 see [demo/README.md](demo/README.md) to add one.

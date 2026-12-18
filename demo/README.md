@@ -5,6 +5,9 @@ A static page for trying Jet in the browser. `python3 demo/build.py` writes
 `jet.js`, the examples and the sandbox host functions inlined, so it opens
 straight from disk (no server, no `npm install`).
 
+The live copy is at https://hansbinderup.github.io/jet/, rebuilt from `main`
+on every push by `.github/workflows/pages.yml`.
+
 ```
 demo/sandbox.html         the page (HTML, CSS and UI code) with @@ placeholders
 demo/functions.js         host functions the sandbox registers (matches, fetch, ...)
@@ -29,7 +32,8 @@ Add `demo/examples/NN-some-name.json`:
 ```
 
 `functions` is optional and documents which sandbox host functions the
-example uses. The page link `jet-sandbox.html#some-name` opens the example
+example uses. A link ending in `#some-name` (for example
+`https://hansbinderup.github.io/jet/#some-name`) opens the example
 directly. Examples in the `Errors` category are expected to fail (a file name
 containing `load` must fail to load, any other must fail at evaluation); every
 other example must evaluate. Run `npm run test:js` to check.

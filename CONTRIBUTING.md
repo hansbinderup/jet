@@ -105,5 +105,6 @@ pre-release if it is one). A manual run tags that branch's latest commit as
 `v0.2.0`, and refuses a version that is already tagged.
 
 The release workflow generates the runtimes without line mapping, runs both
-suites, and attaches `jet.hpp`, `jet.js` and `jet-sandbox.html` to the GitHub
-release.
+suites, and attaches `jet.hpp` and `jet.js` to the GitHub release. The sandbox is
+published separately: `.github/workflows/pages.yml` rebuilds it on every
+push to `main` and deploys it to https://hansbinderup.github.io/jet/.
