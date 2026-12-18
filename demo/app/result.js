@@ -20,6 +20,17 @@ function formatToggle() {
   </div>`;
 }
 
+/** Every problem validate() found, each with where it is, its code and any hint. */
+function renderProblems(problems, hint) {
+  const title = problems.length === 1 ? "1 problem found while loading" : `${problems.length} problems found while loading`;
+  const items = problems.map((p) => {
+    const at = p.line ? `${p.path}, line ${p.line}, column ${p.column}` : p.path;
+    return `<li><span class="problem-at">${esc(at)}</span> <span class="err-chip">${esc(p.code)}</span><div>${esc(p.message)}</div>` +
+      `${p.hint ? `<div class="problem-hint">${esc(p.hint)}</div>` : ""}</li>`;
+  }).join("");
+  return `<div class="error-box"><h3>${icon("alert")}${esc(title)}</h3><ul class="problems">${items}</ul>${hint ? `<p>${esc(hint)}</p>` : ""}</div>`;
+}
+
 document.addEventListener("click", (e) => {
   const b = e.target.closest("[data-format]");
   if (b) outputFormat.set(b.dataset.format);

@@ -128,7 +128,7 @@ const prefs = {
 class Editor {
   constructor(host, { exprKeys = false, label, onChange }) {
     this.exprKeys = exprKeys;
-    this.errLine = -1;
+    this.errLines = new Set();
     host.innerHTML = `<div class="gutter" aria-hidden="true"></div><div class="code"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="${esc(label)}"></textarea></div>`;
     this.gutter = host.querySelector(".gutter");
     this.pre = host.querySelector("pre");
@@ -138,14 +138,21 @@ class Editor {
     this.ta.addEventListener("keydown", (e) => this.key(e));
   }
   get value() { return this.ta.value; }
-  set value(v) { this.ta.value = v; this.errLine = -1; this.render(); this.ta.scrollTop = 0; this.ta.scrollLeft = 0; this.sync(); }
-  markLine(n) { if (n !== this.errLine) { this.errLine = n; this.render(); } }
+  set value(v) { this.ta.value = v; this.errLines = new Set(); this.render(); this.ta.scrollTop = 0; this.ta.scrollLeft = 0; this.sync(); }
+  markLine(n) { this.markLines(n >= 0 ? [n] : []); }
+  /** Highlights every listed line (0-based); an empty list clears the marks. */
+  markLines(ns) {
+    const next = new Set(ns.filter((n) => n >= 0));
+    if (next.size === this.errLines.size && [...next].every((n) => this.errLines.has(n))) return;
+    this.errLines = next;
+    this.render();
+  }
   render() {
     const html = highlightJson(this.ta.value, this.exprKeys).split("\n");
-    if (this.errLine >= 0 && this.errLine < html.length) html[this.errLine] = `<span class="line-err">${html[this.errLine] || " "}</span>`;
+    for (const n of this.errLines) if (n < html.length) html[n] = `<span class="line-err">${html[n] || " "}</span>`;
     this.pre.innerHTML = html.join("\n") + "\n";
     let g = "";
-    for (let i = 0; i < html.length; i++) g += `<div${i === this.errLine ? ' class="err"' : ""}>${i + 1}</div>`;
+    for (let i = 0; i < html.length; i++) g += `<div${this.errLines.has(i) ? ' class="err"' : ""}>${i + 1}</div>`;
     this.gutter.innerHTML = g;
     this.sync();
   }
