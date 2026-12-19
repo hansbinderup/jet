@@ -12,6 +12,9 @@ const KIND_BADGE = {
 const ac = {
   el: null, list: null, docEl: null,
   target: null, provider: null, result: null, sel: 0, prefix: "",
+  composing: false, // a phone keyboard is still building a word (IME composition)
+  pressing: false,  // a finger or the mouse is down on the popup
+  pointer: "",      // what pressed it last: mouse, touch or pen
 
   init() {
     this.el = document.createElement("div");
@@ -21,20 +24,39 @@ const ac = {
     document.body.append(this.el);
     this.list = this.el.querySelector(".ac-list");
     this.docEl = this.el.querySelector(".ac-doc");
-    // mousedown, not click: the editor keeps focus and its selection.
-    this.list.addEventListener("mousedown", (e) => {
+    // Mouse: pick on mousedown, so the editor keeps focus and its selection.
+    // Touch: pick on click, so a finger can still scroll the list; if the field lost focus
+    // on the way, accept() gives it back.
+    this.el.addEventListener("pointerdown", (e) => { this.pressing = true; this.pointer = e.pointerType; });
+    const release = () => setTimeout(() => {
+      if (!this.pressing) return;
+      this.pressing = false;
+      // Scrolled the list but picked nothing, and the field lost focus meanwhile.
+      if (this.target && document.activeElement !== this.target) this.close();
+    });
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    this.el.addEventListener("mousedown", (e) => e.preventDefault());
+    const pick = (e) => {
       const li = e.target.closest("li");
-      if (!li) return;
+      if (!li || !this.result) return;
       e.preventDefault();
       this.sel = Number(li.dataset.i);
       this.accept();
-    });
+    };
+    this.list.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse") pick(e); });
+    this.list.addEventListener("click", (e) => { if (this.pointer !== "mouse") pick(e); });
     this.list.addEventListener("mousemove", (e) => {
       const li = e.target.closest("li");
       if (li && Number(li.dataset.i) !== this.sel) { this.sel = Number(li.dataset.i); this.paint(false); }
     });
-    window.addEventListener("resize", () => this.close());
-    document.addEventListener("scroll", (e) => { if (!this.el.contains(e.target)) this.close(); }, true);
+    // Phones resize and scroll the page when the keyboard opens or the field scrolls to
+    // keep the caret in view: follow the caret instead of closing.
+    const follow = () => { if (this.target) requestAnimationFrame(() => this.target && this.place()); };
+    window.addEventListener("resize", follow);
+    window.visualViewport?.addEventListener("resize", follow);
+    window.visualViewport?.addEventListener("scroll", follow);
+    document.addEventListener("scroll", (e) => { if (!this.el.contains(e.target)) follow(); }, true);
   },
 
   /** Shows suggestions for the field's caret, or closes when there are none. */
@@ -86,15 +108,30 @@ const ac = {
       (it.doc ? it.doc.split("\n").map((l) => (l.startsWith("Example: ")
         ? `<div class="ac-ex"><span>Example</span><code>${esc(l.slice(9))}</code></div>` : `<p>${esc(l)}</p>`)).join("") : "");
     this.docEl.hidden = !this.docEl.innerHTML;
-    if (scroll) this.list.querySelector(`[data-i="${this.sel}"]`)?.scrollIntoView({ block: "nearest" });
+    // Not scrollIntoView: that can also scroll the page (and the field) on a phone.
+    const li = scroll && this.list.querySelector(`[data-i="${this.sel}"]`);
+    if (li) {
+      if (li.offsetTop < this.list.scrollTop) this.list.scrollTop = li.offsetTop - 4;
+      else if (li.offsetTop + li.offsetHeight > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = li.offsetTop + li.offsetHeight - this.list.clientHeight + 4;
+    }
   },
 
-  /** Puts the popup under the caret, or above it near the bottom of the window. */
+  /**
+   * Puts the popup under the caret, or above it near the bottom of the visible area. On a
+   * phone the visible area is the visual viewport: the part above the keyboard, which can be
+   * scrolled or zoomed away from the layout viewport that position: fixed uses.
+   */
   place() {
     const { x, y, h } = caretPoint(this.target, this.result.from);
+    const vv = window.visualViewport;
+    const vLeft = vv?.offsetLeft ?? 0, vTop = vv?.offsetTop ?? 0;
+    const vW = vv?.width ?? window.innerWidth, vH = vv?.height ?? window.innerHeight;
+    // The caret scrolled out of sight: a popup pointing at nothing only gets in the way.
+    if (y + h < vTop || y > vTop + vH) return this.close();
     const w = this.el.offsetWidth, ht = this.el.offsetHeight;
-    const left = Math.max(8, Math.min(x - 28, window.innerWidth - w - 8));
-    const top = y + h + 4 + ht > window.innerHeight - 8 ? Math.max(8, y - ht - 4) : y + h + 4;
+    const left = Math.max(vLeft + 8, Math.min(x - 28, vLeft + vW - w - 8));
+    const below = y + h + 4 + ht <= vTop + vH - 8;
+    const top = below ? y + h + 4 : Math.max(vTop + 8, y - ht - 4);
     this.el.style.left = `${left}px`;
     this.el.style.top = `${top}px`;
   },
@@ -110,7 +147,13 @@ const ac = {
     const t = this.target;
     const { from, to } = this.result;
     this.close();
-    t.focus();
+    // A phone keyboard that is still building a word would write that word again over our
+    // edit. Moving focus away and back makes it commit the word and forget it first.
+    if (this.composing || document.activeElement !== t) {
+      if (document.activeElement === t) t.blur();
+      this.composing = false;
+      t.focus({ preventScroll: true });
+    }
     t.setSelectionRange(from, to);
     // insertText keeps the browser's undo history and fires the field's input event.
     if (!document.execCommand("insertText", false, it.insert)) t.setRangeText(it.insert, from, to, "end");
@@ -121,6 +164,7 @@ const ac = {
 
   keydown(e) {
     const t = e.target;
+    if (e.isComposing || e.keyCode === 229) return; // the keyboard's own keys while it builds a word
     if ((e.ctrlKey && e.key === " ") || (e.ctrlKey && e.key === "Space")) {
       e.preventDefault();
       return this.open(t, t.__complete);
@@ -143,7 +187,10 @@ const ac = {
 
   input(e) {
     const t = e.target;
-    const typed = e.inputType === "insertText" ? e.data ?? "" : "";
+    // Phone keyboards send a word as it grows ("r", "ro", "rou") as composition text;
+    // treat its last letter like a typed one.
+    const typed = e.inputType === "insertText" ? e.data ?? ""
+      : e.inputType === "insertCompositionText" ? (e.data ?? "").slice(-1) : "";
     if (this.target === t || /^[A-Za-z_.]$/.test(typed)) this.open(t, t.__complete);
     else this.close();
   },
@@ -190,8 +237,11 @@ function attachCompletion(root, selector, provider) {
     e.target.setAttribute("aria-autocomplete", "list");
     e.target.setAttribute("aria-expanded", "false");
   });
-  root.addEventListener("focusout", (e) => { if (hit(e)) ac.close(); });
-  root.addEventListener("mousedown", (e) => { if (hit(e)) ac.close(); });
+  root.addEventListener("compositionstart", (e) => { if (hit(e)) ac.composing = true; }, true);
+  root.addEventListener("compositionend", (e) => { if (hit(e)) ac.composing = false; }, true);
+  // A tap on the popup can take focus from the field on some phones: keep the popup for it.
+  root.addEventListener("focusout", (e) => { if (hit(e) && !ac.pressing) { ac.close(); ac.composing = false; } });
+  root.addEventListener("pointerdown", (e) => { if (hit(e)) ac.close(); });
 }
 
 ac.init();

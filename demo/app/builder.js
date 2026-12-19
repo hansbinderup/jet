@@ -295,7 +295,7 @@ const builder = {
 
   onKey(e) {
     const el = e.target;
-    if (e.key !== "Enter" || e.ctrlKey || e.metaKey || !el.dataset.f) return;
+    if (e.key !== "Enter" || e.isComposing || e.ctrlKey || e.metaKey || !el.dataset.f) return;
     const [kind, i, prop] = el.dataset.f.split(".");
     if (kind === "steps" && prop === "name") { e.preventDefault(); $("builder").querySelector(`[data-f="steps.${i}.expr"]`)?.focus(); }
     else if (kind === "steps" && prop === "expr") {
@@ -339,13 +339,13 @@ const builder = {
     $("types-body").innerHTML = s.types.map((t, i) => `
       <div class="type-card">
         <div class="row">
-          <label class="field grow"><span>Record name</span><input data-f="types.${i}.name" value="${esc(t.name)}" spellcheck="false" placeholder="Order" class="mono"></label>
+          <label class="field grow"><span>Record name</span><input data-f="types.${i}.name" value="${esc(t.name)}" spellcheck="false" autocorrect="off" autocapitalize="off" placeholder="Order" class="mono"></label>
           <button type="button" class="icon-btn" data-act="del-type:${i}" aria-label="Remove type ${esc(t.name)}">${icon("trash")}</button>
         </div>
         ${t.fields.map((f, j) => `
           <div class="row sub">
-            <input data-f="types.${i}.fields.${j}.name" value="${esc(f.name)}" aria-label="Field name" placeholder="field" spellcheck="false" class="mono">
-            <input data-f="types.${i}.fields.${j}.type" value="${esc(f.type)}" aria-label="Field type" list="type-list" placeholder="int" spellcheck="false" class="mono">
+            <input data-f="types.${i}.fields.${j}.name" value="${esc(f.name)}" aria-label="Field name" placeholder="field" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono">
+            <input data-f="types.${i}.fields.${j}.type" value="${esc(f.type)}" aria-label="Field type" list="type-list" placeholder="int" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono">
             <button type="button" class="icon-btn" data-act="del-field:${i}:${j}" aria-label="Remove field ${esc(f.name)}">${icon("x")}</button>
           </div>`).join("")}
         <button type="button" class="btn btn-ghost btn-xs" data-act="add-field:${i}">${icon("plus")}Field</button>
@@ -354,11 +354,11 @@ const builder = {
     const inputRows = s.inputs.map((inp, i) => `
       <div class="b-row" data-input="${i}">
         <div class="b-grid inputs-grid">
-          <input data-f="inputs.${i}.name" value="${esc(inp.name)}" aria-label="Input name" spellcheck="false" class="mono step-name" placeholder="name">
-          <input data-f="inputs.${i}.type" value="${esc(inp.type)}" aria-label="Type" list="type-list" spellcheck="false" class="mono" placeholder="type, e.g. int">
-          <input data-f="inputs.${i}.def" value="${esc(inp.def)}" aria-label="Default (optional)" spellcheck="false" class="mono" placeholder="no default">
+          <input data-f="inputs.${i}.name" value="${esc(inp.name)}" aria-label="Input name" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono step-name" placeholder="name">
+          <input data-f="inputs.${i}.type" value="${esc(inp.type)}" aria-label="Type" list="type-list" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono" placeholder="type, e.g. int">
+          <input data-f="inputs.${i}.def" value="${esc(inp.def)}" aria-label="Default (optional)" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono" placeholder="no default">
           <div class="sample">
-            <input data-f="inputs.${i}.sample" value="${esc(inp.sample)}" aria-label="Test value" spellcheck="false" class="mono" placeholder="${esc(placeholderFor(inp.type.trim(), s.types))}">
+            <input data-f="inputs.${i}.sample" value="${esc(inp.sample)}" aria-label="Test value" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono" placeholder="${esc(placeholderFor(inp.type.trim(), s.types))}">
             ${inp.sample ? "" : `<button type="button" class="link-btn fill" data-act="fill:${i}" title="Fill in an example value">example</button>`}
           </div>
           <div class="row-actions">
@@ -375,9 +375,9 @@ const builder = {
     $("steps-body").innerHTML = s.steps.map((st, i) => `
       <div class="b-row step" data-step="${i}">
         <div class="b-grid steps-grid">
-          <input data-f="steps.${i}.name" value="${esc(st.name)}" aria-label="Step name" spellcheck="false" class="mono step-name" placeholder="name">
+          <input data-f="steps.${i}.name" value="${esc(st.name)}" aria-label="Step name" spellcheck="false" autocorrect="off" autocapitalize="off" class="mono step-name" placeholder="name">
           <span class="eq" aria-hidden="true">=</span>
-          <div class="expr"><pre class="expr-hl" aria-hidden="true"></pre><input data-f="steps.${i}.expr" class="expr-in" value="${esc(st.expr)}" aria-label="Expression for ${esc(st.name || "step")}" spellcheck="false" autocomplete="off" placeholder="an expression, e.g. price * 2"></div>
+          <div class="expr"><pre class="expr-hl" aria-hidden="true"></pre><input data-f="steps.${i}.expr" class="expr-in" value="${esc(st.expr)}" aria-label="Expression for ${esc(st.name || "step")}" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" placeholder="an expression, e.g. price * 2"></div>
           <div class="row-actions">
             <button type="button" class="out-btn" data-act="out:steps:${i}" aria-pressed="${st.out}" title="Return this step as an output">Output</button>
             <button type="button" class="icon-btn" data-act="up:${i}" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("up")}</button>
