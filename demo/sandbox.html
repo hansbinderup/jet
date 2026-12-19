@@ -48,6 +48,9 @@
   }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
+  /* Phones may enlarge some text blocks on their own; the editors stack a textarea over a
+     highlighted copy, so both must keep the same size or the caret lands off the text. */
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   body {
     margin: 0;
     background: var(--bg);
@@ -734,6 +737,13 @@
     .steps-grid .eq { display: none; }
     .steps-grid + .b-msg { padding-left: 2px; }
     .progress .hint { margin-left: 0; width: 100%; }
+  }
+  /* Touch screens: 16px in fields, so iOS does not zoom the page when a field gets focus. */
+  @media (pointer: coarse) {
+    .editor, #builder { --code-size: 16px; --code-line: 24px; }
+    .search input, input[type="search"] { font-size: 16px; }
+    .ac-list li { height: 40px; }   /* big enough to tap */
+    .ac-list { max-height: 200px; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }

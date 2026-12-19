@@ -129,7 +129,7 @@ class Editor {
   constructor(host, { exprKeys = false, label, onChange, complete = null }) {
     this.exprKeys = exprKeys;
     this.errLines = new Set();
-    host.innerHTML = `<div class="gutter" aria-hidden="true"></div><div class="code"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="${esc(label)}"></textarea></div>`;
+    host.innerHTML = `<div class="gutter" aria-hidden="true"></div><div class="code"><pre aria-hidden="true"></pre><textarea spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" aria-label="${esc(label)}"></textarea></div>`;
     this.gutter = host.querySelector(".gutter");
     this.pre = host.querySelector("pre");
     this.ta = host.querySelector("textarea");
@@ -164,6 +164,7 @@ class Editor {
   }
   key(e) {
     const ta = this.ta;
+    if (e.isComposing || e.keyCode === 229) return; // a phone keyboard is still building a word
     if (e.key === "Escape") { this.escaped = true; return; }
     const escaped = this.escaped;
     this.escaped = false;
