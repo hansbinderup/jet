@@ -74,6 +74,32 @@ jobs:
       - run: cmake --build build/cpp
       - run: ctest --test-dir build/cpp --output-on-failure
 
+  # micro-jet, the C runtime for microcontrollers: gcc and clang with -Werror, then the suite
+  # under AddressSanitizer and UndefinedBehaviorSanitizer.
+  c-micro:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, cxx: g++, sanitize: "OFF" }
+          - { cc: clang, cxx: clang++, sanitize: "OFF" }
+          - { cc: clang, cxx: clang++, sanitize: "ON" }
+    runs-on: ubuntu-latest
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 generator/generate.py c-micro --line-directives
+      - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=${{ matrix.sanitize }}
+      - run: cmake --build build/c-micro
+      - run: ctest --test-dir build/c-micro --output-on-failure
+      - name: Build without error strings
+        run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+
   python:
     strategy:
       fail-fast: false

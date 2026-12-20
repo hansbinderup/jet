@@ -1,0 +1,350 @@
+/* Tests micro-jet's C API beyond the shared conformance cases: typed inputs and outputs, defaults,
+ * buffers that are too small, and that loading and evaluating fit in a small stack. */
+#include <microjet.h>
+
+#include <math.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+
+#ifndef MICROJET_TEST_STACK
+#define MICROJET_TEST_STACK (32 * 1024)
+#endif
+
+static int failures = 0;
+
+#define CHECK(cond)                                                    \
+    do {                                                               \
+        if (!(cond)) {                                                 \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);     \
+            ++failures;                                                \
+        }                                                              \
+    } while (0)
+
+static unsigned char program_buf[4096], scratch[16384], arena[1024];
+
+static const char* const RULE =
+    "{\"jet\": \"0.1\","
+    " \"inputs\": {\"temp\": \"double\", \"boost\": \"bool = false\", \"limit\": \"int = 3\"},"
+    " \"steps\": {"
+    "   \"level\": \"if boost then limit else clamp(round((temp - 18) / 2), 0, limit)\","
+    "   \"hot\": \"temp >= 26 || level == limit\""
+    " },"
+    " \"outputs\": [\"level\", \"hot\"]}";
+
+static void test_typed(void) {
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    int64_t level = -1;
+    int hot = -1;
+    char out[64];
+    size_t len = 0;
+    int temp, boost, lvl, h;
+
+    CHECK(microjet_load_json(&prog, RULE, strlen(RULE), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_OK);
+    temp = microjet_input_index(&prog, "temp");
+    boost = microjet_input_index(&prog, "boost");
+    lvl = microjet_output_index(&prog, "level");
+    h = microjet_output_index(&prog, "hot");
+    CHECK(temp >= 0 && boost >= 0 && lvl >= 0 && h >= 0);
+    CHECK(microjet_input_index(&prog, "nope") == -1);
+    CHECK(microjet_input_type(&prog, temp) == MICROJET_TYPE_DOUBLE);
+    CHECK(microjet_output_type(&prog, lvl) == MICROJET_TYPE_INT);
+    CHECK(microjet_program_size(&prog) > 0 && microjet_program_size(&prog) < sizeof program_buf);
+
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT);
+    CHECK(strstr(microjet_run_error(&run), "temp") != NULL);
+
+    CHECK(microjet_set_double(&run, temp, 22.5) == MICROJET_OK);
+    CHECK(microjet_set_int(&run, boost, 1) == MICROJET_ERR_TYPE); /* boost is a bool */
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_int(&run, lvl, &level) == MICROJET_OK && level == 2);
+    CHECK(microjet_get_bool(&run, h, &hot) == MICROJET_OK && hot == 0);
+    CHECK(microjet_get_outputs_json(&run, out, sizeof out, &len) == MICROJET_OK);
+    CHECK(strcmp(out, "{\"level\":2,\"hot\":false}") == 0);
+    CHECK(microjet_get_outputs_json(&run, out, 5, &len) == MICROJET_ERR_NO_MEMORY && len == strlen("{\"level\":2,\"hot\":false}"));
+
+    /* the same run again with other inputs; an int is fine for a double input */
+    CHECK(microjet_set_int(&run, temp, 30) == MICROJET_OK);
+    CHECK(microjet_set_bool(&run, boost, 1) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_int(&run, lvl, &level) == MICROJET_OK && level == 3);
+    CHECK(microjet_get_bool(&run, h, &hot) == MICROJET_OK && hot == 1);
+    {
+        double d = 0;
+        CHECK(microjet_get_double(&run, lvl, &d) == MICROJET_OK && d == 3.0);
+    }
+    CHECK(microjet_set_inputs_json(&run, "{\"temp\": \"warm\"}", 16) == MICROJET_ERR_INPUT);
+    CHECK(microjet_set_inputs_json(&run, "{\"temp\": ", 9) == MICROJET_ERR_INPUT);
+    CHECK(microjet_set_inputs_json(&run, "{\"t\\u0065mp\": 18, \"other\": [1, {\"x\": null}]}", 44) == MICROJET_OK);
+    CHECK(microjet_set_bool(&run, boost, 0) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_int(&run, lvl, &level) == MICROJET_OK && level == 0);
+}
+
+static void test_buffers(void) {
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    static unsigned char tiny[64];
+    CHECK(microjet_load_json(&prog, RULE, strlen(RULE), tiny, sizeof tiny, scratch, sizeof scratch, &problem) == MICROJET_ERR_NO_MEMORY);
+    CHECK(strcmp(problem.path, "program buffer") == 0);
+    CHECK(microjet_load_json(&prog, RULE, strlen(RULE), program_buf, sizeof program_buf, tiny, sizeof tiny, &problem) == MICROJET_ERR_NO_MEMORY);
+    CHECK(strcmp(problem.path, "scratch buffer") == 0);
+    CHECK(microjet_load_json(&prog, RULE, strlen(RULE), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_OK);
+    CHECK(microjet_begin(&run, &prog, tiny, 8) == MICROJET_ERR_NO_MEMORY);
+    CHECK(microjet_begin(&run, &prog, arena, microjet_run_size(&prog)) == MICROJET_OK);
+}
+
+static void test_problems(void) {
+    microjet_program prog;
+    microjet_problem problem;
+    char text[256];
+    const char* rule = "{\"jet\": \"0.1\", \"inputs\": {\"qty\": \"int\"}, \"steps\": {\"total\": \"1 +\\n qtyy * 2\"}, \"outputs\": [\"total\"]}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "unknown_name") == 0);
+    CHECK(strcmp(problem.path, "steps.total") == 0);
+    CHECK(problem.line == 2 && problem.column == 2);
+    CHECK(strcmp(problem.hint, "did you mean 'qty'?") == 0);
+    microjet_problem_format(&problem, text, sizeof text);
+    CHECK(strcmp(text, "steps.total, line 2, column 2: unknown name 'qtyy'") == 0);
+
+    rule = "{\"jet\": \"0.1\", \"inputs\": {\"j\": \"json\"}, \"steps\": {\"a\": \"j\"}, \"outputs\": [\"a\"]}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "unsupported") == 0);
+}
+
+static void test_records(void) {
+    const char* rule =
+        "{\"jet\": \"0.1\","
+        " \"types\": {\"Point\": {\"x\": \"double\", \"y\": \"double\"}, \"Box\": {\"min\": \"Point\", \"max\": \"Point\", \"tag\": \"int\"}},"
+        " \"inputs\": {\"box\": \"Box\", \"wide\": \"bool = false\"},"
+        " \"steps\": {\"width\": \"box.max.x - box.min.x\", \"corner\": \"if wide then box.max else box.min\"},"
+        " \"outputs\": [\"width\", \"corner\", \"box\"]}";
+    static const char* const inputs = "{\"box\": {\"tag\": 7, \"min\": {\"x\": 1, \"y\": 2}, \"max\": {\"y\": 5.5, \"x\": 4}}}";
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    char out[256];
+    double d = 0;
+    microjet_type type = MICROJET_TYPE_NONE;
+    int box, minx, tag, corner;
+
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_OK);
+    box = microjet_input_index(&prog, "box");
+    CHECK(microjet_input_type(&prog, box) == MICROJET_TYPE_RECORD);
+    CHECK(microjet_evaluate_json(&prog, inputs, strlen(inputs), out, sizeof out, arena, sizeof arena) == MICROJET_OK);
+    CHECK(strcmp(out, "{\"width\":3,\"corner\":{\"x\":1,\"y\":2},"
+                      "\"box\":{\"min\":{\"x\":1,\"y\":2},\"max\":{\"x\":4,\"y\":5.5},\"tag\":7}}") == 0);
+
+    /* the same with typed field setters and getters */
+    minx = microjet_input_field(&prog, box, "min.x", &type);
+    CHECK(minx >= 0 && type == MICROJET_TYPE_DOUBLE);
+    tag = microjet_input_field(&prog, box, "tag", &type);
+    CHECK(tag >= 0 && type == MICROJET_TYPE_INT);
+    CHECK(microjet_input_field(&prog, box, "min", NULL) == -1);
+    CHECK(microjet_input_field(&prog, box, "min.z", NULL) == -1);
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_set_field_int(&run, box, minx, 10) == MICROJET_OK);
+    CHECK(microjet_set_field_double(&run, box, microjet_input_field(&prog, box, "max.x", NULL), 12.5) == MICROJET_OK);
+    CHECK(microjet_set_field_double(&run, box, microjet_input_field(&prog, box, "min.y", NULL), 0) == MICROJET_OK);
+    CHECK(microjet_set_field_double(&run, box, microjet_input_field(&prog, box, "max.y", NULL), 0) == MICROJET_OK);
+    CHECK(microjet_set_field_double(&run, box, tag, 1.5) == MICROJET_ERR_TYPE);
+    CHECK(microjet_set_field_int(&run, box, tag, 1) == MICROJET_OK);
+    CHECK(microjet_set_bool(&run, microjet_input_index(&prog, "wide"), 1) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_double(&run, microjet_output_index(&prog, "width"), &d) == MICROJET_OK && d == 2.5);
+    corner = microjet_output_index(&prog, "corner");
+    CHECK(microjet_get_field_double(&run, corner, microjet_output_field(&prog, corner, "x", NULL), &d) == MICROJET_OK && d == 12.5);
+
+    /* bad data */
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_set_inputs_json(&run, "{\"box\": {\"tag\": 7, \"min\": {\"x\": 1}}}", strlen("{\"box\": {\"tag\": 7, \"min\": {\"x\": 1}}}")) == MICROJET_ERR_INPUT);
+    CHECK(strcmp(microjet_run_error(&run), "box.min: missing field 'y'") == 0);
+    CHECK(microjet_set_inputs_json(&run, "{\"box\": {\"tag\": true}}", strlen("{\"box\": {\"tag\": true}}")) == MICROJET_ERR_INPUT);
+    CHECK(strcmp(microjet_run_error(&run), "box: missing field 'min'") == 0);
+    CHECK(microjet_set_inputs_json(&run, "{\"box\": null}", strlen("{\"box\": null}")) == MICROJET_ERR_INPUT);
+    CHECK(strcmp(microjet_run_error(&run), "box: expected Box") == 0);
+
+    /* problems */
+    rule = "{\"jet\": \"0.1\", \"types\": {\"A\": {\"b\": \"B\"}, \"B\": {\"a\": \"A\"}}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.message, "record cycle: A -> B -> A") == 0 && strcmp(problem.path, "types.A") == 0);
+    rule = "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"P\"}, \"steps\": {\"s\": \"p.xx\"}, \"outputs\": []}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.message, "P has no field 'xx'") == 0 && strcmp(problem.hint, "did you mean 'x'?") == 0);
+    rule = "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"Pp\"}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "unknown_type") == 0 && strcmp(problem.hint, "did you mean 'P'?") == 0);
+}
+
+static void test_lists(void) {
+    const char* rule =
+        "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\", \"tags\": \"list<int>\"}},"
+        " \"inputs\": {\"ps\": \"list<P>\", \"n\": \"int = 2\"},"
+        " \"steps\": {\"big\": \"ps.filter(p => p.x > n).map(p => p.tags.sum())\", \"all\": \"ps.map(p => p.tags).sort_by(t => t.size())\"},"
+        " \"outputs\": [\"big\", \"all\"]}";
+    static const char* const inputs = "{\"ps\": [{\"x\": 1, \"tags\": [1, 2, 3]}, {\"x\": 5, \"tags\": [4]}, {\"x\": 9, \"tags\": []}]}";
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    char out[256];
+    size_t used;
+    int k;
+
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_OK);
+    CHECK(microjet_input_type(&prog, microjet_input_index(&prog, "ps")) == MICROJET_TYPE_LIST);
+    CHECK(microjet_output_type(&prog, microjet_output_index(&prog, "big")) == MICROJET_TYPE_LIST);
+    CHECK(microjet_evaluate_json(&prog, inputs, strlen(inputs), out, sizeof out, arena, sizeof arena) == MICROJET_OK);
+    CHECK(strcmp(out, "{\"big\":[4,0],\"all\":[[],[4],[1,2,3]]}") == 0);
+
+    /* lists come in as JSON; the typed setters refuse them */
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_set_int(&run, microjet_input_index(&prog, "ps"), 1) == MICROJET_ERR_TYPE);
+    CHECK(strcmp(microjet_run_error(&run), "ps: expected list<P>") == 0);
+
+    /* evaluating again on the same run takes no more of the arena */
+    CHECK(microjet_set_inputs_json(&run, inputs, strlen(inputs)) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    used = run.arena_used_;
+    for (k = 0; k < 5; ++k) CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(run.arena_used_ == used);
+
+    /* an arena too small for the lists is an error, never an overrun */
+    CHECK(microjet_evaluate_json(&prog, inputs, strlen(inputs), out, sizeof out, arena, 300) == MICROJET_ERR_NO_MEMORY);
+
+    /* lambda problems */
+    rule = "{\"jet\": \"0.1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.map(xs => 1)\"}, \"outputs\": []}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "shadowing") == 0 && problem.column == 8);
+    rule = "{\"jet\": \"0.1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.filter(x => x + 1)\"}, \"outputs\": []}";
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.message, "'filter' needs a lambda returning bool, got int") == 0);
+}
+
+/* A host function: "int, int -> int", the arguments arrive as a JSON array. */
+static int add_host(void* user, const char* args, size_t len, char* result, size_t size) {
+    long a = 0, b = 0;
+    (void)len;
+    ++*(int*)user;
+    if (sscanf(args, "[%ld,%ld]", &a, &b) != 2) {
+        snprintf(result, size, "bad arguments %s", args);
+        return 1;
+    }
+    if (a < 0) {
+        snprintf(result, size, "negative");
+        return 1;
+    }
+    snprintf(result, size, "%ld", a + b);
+    return 0;
+}
+
+static void test_strings_and_hosts(void) {
+    const char* rule =
+        "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\", \"n\": \"int\"},"
+        " \"steps\": {\"hi\": \"'Hi ' + name.trim().upper() + '!'\", \"sum\": \"n.plus(2)\", \"s\": \"n.plus(1).string()\"},"
+        " \"outputs\": [\"hi\", \"sum\", \"s\"]}";
+    int calls = 0;
+    microjet_function fns[1];
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    const char* text = NULL;
+    size_t len = 0;
+    int64_t i = 0;
+    fns[0].name = "plus";
+    fns[0].signature = "int, int -> int";
+    fns[0].fn = add_host;
+    fns[0].user = &calls;
+
+    CHECK(microjet_load_json_with(&prog, rule, strlen(rule), fns, 1, program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_OK);
+    CHECK(microjet_input_type(&prog, microjet_input_index(&prog, "name")) == MICROJET_TYPE_STRING);
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_set_string(&run, microjet_input_index(&prog, "name"), "  ada ", 6) == MICROJET_OK);
+    CHECK(microjet_set_int(&run, microjet_input_index(&prog, "n"), 40) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_string(&run, microjet_output_index(&prog, "hi"), &text, &len) == MICROJET_OK && len == 7 && strcmp(text, "Hi ADA!") == 0);
+    CHECK(microjet_get_int(&run, microjet_output_index(&prog, "sum"), &i) == MICROJET_OK && i == 42);
+    CHECK(microjet_get_string(&run, microjet_output_index(&prog, "s"), &text, NULL) == MICROJET_OK && strcmp(text, "41") == 0);
+    CHECK(calls == 2);
+
+    /* a host function that fails fails the evaluation */
+    CHECK(microjet_set_int(&run, microjet_input_index(&prog, "n"), -1) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_RUNTIME);
+    CHECK(strcmp(microjet_run_error(&run), "plus() failed: negative") == 0);
+
+    /* without the function, the rule does not load */
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "unknown_method") == 0);
+
+    /* a bad registration */
+    fns[0].signature = "int -> nope";
+    CHECK(microjet_load_json_with(&prog, rule, strlen(rule), fns, 1, program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "invalid_function") == 0);
+    CHECK(strcmp(problem.message, "function 'plus': unknown type 'nope'") == 0);
+    fns[0].name = "size";
+    fns[0].signature = "int -> int";
+    CHECK(microjet_load_json_with(&prog, rule, strlen(rule), fns, 1, program_buf, sizeof program_buf, scratch, sizeof scratch, &problem) == MICROJET_ERR_LOAD);
+    CHECK(strcmp(problem.code, "invalid_function") == 0);
+}
+
+/* Deeply nested rules load and run inside a 32 KB stack (sanitizers aside): nothing in micro-jet recurses. */
+static const char* deep_rule(void) {
+    static char buf[4096];
+    size_t n = 0;
+    int k;
+    n += (size_t)sprintf(buf + n, "{\"jet\": \"0.1\", \"inputs\": {\"x\": \"int\"}, \"steps\": {\"a\": \"");
+    for (k = 0; k < 95; ++k) buf[n++] = '(';
+    n += (size_t)sprintf(buf + n, "x + 1");
+    for (k = 0; k < 95; ++k) buf[n++] = ')';
+    for (k = 0; k < 40; ++k) n += (size_t)sprintf(buf + n, " + x");
+    n += (size_t)sprintf(buf + n, "\", \"b\": \"if a > 3 then -(-(-(-a))) else !true ? 1 : 2\"}, \"outputs\": [\"a\", \"b\"]}");
+    return buf;
+}
+
+static void* small_stack(void* arg) {
+    static unsigned char big_scratch[65536];
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    int64_t a = 0, b = 0;
+    const char* rule = deep_rule();
+    (void)arg;
+    if (microjet_load_json(&prog, rule, strlen(rule), program_buf, sizeof program_buf, big_scratch, sizeof big_scratch, &problem) != MICROJET_OK) {
+        char text[256];
+        microjet_problem_format(&problem, text, sizeof text);
+        printf("FAIL %s:%d: deep rule: %s: %s\n", __FILE__, __LINE__, problem.code, text);
+        ++failures;
+        return NULL;
+    }
+    CHECK(microjet_begin(&run, &prog, arena, sizeof arena) == MICROJET_OK);
+    CHECK(microjet_set_int(&run, microjet_input_index(&prog, "x"), 2) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_int(&run, 0, &a) == MICROJET_OK && a == 83);
+    CHECK(microjet_get_int(&run, 1, &b) == MICROJET_OK && b == 83);
+    return NULL;
+}
+
+static void test_small_stack(void) {
+    pthread_t thread;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, MICROJET_TEST_STACK);
+    CHECK(pthread_create(&thread, &attr, small_stack, NULL) == 0);
+    pthread_join(thread, NULL);
+    pthread_attr_destroy(&attr);
+}
+
+int main(void) {
+    test_typed();
+    test_buffers();
+    test_problems();
+    test_records();
+    test_lists();
+    test_strings_and_hosts();
+    test_small_stack();
+    printf("c-micro api: %s\n", failures ? "FAILED" : "all passed");
+    return failures ? 1 : 0;
+}

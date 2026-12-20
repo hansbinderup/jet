@@ -1,0 +1,58 @@
+# Builds the micro-jet conformance runner against the generated runtime.
+#   python3 generator/generate.py c-micro
+#   cmake -S conformance/c-micro -B build/c-micro && cmake --build build/c-micro && ctest --test-dir build/c-micro --output-on-failure
+# The runtime itself is C99 (impl.c); only the runner is C++, to read the case files.
+cmake_minimum_required(VERSION 3.16)
+project(jet_micro_conformance C CXX)
+
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(JET_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+
+find_package(nlohmann_json 3.11 QUIET)
+if(NOT nlohmann_json_FOUND)
+  include(FetchContent)
+  FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(json)
+endif()
+
+find_package(Threads REQUIRED)
+
+# -DJET_SANITIZE=ON builds with AddressSanitizer and UndefinedBehaviorSanitizer (gcc or clang).
+option(JET_SANITIZE "Build with ASan and UBSan" OFF)
+
+add_library(microjet STATIC impl.c)
+target_include_directories(microjet PUBLIC ${JET_ROOT}/dist/c-micro)
+if(NOT MSVC)
+  target_link_libraries(microjet PUBLIC m)
+endif()
+
+add_executable(run-c-micro run.cpp)
+target_link_libraries(run-c-micro PRIVATE microjet nlohmann_json::nlohmann_json)
+
+add_executable(api-test api_test.c)
+target_link_libraries(api-test PRIVATE microjet Threads::Threads)
+
+foreach(target microjet run-c-micro api-test)
+  if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Werror)
+  elseif(MSVC)
+    target_compile_options(${target} PRIVATE /W4 /WX)
+  endif()
+  if(JET_SANITIZE)
+    set(JET_SANITIZE_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+    target_compile_options(${target} PRIVATE ${JET_SANITIZE_FLAGS})
+    target_link_options(${target} PRIVATE ${JET_SANITIZE_FLAGS})
+  endif()
+endforeach()
+# The small-stack test checks that nothing recurses; sanitizers make every frame bigger.
+if(JET_SANITIZE)
+  target_compile_definitions(api-test PRIVATE MICROJET_TEST_STACK=262144)
+endif()
+
+enable_testing()
+add_test(NAME conformance COMMAND run-c-micro ${JET_ROOT}/conformance/cases)
+add_test(NAME api COMMAND api-test)

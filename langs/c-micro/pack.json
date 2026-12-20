@@ -1,0 +1,38 @@
+{
+  "$comment": "micro-jet: C99 runtime for microcontrollers. Supports the subset of Jet in spec/micro.json. Single header: define MICROJET_IMPLEMENTATION in one .c file. No malloc, no recursion.",
+  "template": "microjet.h.in",
+  "ops": "ops.c",
+  "profile": "spec/micro.json",
+  "output": "c-micro/microjet.h",
+  "comment": "//",
+  "line_directive": "#line {line} \"{file}\"",
+  "bools": ["1", "0"],
+  "resolve_sorted": true,
+  "string_escapes": {
+    "?": "\\?"
+  },
+  "formats": {
+    "binary": "    {{{token}, {prec}, {nonassoc}}},",
+    "unary": "{token}",
+    "method": "{name}",
+    "op_enum": "    MICROJET__OP_{id} = {index},",
+    "op_ref": "MICROJET__OP_{id}",
+    "op_sig": "    {sig}",
+    "resolve": "    {{{key}, {op}, {rule}, {fnret}}},",
+    "eval_case": "        case {op}: r = {result}; break;",
+    "arg_bind": "",
+    "arg_ref": "a[{i}]",
+    "arg_lazy": "a[{i}]",
+    "arg_lambda": "a[{i}]",
+    "call": "microjet__op_{id}(vm, {args})",
+    "thunk": "{expr}"
+  },
+  "extract": {
+    "bool": "{v}.b",
+    "int": "{v}.i",
+    "double": "{v}.d",
+    "string": "{v}.p",
+    "list": "{v}.p",
+    "any": "{v}"
+  }
+}

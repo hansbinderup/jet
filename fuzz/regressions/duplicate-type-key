@@ -1,0 +1,1 @@
+{"jet":"0.1","types":{"P":{"x":"int"},"P":{"x":"bool"}},"inputs":{"p":"P"},"steps":{"y":"p.x"},"outputs":["y"]}
