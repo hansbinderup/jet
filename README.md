@@ -21,6 +21,9 @@
 Jet (JSON Expression Transpiler) is a small, typed expression language that
 lives inside JSON. Rules stay readable for the people who write them, and
 every runtime loads the JSON directly: no compile step, no build server.
+Jet runs everywhere: in the browser, on servers in JavaScript, Python, C++,
+.NET and Rust, and on microcontrollers with [micro-jet](docs/languages/micro.md),
+which needs no malloc. The same rule gives the same answer in all of them.
 And it's [blazingly fast](#performance): a rule over 10,000 orders runs in
 about 4 ms in C++, and in about 20 ms even in Python.
 
@@ -43,6 +46,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 
 - **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
 - **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
+- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M: micro-jet fits in 35 to 68 KB of flash and one buffer you own.
 - **The same answer everywhere.** Every runtime passes one shared conformance suite.
 - **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
 - **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
