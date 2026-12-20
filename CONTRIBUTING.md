@@ -44,13 +44,16 @@ micro-jet (`langs/c-micro`) implements a subset of Jet, listed in
 `spec/micro.json`. It only has to implement the overloads listed there, and the
 generator checks that every call whose types it supports resolves to one of
 them. Its conformance runner counts the cases that need more as unsupported.
+`scripts/micro-size.sh` prints how much flash it takes on a few
+microcontrollers (CI adds the table to the job summary); keep an eye on it when
+you add to micro-jet.
 
 Every runtime also has a fuzzer that throws random rules and inputs at it,
 and CI runs the C++ suite under AddressSanitizer and UBSan. See
 [fuzz/README.md](fuzz/README.md).
 
 ```sh
-scripts/fuzz.sh cpp 60   # or js, python, csharp, rust; the number is seconds
+scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust; the number is seconds
 ```
 
 ## Add an operator or method

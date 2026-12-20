@@ -99,6 +99,9 @@ jobs:
       - run: ctest --test-dir build/c-micro --output-on-failure
       - name: Build without error strings
         run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+      - name: Code size on microcontrollers
+        if: matrix.cc == 'clang' && matrix.sanitize == 'OFF'
+        run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
   python:
     strategy:
