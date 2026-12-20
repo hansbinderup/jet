@@ -58,6 +58,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 | ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | [jet-lang-runtime](https://pypi.org/project/jet-lang-runtime/) | `pip install jet-lang-runtime` | [Python guide](docs/languages/python.md) |
 | ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
 | ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
+| ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
 
 ## Using it in your app
 

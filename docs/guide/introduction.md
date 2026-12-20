@@ -68,6 +68,7 @@ The [reference](#reference) lists every function with its signatures.
 | C++17 | [jet-cpp](https://github.com/hansbinderup/jet/releases/latest) | CMake target `jet::jet` | [C++](../languages/cpp.md) |
 | .NET | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET](../languages/csharp.md) |
 | Rust | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust](../languages/rust.md) |
+| C99, for microcontrollers | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | CMake target `microjet::microjet` | [micro-jet](../languages/micro.md) |
 
 The [Use in your app](#use) page shows the same programs side by side in each
 language.
