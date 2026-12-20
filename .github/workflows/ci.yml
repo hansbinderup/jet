@@ -115,6 +115,7 @@ jobs:
           - -DMICROJET_LISTS=0
           - -DMICROJET_DATES=0
           - -DMICROJET_HOST_FUNCTIONS=0
+          - -DMICROJET_ALLOCATOR=0
           - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
           - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
     runs-on: ubuntu-latest
@@ -128,6 +129,9 @@ jobs:
       - run: cmake --build build/c-micro --target run-c-micro
       # The API and wrapper tests use every feature, so only the shared suite runs here.
       - run: build/c-micro/run-c-micro conformance/cases
+      - name: The suite again, with memory from an allocator
+        if: ${{ !contains(matrix.flags, 'ALLOCATOR=0') && !contains(matrix.flags, 'MINIMAL') }}
+        run: build/c-micro/run-c-micro conformance/cases --alloc
       - name: Build with clang, with and without error strings
         run: |
           clang -std=c99 ${{ matrix.flags }} -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o

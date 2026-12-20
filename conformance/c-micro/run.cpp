@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -139,17 +140,58 @@ static std::string check_problem(const json& suite, const microjet_problem* prob
     return problem ? "expected no problems, got " + show : "";
 }
 
+#if MICROJET_ALLOCATOR
+// --alloc: programs and runs take their memory from this allocator instead of a buffer, and
+// everything taken must be given back.
+struct Counting {
+    std::size_t live = 0, blocks = 0, peak = 0;
+    std::map<void*, std::size_t> sizes;
+};
+static Counting counting;
+static void* counting_alloc(void* user, std::size_t size) {
+    auto* c = static_cast<Counting*>(user);
+    void* p = std::malloc(size);
+    if (!p) return nullptr;
+    c->sizes[p] = size;
+    c->live += size;
+    ++c->blocks;
+    c->peak = std::max(c->peak, c->live);
+    return p;
+}
+static void counting_free(void* user, void* p) {
+    auto* c = static_cast<Counting*>(user);
+    auto it = c->sizes.find(p);
+    if (it == c->sizes.end()) {
+        std::cerr << "free of a block that was never allocated\n";
+        std::abort();
+    }
+    c->live -= it->second;
+    --c->blocks;
+    c->sizes.erase(it);
+    std::free(p);
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose]\n";
+        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc]\n";
         return 2;
     }
     std::string filter;
-    bool verbose = false;
+    bool verbose = false, use_alloc = false;
     for (int i = 2; i < argc; ++i) {
         if (std::string(argv[i]) == "--verbose") verbose = true;
+        else if (std::string(argv[i]) == "--alloc") use_alloc = true;
         else filter = argv[i];
     }
+#if MICROJET_ALLOCATOR
+    const microjet_allocator allocator{counting_alloc, counting_free, &counting, 0};
+#else
+    if (use_alloc) {
+        std::cerr << "this build has no allocator support (MICROJET_ALLOCATOR=0)\n";
+        return 2;
+    }
+#endif
     std::vector<fs::path> files;
     for (const auto& e : fs::directory_iterator(argv[1]))
         if (e.path().extension() == ".json" && e.path().filename().string().find(filter) != std::string::npos)
@@ -171,9 +213,20 @@ int main(int argc, char** argv) {
 
         microjet_program program;
         microjet_problem problem;
+#if MICROJET_ALLOCATOR
         const microjet_status loaded =
-            microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), buf, sizeof buf,
-                                    &problem);
+            use_alloc ? microjet_load_json_alloc(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), &allocator,
+                                                 &problem)
+                      : microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), buf,
+                                                sizeof buf, &problem);
+#else
+        const microjet_status loaded = microjet_load_json_with(&program, text.data(), text.size(), functions.data(),
+                                                               static_cast<int>(functions.size()), buf, sizeof buf, &problem);
+#endif
+        struct ProgramEnd {
+            microjet_program* p;
+            ~ProgramEnd() { microjet_program_free(p); }
+        } program_end{&program};
         if (loaded == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") {
             unsupported.push_back(file + ": " + problem.path + ": " + problem.message);
             continue;
@@ -195,6 +248,10 @@ int main(int argc, char** argv) {
             const bool expect_error = c.value("error", false);
             microjet_run run;
             microjet_status s = microjet_begin(&run, &program);
+            struct RunEnd {
+                microjet_run* r;
+                ~RunEnd() { microjet_end(r); }
+            } run_end{&run};
             const std::string inputs = c["inputs"].dump();
             if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
             if (s == MICROJET_OK) s = microjet_eval(&run);
@@ -219,6 +276,11 @@ int main(int argc, char** argv) {
             else ++passed;
         }
     }
+#if MICROJET_ALLOCATOR
+    if (use_alloc && (counting.live || counting.blocks))
+        failures.push_back("the allocator still lends " + std::to_string(counting.live) + " bytes in " + std::to_string(counting.blocks) + " blocks");
+    else if (use_alloc) std::cout << "allocator: everything given back, peak " << counting.peak << " bytes\n";
+#endif
     for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
     if (verbose)
         for (const auto& u : unsupported) std::cout << "unsupported " << u << "\n";

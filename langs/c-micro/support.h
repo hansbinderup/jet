@@ -8,6 +8,14 @@
 #include <stdio.h>
 #include <string.h>
 #define MICROJET_ERROR_STRINGS 1
+#define MICROJET_ALLOCATOR 1
+#define MICROJET_CHUNK_SIZE 1024
+typedef struct microjet_allocator {
+    void* (*alloc)(void* user, size_t size);
+    void (*free)(void* user, void* ptr);
+    void* user;
+    size_t max_bytes;
+} microjet_allocator;
 // jet:ide-only:end
 
 /* One value on the evaluator's stack or in a slot. Types are known when the rule loads, so
@@ -20,16 +28,85 @@ typedef union microjet__val {
                                      a list: its length in p[0].i, then its items */
 } microjet__val;
 
-/* A bump allocator over a buffer the app owns. */
+#if MICROJET_ALLOCATOR
+/* A block taken from the app's allocator; an arena's chunks are a list, newest first. */
+typedef struct microjet__chunk {
+    struct microjet__chunk* prev;
+    size_t size; /* bytes taken from the allocator, this header included */
+} microjet__chunk;
+#define MICROJET__CHUNK_HEAD ((sizeof(microjet__chunk) + 7u) & ~(size_t)7u)
+#endif
+
+/* A bump allocator over a buffer the app owns, or, with an allocator, over chunks it takes from
+ * the allocator as it needs them. */
 typedef struct microjet__arena {
     unsigned char* base;
     size_t size;
     size_t used;
+#if MICROJET_ALLOCATOR
+    const microjet_allocator* al; /* NULL: a fixed buffer */
+    microjet__chunk* chunk;       /* the chunk base points into */
+    size_t* taken;                /* bytes taken from al so far, for its max_bytes */
+#endif
 } microjet__arena;
 
+#if MICROJET_ALLOCATOR
+static void microjet__enter(microjet__arena* a, microjet__chunk* c) {
+    a->chunk = c;
+    a->base = c ? (unsigned char*)c + MICROJET__CHUNK_HEAD : NULL;
+    a->size = c ? c->size - MICROJET__CHUNK_HEAD : 0;
+}
+
+/* Takes a new chunk with room for n bytes, or returns 0. */
+static int microjet__new_chunk(microjet__arena* a, size_t n) {
+    const microjet_allocator* al = a->al;
+    microjet__chunk* c;
+    size_t size, need;
+    if (!al || n > (SIZE_MAX >> 1)) return 0;
+    need = MICROJET__CHUNK_HEAD + n + 8;
+    size = need < MICROJET_CHUNK_SIZE ? MICROJET_CHUNK_SIZE : need;
+    if (al->max_bytes) {
+        size_t left = *a->taken < al->max_bytes ? al->max_bytes - *a->taken : 0;
+        if (size > left) size = need; /* a smaller chunk may still fit */
+        if (size > left) return 0;
+    }
+    c = (microjet__chunk*)al->alloc(al->user, size);
+    if (!c) return 0;
+    *a->taken += size;
+    c->prev = a->chunk;
+    c->size = size;
+    microjet__enter(a, c);
+    a->used = 0;
+    return 1;
+}
+
+/* Gives back the chunks taken after `keep` (NULL: all of them). a->used is the caller's to set. */
+static void microjet__drop(microjet__arena* a, void* keep) {
+    if (a->chunk == (microjet__chunk*)keep) return;
+    while (a->chunk && a->chunk != (microjet__chunk*)keep) {
+        microjet__chunk* c = a->chunk;
+        a->chunk = c->prev;
+        *a->taken -= c->size;
+        a->al->free(a->al->user, c);
+    }
+    microjet__enter(a, a->chunk);
+}
+#define MICROJET__CHUNK(a) ((void*)(a).chunk)
+#else
+#define microjet__drop(a, keep) ((void)(a), (void)(keep))
+#define MICROJET__CHUNK(a) ((void*)0)
+#endif
+
 static void* microjet__alloc(microjet__arena* a, size_t n) {
-    size_t pad = (size_t)(-(intptr_t)(a->base + a->used)) & 7u;
-    if (a->used + pad > a->size || n > a->size - a->used - pad) return NULL;
+    size_t pad = a->base ? (size_t)(-(intptr_t)(a->base + a->used)) & 7u : 0;
+    if (!a->base || a->used + pad > a->size || n > a->size - a->used - pad) {
+#if MICROJET_ALLOCATOR
+        if (!microjet__new_chunk(a, n)) return NULL;
+        pad = (size_t)(-(intptr_t)a->base) & 7u;
+#else
+        return NULL;
+#endif
+    }
     a->used += pad;
     {
         void* p = a->base + a->used;

@@ -62,7 +62,7 @@ and register it: `idf_component_register(SRCS "microjet.c" INCLUDE_DIRS ".")`.
 static unsigned char buf[8192];        // the program, and room to load and run it
 
 // Load once, when the rule arrives: parses and type-checks it into buf.
-auto rules = microjet::Program::parse(rule_text, buf);
+auto rules = microjet::parse(rule_text, buf);
 if (!rules) {
     char why[200];
     rules.describe(why, sizeof why);   // steps.total, column 12: unknown name 'qty'
