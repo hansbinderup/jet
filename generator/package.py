@@ -11,6 +11,9 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/packages/vcpkg/jet-lang/      the vcpkg port for that tarball (use with --overlay-ports)
     dist/release/jet-vcpkg-port-<v>.tar.gz  C++: the vcpkg port, as a release asset
     dist/release/jet.hpp               C++: the single header, for copying by hand
+    dist/packages/c-micro/jet-micro-<v>/  the micro-jet CMake package, as it appears in the tarball
+    dist/release/jet-micro-<v>.tar.gz     micro-jet (C99, C++ wrapper): CMake package
+    dist/release/microjet.h, microjet.hpp  micro-jet: the header and wrapper, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
     dist/packages/python/              the PyPI package source
@@ -119,6 +122,16 @@ def main() -> int:
     portfile = port / "portfile.cmake"
     portfile.write_text(portfile.read_text().replace("@JET_CPP_SHA512@", sha512))
     tarball(port, release / f"jet-vcpkg-port-{version}.tar.gz")
+
+    # micro-jet: CMake package (a C library) with the C++ wrapper next to the header
+    micro = packages / "c-micro" / f"jet-micro-{version}"
+    copy_tree(ROOT / "packages" / "c-micro", micro, skip={"example"})
+    (micro / "include" / "microjet").mkdir(parents=True)
+    for header in (DIST / "c-micro" / "microjet.h", ROOT / "langs" / "c-micro" / "microjet.hpp"):
+        shutil.copy2(header, micro / "include" / "microjet" / header.name)
+        shutil.copy2(header, release / header.name)
+    add_license(micro)
+    tarball(micro, release / f"jet-micro-{version}.tar.gz")
 
     # Python: PyPI package (the module becomes jet_runtime/__init__.py, next to py.typed)
     py = packages / "python"

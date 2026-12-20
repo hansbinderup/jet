@@ -5,7 +5,7 @@
 # (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
 # bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
 # runs the publish job below:
-#   * attaches jet.hpp, jet.js, jet_runtime.py, Jet.cs, jet.rs and the C++, npm, PyPI, NuGet and crates.io packages
+#   * attaches jet.hpp, jet.js, jet_runtime.py, Jet.cs, jet.rs, microjet.h, microjet.hpp and the C++, micro-jet, npm, PyPI, NuGet and crates.io packages
 #   * publishes @jet-lang/runtime to npm, once the repository variable NPM_PUBLISH is "true"
 #     (npm trusted publishing, or the NPM_TOKEN secret; see CONTRIBUTING.md "Releasing")
 #   * publishes jet-lang-runtime to PyPI, once the repository variable PYPI_PUBLISH is "true"
