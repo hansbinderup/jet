@@ -59,18 +59,18 @@ and register it: `idf_component_register(SRCS "microjet.c" INCLUDE_DIRS ".")`.
 ```cpp
 #include <microjet/microjet.hpp>
 
-static unsigned char program_buf[2048], scratch[8192], arena[2048];
+static unsigned char buf[8192];        // the program, and room to load and run it
 
-// Load once, when the rule arrives: parses and type-checks it into program_buf.
-auto rules = microjet::Program::parse(rule_text, program_buf, scratch);
+// Load once, when the rule arrives: parses and type-checks it into buf.
+auto rules = microjet::Program::parse(rule_text, buf);
 if (!rules) {
     char why[200];
     rules.describe(why, sizeof why);   // steps.total, column 12: unknown name 'qty'
     report(why);                       // keep running the rule you have
 }
 
-// Evaluate as often as you like.
-microjet::Run run(rules, arena);
+// Evaluate as often as you like, in the part of buf the program leaves free.
+microjet::Run run(rules);
 run.set("temp", 21.5);
 run.set("room", "kitchen");
 if (run.eval() == MICROJET_OK) {
@@ -90,7 +90,7 @@ char out[256];
 run.outputs_json(out);                 // {"fan":2}
 ```
 
-or all at once: `microjet::evaluate(rules, inputs_json, out, sizeof out, arena, sizeof arena)`.
+or all at once: `microjet::evaluate(rules, inputs_json, out)`.
 
 Getters return `Result<T>`: check `ok()` or use `value_or()`. Nothing throws.
 
@@ -99,12 +99,11 @@ Getters return `Result<T>`: check `ok()` or use `value_or()`. Nothing throws.
 ```c
 #include "microjet.h"
 
-static unsigned char program_buf[2048], scratch[8192], arena[2048];
+static unsigned char buf[8192];
 microjet_program prog;
 microjet_problem problem;
 
-if (microjet_load_json(&prog, text, len, program_buf, sizeof program_buf,
-                       scratch, sizeof scratch, &problem) != MICROJET_OK) {
+if (microjet_load_json(&prog, text, len, buf, sizeof buf, &problem) != MICROJET_OK) {
     char why[200];
     microjet_problem_format(&problem, why, sizeof why);
     report(why);
@@ -114,7 +113,7 @@ int temp = microjet_input_index(&prog, "temp");   // look indexes up once
 int fan = microjet_output_index(&prog, "fan");
 
 microjet_run run;
-microjet_begin(&run, &prog, arena, sizeof arena);
+microjet_begin(&run, &prog);
 microjet_set_double(&run, temp, 21.5);
 if (microjet_eval(&run) == MICROJET_OK) {
     int64_t level;
@@ -147,22 +146,49 @@ same applies to them.
 
 ## Buffers
 
-| Buffer | Holds | Lives |
-|---|---|---|
-| program | the loaded rule | as long as you use the program |
-| scratch | the parser's work | only during the load call; reuse it for anything, such as the arena |
-| arena | one run's inputs, outputs, and the lists and strings the rule makes | per run; evaluating again reuses it |
+micro-jet works in one buffer you pass when loading:
 
-How big each one needs to be depends on the rule and its inputs. Load your
+```
+loading:  [ program →                    ← parser scratch ]
+after:    [ program | arena for runs                       ]
+```
+
+Loading keeps the program at the start of the buffer and parses and checks
+the rule in the rest. When it returns, the scratch space is free again, and
+runs (`microjet_begin`, `microjet::Run run(rules)`) use it for their inputs,
+outputs, and the lists and strings the rule makes. Evaluating again reuses
+the same space.
+
+How big the buffer needs to be depends on the rule and its inputs. Load your
 rules on a desktop first: `microjet_program_size` (`Program::size()`) says how
-much of the program buffer a rule used, and `microjet_run_size`
-(`Program::run_size()`) the least arena a run needs before any lists or
-strings. Then leave room for the largest lists and strings you expect. A
-buffer that is too small is never a crash: loading or evaluating returns
-`MICROJET_ERR_NO_MEMORY`.
+many bytes the program keeps, and `microjet_run_size` (`Program::run_size()`)
+the least a run needs before any lists or strings; loading itself needs a
+little more than the program while it works. Then leave room for the largest
+lists and strings you expect. A buffer that is too small is never a crash:
+loading or evaluating returns `MICROJET_ERR_NO_MEMORY`.
 
-A loaded program is read-only, so several runs, each with its own arena, can
-evaluate it at the same time.
+A run can live as long as the program and be evaluated again and again.
+Setting an input discards the last evaluation's outputs and the space they
+used, so a loop of `set` and `eval` with bool, int and double inputs never
+grows. String, list and record inputs are copied into the arena, and a new
+value doesn't free the one it replaces, so for a run fed those forever, call
+`microjet_reset(&run)` (`run.reset()`) before each round of inputs. It
+forgets every input and frees their space:
+
+```cpp
+microjet::Run run(rules);
+for (;;) {
+    run.reset();
+    run.set("mode", read_mode());       // a string
+    run.set("temp", read_temp());
+    if (run.eval() == MICROJET_OK) apply(run.get_int("fan").value_or(0));
+}
+```
+
+The free part of the buffer holds one run at a time. A loaded program is
+read-only, so to evaluate it in two tasks at once, give the second run an
+arena of its own: `microjet_begin_in(&run, &prog, arena, sizeof arena)`
+(`microjet::Run run(rules, arena)`).
 
 ## Host functions
 
@@ -177,8 +203,7 @@ static int shout(void* user, const char* args, size_t args_len, char* result, si
 }
 
 static const microjet_function functions[] = {{"shout", "string -> string", shout, NULL}};
-microjet_load_json_with(&prog, text, len, functions, 1, program_buf, sizeof program_buf,
-                        scratch, sizeof scratch, &problem);
+microjet_load_json_with(&prog, text, len, functions, 1, buf, sizeof buf, &problem);
 ```
 
 The rule calls it as a method on its first argument: `name.shout()`.

@@ -157,7 +157,7 @@ int main(int argc, char** argv) {
     std::sort(files.begin(), files.end());
 
     // Generous buffers: the suite checks behaviour, not how small the buffers can be.
-    static unsigned char program_buf[1 << 16], scratch[1 << 18], arena[1 << 16];
+    static unsigned char buf[1 << 18];
     int passed = 0, suites = 0;
     std::vector<std::string> failures, unsupported;
     for (const auto& path : files) {
@@ -172,8 +172,8 @@ int main(int argc, char** argv) {
         microjet_program program;
         microjet_problem problem;
         const microjet_status loaded =
-            microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), program_buf,
-                                    sizeof program_buf, scratch, sizeof scratch, &problem);
+            microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), buf, sizeof buf,
+                                    &problem);
         if (loaded == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") {
             unsupported.push_back(file + ": " + problem.path + ": " + problem.message);
             continue;
@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
             const std::string where = file + " [" + c["name"].get<std::string>() + "]";
             const bool expect_error = c.value("error", false);
             microjet_run run;
-            microjet_status s = microjet_begin(&run, &program, arena, sizeof arena);
+            microjet_status s = microjet_begin(&run, &program);
             const std::string inputs = c["inputs"].dump();
             if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
             if (s == MICROJET_OK) s = microjet_eval(&run);

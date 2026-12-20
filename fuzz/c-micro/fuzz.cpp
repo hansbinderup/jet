@@ -5,7 +5,8 @@
 //   2. A rule micro-jet loads, the C++ runtime loads too: micro-jet is a subset. A rule the C++
 //      runtime rejects, micro-jet rejects.
 //   3. When both evaluate, they give the same outputs, or both fail at runtime.
-//   4. Evaluating with an arena of any size fails cleanly (MICROJET_ERR_NO_MEMORY) or succeeds.
+//   4. Evaluating with an arena of any size, and loading into a buffer of any size, fail cleanly
+//      (MICROJET_ERR_NO_MEMORY) or succeed.
 // Same input format as the other fuzzers (fuzz/README.md): rule text, then NUL and inputs JSON.
 #include <jet/jet.hpp>
 
@@ -72,8 +73,7 @@ const microjet_function micro_functions[] = {
 };
 
 // Fixed buffers, as on a device. Big enough for any rule under libFuzzer's -max_len.
-alignas(16) unsigned char program_buf[64 * 1024];
-alignas(16) unsigned char scratch[64 * 1024];
+alignas(16) unsigned char buf[192 * 1024];
 alignas(16) unsigned char arena[64 * 1024];
 char outputs[64 * 1024];
 
@@ -107,8 +107,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     microjet_program prog;
     microjet_problem problem;
-    const microjet_status loaded = microjet_load_json_with(&prog, text.data(), text.size(), micro_functions, 4, program_buf,
-                                                          sizeof program_buf, scratch, sizeof scratch, &problem);
+    const microjet_status loaded = microjet_load_json_with(&prog, text.data(), text.size(), micro_functions, 4, buf, sizeof buf,
+                                                          &problem);
     if (loaded != MICROJET_OK && loaded != MICROJET_ERR_LOAD && loaded != MICROJET_ERR_NO_MEMORY)
         bug("load returned an unexpected status", microjet_status_name(loaded));
 
@@ -136,7 +136,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     }
 
     const std::string in = inputs.dump();
-    const microjet_status got = microjet_evaluate_json(&prog, in.data(), in.size(), outputs, sizeof outputs, arena, sizeof arena);
+    const microjet_status got = microjet_evaluate_json(&prog, in.data(), in.size(), outputs, sizeof outputs);
     if (got == MICROJET_ERR_NO_MEMORY) return 0;  // a big input or a big list: the device's limit, not a bug
     if (got == MICROJET_OK) {
         if (!want) bug("micro-jet evaluated where the C++ runtime failed", outputs);
@@ -151,8 +151,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     // The same evaluation in an arena of every size up to what it needs must fail cleanly.
     const std::size_t small = size % 512;
-    const microjet_status tight = microjet_evaluate_json(&prog, in.data(), in.size(), outputs, sizeof outputs, arena, small);
+    microjet_run run;
+    microjet_status tight = microjet_begin_in(&run, &prog, arena, small);
+    if (tight == MICROJET_OK) tight = microjet_set_inputs_json(&run, in.data(), in.size());
+    if (tight == MICROJET_OK) tight = microjet_eval(&run);
     if (tight != got && tight != MICROJET_ERR_NO_MEMORY)
         bug("a small arena changed the result", microjet_status_name(tight));
+
+    // Loading into a small buffer, which the program and the loader's scratch space share, must
+    // load the same way or report that the buffer is too small. (This reuses the buffer, so it
+    // comes last.)
+    const microjet_status reloaded =
+        microjet_load_json_with(&prog, text.data(), text.size(), micro_functions, 4, buf, (size * 37) % 16384, &problem);
+    if (reloaded != MICROJET_OK && reloaded != MICROJET_ERR_NO_MEMORY)
+        bug("a small buffer changed the load", microjet_status_name(reloaded));
     return 0;
 }

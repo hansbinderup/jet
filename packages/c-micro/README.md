@@ -19,10 +19,10 @@ target_link_libraries(app PRIVATE microjet::microjet)
 ```cpp
 #include <microjet/microjet.hpp>
 
-static unsigned char program_buf[2048], scratch[8192], arena[2048];
+static unsigned char buf[8192];  // the program, and room to load and run it
 
-auto rules = microjet::Program::parse(text, program_buf, scratch);
-microjet::Run run(rules, arena);
+auto rules = microjet::Program::parse(text, buf);
+microjet::Run run(rules);
 run.set("temp", 21.5);
 if (run.eval() == MICROJET_OK) fan = run.get_int("fan").value_or(0);
 ```

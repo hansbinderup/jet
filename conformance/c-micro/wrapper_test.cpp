@@ -16,7 +16,7 @@ static int failures = 0;
         }                                                              \
     } while (0)
 
-static unsigned char g_program[4096], g_scratch[16384], g_arena[2048];
+static unsigned char g_buf[20480], g_arena[2048];
 
 static constexpr std::string_view RULE = R"j({"jet": "0.1",
   "inputs": {"temp": "double", "boost": "bool = false", "limit": "int = 3", "room": "string = \"hall\""},
@@ -28,7 +28,7 @@ static constexpr std::string_view RULE = R"j({"jet": "0.1",
   "outputs": ["level", "hot", "label"]})j";
 
 static void test_typed() {
-    auto rules = microjet::Program::parse(RULE, g_program, g_scratch);
+    auto rules = microjet::Program::parse(RULE, g_buf);
     char why[256];
     rules.describe(why, sizeof why);
     if (!rules.ok()) std::printf("%s\n", why);
@@ -38,9 +38,9 @@ static void test_typed() {
     CHECK(rules.input("limit") == 2);
     CHECK(rules.input("nope") == -1);
     CHECK(rules.output_type(rules.output("label")) == MICROJET_TYPE_STRING);
-    CHECK(rules.size() > 0 && rules.size() <= sizeof g_program);
+    CHECK(rules.size() > 0 && rules.size() < sizeof g_buf);
 
-    microjet::Run run(rules, g_arena);
+    microjet::Run run(rules);
     CHECK(run.status() == MICROJET_OK);
     CHECK(run.set("temp", 22.0) == MICROJET_OK);
     CHECK(run.set("limit", 5) == MICROJET_OK);
@@ -63,11 +63,18 @@ static void test_typed() {
     char out[128];
     CHECK(run.outputs_json(out) == MICROJET_OK);
     CHECK(std::string_view(out) == R"j({"level":5,"hot":true,"label":"KITCHEN 5"})j");
+
+    // A second run at the same time needs an arena of its own.
+    microjet::Run other(rules, g_arena);
+    CHECK(other.status() == MICROJET_OK);
+    CHECK(other.set("temp", 18) == MICROJET_OK);
+    CHECK(other.eval() == MICROJET_OK);
+    CHECK(other.get_int("level").value_or(-1) == 0);
+    CHECK(run.get_int("level").value_or(-1) == 5);
 }
 
 static void test_problems() {
-    auto bad = microjet::Program::parse(R"j({"jet": "0.1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_program,
-                                        g_scratch);
+    auto bad = microjet::Program::parse(R"j({"jet": "0.1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_buf);
     CHECK(!bad);
     CHECK(bad.status() == MICROJET_ERR_LOAD);
     CHECK(std::strcmp(bad.problem().code, "unknown_name") == 0);
@@ -76,7 +83,7 @@ static void test_problems() {
     CHECK(std::strstr(line, "'c'") != nullptr);
 
     unsigned char tiny[16];
-    auto small = microjet::Program::parse(RULE, tiny, sizeof tiny, g_scratch, sizeof g_scratch);
+    auto small = microjet::Program::parse(RULE, tiny, sizeof tiny);
     CHECK(small.status() == MICROJET_ERR_NO_MEMORY);
 
     // A run on a program that didn't load can't start.
@@ -96,12 +103,12 @@ static int shout(void*, const char* args, std::size_t len, char* result, std::si
 static void test_functions_and_evaluate() {
     static const microjet::Function functions[] = {{"shout", "string -> string", shout, nullptr}};
     auto rules = microjet::Program::parse(R"j({"jet": "0.1", "inputs": {"name": "string"}, "steps": {"msg": "name.shout()"}, "outputs": ["msg"]})j",
-                                          g_program, g_scratch, functions, 1);
+                                          g_buf, functions, 1);
     CHECK(rules.ok());
     char out[128];
-    CHECK(microjet::evaluate(rules, R"j({"name": "hi"})j", out, sizeof out, g_arena, sizeof g_arena) == MICROJET_OK);
+    CHECK(microjet::evaluate(rules, R"j({"name": "hi"})j", out) == MICROJET_OK);
     CHECK(std::string_view(out) == R"j({"msg":"hi!"})j");
-    CHECK(microjet::evaluate(rules, R"j({})j", out, sizeof out, g_arena, sizeof g_arena) != MICROJET_OK);
+    CHECK(microjet::evaluate(rules, R"j({})j", out) != MICROJET_OK);
 }
 
 int main() {
