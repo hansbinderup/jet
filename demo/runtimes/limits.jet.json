@@ -1,0 +1,12 @@
+{
+  "jet": "0.1",
+  "description": "Raises an alarm when the CPU runs hot, with the app's reading(sensor) function",
+  "inputs": {
+    "max_temp": "double = 60.0"
+  },
+  "steps": {
+    "temp": "reading('cpu_temp')",
+    "alarm": "temp > max_temp"
+  },
+  "outputs": ["alarm", "temp"]
+}

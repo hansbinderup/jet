@@ -1,58 +1,47 @@
-#include <cstdio>
-#include <cstdlib>
-#include <fstream>
-#include <sstream>
-#include <string>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/sys_heap.h>
 #include <microjet/microjet.hpp>
 
-std::string read_file(const char* path) {   // on a device, rules arrive over the air
-    std::ifstream file{path};
-    std::stringstream text;
-    text << file.rdbuf();
-    return text.str();
-}
-
-// A pool is any type with allocate and deallocate: no base class, no virtual functions.
-// On a device it wraps a k_heap, a FreeRTOS heap or TLSF; here, malloc with a byte count.
-struct Pool {
-    std::size_t in_use = 0;
-    void* allocate(std::size_t size) {
-        auto* block = static_cast<std::size_t*>(std::malloc(size + 16));
-        if (!block) return nullptr;   // micro-jet reports MICROJET_ERR_NO_MEMORY
-        *block = size;
-        in_use += size;
-        return reinterpret_cast<unsigned char*>(block) + 16;
-    }
-    void deallocate(void* ptr) {
-        auto* block = reinterpret_cast<std::size_t*>(static_cast<unsigned char*>(ptr) - 16);
-        in_use -= *block;
-        std::free(block);
-    }
+static const char shipping_rule[] = {
+#include "rules/shipping.jet.json.inc"
+};
+static const char split_rule[] = {
+#include "rules/split.jet.json.inc"
 };
 
-using Rules = microjet::Program<Pool>;
+// The pool for every rule on the device.
+K_HEAP_DEFINE(rules_heap, 16384);
+
+// The allocator: any type with allocate and deallocate. No base class, no virtual functions.
+// Don't wait: when the heap is full, micro-jet reports MICROJET_ERR_NO_MEMORY.
+struct RulesHeap {
+    void* allocate(std::size_t size) { return k_heap_alloc(&rules_heap, size, K_NO_WAIT); }
+    void deallocate(void* ptr) { k_heap_free(&rules_heap, ptr); }
+};
+using Rules = microjet::Program<RulesHeap>;
 
 int main() {
-    Pool pool;
     {
         // Each rule holds exactly its own size from the pool.
-        Rules shipping = Rules::parse(read_file("shipping.jet.json"), pool);
-        Rules split = Rules::parse(read_file("split.jet.json"), pool);
+        const Rules shipping = Rules::parse({shipping_rule, sizeof shipping_rule});
+        const Rules split = Rules::parse({split_rule, sizeof split_rule});
+        if (!shipping || !split) return -1;
 
         // Runs take chunks from the same pool, and any number can exist at once.
         microjet::Run order(shipping), bill(split);
-        char out[128];
+        char out[64];
         order.set_json(R"({"country": "SE", "orders": [{"price": 120.5, "qty": 2}, {"price": 30, "qty": 1}]})");
-        order.eval();
-        order.outputs_json(out);
-        std::puts(out);   // {"fee":39,"total":271}
+        if (order.eval() == MICROJET_OK && order.outputs_json(out) == MICROJET_OK) printk("%s\n", out);
+        // {"fee":39,"total":271}
 
         bill.set("bill", 100);
         bill.set("people", 4);
-        bill.eval();
-        bill.outputs_json(out);
-        std::puts(out);   // {"share":25}
-    }   // runs and rules give their memory back here
+        if (bill.eval() == MICROJET_OK && bill.outputs_json(out) == MICROJET_OK) printk("%s\n", out);
+        // {"share":25}
+    }   // runs and rules give their memory back here: a rule replaced over the air goes the same way
 
-    std::printf("pool: %zu bytes in use\n", pool.in_use);   // pool: 0 bytes in use
+    sys_memory_stats stats;
+    sys_heap_runtime_stats_get(&rules_heap.heap, &stats);
+    printk("pool: %u bytes in use\n", static_cast<unsigned>(stats.allocated_bytes));   // pool: 0 bytes in use
+    return 0;
 }

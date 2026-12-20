@@ -1,66 +1,46 @@
-#define MICROJET_IMPLEMENTATION   /* in exactly one .c file */
-#include "microjet.h"
-
-#include <regex.h>
-#include <stdio.h>
+#include <zephyr/kernel.h>
+#include <zephyr/drivers/sensor.h>
+#include <microjet/microjet.h>
 #include <string.h>
 
-static size_t read_file(const char* path, char* text, size_t size) {   /* on a device, the rule arrives over the air */
-    FILE* f = fopen(path, "rb");
-    size_t n = f ? fread(text, 1, size - 1, f) : 0;
-    if (f) fclose(f);
-    text[n] = '\0';
-    return n;
-}
+static const char limits_rule[] = {
+#include "rules/limits.jet.json.inc"
+};
 
-/* Copies the next JSON string from *p into out. Use your JSON library instead if you have one. */
-static void next_string(const char** p, char* out, size_t size) {
-    size_t n = 0;
-    const char* s = strchr(*p, '"') + 1;
-    for (; *s != '"'; ++s) {
-        if (*s == '\\') ++s;
-        if (n + 1 < size) out[n++] = *s;
-    }
-    out[n] = '\0';
-    *p = s + 1;
-}
+/* The die temperature. On a board: sensor_channel_get(dev, SENSOR_CHAN_DIE_TEMP, &cpu_temp). */
+static struct sensor_value cpu_temp = {42, 500000};
 
-/* matches(text, regex): the arguments arrive as a JSON array, the result goes back as JSON. */
-static int matches(void* user, const char* args, size_t len, char* result, size_t size) {
-    char text[128], pattern[128];
-    regex_t re;
-    int found;
+/* reading(sensor): the arguments arrive as a JSON array, the result goes back as JSON text. */
+static int reading(void* user, const char* args, size_t len, char* result, size_t size) {
+    static const char cpu[] = "[\"cpu_temp\"]";
     (void)user;
-    (void)len;
-    next_string(&args, text, sizeof text);
-    next_string(&args, pattern, sizeof pattern);
-    if (regcomp(&re, pattern, REG_EXTENDED | REG_NOSUB) != 0) {
-        snprintf(result, size, "bad pattern");
-        return 1; /* nonzero fails the evaluation, with result as the message */
+    if (len != sizeof cpu - 1 || memcmp(args, cpu, len) != 0) {
+        snprintk(result, size, "no sensor %.*s", (int)len, args);
+        return 1;   /* nonzero fails the evaluation, with result as the message */
     }
-    found = regexec(&re, text, 0, NULL, 0) == 0;
-    regfree(&re);
-    snprintf(result, size, "%s", found ? "true" : "false");
+    snprintk(result, size, "%d.%06d", cpu_temp.val1, cpu_temp.val2);
     return 0;
 }
 
-static unsigned char buf[8192];
-static char text[2048];
+/* Signatures are checked when the rule loads: a mismatch is a load error. */
+static const microjet_function functions[] = {{"reading", "string -> double", reading, NULL}};
+
+static unsigned char buf[2048];
+static microjet_program prog;
 
 int main(void) {
-    /* Signatures are checked when the rule loads: a mismatch is a load error. */
-    static const microjet_function functions[] = {{"matches", "string, string -> bool", matches, NULL}};
-    microjet_program prog;
     microjet_problem problem;
-    char out[128];
-    const char* ok = "{\"email\": \" Ada@Example.com \", \"username\": \"ada_l\"}";
-    const char* bad = "{\"email\": \"ada@example\", \"username\": \"Ada L\"}";
-    size_t len = read_file("signup.jet.json", text, sizeof text);
-    if (microjet_load_json_with(&prog, text, len, functions, 1, buf, sizeof buf, &problem) != MICROJET_OK) return 1;
+    char out[64];
 
-    microjet_evaluate_json(&prog, ok, strlen(ok), out, sizeof out);
-    puts(out); /* {"valid":true,"email_ok":true,"username_ok":true} */
-    microjet_evaluate_json(&prog, bad, strlen(bad), out, sizeof out);
-    puts(out); /* {"valid":false,"email_ok":false,"username_ok":false} */
+    if (microjet_load_json_with(&prog, limits_rule, sizeof limits_rule, functions, 1, buf, sizeof buf, &problem) != MICROJET_OK) {
+        return -1;
+    }
+
+    if (microjet_evaluate_json(&prog, "{}", 2, out, sizeof out) == MICROJET_OK) printk("%s\n", out);
+    /* {"alarm":false,"temp":42.5} */
+
+    cpu_temp.val1 = 71;
+    if (microjet_evaluate_json(&prog, "{}", 2, out, sizeof out) == MICROJET_OK) printk("%s\n", out);
+    /* {"alarm":true,"temp":71.5} */
     return 0;
 }
