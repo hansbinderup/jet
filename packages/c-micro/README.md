@@ -30,5 +30,7 @@ if (run.eval() == MICROJET_OK) fan = run.get_int("fan").value_or(0);
 Or install it (`cmake -S . -B build && cmake --install build`) and use
 `find_package(microjet)`. Without CMake, copy `include/microjet/` onto your
 include path and define `MICROJET_IMPLEMENTATION` in one `.c` file before
-including `microjet.h`. Set `-DMICROJET_ERROR_STRINGS=OFF` to leave out the
-error messages and save flash.
+including `microjet.h`. Set `-DMICROJET_PRESET=NUMERIC` (no strings or
+dates) or `MINIMAL` (bool and int only) and `-DMICROJET_ERROR_STRINGS=OFF` to
+save flash; a rule that needs a feature you left out fails to load as
+`unsupported`.

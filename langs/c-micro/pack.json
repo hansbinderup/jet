@@ -25,8 +25,19 @@
     "arg_lazy": "a[{i}]",
     "arg_lambda": "a[{i}]",
     "call": "microjet__op_{id}(vm, {args})",
-    "thunk": "{expr}"
+    "thunk": "{expr}",
+    "op_feature": "    {mask}",
+    "feature_if": "#if {cond}",
+    "feature_endif": "#endif"
   },
+  "features": [
+    {"macro": "MICROJET_DOUBLES", "bit": "MICROJET__F_DOUBLES", "sig": ["double"]},
+    {"macro": "MICROJET_STRINGS", "bit": "MICROJET__F_STRINGS", "sig": ["string"]},
+    {"macro": "MICROJET_LISTS", "bit": "MICROJET__F_LISTS", "sig": ["list", "fn"]},
+    {"macro": "MICROJET_DATES", "bit": "MICROJET__F_DATES",
+     "ops": ["year", "month", "day", "hour", "minute", "second", "weekday", "add_days", "add_months", "days_between",
+             "time_of_string", "date_of_time", "datetime_of_time"]}
+  ],
   "extract": {
     "bool": "{v}.b",
     "int": "{v}.i",

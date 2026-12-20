@@ -44,7 +44,15 @@ micro-jet (`langs/c-micro`) implements a subset of Jet, listed in
 `spec/micro.json`. It only has to implement the overloads listed there, and the
 generator checks that every call whose types it supports resolves to one of
 them. Its conformance runner counts the cases that need more as unsupported.
-`scripts/micro-size.sh` prints how much flash it takes on a few
+
+Its optional features (`MICROJET_DOUBLES`, `MICROJET_STRINGS`, `MICROJET_LISTS`,
+`MICROJET_DATES`) are declared in `langs/c-micro/pack.json`: the generator puts
+every overload whose signature needs one, and its resolve table row, inside
+`#if`. Helpers in `ops.c` that only those overloads use need their own `#if`;
+CI builds every feature off on its own and each preset with `-Werror`, so an
+unused helper shows up there.
+
+`scripts/micro-size.sh` prints how much flash each preset takes on a few
 microcontrollers (CI adds the table to the job summary); keep an eye on it when
 you add to micro-jet.
 

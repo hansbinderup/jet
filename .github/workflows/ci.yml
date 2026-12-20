@@ -103,6 +103,36 @@ jobs:
         if: matrix.cc == 'clang' && matrix.sanitize == 'OFF'
         run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # micro-jet with features left out (MICROJET_DOUBLES=0, ...) and with each preset: the shared
+  # suite must still pass, and every case that needs a missing feature must load as unsupported.
+  c-micro-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        flags:
+          - -DMICROJET_DOUBLES=0
+          - -DMICROJET_STRINGS=0
+          - -DMICROJET_LISTS=0
+          - -DMICROJET_DATES=0
+          - -DMICROJET_HOST_FUNCTIONS=0
+          - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
+          - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python3 generator/generate.py c-micro --line-directives
+      - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON -DCMAKE_C_FLAGS="${{ matrix.flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+      - run: cmake --build build/c-micro --target run-c-micro
+      # The API and wrapper tests use every feature, so only the shared suite runs here.
+      - run: build/c-micro/run-c-micro conformance/cases
+      - name: Build with clang, with and without error strings
+        run: |
+          clang -std=c99 ${{ matrix.flags }} -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+          clang -std=c99 ${{ matrix.flags }} -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+
   python:
     strategy:
       fail-fast: false
