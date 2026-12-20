@@ -28,6 +28,11 @@ a bug in the same terms everywhere:
 On top of that, the C++ fuzzer runs under AddressSanitizer and
 UndefinedBehaviorSanitizer and the Rust one under AddressSanitizer with
 overflow checks, so memory errors, undefined behaviour and panics count too.
+micro-jet's harness also checks it against the C++ runtime: a rule
+micro-jet loads must load there too, a rule micro-jet rejects must be
+rejected there too (unless micro-jet's reason is `unsupported` or a buffer
+that is too small), and when both evaluate the outputs must match. It also evaluates each rule again in a small arena, which must
+fail cleanly or give the same result.
 Every harness registers the same host functions (`limit`, `count_keys`,
 `bad_result`, `boom`), so rules that call them load everywhere.
 
@@ -60,6 +65,7 @@ regression before it starts mutating.
 | Runtime | Harness | Engine | Needs |
 |---|---|---|---|
 | C++ | `cpp/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
+| micro-jet | `c-micro/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
 | JavaScript | `js/fuzz.js` | [Jazzer.js](https://github.com/CodeIntelligenceTesting/jazzer.js) | Node.js 20+ (installed by the script) |
 | Python | `python/fuzz.py` | [Atheris](https://github.com/google/atheris) | `pip install atheris` |
 | C# | `csharp/Program.cs` | [SharpFuzz](https://github.com/Metalnem/sharpfuzz) and libfuzzer-dotnet | .NET 8 SDK, clang (the script installs SharpFuzz and builds libfuzzer-dotnet) |

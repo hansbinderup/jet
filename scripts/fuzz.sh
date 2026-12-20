@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|js|python|csharp|rust> [seconds, default 60]
+# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|js|python|csharp|rust> [seconds, default 60]
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
 # harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lang=${1:?usage: scripts/fuzz.sh <cpp|js|python|csharp|rust> [seconds]}
+lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|js|python|csharp|rust> [seconds]}
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
@@ -29,6 +29,13 @@ case "$lang" in
     CXX=${CXX:-clang++} cmake -S fuzz/cpp -B build/fuzz-cpp >/dev/null
     cmake --build build/fuzz-cpp
     build/fuzz-cpp/fuzz-cpp "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  c-micro)
+    # Checked against the C++ runtime, so generate that too.
+    python3 generator/generate.py cpp >/dev/null
+    CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S fuzz/c-micro -B build/fuzz-c-micro >/dev/null
+    cmake --build build/fuzz-c-micro
+    build/fuzz-c-micro/fuzz-c-micro "${flags[@]}" "$corpus" "$out/seeds"
     ;;
   js)
     npm --prefix fuzz/js install --no-save --no-package-lock --silent
