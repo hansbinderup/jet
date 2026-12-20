@@ -6,23 +6,26 @@
 //   #build            your draft in Form mode      #build=…   a shared rule (form state)
 //   #reference[/id]   the reference
 //   #use[/lang][/id]  use in your app (runtime examples)
+//   #micro[/lang][/id]  micro-jet, Jet on microcontrollers
 
 const view = { current: "docs" };
-const VIEW_TITLES = { play: "Sandbox · Jet", ref: "Reference · Jet", use: "Use in your app · Jet" };
+const VIEW_TITLES = { play: "Sandbox · Jet", ref: "Reference · Jet", use: "Use in your app · Jet", micro: "micro-jet · Jet" };
 
 function go(name, { keepHash = false, ref = "" } = {}) {
   view.current = name;
-  for (const v of ["docs", "play", "ref", "use"]) $(`view-${v}`).hidden = v !== name;
+  for (const v of ["docs", "play", "ref", "use", "micro"]) $(`view-${v}`).hidden = v !== name;
   for (const a of document.querySelectorAll(".nav a")) a.setAttribute("aria-current", a.dataset.view === name ? "page" : "false");
   document.body.dataset.view = name;
   if (name === "ref") reference.scrollTo(ref);
   if (name === "use") runtimes.show(ref);
+  if (name === "micro") micro.show(ref);
   if (name === "docs") docs.show(ref);
   else document.title = VIEW_TITLES[name];
   if (name !== "docs") docs.toggleMenu?.(false);
   if (!keepHash) {
     if (name === "ref") setHash(ref ? `reference/${ref}` : "reference");
     else if (name === "use") setHash(ref ? `use/${ref}` : "use");
+    else if (name === "micro") setHash(ref ? `micro/${ref}` : "micro");
     else if (name === "docs") setHash(ref ? `docs/${ref}` : "");
     else if (name === "play" && sandbox.doc) setHash(sandbox.hash());
   }
@@ -49,6 +52,7 @@ function route() {
   }
   if (h === "reference" || h.startsWith("reference/")) return go("ref", { keepHash: true, ref: h.slice(10) });
   if (h === "use" || h.startsWith("use/")) return go("use", { keepHash: true, ref: h.slice(4) });
+  if (h === "micro" || h.startsWith("micro/")) return go("micro", { keepHash: true, ref: h.slice(6) });
   const ex = EXAMPLES.find((e) => e.id === h);
   if (ex) sandbox.open({ kind: "example", ex });
   else if (!sandbox.doc) sandbox.open({ kind: "draft" });

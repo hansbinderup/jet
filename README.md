@@ -46,7 +46,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 
 - **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
 - **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
-- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M: micro-jet fits in 35 to 68 KB of flash and one buffer you own.
+- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M: micro-jet fits in 35 to 70 KB of flash, in one buffer you own or a pool you choose.
 - **The same answer everywhere.** Every runtime passes one shared conformance suite.
 - **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
 - **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.

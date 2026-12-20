@@ -4,8 +4,9 @@ micro-jet runs Jet rules on devices such as the ESP32 and Cortex-M chips. It
 loads the same `.jet.json` text as every other runtime and gives the same
 results, with three differences that suit firmware:
 
-- **No malloc.** The app passes in every buffer. A rule or an input that needs
-  more space than it has fails with `MICROJET_ERR_NO_MEMORY`; nothing is
+- **No malloc.** The app decides where memory comes from: one fixed buffer,
+  or a heap or pool of its own ([Memory](#memory)). A rule or an input that
+  needs more than it may have fails with `MICROJET_ERR_NO_MEMORY`; nothing is
   written past the end of a buffer.
 - **No recursion.** Parsing, checking and evaluating use loops and explicit
   stacks in those buffers, so the call stack stays small (the tests load and
@@ -16,7 +17,7 @@ results, with three differences that suit firmware:
   so a device never evaluates a rule it can't run the same way as the server.
 
 The core is C99 in one header, `microjet.h`. `microjet.hpp` is a C++17 layer
-over it that needs no exceptions, RTTI or heap.
+over it that needs no exceptions, RTTI, virtual functions or heap.
 
 ## Install
 
@@ -144,7 +145,24 @@ two ways:
 Host functions get their arguments as JSON text and return JSON text, so the
 same applies to them.
 
-## Buffers
+## Memory
+
+micro-jet never calls malloc. You choose where its memory comes from, per
+program:
+
+| | A fixed buffer | A memory pool |
+|---|---|---|
+| Fits | one rule, or a few, on a small device | many rules, or rules replaced while the device runs |
+| Load with | `microjet::parse(text, buf)`, `microjet_load_json` | `Program<Pool>::parse(text)`, `microjet_load_json_alloc` |
+| The program holds | the start of your buffer | exactly its own size from the pool |
+| Runs | the rest of the buffer (one at a time), or an arena you pass | chunks from the pool, any number at once |
+| Too little memory | `MICROJET_ERR_NO_MEMORY` | `MICROJET_ERR_NO_MEMORY`, also past an optional cap |
+| Memory goes back | when you reuse the buffer | when the program or run goes (C++), or `microjet_program_free` and `microjet_end` (C) |
+
+Both give the same results, so you can start with a buffer and move to a pool
+when a device keeps more rules.
+
+### A fixed buffer
 
 micro-jet works in one buffer you pass when loading:
 
@@ -190,6 +208,89 @@ read-only, so to evaluate it in two tasks at once, give the second run an
 arena of its own: `microjet_begin_in(&run, &prog, arena, sizeof arena)`
 (`microjet::Run run(rules, arena)`).
 
+### A memory pool
+
+Any heap or pool works: Zephyr's `k_heap`, FreeRTOS's `pvPortMalloc`, TLSF, a
+`std::pmr` resource, or plain `malloc`. micro-jet only allocates and frees;
+it never reallocates. In C++, an allocator is any type with `allocate` and
+`deallocate`, passed as a template parameter, so there are no virtual
+functions:
+
+```cpp
+#include <microjet/microjet.hpp>
+
+K_HEAP_DEFINE(rules_heap, 32 * 1024);
+
+struct RulesHeap {                     // no state: made as needed
+    void* allocate(std::size_t n) { return k_heap_alloc(&rules_heap, n, K_NO_WAIT); }
+    void deallocate(void* p) { k_heap_free(&rules_heap, p); }
+};
+using Rules = microjet::Program<RulesHeap>;
+
+Rules thermostat = Rules::parse(thermostat_text);
+Rules alarms = Rules::parse(alarms_text);
+
+microjet::Run run(thermostat);         // takes chunks from the same heap
+run.set("temp", 21.5);
+run.eval();
+// the run and the programs give their memory back when they go
+```
+
+A pool with state is passed by reference, and must outlive the programs and
+runs that use it:
+
+```cpp
+struct Pool {
+    k_heap* heap;
+    void* allocate(std::size_t n) { return k_heap_alloc(heap, n, K_NO_WAIT); }
+    void deallocate(void* p) { k_heap_free(heap, p); }
+};
+Pool pool{&rules_heap};
+auto rules = microjet::Program<Pool>::parse(text, pool);
+```
+
+`Program<Pool>` and `Run` are move-only and free what they hold in their
+destructors, so they can live in containers and class members, and swapping in
+a rule that just arrived is an assignment: `thermostat = Rules::parse(new_text);`.
+A program must not move while runs of it exist. `microjet::Pmr` adapts a
+`std::pmr::memory_resource` where the toolchain has one.
+
+In C, describe the allocator once; programs and runs keep a copy:
+
+```c
+static void* heap_alloc(void* user, size_t n) { return k_heap_alloc(user, n, K_NO_WAIT); }
+static void heap_free(void* user, void* p) { k_heap_free(user, p); }
+static const microjet_allocator pool = {heap_alloc, heap_free, &rules_heap, 0};
+
+microjet_program prog;
+microjet_load_json_alloc(&prog, text, len, NULL, 0, &pool, &problem);
+microjet_run run;
+microjet_begin(&run, &prog);           // takes chunks from the program's allocator
+...
+microjet_end(&run);                    // gives them back
+microjet_program_free(&prog);
+```
+
+How it uses the pool:
+
+- **Loading** takes a block of `MICROJET_LOAD_SIZE` bytes (4 KB) and doubles
+  it until the rule fits, then loads once more into a block of exactly the
+  program's size and gives the big one back. A small rule ends up holding
+  well under 1 KB.
+- **Runs** take chunks of `MICROJET_CHUNK_SIZE` bytes (1 KB) as they need
+  them; a list or string bigger than that gets a chunk of its own. Evaluating
+  again, `reset()` and destroying the run give chunks back, so a long-lived
+  run stays flat.
+- **A cap.** `max_bytes` (the last argument of `parse`, or the
+  `microjet_allocator` field) limits what one program, and one run, holds at
+  a time, so one bad rule or input can't drain the pool. Give a run its own
+  cap with `microjet_begin_alloc(&run, &prog, &capped)`.
+- **Fixed-size blocks** (`k_mem_slab`) work if `MICROJET_CHUNK_SIZE` matches
+  the block size, but a list bigger than one block can't be evaluated.
+
+`MICROJET_ALLOCATOR=0` leaves pool support out (about 1.5 KB of flash); the
+`MINIMAL` preset does.
+
 ## Host functions
 
 Functions the app provides work as in the other runtimes: a name, a signature
@@ -213,7 +314,7 @@ The rule calls it as a method on its first argument: `name.shout()`.
 | Status | From | Means |
 |---|---|---|
 | `MICROJET_ERR_LOAD` | loading | The rule is wrong, or `unsupported`. The `microjet_problem` has the code, path, line, column and message, as `validate` gives them in the other runtimes. |
-| `MICROJET_ERR_NO_MEMORY` | loading, evaluating | A buffer you passed in is too small. |
+| `MICROJET_ERR_NO_MEMORY` | loading, evaluating | A buffer you passed in is too small, or the pool is out of memory or past its cap. |
 | `MICROJET_ERR_RUNTIME` | evaluating | Division by zero, overflow, index out of range, a host function failed. |
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
@@ -227,8 +328,8 @@ features on or off on top of it (with the CMake package,
 | Preset (`MICROJET_PRESET`) | Builds in |
 |---|---|
 | `MICROJET_PRESET_FULL` (default) | everything below |
-| `MICROJET_PRESET_NUMERIC` | bool, int, double, records, lists and lambdas, host functions |
-| `MICROJET_PRESET_MINIMAL` | bool, int and records |
+| `MICROJET_PRESET_NUMERIC` | bool, int, double, records, lists and lambdas, host functions, memory pools |
+| `MICROJET_PRESET_MINIMAL` | bool, int and records, in a fixed buffer |
 
 | Flag | Leaves out when 0 |
 |---|---|
@@ -237,6 +338,7 @@ features on or off on top of it (with the CMake package,
 | `MICROJET_LISTS` | list types, list literals, the list methods and lambdas |
 | `MICROJET_DATES` | `time()`, `date()`, `datetime()` and the date methods on int times |
 | `MICROJET_HOST_FUNCTIONS` | functions the app provides |
+| `MICROJET_ALLOCATOR` | memory from a heap or pool (`microjet_load_json_alloc`) |
 | `MICROJET_ERROR_STRINGS` | error messages (codes and positions stay) |
 
 A rule that needs a feature this build leaves out fails to load with the code
@@ -253,10 +355,10 @@ flash its own code takes (`scripts/micro-size.sh`). At this release:
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---|---|---|---|
-| Cortex-M0+ | 66 KB | 54 KB | 37 KB | 34 KB |
-| Cortex-M4F | 68 KB | 57 KB | 39 KB | 35 KB |
-| RISC-V rv32imc (ESP32-C3) | 74 KB | 61 KB | 42 KB | 38 KB |
+| Cortex-M0+ | 68 KB | 56 KB | 37 KB | 34 KB |
+| Cortex-M4F | 70 KB | 58 KB | 39 KB | 35 KB |
+| RISC-V rv32imc (ESP32-C3) | 76 KB | 63 KB | 43 KB | 39 KB |
 
 Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
 which most firmware links already. It has no static data: all the RAM it uses
-is the buffers you pass in.
+is the buffers you pass in, or what it takes from your pool.

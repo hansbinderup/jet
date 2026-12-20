@@ -97,6 +97,9 @@ jobs:
       - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build/c-micro
       - run: ctest --test-dir build/c-micro --output-on-failure
+      - name: The site's micro-jet programs, in C and C++
+        if: matrix.sanitize == 'OFF'
+        run: node demo/check-micro.mjs
       - name: Build without error strings
         run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
       - name: Code size on microcontrollers

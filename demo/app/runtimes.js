@@ -6,6 +6,7 @@ const CODE_KEYWORDS = {
   js: "import|from|export|const|let|var|new|function|return|if|else|for|of|in|try|catch|throw|class|extends|instanceof|typeof|await|async",
   python: "import|from|as|def|return|if|elif|else|for|in|not|and|or|is|try|except|raise|with|class|lambda|pass",
   cpp: "using|namespace|return|if|else|for|while|try|catch|throw|const|auto|int|void|bool|char|struct|class|public|private|static|inline|template|typename",
+  c: "return|if|else|for|while|const|int|void|char|struct|static|sizeof|size_t|unsigned|long|typedef|enum",
   csharp: "using|namespace|new|var|return|if|else|for|foreach|in|while|try|catch|throw|class|record|public|private|static|void|bool|int|long|double|string|object",
   rust: "use|fn|let|mut|pub|struct|enum|impl|match|if|else|for|in|while|loop|return|move|as|dyn|ref|Ok|Err|Some|None",
 };
@@ -13,9 +14,9 @@ const CODE_LITERALS = /^(true|false|null|None|True|False|nullptr|undefined)$/;
 
 /** A small highlighter for the host-language snippets: comments, strings, keywords, numbers, calls. */
 function highlightCode(src, lang) {
-  const comment = lang === "python" ? "#[^\\n]*" : "\\/\\/[^\\n]*";
+  const comment = lang === "python" ? "#[^\\n]*" : lang === "c" ? "\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*" : "\\/\\/[^\\n]*";
   const strings = lang === "js" ? "`(?:[^`\\\\]|\\\\.)*`|" : lang === "csharp" ? '\\$*"""[\\s\\S]*?"""|\\$?' : "";
-  const pre = lang === "cpp" ? "^#\\w+[^\\n]*" : "(?!)";   // #include lines
+  const pre = lang === "cpp" || lang === "c" ? "^#\\w+[^\\n]*" : "(?!)";   // #include lines
   const re = new RegExp(
     `(${comment})|(${strings}f?"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*')|(${pre})` +
     `|\\b(${CODE_KEYWORDS[lang]})\\b|\\b(\\d+(?:\\.\\d+)?)\\b|([A-Za-z_]\\w*)(?=\\s*\\()|\\b([A-Z]\\w*|true|false|null|None|True|False|nullptr)\\b`,

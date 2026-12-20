@@ -100,6 +100,7 @@ const docs = {
         <h2>Try it</h2>
         <a href="#sandbox" class="ext">${icon("flask")}Sandbox</a>
         <a href="#use" class="ext">${icon("code")}Use in your app</a>
+        <a href="#micro" class="ext">${icon("chip")}micro-jet</a>
         <a href="#reference" class="ext">${icon("braces")}Reference</a>
       </div>`;
     $("docs-menu").addEventListener("click", () => this.toggleMenu());
@@ -143,11 +144,12 @@ const docs = {
       <div class="hero">
         <p class="eyebrow">Jet ${esc(SITE.version === "dev" ? "dev" : `v${SITE.version}`)} · language ${esc(SPEC.version)}</p>
         <h1>Readable logic in JSON</h1>
-        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: JavaScript, Python, C++ and .NET give the same answer.</p>
+        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: in the browser, on servers in JavaScript, Python, C++, .NET and Rust, and on microcontrollers with micro-jet. Every one gives the same answer.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#docs/first-rule">${icon("book-open")}Your first rule</a>
           <a class="btn" href="#sandbox">${icon("flask")}Open the sandbox</a>
           <a class="btn" href="#use">${icon("code")}Use in your app</a>
+          <a class="btn" href="#micro">${icon("chip")}On a microcontroller</a>
         </div>
       </div>` : `
       <p class="crumbs">${esc(page.section)}</p>

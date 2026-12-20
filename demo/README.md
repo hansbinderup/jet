@@ -20,6 +20,7 @@ demo/app/*.js             the page's scripts (one module scope, order in build.p
                             sandbox.js     the sandbox: which rule is open, Form / JSON switching, your draft
                             reference.js   the Reference view, rendered from spec/jet.spec.json
                             runtimes.js    the Use in your app view, from demo/runtimes/
+                            micro.js       the micro-jet view, from demo/micro/
                             docs.js        the Docs view and the version picker
                             search.js      site search (Ctrl K, ⌘K or /)
                             main.js        views and routing
@@ -35,9 +36,12 @@ demo/check-docs.mjs       loads every rule shown in the docs; part of npm run te
 demo/runtimes/            the same small programs in JavaScript, Python, C++, C# and Rust, with their rules
 demo/check-runtimes.mjs   runs them all and checks what they print (npm run test:runtime-examples,
                           node demo/check-runtimes.mjs cpp for C++, ... csharp for C#, ... rust for Rust)
+demo/micro/               micro-jet programs in C++ and C (micro.json lists them), using the rules in demo/runtimes/
+demo/check-micro.mjs      builds and runs them, and checks they print what the other runtimes print
+                          (npm run test:micro-examples)
 ```
 
-The page has five views, each with a link of its own:
+The page has six views, each with a link of its own:
 
 * **Docs** (the start page, `#docs/<page>`, `#docs/<page>/<heading>`): the
   guides, the language specification split into one page per section, the
@@ -56,6 +60,10 @@ The page has five views, each with a link of its own:
   steps and a few programs (load and evaluate, your own functions, errors,
   validate) with a JavaScript / Python / C++ / C# picker. Every language does the
   same thing; the choice is remembered.
+* **micro-jet** (`#micro`, `#micro/<lang>`, `#micro/<lang>/<section>`): Jet on
+  microcontrollers. Install, choosing between a fixed buffer and a memory pool,
+  programs in C++ and C (from `demo/micro/`, built and run by CI, using the same
+  rules as Use in your app), and the presets with their flash sizes.
 * **Reference** (`#reference`, `#reference/<function>`): every operator and
   function from `spec/jet.spec.json`, so a new spec entry shows up without
   touching the page.

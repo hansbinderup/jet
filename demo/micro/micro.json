@@ -1,0 +1,82 @@
+{
+  "languages": [
+    { "id": "cpp", "name": "C++", "ext": "cpp" },
+    { "id": "c", "name": "C", "ext": "c" }
+  ],
+  "install": {
+    "cmake": [
+      "include(FetchContent)",
+      "FetchContent_Declare(microjet URL https://github.com/hansbinderup/jet/releases/download/v{version}/jet-micro-{version}.tar.gz)",
+      "FetchContent_MakeAvailable(microjet)",
+      "",
+      "target_link_libraries(app PRIVATE microjet::microjet)"
+    ],
+    "espidf": [
+      "# components/microjet/: microjet.h and microjet.hpp from the release, and microjet.c:",
+      "#   #define MICROJET_IMPLEMENTATION",
+      "#   #include \"microjet.h\"",
+      "idf_component_register(SRCS \"microjet.c\" INCLUDE_DIRS \".\")"
+    ]
+  },
+  "facts": [
+    { "title": "The same rules", "text": "Loads the same .jet.json text as every other runtime and gives the same answers. The programs on this page use the rules from Use in your app." },
+    { "title": "No malloc", "text": "One buffer you own, or a heap or pool you choose. Too little memory is MICROJET_ERR_NO_MEMORY, never a crash." },
+    { "title": "No recursion", "text": "Parsing, checking and evaluating use loops and explicit stacks: a rule nested 95 levels deep runs in a 32 KB stack." },
+    { "title": "C99, one header", "text": "microjet.h, plus microjet.hpp for C++17 without exceptions, RTTI or virtual functions." }
+  ],
+  "memory": [
+    { "title": "A fixed buffer", "for": "One rule, or a few, on a small device.", "points": ["The program sits at the start of the buffer; runs use the rest.", "Fully static: nothing is allocated, ever.", "Size it on a desktop with Program::size() and run_size()."], "scenario": "fixed-buffer" },
+    { "title": "A memory pool", "for": "Many rules, or rules replaced while the device runs.", "points": ["Each program holds exactly its own size from the pool.", "Runs take 1 KB chunks; any number can run at once.", "RAII in C++, an optional cap per program and run."], "scenario": "memory-pool" }
+  ],
+  "presets": {
+    "targets": ["Cortex-M0+", "Cortex-M4F", "RISC-V rv32imc (ESP32-C3)"],
+    "rows": [
+      { "name": "FULL", "has": "Everything except the json type. The default.", "kb": [68, 70, 76] },
+      { "name": "NUMERIC", "has": "bool, int, double, records, lists and lambdas, host functions, memory pools. No strings or dates.", "kb": [56, 58, 63] },
+      { "name": "MINIMAL", "has": "bool, int and records, in a fixed buffer.", "kb": [37, 39, 43] },
+      { "name": "MINIMAL, no error strings", "has": "As MINIMAL, with problem codes and positions but no messages.", "kb": [34, 35, 39] }
+    ],
+    "flags": [
+      ["MICROJET_DOUBLES", "the double type"],
+      ["MICROJET_STRINGS", "the string type and its methods"],
+      ["MICROJET_LISTS", "lists, list methods and lambdas"],
+      ["MICROJET_DATES", "time(), date(), datetime() and the date methods"],
+      ["MICROJET_HOST_FUNCTIONS", "functions the app provides"],
+      ["MICROJET_ALLOCATOR", "memory from a heap or pool"],
+      ["MICROJET_ERROR_STRINGS", "error messages (codes and positions stay)"]
+    ]
+  },
+  "scenarios": [
+    {
+      "id": "fixed-buffer",
+      "title": "One rule in a fixed buffer",
+      "summary": "Load a rule into a buffer you own, then evaluate it as often as you like in the space the program leaves free. Nothing is allocated.",
+      "rules": ["shipping.jet.json"],
+      "same_as": "load-and-evaluate",
+      "prints": ["{\"fee\":39,\"total\":271}", "{\"fee\":0,\"total\":271}"]
+    },
+    {
+      "id": "memory-pool",
+      "title": "Many rules from a memory pool",
+      "summary": "Load rules with memory from your own heap or pool. Each holds exactly its own size, runs take chunks as they need them, and everything goes back when they go.",
+      "rules": ["shipping.jet.json", "split.jet.json"],
+      "prints": ["{\"fee\":39,\"total\":271}", "{\"share\":25}", "pool: 0 bytes in use"]
+    },
+    {
+      "id": "host-functions",
+      "title": "Your own functions",
+      "summary": "Register functions with a signature, as in every runtime. Arguments arrive as a JSON array and the result goes back as JSON, so any JSON library, or none, will do.",
+      "rules": ["signup.jet.json"],
+      "same_as": "host-functions",
+      "prints": ["{\"valid\":true,\"email_ok\":true,\"username_ok\":true}", "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"]
+    },
+    {
+      "id": "errors",
+      "title": "Handle errors",
+      "summary": "Nothing throws. A load error means the rule is wrong: keep running the version you have. A runtime error means these inputs are wrong: the program is fine for the next call.",
+      "rules": ["typo.jet.json", "split.jet.json"],
+      "same_as": "errors",
+      "prints": ["rejected: steps.fee, column 4: unknown name 'totl'", "{\"share\":25}", "failed: division by zero"]
+    }
+  ]
+}
