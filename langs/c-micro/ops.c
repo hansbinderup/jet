@@ -129,8 +129,8 @@ static microjet__val microjet__op_abs_int(microjet__vm* vm, int64_t a) { return 
 static microjet__val microjet__op_abs_double(microjet__vm* vm, double a) { (void)vm; return MICROJET__D(fabs(a)); }
 
 #if MICROJET_DOUBLES
-static double microjet__min_double(double a, double b) { return isnan(a) || isnan(b) ? NAN : (a < b ? a : b); }
-static double microjet__max_double(double a, double b) { return isnan(a) || isnan(b) ? NAN : (a > b ? a : b); }
+static double microjet__min_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (a < b ? a : b); }
+static double microjet__max_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (a > b ? a : b); }
 #endif
 
 // jet:op min_int
@@ -236,7 +236,9 @@ static int64_t microjet__days_from_civil(int64_t y, int64_t m, int64_t d) {
 static int microjet__civil(microjet__vm* vm, int64_t t, const char* what, int64_t out[3]) {
     int64_t z, era, doe, yoe, doy, mp;
     if (t < MICROJET__MIN_TIME || t > MICROJET__MAX_TIME) {
-        microjet__failf(vm, "%s: time %lld is outside years 0000-9999", what, (long long)t);
+        char text[21];
+        microjet__i64(t, text);
+        microjet__failf(vm, "%s: time %s is outside years 0000-9999", what, text);
         return -1;
     }
     z = microjet__fdiv(t, MICROJET__DAY) + 719468;
@@ -348,8 +350,12 @@ static microjet__val microjet__op_concat_list(microjet__vm* vm, const microjet__
 
 // jet:op index
 static microjet__val microjet__op_index(microjet__vm* vm, const microjet__val* xs, int64_t i) {
-    if (i < 0 || i >= MICROJET__LEN(xs))
-        return microjet__failf(vm, "index %lld out of range for list of size %lld", (long long)i, (long long)MICROJET__LEN(xs));
+    if (i < 0 || i >= MICROJET__LEN(xs)) {
+        char a[21], b[21];
+        microjet__i64(i, a);
+        microjet__i64(MICROJET__LEN(xs), b);
+        return microjet__failf(vm, "index %s out of range for list of size %s", a, b);
+    }
     return xs[1 + i];
 }
 
@@ -415,12 +421,20 @@ static microjet__val microjet__op_reverse(microjet__vm* vm, const microjet__val*
 }
 // jet:op take
 static microjet__val microjet__op_take(microjet__vm* vm, const microjet__val* xs, int64_t n) {
-    if (n < 0) return microjet__failf(vm, "take(): negative count %lld", (long long)n);
+    if (n < 0) {
+        char a[21];
+        microjet__i64(n, a);
+        return microjet__failf(vm, "take(): negative count %s", a);
+    }
     return microjet__slice(vm, xs, 0, n < MICROJET__LEN(xs) ? n : MICROJET__LEN(xs));
 }
 // jet:op skip
 static microjet__val microjet__op_skip(microjet__vm* vm, const microjet__val* xs, int64_t n) {
-    if (n < 0) return microjet__failf(vm, "skip(): negative count %lld", (long long)n);
+    if (n < 0) {
+        char a[21];
+        microjet__i64(n, a);
+        return microjet__failf(vm, "skip(): negative count %s", a);
+    }
     if (n > MICROJET__LEN(xs)) n = MICROJET__LEN(xs);
     return microjet__slice(vm, xs, n, MICROJET__LEN(xs) - n);
 }
@@ -548,7 +562,7 @@ static microjet__val microjet__extreme(microjet__vm* vm, const microjet__val* xs
     m = xs[1].d;
     for (k = 1; k <= MICROJET__LEN(xs); ++k) {
         double v = xs[k].d;
-        if (m != m || v != v) m = NAN;
+        if (m != m || v != v) m = (double)NAN;
         else m = max ? (m > v ? m : v) : (m < v ? m : v);
     }
     return MICROJET__D(m);
@@ -715,8 +729,13 @@ static microjet__val microjet__op_substring(microjet__vm* vm, const microjet__va
     const char* d = MICROJET__SDATA(s);
     int64_t n = microjet__code_points(d, MICROJET__SLEN(s));
     size_t a, b;
-    if (start < 0 || end > n || start > end)
-        return microjet__failf(vm, "substring(%lld, %lld) out of range for a string of length %lld", (long long)start, (long long)end, (long long)n);
+    if (start < 0 || end > n || start > end) {
+        char from[21], to[21], len[21];
+        microjet__i64(start, from);
+        microjet__i64(end, to);
+        microjet__i64(n, len);
+        return microjet__failf(vm, "substring(%s, %s) out of range for a string of length %s", from, to, len);
+    }
     a = microjet__byte_offset(d, MICROJET__SLEN(s), start);
     b = microjet__byte_offset(d, MICROJET__SLEN(s), end);
     return microjet__str(vm, d + a, b - a);
@@ -909,9 +928,9 @@ static microjet__val microjet__op_double_of_string(microjet__vm* vm, const micro
 static microjet__val microjet__op_string_of_bool(microjet__vm* vm, int b) { return microjet__str(vm, b ? "true" : "false", b ? 4 : 5); }
 // jet:op string_of_int
 static microjet__val microjet__op_string_of_int(microjet__vm* vm, int64_t i) {
-    char buf[24];
-    int n = snprintf(buf, sizeof buf, "%lld", (long long)i);
-    return microjet__str(vm, buf, (size_t)n);
+    char buf[21];
+    size_t n = microjet__i64(i, buf);
+    return microjet__str(vm, buf, n);
 }
 
 #if MICROJET_DOUBLES && MICROJET_STRINGS

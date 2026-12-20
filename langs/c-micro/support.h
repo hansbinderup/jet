@@ -155,6 +155,25 @@ static microjet__val microjet__fail(microjet__vm* vm, const char* message) {
     return MICROJET__I(0);
 }
 
+/* v as decimal text in buf (room for 21 bytes), without the C library's %lld: embedded printf
+ * often leaves long long out. Returns the length. */
+#if defined(__GNUC__)
+__attribute__((unused))
+#endif
+static size_t microjet__i64(int64_t v, char* buf) {
+    char rev[20];
+    size_t n = 0, k = 0;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    do {
+        rev[n++] = (char)('0' + (int)(u % 10));
+        u /= 10;
+    } while (u);
+    if (v < 0) buf[k++] = '-';
+    while (n) buf[k++] = rev[--n];
+    buf[k] = '\0';
+    return k;
+}
+
 #if MICROJET_DOUBLES || MICROJET_STRINGS || MICROJET_LISTS || MICROJET_DATES
 static microjet__val microjet__failf(microjet__vm* vm, const char* format, ...) {
     vm->failed = 1;

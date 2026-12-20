@@ -1,0 +1,21 @@
+# A west workspace for working on Jet's Zephyr module (zephyr/): its tests, its sample and the
+# site's micro-jet programs, which CI builds the same way.
+#
+#   west init -m https://github.com/hansbinderup/jet jet-workspace
+#   cd jet-workspace && west update
+#   west twister -T jet/zephyr -p native_sim/native/64
+#
+# Apps don't need this file: they list jet as a project in their own west.yml (see
+# docs/languages/micro.md, "Zephyr").
+manifest:
+  self:
+    path: jet
+  projects:
+    - name: zephyr
+      url: https://github.com/zephyrproject-rtos/zephyr
+      revision: v4.5.1
+      import:
+        # Only what native_sim and qemu_cortex_m3 need.
+        name-allowlist:
+          - cmsis
+          - cmsis_6

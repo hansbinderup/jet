@@ -1,0 +1,34 @@
+# micro-jet on Zephyr, with each preset and with single features off, on native_sim and on a
+# Cortex-M3 without an FPU (QEMU). A rule that needs a feature that is left out must load as
+# "unsupported"; everything else must give the same answers as on the host.
+common:
+  tags: jet
+  platform_allow:
+    - native_sim
+    - native_sim/native/64
+    - qemu_cortex_m3
+  integration_platforms:
+    - native_sim/native/64
+tests:
+  jet.micro.full: {}
+  jet.micro.numeric:
+    extra_configs:
+      - CONFIG_JET_MICRO_PRESET_NUMERIC=y
+  jet.micro.minimal:
+    extra_configs:
+      - CONFIG_JET_MICRO_PRESET_MINIMAL=y
+  jet.micro.no_doubles:
+    extra_configs:
+      - CONFIG_JET_MICRO_DOUBLES=n
+  jet.micro.no_strings:
+    extra_configs:
+      - CONFIG_JET_MICRO_STRINGS=n
+  jet.micro.no_lists:
+    extra_configs:
+      - CONFIG_JET_MICRO_LISTS=n
+  jet.micro.no_allocator:
+    extra_configs:
+      - CONFIG_JET_MICRO_ALLOCATOR=n
+  jet.micro.no_error_strings:
+    extra_configs:
+      - CONFIG_JET_MICRO_ERROR_STRINGS=n

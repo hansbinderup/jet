@@ -1,0 +1,101 @@
+# micro-jet, Jet for microcontrollers, as a Zephyr module.
+# Copyright (c) 2026 Hans Binderup. SPDX-License-Identifier: MIT
+
+menuconfig JET_MICRO
+	bool "micro-jet: run Jet rules on the device"
+	select REQUIRES_FULL_LIBC
+	help
+	  micro-jet loads Jet rules (.jet.json, as text) on the device and evaluates them, with no
+	  malloc and no recursion. Include <microjet/microjet.h>, or <microjet/microjet.hpp> for C++.
+
+if JET_MICRO
+
+choice JET_MICRO_PRESET
+	prompt "Features"
+	default JET_MICRO_PRESET_FULL
+	help
+	  Which parts of Jet are built in. A rule that needs a part that is left out fails to load
+	  with the code "unsupported". The options below can turn single features on or off on top
+	  of the preset.
+
+config JET_MICRO_PRESET_FULL
+	bool "Full: everything micro-jet supports"
+
+config JET_MICRO_PRESET_NUMERIC
+	bool "Numeric: no strings or dates"
+
+config JET_MICRO_PRESET_MINIMAL
+	bool "Minimal: bool, int and records"
+
+endchoice
+
+config JET_MICRO_DOUBLES
+	bool "The double type"
+	default y if !JET_MICRO_PRESET_MINIMAL
+	select REQUIRES_FLOAT_PRINTF
+	help
+	  double, and the math on it. On a chip without an FPU this pulls in software floating point.
+	  Writing doubles as text (outputs as JSON, strings) needs printf with floating point.
+
+config JET_MICRO_STRINGS
+	bool "Strings"
+	default y if JET_MICRO_PRESET_FULL
+	help
+	  The string type, its methods, and turning numbers into text and back.
+
+config JET_MICRO_LISTS
+	bool "Lists and lambdas"
+	default y if !JET_MICRO_PRESET_MINIMAL
+	help
+	  list<T>, list literals, the list methods, and map, filter, all, any, count and sort_by.
+
+config JET_MICRO_DATES
+	bool "Dates and times"
+	default y if JET_MICRO_PRESET_FULL
+	help
+	  time(), date(), datetime() and the date methods.
+
+config JET_MICRO_HOST_FUNCTIONS
+	bool "Host functions"
+	default y if !JET_MICRO_PRESET_MINIMAL
+	help
+	  Functions the app provides to its rules, with microjet_load_json_with.
+
+config JET_MICRO_ALLOCATOR
+	bool "Memory from an allocator"
+	default y if !JET_MICRO_PRESET_MINIMAL
+	help
+	  Load and run rules with memory from a pool, such as a k_heap (microjet_load_json_alloc,
+	  Program<Alloc> in C++), as well as from a fixed buffer. For apps with many rules. The app
+	  writes the allocator: two functions over its k_heap.
+
+config JET_MICRO_ERROR_STRINGS
+	bool "Error messages"
+	default y
+	help
+	  Keep the text of load problems and run errors. Turn off to save flash; the codes stay.
+
+config JET_MICRO_CHUNK_SIZE
+	int "Run chunk size"
+	default 1024
+	help
+	  Runs take memory from the allocator in chunks of this many bytes. A list or string bigger
+	  than that gets a chunk of its own. Used only with JET_MICRO_ALLOCATOR.
+
+config JET_MICRO_LOAD_SIZE
+	int "First load block size"
+	default 4096
+	help
+	  The first block micro-jet loads a rule in; it doubles until the rule fits, then the program
+	  keeps exactly its own size. Used only with JET_MICRO_ALLOCATOR.
+
+config JET_MICRO_CPP
+	bool "C++ wrapper"
+	default y if CPP
+	depends on CPP
+	select REQUIRES_FULL_LIBCPP
+	help
+	  <microjet/microjet.hpp>: Program, Run and allocators for C++17. Needs CONFIG_STD_CPP17 or
+	  later.
+
+endif # JET_MICRO
