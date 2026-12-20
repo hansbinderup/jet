@@ -1,0 +1,4190 @@
+@@NOTICE@@
+//
+// micro-jet: Jet for microcontrollers. C99, one header, no malloc, no recursion.
+//
+// It loads the same .jet.json rules as every other Jet runtime and gives the same
+// results, for the subset of Jet listed in spec/micro.json. A rule that needs more
+// fails to load with the problem code "unsupported".
+//
+// In exactly one .c file:
+//
+//   #define MICROJET_IMPLEMENTATION
+//   #include "microjet.h"
+//
+// Loading uses two buffers the app owns: one that keeps the loaded program, and a
+// scratch buffer that is free again when microjet_load_json returns. Evaluating uses one
+// arena, which may be the same memory as the scratch buffer.
+//
+//   static unsigned char program_buf[2048], arena[4096];
+//   microjet_program prog;
+//   microjet_problem problem;
+//   if (microjet_load_json(&prog, text, len, program_buf, sizeof program_buf,
+//                    arena, sizeof arena, &problem) != MICROJET_OK) { ... }
+//
+//   microjet_run run;
+//   microjet_begin(&run, &prog, arena, sizeof arena);
+//   microjet_set_double(&run, microjet_input_index(&prog, "temp"), 21.5);
+//   if (microjet_eval(&run) != MICROJET_OK) { ... microjet_run_error(&run) ... }
+//   int64_t fan;
+//   microjet_get_int(&run, microjet_output_index(&prog, "fan"), &fan);
+//
+// A loaded program is read-only, so several runs (each with its own arena) can
+// evaluate it at once.
+#ifndef MICROJET_H
+#define MICROJET_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The Jet language version this runtime loads. */
+#define MICROJET_VERSION @@VERSION@@
+
+/** Set to 0 to leave every error message out of the build (codes and positions remain). */
+#ifndef MICROJET_ERROR_STRINGS
+#define MICROJET_ERROR_STRINGS 1
+#endif
+
+typedef enum microjet_status {
+    MICROJET_OK = 0,
+    MICROJET_ERR_LOAD,          /* the rule is invalid or unsupported; see the microjet_problem */
+    MICROJET_ERR_NO_MEMORY,     /* a buffer passed in is too small */
+    MICROJET_ERR_RUNTIME,       /* evaluation failed: division by zero, overflow, ... */
+    MICROJET_ERR_INPUT,         /* an input has the wrong type, or the inputs JSON is invalid */
+    MICROJET_ERR_MISSING_INPUT, /* a required input was never set */
+    MICROJET_ERR_TYPE,          /* a setter or getter used for a value of another type */
+    MICROJET_ERR_INDEX          /* no input or output with that index */
+} microjet_status;
+
+typedef enum microjet_type { MICROJET_TYPE_NONE = 0, MICROJET_TYPE_BOOL, MICROJET_TYPE_INT, MICROJET_TYPE_DOUBLE, MICROJET_TYPE_STRING, MICROJET_TYPE_RECORD, MICROJET_TYPE_LIST } microjet_type;
+
+/**
+ * Why a rule failed to load, in the same terms as validate() in the other runtimes: `code`
+ * ("syntax", "unknown_name", "type_mismatch", ..., or "unsupported" for a rule that needs more
+ * than micro-jet has), `path` ("steps.total"), 1-based `line` and `column` in that expression
+ * (0 when there is no position), and with MICROJET_ERROR_STRINGS a message and maybe a hint.
+ */
+typedef struct microjet_problem {
+    char code[24];
+    char path[96];
+    int line;
+    int column;
+    char message[160];
+    char hint[64];
+} microjet_problem;
+
+/** A loaded rule. Its contents live in the program buffer given to microjet_load_json. */
+typedef struct microjet_program {
+    const void* impl_;
+} microjet_program;
+
+/** One evaluation of a program: its inputs, its outputs and its last error. */
+typedef struct microjet_run {
+    const microjet_program* program;
+    /* private */
+    void* slots_;
+    unsigned char* set_;
+    void* stack_;
+    unsigned char* arena_;
+    size_t arena_size_;
+    size_t arena_used_;
+    size_t inputs_end_;
+    int evaluated_;
+#if MICROJET_ERROR_STRINGS
+    char error[128];
+#endif
+} microjet_run;
+
+/**
+ * Load and check a rule from its JSON text. The program lives in `program_buf` afterwards,
+ * which must stay valid while the program is used; `scratch` is only used during the call.
+ * On MICROJET_ERR_LOAD, `problem` (if not NULL) says what is wrong. MICROJET_ERR_NO_MEMORY means one of
+ * the buffers is too small; `problem->path` says which.
+ */
+microjet_status microjet_load_json(microjet_program* program, const char* json, size_t json_len, void* program_buf,
+                       size_t program_size, void* scratch, size_t scratch_size, microjet_problem* problem);
+
+/**
+ * A function the app makes callable from rules, as a method on its first argument:
+ * email.matches('^.+@'). `signature` uses Jet's types: "string, string -> bool". Like the other
+ * runtimes, `fn` gets the arguments as a JSON array (`args`, `args_len` bytes) and writes its
+ * result as JSON into `result`: at most `result_size` bytes, NUL-terminated. It returns 0, or
+ * nonzero to fail the evaluation with `result` as the message.
+ */
+typedef int (*microjet_host_fn)(void* user, const char* args, size_t args_len, char* result, size_t result_size);
+
+typedef struct microjet_function {
+    const char* name;
+    const char* signature;
+    microjet_host_fn fn;
+    void* user;
+} microjet_function;
+
+/* The most room a host function gets for its result (it gets less if the arena has less). */
+#ifndef MICROJET_HOST_RESULT_SIZE
+#define MICROJET_HOST_RESULT_SIZE 1024
+#endif
+
+/**
+ * microjet_load_json, with host functions the rule may call. `functions` must stay valid while
+ * the program is used. A function that is registered wrongly fails the load with the code
+ * "invalid_function".
+ */
+microjet_status microjet_load_json_with(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                        int n_functions, void* program_buf, size_t program_size, void* scratch, size_t scratch_size,
+                                        microjet_problem* problem);
+
+/** Bytes of the program buffer the loaded program uses. */
+size_t microjet_program_size(const microjet_program* program);
+
+/** Bytes of arena microjet_begin needs for this program (inputs JSON needs a little more). */
+size_t microjet_run_size(const microjet_program* program);
+
+int microjet_input_count(const microjet_program* program);
+int microjet_output_count(const microjet_program* program);
+/** Index of the input or output with that name, or -1. Look it up once and keep it. */
+int microjet_input_index(const microjet_program* program, const char* name);
+int microjet_output_index(const microjet_program* program, const char* name);
+const char* microjet_input_name(const microjet_program* program, int index);
+const char* microjet_output_name(const microjet_program* program, int index);
+microjet_type microjet_input_type(const microjet_program* program, int index);
+microjet_type microjet_output_type(const microjet_program* program, int index);
+
+/** Start a run of `program` in `arena`. Inputs start unset. */
+microjet_status microjet_begin(microjet_run* run, const microjet_program* program, void* arena, size_t arena_size);
+
+/** Set inputs. An int may be given for a double input. */
+microjet_status microjet_set_bool(microjet_run* run, int input, int value);
+microjet_status microjet_set_int(microjet_run* run, int input, int64_t value);
+microjet_status microjet_set_double(microjet_run* run, int input, double value);
+/** A string input: `len` bytes of UTF-8, copied into the arena. */
+microjet_status microjet_set_string(microjet_run* run, int input, const char* value, size_t len);
+/**
+ * A field of a record input or output, by its path ("address.zip"): an index for the field
+ * setters and getters, or -1 if there is no such field. `type` (if not NULL) gets its type.
+ */
+int microjet_input_field(const microjet_program* program, int input, const char* path, microjet_type* type);
+int microjet_output_field(const microjet_program* program, int output, const char* path, microjet_type* type);
+/**
+ * Set one field of a record input. The input then counts as set: set every field of it (or
+ * use microjet_set_inputs_json, which checks that every field is there).
+ */
+microjet_status microjet_set_field_bool(microjet_run* run, int input, int field, int value);
+microjet_status microjet_set_field_int(microjet_run* run, int input, int field, int64_t value);
+microjet_status microjet_set_field_double(microjet_run* run, int input, int field, double value);
+/** Set inputs from a JSON object, as the other runtimes take them. Unknown keys are ignored. */
+microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, size_t json_len);
+
+/** Evaluate. Inputs that were not set take their default, or fail with MICROJET_ERR_MISSING_INPUT. */
+microjet_status microjet_eval(microjet_run* run);
+
+/** Read outputs after microjet_eval. An int output may be read as a double. */
+microjet_status microjet_get_bool(const microjet_run* run, int output, int* value);
+microjet_status microjet_get_int(const microjet_run* run, int output, int64_t* value);
+microjet_status microjet_get_double(const microjet_run* run, int output, double* value);
+/** A string output: *value points into the arena (NUL-terminated, valid until the next
+ * microjet_eval or microjet_begin with that arena), *len (if not NULL) gets its length in bytes. */
+microjet_status microjet_get_string(const microjet_run* run, int output, const char** value, size_t* len);
+/** Read one field of a record output (see microjet_output_field). */
+microjet_status microjet_get_field_bool(const microjet_run* run, int output, int field, int* value);
+microjet_status microjet_get_field_int(const microjet_run* run, int output, int field, int64_t* value);
+microjet_status microjet_get_field_double(const microjet_run* run, int output, int field, double* value);
+/**
+ * Write the outputs as a JSON object into `buf`, NUL-terminated. `*len` (if not NULL) gets the
+ * length the text needs, without the NUL, even when it doesn't fit (then MICROJET_ERR_NO_MEMORY).
+ */
+microjet_status microjet_get_outputs_json(const microjet_run* run, char* buf, size_t size, size_t* len);
+
+/**
+ * Everything in one call, like evaluate() in the other runtimes: inputs as a JSON object in,
+ * outputs as a JSON object out (NUL-terminated). On an error `outputs` gets the message instead.
+ */
+microjet_status microjet_evaluate_json(const microjet_program* program, const char* inputs, size_t inputs_len, char* outputs,
+                           size_t outputs_size, void* arena, size_t arena_size);
+
+/** The last error of a run, or "" (always "" without MICROJET_ERROR_STRINGS). */
+const char* microjet_run_error(const microjet_run* run);
+const char* microjet_status_name(microjet_status status);
+/** "steps.total, column 12: unknown name 'qty'", like the load errors of the other runtimes. */
+size_t microjet_problem_format(const microjet_problem* problem, char* buf, size_t size);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* MICROJET_H */
+
+#ifdef MICROJET_IMPLEMENTATION
+#ifndef MICROJET__IMPLEMENTED
+#define MICROJET__IMPLEMENTED
+
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+@@INCLUDE:support.h@@
+@@OPS@@
+
+#define MICROJET__MAX_DEPTH @@MAX_DEPTH@@
+
+/* ------------------------------------------------------------------ generated tables */
+
+typedef struct microjet__binop {
+    const char* token;
+    int prec;
+    int nonassoc;
+} microjet__binop;
+
+static const microjet__binop microjet__binary[] = {
+@@BINARY@@
+};
+static const char* const microjet__unary[] = {@@UNARY@@};
+static const char* const microjet__methods[] = {@@METHODS@@};
+static const char* const microjet__keywords[] = {@@KEYWORDS@@};
+
+enum microjet__op {
+@@OP_ENUM@@
+};
+
+/* Signature of each supported overload, for int to double promotion of its arguments. */
+static const char* const microjet__op_sigs[] = {
+@@OP_SIGS@@
+};
+
+typedef struct microjet__resolved {
+    const char* key;
+    int op;
+    const char* rule;
+    const char* fnret;
+} microjet__resolved;
+
+/* "kind:token(shapes)" -> overload, sorted by key. See generator/resolve.py. */
+static const microjet__resolved microjet__resolve_table[] = {
+@@RESOLVE@@
+};
+
+#define MICROJET__COUNT(a) (sizeof(a) / sizeof((a)[0]))
+
+/* ------------------------------------------------------------------ small helpers */
+
+static int microjet__is_name_start(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
+static int microjet__is_digit(char c) { return c >= '0' && c <= '9'; }
+static int microjet__is_name_char(char c) { return microjet__is_name_start(c) || microjet__is_digit(c); }
+static int microjet__is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+static int microjet__eq(const char* a, size_t alen, const char* b) { return strlen(b) == alen && memcmp(a, b, alen) == 0; }
+
+static int microjet__is_keyword(const char* s, size_t n) {
+    size_t k;
+    for (k = 0; k < MICROJET__COUNT(microjet__keywords); ++k)
+        if (microjet__eq(s, n, microjet__keywords[k])) return 1;
+    return 0;
+}
+
+static int microjet__valid_name(const char* s, size_t n) {
+    size_t i;
+    if (n == 0 || !microjet__is_name_start(s[0])) return 0;
+    for (i = 1; i < n; ++i)
+        if (!microjet__is_name_char(s[i])) return 0;
+    return !microjet__is_keyword(s, n);
+}
+
+/* Types are indexes into a table: 0 is "?" (the item type of an empty list literal), 1-4 are
+ * bool, int, double and string, then the records. A record's fields are laid out flat, nested records
+ * inline, so a record value is one pointer. A list is one pointer too, to its length and items. */
+typedef struct microjet__field {
+    const char* name;
+    int type;
+    int offset; /* in values, from the start of the record */
+} microjet__field;
+
+typedef struct microjet__type {
+    int kind; /* an microjet_type */
+    const char* name;
+    int n_fields;
+    const microjet__field* fields;
+    int size;        /* values the record takes, flattened */
+    const int* flat; /* the type of each of those values: a scalar or a list */
+    int height;      /* how many records and lists its data can nest, capped at MICROJET__MAX_DEPTH */
+} microjet__type;
+
+/* A type id: the low 16 bits pick an entry of the table, the bits above count the list<...>
+ * around it, so list<list<int>> is MICROJET_TYPE_INT + 2 * MICROJET__LIST1. */
+#define MICROJET__LIST1 0x10000
+#define MICROJET__FIRST_RECORD 5
+#define MICROJET__BASE(t) ((t) & 0xFFFF)
+#define MICROJET__DEPTH(t) ((t) >> 16)
+#define MICROJET__NO_TYPE (-1)
+#define MICROJET__FN_TYPE (-2) /* a lambda argument, in the checker */
+
+static int microjet__kind(const microjet__type* types, int t) { return MICROJET__DEPTH(t) ? MICROJET_TYPE_LIST : types[t].kind; }
+static int microjet__el(int t) { return MICROJET__DEPTH(t) ? t - MICROJET__LIST1 : 0; }
+
+/* How many records and lists a value of type t can nest: the converters' stack depth. */
+static int microjet__height(const microjet__type* types, int t) { return MICROJET__DEPTH(t) + types[MICROJET__BASE(t)].height; }
+
+/* A type as text, cut short with "..." if it doesn't fit. */
+static const char* microjet__type_text(const microjet__type* types, int t, char* buf, size_t size) {
+    size_t n = 0;
+    int d = MICROJET__DEPTH(t), k;
+    const char* base = t == MICROJET__FN_TYPE ? "fn" : types[MICROJET__BASE(t)].name;
+    if (t == MICROJET__FN_TYPE) d = 0;
+    for (k = 0; k < d && n < size; ++k) n += (size_t)snprintf(buf + n, size - n, "list<");
+    if (n < size) n += (size_t)snprintf(buf + n, size - n, "%s", base);
+    for (k = 0; k < d && n < size; ++k) n += (size_t)snprintf(buf + n, size - n, ">");
+    if (n >= size && size > 4) memcpy(buf + size - 4, "...", 4);
+    return buf;
+}
+
+static int microjet__type_of(const char* s, size_t n) {
+    if (microjet__eq(s, n, "bool")) return MICROJET_TYPE_BOOL;
+    if (microjet__eq(s, n, "int")) return MICROJET_TYPE_INT;
+    if (microjet__eq(s, n, "double")) return MICROJET_TYPE_DOUBLE;
+    if (microjet__eq(s, n, "string")) return MICROJET_TYPE_STRING;
+    return MICROJET_TYPE_NONE;
+}
+
+/* The smallest type both fit in (int widens to double, "?" fits anything, lists join their
+ * items), or MICROJET__NO_TYPE. Records only fit themselves. */
+static int microjet__join(int a, int b) {
+    if (a == b) return a;
+    if (a < 0 || b < 0) return MICROJET__NO_TYPE;
+    if (MICROJET__BASE(b) == 0 && MICROJET__DEPTH(b) <= MICROJET__DEPTH(a)) return a;
+    if (MICROJET__BASE(a) == 0 && MICROJET__DEPTH(a) <= MICROJET__DEPTH(b)) return b;
+    if (MICROJET__DEPTH(a) != MICROJET__DEPTH(b)) return MICROJET__NO_TYPE;
+    if ((MICROJET__BASE(a) == MICROJET_TYPE_INT && MICROJET__BASE(b) == MICROJET_TYPE_DOUBLE) ||
+        (MICROJET__BASE(a) == MICROJET_TYPE_DOUBLE && MICROJET__BASE(b) == MICROJET_TYPE_INT))
+        return MICROJET__DEPTH(a) * MICROJET__LIST1 + MICROJET_TYPE_DOUBLE;
+    return MICROJET__NO_TYPE;
+}
+
+/* Does a value of type `from` need converting to be a `to`? Only ints (in lists or not) going
+ * where doubles belong do. */
+static int microjet__widens(int from, int to) {
+    return from >= 0 && to >= 0 && MICROJET__BASE(from) == MICROJET_TYPE_INT && MICROJET__BASE(to) == MICROJET_TYPE_DOUBLE;
+}
+
+static void microjet__copy(char* dst, size_t size, const char* src, size_t n) {
+    if (size == 0) return;
+    if (n >= size) n = size - 1;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
+/* ------------------------------------------------------------------ JSON
+ * The text is checked once up front without recursion (a bit per nesting level says object or
+ * array), so the readers after it can assume well-formed JSON and stay small. */
+
+#define MICROJET__JSON_MAX_DEPTH 512
+
+static int microjet__hex4(const char* s, uint32_t* out) {
+    uint32_t v = 0;
+    int k;
+    for (k = 0; k < 4; ++k) {
+        char c = s[k];
+        v <<= 4;
+        if (c >= '0' && c <= '9') v |= (uint32_t)(c - '0');
+        else if (c >= 'a' && c <= 'f') v |= (uint32_t)(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') v |= (uint32_t)(c - 'A' + 10);
+        else return 0;
+    }
+    *out = v;
+    return 1;
+}
+
+/* Checks a JSON string starting at s[*i] == '"'; leaves *i after the closing quote. */
+static int microjet__json_scan_string(const char* s, size_t n, size_t* i) {
+    size_t k = *i + 1;
+    for (;;) {
+        unsigned char c;
+        if (k >= n) return 0;
+        c = (unsigned char)s[k];
+        if (c == '"') break;
+        if (c < 0x20) return 0;
+        if (c == '\\') {
+            char e;
+            if (k + 1 >= n) return 0;
+            e = s[k + 1];
+            if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+                k += 2;
+            } else if (e == 'u') {
+                uint32_t cp, lo;
+                if (k + 6 > n || !microjet__hex4(s + k + 2, &cp)) return 0;
+                k += 6;
+                if (cp >= 0xDC00 && cp <= 0xDFFF) return 0;
+                if (cp >= 0xD800 && cp <= 0xDBFF) {
+                    if (k + 6 > n || s[k] != '\\' || s[k + 1] != 'u' || !microjet__hex4(s + k + 2, &lo)) return 0;
+                    if (lo < 0xDC00 || lo > 0xDFFF) return 0;
+                    k += 6;
+                }
+            } else {
+                return 0;
+            }
+        } else if (c < 0x80) {
+            ++k;
+        } else {
+            /* UTF-8: no overlong forms, no surrogates, nothing past U+10FFFF */
+            size_t len = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC2 ? 2 : 0;
+            unsigned char c1;
+            size_t m;
+            if (len == 0 || c > 0xF4 || k + len > n) return 0;
+            c1 = (unsigned char)s[k + 1];
+            if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 > 0x9F) || (c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 > 0x8F))
+                return 0;
+            for (m = 1; m < len; ++m)
+                if (((unsigned char)s[k + m] & 0xC0) != 0x80) return 0;
+            k += len;
+        }
+    }
+    *i = k + 1;
+    return 1;
+}
+
+static int microjet__json_scan_number(const char* s, size_t n, size_t* i) {
+    size_t k = *i;
+    if (k < n && s[k] == '-') ++k;
+    if (k >= n || !microjet__is_digit(s[k])) return 0;
+    if (s[k] == '0') ++k;
+    else
+        while (k < n && microjet__is_digit(s[k])) ++k;
+    if (k < n && s[k] == '.') {
+        ++k;
+        if (k >= n || !microjet__is_digit(s[k])) return 0;
+        while (k < n && microjet__is_digit(s[k])) ++k;
+    }
+    if (k < n && (s[k] == 'e' || s[k] == 'E')) {
+        ++k;
+        if (k < n && (s[k] == '+' || s[k] == '-')) ++k;
+        if (k >= n || !microjet__is_digit(s[k])) return 0;
+        while (k < n && microjet__is_digit(s[k])) ++k;
+    }
+    *i = k;
+    return 1;
+}
+
+/* 0 if `s` is one valid JSON value (with surrounding whitespace), else -1. */
+static int microjet__json_check(const char* s, size_t n) {
+    unsigned char kinds[MICROJET__JSON_MAX_DEPTH / 8];
+    size_t i = 0;
+    int depth = 0;
+    enum { VALUE, KEY, AFTER } state = VALUE;
+    for (;;) {
+        while (i < n && microjet__is_space(s[i])) ++i;
+        if (state == VALUE) {
+            char c;
+            if (i >= n) return -1;
+            c = s[i];
+            if (c == '{' || c == '[') {
+                if (depth >= MICROJET__JSON_MAX_DEPTH) return -1;
+                if (c == '{') kinds[depth / 8] |= (unsigned char)(1u << (depth % 8));
+                else kinds[depth / 8] &= (unsigned char)~(1u << (depth % 8));
+                ++depth;
+                ++i;
+                while (i < n && microjet__is_space(s[i])) ++i;
+                if (i < n && s[i] == (c == '{' ? '}' : ']')) {
+                    ++i;
+                    --depth;
+                    state = AFTER;
+                } else {
+                    state = c == '{' ? KEY : VALUE;
+                }
+            } else if (c == '"') {
+                if (!microjet__json_scan_string(s, n, &i)) return -1;
+                state = AFTER;
+            } else if (c == '-' || microjet__is_digit(c)) {
+                if (!microjet__json_scan_number(s, n, &i)) return -1;
+                state = AFTER;
+            } else if (n - i >= 4 && (memcmp(s + i, "true", 4) == 0 || memcmp(s + i, "null", 4) == 0)) {
+                i += 4;
+                state = AFTER;
+            } else if (n - i >= 5 && memcmp(s + i, "false", 5) == 0) {
+                i += 5;
+                state = AFTER;
+            } else {
+                return -1;
+            }
+        } else if (state == KEY) {
+            if (i >= n || s[i] != '"' || !microjet__json_scan_string(s, n, &i)) return -1;
+            while (i < n && microjet__is_space(s[i])) ++i;
+            if (i >= n || s[i] != ':') return -1;
+            ++i;
+            state = VALUE;
+        } else {
+            int object;
+            if (depth == 0) return i == n ? 0 : -1;
+            object = (kinds[(depth - 1) / 8] >> ((depth - 1) % 8)) & 1;
+            if (i < n && s[i] == ',') {
+                ++i;
+                state = object ? KEY : VALUE;
+            } else if (i < n && s[i] == (object ? '}' : ']')) {
+                ++i;
+                --depth;
+            } else {
+                return -1;
+            }
+        }
+    }
+}
+
+/* A reader over checked JSON. */
+typedef struct microjet__jr {
+    const char* s;
+    size_t n;
+    size_t i;
+} microjet__jr;
+
+static char microjet__jr_peek(microjet__jr* r) {
+    while (r->i < r->n && microjet__is_space(r->s[r->i])) ++r->i;
+    return r->i < r->n ? r->s[r->i] : '\0';
+}
+
+/* At a string: its raw text between the quotes. */
+static void microjet__jr_string(microjet__jr* r, const char** raw, size_t* len) {
+    size_t start;
+    microjet__jr_peek(r);
+    start = ++r->i;
+    while (r->s[r->i] != '"') r->i += r->s[r->i] == '\\' ? 2 : 1;
+    *raw = r->s + start;
+    *len = r->i - start;
+    ++r->i;
+}
+
+static void microjet__jr_skip(microjet__jr* r) {
+    char c = microjet__jr_peek(r);
+    const char* raw;
+    size_t len;
+    if (c == '"') {
+        microjet__jr_string(r, &raw, &len);
+    } else if (c == '{' || c == '[') {
+        int depth = 0;
+        do {
+            c = r->s[r->i];
+            if (c == '"') {
+                microjet__jr_string(r, &raw, &len);
+                continue;
+            }
+            if (c == '{' || c == '[') ++depth;
+            else if (c == '}' || c == ']') --depth;
+            ++r->i;
+        } while (depth > 0);
+    } else {
+        while (r->i < r->n && !strchr(",}] \t\r\n", r->s[r->i])) ++r->i;
+    }
+}
+
+/* Inside an object (after '{' or a value): the next key, leaving the reader at its value; 0 at '}'. */
+static int microjet__jr_member(microjet__jr* r, const char** key, size_t* key_len) {
+    if (microjet__jr_peek(r) == ',') ++r->i;
+    if (microjet__jr_peek(r) == '}') {
+        ++r->i;
+        return 0;
+    }
+    microjet__jr_string(r, key, key_len);
+    microjet__jr_peek(r);
+    ++r->i; /* ':' */
+    microjet__jr_peek(r);
+    return 1;
+}
+
+/* Inside an array (after '[' or a value): 1 if another element follows, 0 at ']'. */
+static int microjet__jr_element(microjet__jr* r) {
+    if (microjet__jr_peek(r) == ',') ++r->i;
+    if (microjet__jr_peek(r) == ']') {
+        ++r->i;
+        return 0;
+    }
+    return 1;
+}
+
+static size_t microjet__utf8(char* out, uint32_t cp) {
+    if (cp < 0x80) {
+        out[0] = (char)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (char)(0xC0 | (cp >> 6));
+        out[1] = (char)(0x80 | (cp & 0x3F));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (char)(0xE0 | (cp >> 12));
+        out[1] = (char)(0x80 | ((cp >> 6) & 0x3F));
+        out[2] = (char)(0x80 | (cp & 0x3F));
+        return 3;
+    }
+    out[0] = (char)(0xF0 | (cp >> 18));
+    out[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    out[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    out[3] = (char)(0x80 | (cp & 0x3F));
+    return 4;
+}
+
+/* Decodes the raw text of a checked JSON string into `out` (never longer than `len`). */
+static size_t microjet__json_decode(const char* raw, size_t len, char* out) {
+    size_t i = 0, o = 0;
+    while (i < len) {
+        char c = raw[i++];
+        uint32_t cp, lo;
+        if (c != '\\') {
+            out[o++] = c;
+            continue;
+        }
+        c = raw[i++];
+        switch (c) {
+        case 'b': out[o++] = '\b'; break;
+        case 'f': out[o++] = '\f'; break;
+        case 'n': out[o++] = '\n'; break;
+        case 'r': out[o++] = '\r'; break;
+        case 't': out[o++] = '\t'; break;
+        case 'u':
+            microjet__hex4(raw + i, &cp);
+            i += 4;
+            if (cp >= 0xD800 && cp <= 0xDBFF) {
+                microjet__hex4(raw + i + 2, &lo);
+                i += 6;
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+            }
+            o += microjet__utf8(out + o, cp);
+            break;
+        default: out[o++] = c; break;
+        }
+    }
+    return o;
+}
+
+/* ------------------------------------------------------------------ loader state */
+
+enum microjet__name_kind { MICROJET__INPUT = 1, MICROJET__STEP = 2, MICROJET__TYPE = 3 };
+
+typedef struct microjet__name {
+    const char* s; /* decoded, NUL-terminated */
+    size_t len;
+    int kind;
+    int type;  /* MICROJET_TYPE_NONE until checked */
+    int slot;
+    int index; /* into the step list, for steps */
+} microjet__name;
+
+enum microjet__tok_kind { MICROJET__T_INT, MICROJET__T_DOUBLE, MICROJET__T_STR, MICROJET__T_IDENT, MICROJET__T_KEYWORD, MICROJET__T_PUNCT, MICROJET__T_EOF };
+
+typedef struct microjet__tok {
+    unsigned char kind;
+    uint32_t pos;
+    uint32_t len;
+} microjet__tok;
+
+enum microjet__node_kind {
+    MICROJET__N_INT, MICROJET__N_DOUBLE, MICROJET__N_STR, MICROJET__N_BOOL, MICROJET__N_LIST, MICROJET__N_NAME, MICROJET__N_FIELD, MICROJET__N_CALL,
+    MICROJET__N_INDEX, MICROJET__N_UNARY, MICROJET__N_BINARY, MICROJET__N_COND,
+    MICROJET__N_THEN,   /* marker: condition done, then-branch follows */
+    MICROJET__N_ELSE,   /* marker: then-branch done, else-branch follows */
+    MICROJET__N_LAZY,   /* marker: left side of && or || done */
+    MICROJET__N_LAMBDA_BEGIN, MICROJET__N_LAMBDA
+};
+
+/* The parser writes nodes in post-order (children before parents), with markers where the code
+ * needs a jump. The checker then makes one forward pass over them with a type stack. */
+typedef struct microjet__node {
+    unsigned char kind;
+    unsigned char argc;
+    uint32_t pos; /* for errors */
+    uint32_t at;  /* the text of a literal, name or operator */
+    uint32_t len;
+} microjet__node;
+
+typedef struct microjet__step {
+    int name;
+    const char* src;
+    size_t src_len;
+    microjet__node* nodes;
+    int n_nodes;
+    int* deps; /* step indexes, ascending */
+    int n_deps;
+    int state;
+    int iter;
+} microjet__step;
+
+typedef struct microjet__in {
+    const char* name;
+    int type;
+    int slot;
+    int32_t default_pc; /* -1: required */
+} microjet__in;
+
+typedef struct microjet__out {
+    const char* name;
+    int type;
+    int slot;
+} microjet__out;
+
+/* A host function, its signature parsed. */
+typedef struct microjet__host {
+    const microjet_function* f;
+    int n_params;
+    const int* params;
+    int ret; /* MICROJET__NO_TYPE: its signature uses a type micro-jet doesn't have */
+} microjet__host;
+
+typedef struct microjet__prog {
+    const microjet__host* hosts;
+    int n_hosts;
+    const microjet__type* types;
+    int n_types;
+    int n_inputs;
+    int n_outputs;
+    int n_slots;
+    int max_stack;
+    uint32_t main_pc;
+    uint32_t code_len;
+    const unsigned char* code;
+    const microjet__in* inputs;
+    const microjet__out* outputs;
+    size_t size;
+} microjet__prog;
+
+/* Instructions: one byte, then operands. Jumps are absolute 16-bit code offsets. */
+enum microjet__ins {
+    MICROJET__I_RET, MICROJET__I_TRUE, MICROJET__I_FALSE, MICROJET__I_CONST_I, MICROJET__I_CONST_D, MICROJET__I_LOAD, MICROJET__I_STORE,
+    MICROJET__I_JUMP, MICROJET__I_JUMP_IF_FALSE, MICROJET__I_AND, MICROJET__I_OR, MICROJET__I_TO_DOUBLE, MICROJET__I_CALL, MICROJET__I_NOP,
+    MICROJET__I_FIELD,     /* record on the stack -> the value of one of its fields */
+    MICROJET__I_FIELD_REF, /* record on the stack -> a record inside it */
+    MICROJET__I_LIST,      /* the top n values -> a list of them */
+    /* A lambda call such as xs.map(x => x * 2) is a loop:
+     *     ITER_BEGIN kind          xs -> xs, i, acc
+     *   loop:
+     *     ITER_NEXT slot, end      the lambda's parameter = xs[i], or jump to end
+     *     ...body...               -> xs, i, acc, result
+     *     ITER_STEP kind, loop     fold the result into acc, i + 1, jump back
+     *   end:
+     *     ITER_END kind, ints      xs, i, acc -> the call's result */
+    MICROJET__I_ITER_BEGIN, MICROJET__I_ITER_NEXT, MICROJET__I_ITER_STEP, MICROJET__I_ITER_END,
+    MICROJET__I_CONST_S, /* blob offset, next pc: a string literal stored in the code, 8-byte aligned */
+    MICROJET__I_HOST     /* function index, argc: call a host function */
+};
+
+enum microjet__iter { MICROJET__IT_MAP, MICROJET__IT_FILTER, MICROJET__IT_ALL, MICROJET__IT_ANY, MICROJET__IT_COUNT, MICROJET__IT_SORT_BY };
+
+/* A lambda parameter in scope while its body is checked. */
+typedef struct microjet__lam {
+    const char* s;
+    size_t len;
+    int type;
+    int slot;
+} microjet__lam;
+
+typedef struct microjet__ld {
+    microjet__arena prog;
+    microjet__arena tmp;
+    microjet_problem* problem;
+    microjet_status status;
+
+    microjet__type* types; /* bool, int, double, then the records */
+    int n_types;
+    microjet__name* names; /* types, inputs, then steps */
+    int n_names;
+    int n_inputs;
+    microjet__step* steps;
+    int n_steps;
+    microjet__in* inputs;
+    microjet__prog* out;
+    const microjet_function* functions;
+    int n_functions;
+    microjet__host* hosts;
+    int n_hosts;
+    int first_lambda_slot; /* after the inputs and steps */
+    int n_lambda_slots;
+    microjet__lam* lams; /* the lambdas around the expression being checked, innermost last */
+    int n_lams;
+    char type_text[3][96];
+
+    /* the expression being parsed or checked */
+    const char* text;
+    size_t text_len;
+    char where[96];
+    int constant; /* checking an input default: names are not allowed */
+
+    microjet__tok* toks;
+    int n_toks;
+    int ti;
+    microjet__node* nodes;
+    int n_nodes;
+    int depth;
+    uint32_t rpos;
+    int rargc;
+
+    unsigned char* code;
+    size_t code_len;
+    size_t code_cap;
+    int height;
+    int max_height;
+} microjet__ld;
+
+/* ------------------------------------------------------------------ problems */
+
+static int microjet__vfail(microjet__ld* ld, const char* code, long pos, const char* hint, const char* format, va_list args) {
+    microjet_problem* p = ld->problem;
+    ld->status = MICROJET_ERR_LOAD;
+    if (!p) return -1;
+    microjet__copy(p->code, sizeof p->code, code, strlen(code));
+    microjet__copy(p->path, sizeof p->path, ld->where, strlen(ld->where));
+    p->line = p->column = 0;
+    if (pos >= 0 && ld->text) {
+        size_t at = (size_t)pos < ld->text_len ? (size_t)pos : ld->text_len, k, line_start = 0;
+        p->line = 1;
+        for (k = 0; k < at; ++k)
+            if (ld->text[k] == '\n') {
+                ++p->line;
+                line_start = k + 1;
+            }
+        p->column = (int)(at - line_start) + 1;
+    }
+#if MICROJET_ERROR_STRINGS
+    vsnprintf(p->message, sizeof p->message, format, args);
+    microjet__copy(p->hint, sizeof p->hint, hint ? hint : "", hint ? strlen(hint) : 0);
+#else
+    (void)format;
+    (void)args;
+    (void)hint;
+    p->message[0] = p->hint[0] = '\0';
+#endif
+    return -1;
+}
+
+static int microjet__fail_at(microjet__ld* ld, const char* code, long pos, const char* format, ...) {
+    va_list args;
+    int r;
+    va_start(args, format);
+    r = microjet__vfail(ld, code, pos, NULL, format, args);
+    va_end(args);
+    return r;
+}
+
+static int microjet__fail_hint(microjet__ld* ld, const char* code, long pos, const char* hint, const char* format, ...) {
+    va_list args;
+    int r;
+    va_start(args, format);
+    r = microjet__vfail(ld, code, pos, hint, format, args);
+    va_end(args);
+    return r;
+}
+
+static int microjet__no_memory(microjet__ld* ld, const char* which) {
+    ld->status = MICROJET_ERR_NO_MEMORY;
+    if (ld->problem) {
+        microjet__copy(ld->problem->code, sizeof ld->problem->code, "no_memory", 9);
+        microjet__copy(ld->problem->path, sizeof ld->problem->path, which, strlen(which));
+        ld->problem->line = ld->problem->column = 0;
+#if MICROJET_ERROR_STRINGS
+        snprintf(ld->problem->message, sizeof ld->problem->message, "the %s is too small for this rule", which);
+#else
+        ld->problem->message[0] = '\0';
+#endif
+        ld->problem->hint[0] = '\0';
+    }
+    return -1;
+}
+
+static void* microjet__tmp(microjet__ld* ld, size_t n) {
+    void* p = microjet__alloc(&ld->tmp, n ? n : 1);
+    if (!p) microjet__no_memory(ld, "scratch buffer");
+    return p;
+}
+
+static void microjet__set_where(microjet__ld* ld, const char* section, const char* name, size_t len) {
+    size_t n = strlen(section);
+    microjet__copy(ld->where, sizeof ld->where, section, n);
+    if (name && n + 1 < sizeof ld->where) {
+        ld->where[n] = '.';
+        microjet__copy(ld->where + n + 1, sizeof ld->where - n - 1, name, len);
+    }
+    ld->text = NULL;
+    ld->text_len = 0;
+}
+
+/* "did you mean 'x'?": the closest name within an edit distance of a third of its length. */
+typedef struct microjet__suggest {
+    const char* name;
+    size_t len;
+    size_t limit;
+    const char* best;
+    size_t best_len;
+    size_t best_d;
+    size_t* rows;
+} microjet__suggest;
+
+static void microjet__suggest_begin(microjet__ld* ld, microjet__suggest* sg, const char* name, size_t len) {
+    sg->name = name;
+    sg->len = len;
+    sg->best = NULL;
+    sg->best_len = 0;
+    sg->rows = NULL;
+    if (len < 2) return;
+    sg->limit = len / 3 > 1 ? len / 3 : 1;
+    if (sg->limit > len - 1) sg->limit = len - 1;
+    sg->best_d = sg->limit + 1;
+    sg->rows = (size_t*)microjet__alloc(&ld->tmp, 2 * (len + 1) * sizeof(size_t)); /* no hint if it doesn't fit */
+}
+
+static int microjet__less(const char* a, size_t an, const char* b, size_t bn) {
+    int c = memcmp(a, b, an < bn ? an : bn);
+    return c < 0 || (c == 0 && an < bn);
+}
+
+static void microjet__suggest_add(microjet__suggest* sg, const char* c, size_t cn) {
+    size_t *prev, *cur, i, j, d;
+    if (!sg->rows) return;
+    /* distance from candidate (rows) to name: rows over name length */
+    prev = sg->rows;
+    cur = sg->rows + sg->len + 1;
+    for (j = 0; j <= sg->len; ++j) prev[j] = j;
+    for (i = 1; i <= cn; ++i) {
+        size_t* t;
+        cur[0] = i;
+        for (j = 1; j <= sg->len; ++j) {
+            size_t a = prev[j] + 1, b = cur[j - 1] + 1, s = prev[j - 1] + (c[i - 1] == sg->name[j - 1] ? 0 : 1);
+            cur[j] = a < b ? (a < s ? a : s) : (b < s ? b : s);
+        }
+        t = prev;
+        prev = cur;
+        cur = t;
+    }
+    d = prev[sg->len];
+    if (d < sg->best_d || (d == sg->best_d && sg->best && microjet__less(c, cn, sg->best, sg->best_len))) {
+        sg->best = c;
+        sg->best_len = cn;
+        sg->best_d = d;
+    }
+}
+
+/* Writes the hint into `buf`; returns buf, or NULL when there is no suggestion. */
+static const char* microjet__suggest_end(microjet__suggest* sg, char* buf, size_t size) {
+    if (!sg->best) return NULL;
+    snprintf(buf, size, "did you mean '%.*s'?", (int)sg->best_len, sg->best);
+    return buf;
+}
+
+/* ------------------------------------------------------------------ lexer */
+
+static const char* const microjet__punct_base[] = {"=>", "(", ")", "[", "]", ",", ".", "?", ":"};
+
+/* Length of the longest punctuation token at s, or 0. */
+static size_t microjet__punct(const char* s, size_t n) {
+    size_t best = 0, k;
+    for (k = 0; k < MICROJET__COUNT(microjet__punct_base) + MICROJET__COUNT(microjet__binary) + MICROJET__COUNT(microjet__unary); ++k) {
+        const char* p = k < MICROJET__COUNT(microjet__punct_base) ? microjet__punct_base[k]
+                        : k < MICROJET__COUNT(microjet__punct_base) + MICROJET__COUNT(microjet__binary) ? microjet__binary[k - MICROJET__COUNT(microjet__punct_base)].token
+                                                                                : microjet__unary[k - MICROJET__COUNT(microjet__punct_base) - MICROJET__COUNT(microjet__binary)];
+        size_t len = strlen(p);
+        if (microjet__is_name_start(p[0])) continue;
+        if (len > best && len <= n && memcmp(s, p, len) == 0) best = len;
+    }
+    return best;
+}
+
+/* Tokenizes text[start, end) (positions stay relative to the whole text). With out == NULL it
+ * only counts. Returns the number of tokens including the end token, or -1. */
+static int microjet__lex(microjet__ld* ld, size_t start, size_t end, microjet__tok* out) {
+    const char* s = ld->text;
+    size_t i = start;
+    int count = 0;
+#define MICROJET__AT(k) ((k) < end ? s[k] : '\0')
+#define MICROJET__PUSH(kind_, from, to)                    \
+    do {                                             \
+        if (out) {                                   \
+            out[count].kind = (unsigned char)(kind_); \
+            out[count].pos = (uint32_t)(from);       \
+            out[count].len = (uint32_t)((to) - (from)); \
+        }                                            \
+        ++count;                                     \
+    } while (0)
+    while (i < end) {
+        char c = s[i];
+        size_t from = i, p;
+        if (microjet__is_space(c)) {
+            ++i;
+            continue;
+        }
+        if (microjet__is_digit(c)) {
+            int dbl = 0;
+            while (microjet__is_digit(MICROJET__AT(i))) ++i;
+            if (MICROJET__AT(i) == '.' && microjet__is_digit(MICROJET__AT(i + 1))) {
+                dbl = 1;
+                ++i;
+                while (microjet__is_digit(MICROJET__AT(i))) ++i;
+            }
+            if (MICROJET__AT(i) == 'e' || MICROJET__AT(i) == 'E') {
+                size_t j = i + 1;
+                if (MICROJET__AT(j) == '+' || MICROJET__AT(j) == '-') ++j;
+                if (microjet__is_digit(MICROJET__AT(j))) {
+                    dbl = 1;
+                    i = j;
+                    while (microjet__is_digit(MICROJET__AT(i))) ++i;
+                }
+            }
+            if (microjet__is_name_start(MICROJET__AT(i)))
+                return microjet__fail_at(ld, "syntax", (long)from, "invalid number '%.*s%c'", (int)(i - from), s + from, MICROJET__AT(i));
+            if (i - from > 1 && s[from] == '0' && microjet__is_digit(s[from + 1]))
+                return microjet__fail_at(ld, "syntax", (long)from, "invalid number '%.*s' (leading zero)", (int)(i - from), s + from);
+            if (dbl) {
+                char buf[64];
+                double d;
+                if (i - from < sizeof buf) {
+                    memcpy(buf, s + from, i - from);
+                    buf[i - from] = '\0';
+                    d = strtod(buf, NULL);
+                } else {
+                    d = HUGE_VAL; /* a literal this long is out of range or rounds; refuse it */
+                    {
+                        size_t k = from, nz = 0;
+                        for (; k < i && s[k] != 'e' && s[k] != 'E'; ++k) nz += s[k] != '0' && s[k] != '.';
+                        if (nz == 0) d = 0;
+                    }
+                    if (d != 0) return microjet__fail_at(ld, "unsupported", (long)from, "micro-jet does not support number literals this long");
+                }
+                if (!isfinite(d))
+                    return microjet__fail_at(ld, "syntax", (long)from, "double literal out of range: %.*s", (int)(i - from), s + from);
+            } else {
+                int64_t v = 0;
+                size_t k;
+                for (k = from; k < i; ++k) {
+                    v = v * 10 + (s[k] - '0');
+                    if (v > ((int64_t)1 << 53) - 1)
+                        return microjet__fail_at(ld, "syntax", (long)from, "integer literal out of range: %.*s", (int)(i - from), s + from);
+                }
+            }
+            MICROJET__PUSH(dbl ? MICROJET__T_DOUBLE : MICROJET__T_INT, from, i);
+            continue;
+        }
+        if (microjet__is_name_start(c)) {
+            while (microjet__is_name_char(MICROJET__AT(i))) ++i;
+            MICROJET__PUSH(microjet__is_keyword(s + from, i - from) ? MICROJET__T_KEYWORD : MICROJET__T_IDENT, from, i);
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            ++i;
+            for (;;) {
+                char ch;
+                if (i >= end) return microjet__fail_at(ld, "syntax", (long)from, "unterminated string");
+                ch = s[i];
+                if (ch == c) {
+                    ++i;
+                    break;
+                }
+                if (ch != '\\') {
+                    ++i;
+                    continue;
+                }
+                {
+                    char e = MICROJET__AT(i + 1);
+                    size_t epos = i;
+                    i += 2;
+                    if (e == '\\' || e == '\'' || e == '"' || e == 'n' || e == 't' || e == 'r') continue;
+                    if (e == 'u') {
+                        size_t j = i;
+                        uint32_t cp = 0;
+                        int digits = 0, ok = MICROJET__AT(j) == '{';
+                        if (ok) {
+                            ++j;
+                            while (digits < 7) {
+                                char h = MICROJET__AT(j);
+                                int v = microjet__is_digit(h) ? h - '0' : (h >= 'a' && h <= 'f') ? h - 'a' + 10 : (h >= 'A' && h <= 'F') ? h - 'A' + 10 : -1;
+                                if (v < 0) break;
+                                cp = cp * 16 + (uint32_t)v;
+                                ++j;
+                                ++digits;
+                            }
+                            ok = digits >= 1 && digits <= 6 && MICROJET__AT(j) == '}' && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
+                        }
+                        if (!ok) return microjet__fail_at(ld, "syntax", (long)epos, "invalid \\u escape, expected \\u{XXXX}");
+                        i = j + 1;
+                        continue;
+                    }
+                    if (e) return microjet__fail_at(ld, "syntax", (long)epos, "invalid escape '\\%c'", e);
+                    return microjet__fail_at(ld, "syntax", (long)epos, "invalid escape '\\'");
+                }
+            }
+            MICROJET__PUSH(MICROJET__T_STR, from, i);
+            continue;
+        }
+        p = microjet__punct(s + i, end - i);
+        if (!p) return microjet__fail_at(ld, "syntax", (long)from, "unexpected character '%c'", c);
+        i += p;
+        MICROJET__PUSH(MICROJET__T_PUNCT, from, i);
+    }
+    MICROJET__PUSH(MICROJET__T_EOF, end, end);
+    return count;
+#undef MICROJET__AT
+#undef MICROJET__PUSH
+}
+
+/* ------------------------------------------------------------------ parser
+ * Precedence climbing, like the other runtimes, but with an explicit stack of frames instead of
+ * recursive calls. Each frame is one of the parse functions, resumed at `state` when the frame it
+ * called returns; `depth` counts nesting exactly as the recursive versions do. */
+
+enum { MICROJET__F_EXPR, MICROJET__F_BINARY, MICROJET__F_UNARY, MICROJET__F_POSTFIX, MICROJET__F_ARGS };
+
+typedef struct microjet__frame {
+    unsigned char fn;
+    unsigned char state;
+    int depth;
+    int32_t a, b, c;
+} microjet__frame;
+
+static const microjet__tok* microjet__peek(microjet__ld* ld, int off) {
+    int k = ld->ti + off;
+    return &ld->toks[k < ld->n_toks ? k : ld->n_toks - 1];
+}
+
+static const microjet__tok* microjet__next(microjet__ld* ld) {
+    const microjet__tok* t = microjet__peek(ld, 0);
+    if (ld->ti < ld->n_toks) ++ld->ti;
+    return t;
+}
+
+static int microjet__is_op(microjet__ld* ld, const microjet__tok* t, const char* text) {
+    return (t->kind == MICROJET__T_PUNCT || t->kind == MICROJET__T_KEYWORD) && microjet__eq(ld->text + t->pos, t->len, text);
+}
+
+static int microjet__accept(microjet__ld* ld, const char* text) {
+    if (!microjet__is_op(ld, microjet__peek(ld, 0), text)) return 0;
+    ++ld->ti;
+    return 1;
+}
+
+static const char* microjet__tok_text(microjet__ld* ld, const microjet__tok* t, int* len) {
+    if (t->kind == MICROJET__T_EOF) {
+        *len = 17;
+        return "end of expression";
+    }
+    *len = (int)t->len;
+    return ld->text + t->pos;
+}
+
+static int microjet__expect(microjet__ld* ld, const char* text) {
+    const microjet__tok* t;
+    const char* found;
+    int len;
+    if (microjet__accept(ld, text)) return 0;
+    t = microjet__peek(ld, 0);
+    found = microjet__tok_text(ld, t, &len);
+    return microjet__fail_at(ld, "syntax", (long)t->pos, "expected '%s' but found '%.*s'", text, len, found);
+}
+
+static const microjet__binop* microjet__binary_info(microjet__ld* ld, const microjet__tok* t) {
+    size_t k;
+    if (t->kind != MICROJET__T_PUNCT && t->kind != MICROJET__T_KEYWORD) return NULL;
+    for (k = 0; k < MICROJET__COUNT(microjet__binary); ++k)
+        if (microjet__eq(ld->text + t->pos, t->len, microjet__binary[k].token)) return &microjet__binary[k];
+    return NULL;
+}
+
+static int microjet__is_unary(microjet__ld* ld, const microjet__tok* t) {
+    size_t k;
+    if (t->kind != MICROJET__T_PUNCT && t->kind != MICROJET__T_KEYWORD) return 0;
+    for (k = 0; k < MICROJET__COUNT(microjet__unary); ++k)
+        if (microjet__eq(ld->text + t->pos, t->len, microjet__unary[k])) return 1;
+    return 0;
+}
+
+static int microjet__deeper(microjet__ld* ld, uint32_t pos) {
+    if (++ld->depth > MICROJET__MAX_DEPTH)
+        return microjet__fail_at(ld, "syntax", (long)pos, "expression is nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH);
+    return 0;
+}
+
+static void microjet__emit_node(microjet__ld* ld, int kind, uint32_t pos, uint32_t at, uint32_t len, int argc) {
+    microjet__node* n = &ld->nodes[ld->n_nodes++];
+    n->kind = (unsigned char)kind;
+    n->pos = pos;
+    n->at = at;
+    n->len = len;
+    n->argc = (unsigned char)(argc > 255 ? 255 : argc);
+}
+
+static int microjet__unexpected(microjet__ld* ld, const microjet__tok* t) {
+    int len;
+    const char* text = microjet__tok_text(ld, t, &len);
+    if (t->kind == MICROJET__T_EOF) return microjet__fail_at(ld, "syntax", (long)t->pos, "unexpected end of expression");
+    return microjet__fail_at(ld, "syntax", (long)t->pos, "unexpected '%.*s'", len, text);
+}
+
+/* Parses text[start, end) into ld->nodes (allocated by the caller, two per token). */
+static int microjet__parse(microjet__ld* ld, size_t start, size_t end) {
+    microjet__frame* fr;
+    int sp = 0, cap, count;
+    size_t mark = ld->tmp.used;
+
+    count = microjet__lex(ld, start, end, NULL);
+    if (count < 0) return -1;
+    ld->nodes = (microjet__node*)microjet__tmp(ld, (size_t)count * 2 * sizeof(microjet__node));
+    if (!ld->nodes) return -1;
+    mark = ld->tmp.used; /* tokens and frames are dropped after parsing; nodes stay */
+    ld->toks = (microjet__tok*)microjet__tmp(ld, (size_t)count * sizeof(microjet__tok));
+    if (!ld->toks) return -1;
+    microjet__lex(ld, start, end, ld->toks);
+    ld->n_toks = count;
+    ld->ti = 0;
+    ld->n_nodes = 0;
+    ld->depth = 0;
+    /* Each level of nesting takes at most four frames (expr, binary, postfix, args), and every
+     * level but the first takes a token. */
+    cap = 4 * ((count < MICROJET__MAX_DEPTH ? count : MICROJET__MAX_DEPTH) + 2);
+    fr = (microjet__frame*)microjet__tmp(ld, (size_t)cap * sizeof(microjet__frame));
+    if (!fr) return -1;
+
+#define MICROJET__CALL(fn_, a_)                                                     \
+    do {                                                                      \
+        if (sp == cap)                                                        \
+            return microjet__fail_at(ld, "syntax", (long)microjet__peek(ld, 0)->pos,      \
+                               "expression is nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH); \
+        fr[sp].fn = (fn_);                                                    \
+        fr[sp].state = 0;                                                     \
+        fr[sp].a = (a_);                                                      \
+        ++sp;                                                                 \
+    } while (0)
+#define MICROJET__RETURN()         \
+    do {                     \
+        ld->depth = f->depth; \
+        --sp;                \
+    } while (0)
+
+    MICROJET__CALL(MICROJET__F_EXPR, 0);
+    while (sp > 0) {
+        microjet__frame* f = &fr[sp - 1];
+        const microjet__tok* t;
+        switch (f->fn) {
+        case MICROJET__F_EXPR:
+            switch (f->state) {
+            case 0:
+                f->depth = ld->depth;
+                t = microjet__peek(ld, 0);
+                if (microjet__deeper(ld, t->pos)) return -1;
+                if (microjet__accept(ld, "if")) {
+                    f->a = (int32_t)t->pos;
+                    f->state = 1;
+                    MICROJET__CALL(MICROJET__F_EXPR, 0);
+                } else {
+                    f->state = 10;
+                    MICROJET__CALL(MICROJET__F_BINARY, 1);
+                }
+                break;
+            case 1:
+                microjet__emit_node(ld, MICROJET__N_THEN, ld->rpos, 0, 0, 0);
+                if (microjet__expect(ld, "then")) return -1;
+                f->state = 2;
+                MICROJET__CALL(MICROJET__F_EXPR, 0);
+                break;
+            case 2:
+                microjet__emit_node(ld, MICROJET__N_ELSE, 0, 0, 0, 0);
+                if (microjet__expect(ld, "else")) return -1;
+                f->state = 3;
+                MICROJET__CALL(MICROJET__F_EXPR, 0);
+                break;
+            case 3:
+            case 12:
+                microjet__emit_node(ld, MICROJET__N_COND, (uint32_t)f->a, 0, 0, 3);
+                ld->rpos = (uint32_t)f->a;
+                MICROJET__RETURN();
+                break;
+            case 10:
+                if (microjet__accept(ld, "?")) {
+                    f->a = ld->rpos;
+                    microjet__emit_node(ld, MICROJET__N_THEN, ld->rpos, 0, 0, 0);
+                    f->state = 11;
+                    MICROJET__CALL(MICROJET__F_EXPR, 0);
+                } else {
+                    MICROJET__RETURN();
+                }
+                break;
+            case 11:
+                microjet__emit_node(ld, MICROJET__N_ELSE, 0, 0, 0, 0);
+                if (microjet__expect(ld, ":")) return -1;
+                f->state = 12;
+                MICROJET__CALL(MICROJET__F_EXPR, 0);
+                break;
+            }
+            break;
+
+        case MICROJET__F_BINARY: /* a: min precedence, b: position of the left side, c: operator token */
+            switch (f->state) {
+            case 0:
+                f->depth = ld->depth;
+                f->state = 1;
+                MICROJET__CALL(MICROJET__F_UNARY, 0);
+                break;
+            case 1:
+                f->b = ld->rpos;
+                f->state = 2;
+                break;
+            case 2: {
+                const microjet__binop* info;
+                t = microjet__peek(ld, 0);
+                info = microjet__binary_info(ld, t);
+                if (!info || info->prec < f->a) {
+                    ld->rpos = (uint32_t)f->b;
+                    MICROJET__RETURN();
+                    break;
+                }
+                ++ld->ti;
+                if (microjet__deeper(ld, t->pos)) return -1;
+                f->c = ld->ti - 1;
+                if (microjet__is_op(ld, t, "&&") || microjet__is_op(ld, t, "||")) microjet__emit_node(ld, MICROJET__N_LAZY, t->pos, t->pos, t->len, 0);
+                f->state = 3;
+                MICROJET__CALL(MICROJET__F_BINARY, info->prec + 1);
+                break;
+            }
+            case 3: {
+                const microjet__binop *info, *next;
+                t = &ld->toks[f->c];
+                microjet__emit_node(ld, MICROJET__N_BINARY, t->pos, t->pos, t->len, 2);
+                f->b = t->pos;
+                info = microjet__binary_info(ld, t);
+                next = microjet__binary_info(ld, microjet__peek(ld, 0));
+                if (info->nonassoc && next && next->prec == info->prec) {
+                    const microjet__tok* nt = microjet__peek(ld, 0);
+                    return microjet__fail_at(ld, "syntax", (long)nt->pos, "'%.*s' and '%.*s' do not chain; use parentheses or &&",
+                                       (int)t->len, ld->text + t->pos, (int)nt->len, ld->text + nt->pos);
+                }
+                f->state = 2;
+                break;
+            }
+            }
+            break;
+
+        case MICROJET__F_UNARY: /* c: operator token */
+            if (f->state == 0) {
+                f->depth = ld->depth;
+                t = microjet__peek(ld, 0);
+                if (microjet__is_unary(ld, t)) {
+                    ++ld->ti;
+                    if (microjet__deeper(ld, t->pos)) return -1;
+                    f->c = ld->ti - 1;
+                    f->state = 1;
+                    MICROJET__CALL(MICROJET__F_UNARY, 0);
+                } else {
+                    f->fn = MICROJET__F_POSTFIX; /* tail call; postfix saves the same depth */
+                }
+            } else {
+                t = &ld->toks[f->c];
+                microjet__emit_node(ld, MICROJET__N_UNARY, t->pos, t->pos, t->len, 1);
+                ld->rpos = t->pos;
+                MICROJET__RETURN();
+            }
+            break;
+
+        case MICROJET__F_POSTFIX: /* a: position of the expression so far, b: name token or '[' position, c: count */
+            switch (f->state) {
+            case 0:
+                f->depth = ld->depth;
+                t = microjet__next(ld);
+                f->a = t->pos;
+                f->state = 1;
+                switch (t->kind) {
+                case MICROJET__T_INT: microjet__emit_node(ld, MICROJET__N_INT, t->pos, t->pos, t->len, 0); break;
+                case MICROJET__T_DOUBLE: microjet__emit_node(ld, MICROJET__N_DOUBLE, t->pos, t->pos, t->len, 0); break;
+                case MICROJET__T_STR: microjet__emit_node(ld, MICROJET__N_STR, t->pos, t->pos, t->len, 0); break;
+                case MICROJET__T_IDENT:
+                    if (microjet__is_op(ld, microjet__peek(ld, 0), "(")) {
+                        /* f(a, b) is the same call as a.f(b) */
+                        f->b = ld->ti - 1;
+                        f->state = 20;
+                        MICROJET__CALL(MICROJET__F_ARGS, 0);
+                    } else {
+                        microjet__emit_node(ld, MICROJET__N_NAME, t->pos, t->pos, t->len, 0);
+                    }
+                    break;
+                case MICROJET__T_KEYWORD:
+                    if (microjet__is_op(ld, t, "true") || microjet__is_op(ld, t, "false")) microjet__emit_node(ld, MICROJET__N_BOOL, t->pos, t->pos, t->len, 0);
+                    else return microjet__unexpected(ld, t);
+                    break;
+                case MICROJET__T_PUNCT:
+                    if (microjet__is_op(ld, t, "(")) {
+                        f->state = 30;
+                        MICROJET__CALL(MICROJET__F_EXPR, 0);
+                    } else if (microjet__is_op(ld, t, "[")) {
+                        f->b = t->pos;
+                        f->c = 0;
+                        if (microjet__accept(ld, "]")) {
+                            microjet__emit_node(ld, MICROJET__N_LIST, t->pos, 0, 0, 0);
+                        } else {
+                            f->state = 40;
+                            MICROJET__CALL(MICROJET__F_EXPR, 0);
+                        }
+                    } else {
+                        return microjet__unexpected(ld, t);
+                    }
+                    break;
+                default: return microjet__unexpected(ld, t);
+                }
+                break;
+            case 20:
+                t = &ld->toks[f->b];
+                if (ld->rargc == 0)
+                    return microjet__fail_at(ld, "invalid_call", (long)t->pos, "'%.*s' needs at least one argument", (int)t->len, ld->text + t->pos);
+                microjet__emit_node(ld, MICROJET__N_CALL, t->pos, t->pos, t->len, ld->rargc);
+                f->a = t->pos;
+                f->state = 1;
+                break;
+            case 30:
+                if (microjet__expect(ld, ")")) return -1;
+                f->a = ld->rpos;
+                f->state = 1;
+                break;
+            case 40:
+                ++f->c;
+                if (microjet__accept(ld, ",")) {
+                    MICROJET__CALL(MICROJET__F_EXPR, 0);
+                    break;
+                }
+                if (microjet__expect(ld, "]")) return -1;
+                microjet__emit_node(ld, MICROJET__N_LIST, (uint32_t)f->b, 0, (uint32_t)f->c, (int)f->c);
+                f->a = f->b;
+                f->state = 1;
+                break;
+            case 21:
+                t = &ld->toks[f->b];
+                microjet__emit_node(ld, MICROJET__N_CALL, t->pos, t->pos, t->len, ld->rargc);
+                f->a = t->pos;
+                f->state = 1;
+                break;
+            case 50:
+                if (microjet__expect(ld, "]")) return -1;
+                microjet__emit_node(ld, MICROJET__N_INDEX, (uint32_t)f->b, 0, 0, 2);
+                f->a = f->b;
+                f->state = 1;
+                break;
+            case 1:
+                t = microjet__peek(ld, 0);
+                if (microjet__is_op(ld, t, ".") || microjet__is_op(ld, t, "["))
+                    if (microjet__deeper(ld, t->pos)) return -1;
+                if (microjet__accept(ld, ".")) {
+                    const microjet__tok* name = microjet__next(ld);
+                    if (name->kind != MICROJET__T_IDENT) {
+                        int len;
+                        const char* text = microjet__tok_text(ld, name, &len);
+                        return microjet__fail_at(ld, "syntax", (long)name->pos, "expected a name after '.' but found '%.*s'", len, text);
+                    }
+                    if (microjet__is_op(ld, microjet__peek(ld, 0), "(")) {
+                        f->b = ld->ti - 1;
+                        f->state = 21;
+                        MICROJET__CALL(MICROJET__F_ARGS, 1); /* the receiver is argument 0 */
+                    } else {
+                        microjet__emit_node(ld, MICROJET__N_FIELD, name->pos, name->pos, name->len, 1);
+                        f->a = name->pos;
+                    }
+                } else if (microjet__accept(ld, "[")) {
+                    f->b = t->pos;
+                    f->state = 50;
+                    MICROJET__CALL(MICROJET__F_EXPR, 0);
+                } else {
+                    ld->rpos = (uint32_t)f->a;
+                    MICROJET__RETURN();
+                }
+                break;
+            }
+            break;
+
+        case MICROJET__F_ARGS: /* a: arguments so far, b: lambda position */
+            switch (f->state) {
+            case 0:
+                f->depth = ld->depth;
+                if (microjet__expect(ld, "(")) return -1;
+                if (microjet__accept(ld, ")")) {
+                    ld->rargc = (int)f->a;
+                    MICROJET__RETURN();
+                    break;
+                }
+                f->state = 1;
+                break;
+            case 1:
+                t = microjet__peek(ld, 0);
+                if (t->kind == MICROJET__T_IDENT && microjet__is_op(ld, microjet__peek(ld, 1), "=>")) {
+                    ld->ti += 2;
+                    microjet__emit_node(ld, MICROJET__N_LAMBDA_BEGIN, t->pos, t->pos, t->len, (int)f->a);
+                    f->b = t->pos;
+                    f->state = 2;
+                } else {
+                    f->state = 3;
+                }
+                MICROJET__CALL(MICROJET__F_EXPR, 0);
+                break;
+            case 2:
+                microjet__emit_node(ld, MICROJET__N_LAMBDA, (uint32_t)f->b, 0, 0, 1);
+                /* fall through */
+            case 3:
+                ++f->a;
+                if (microjet__accept(ld, ",")) {
+                    f->state = 1;
+                    break;
+                }
+                if (microjet__expect(ld, ")")) return -1;
+                ld->rargc = (int)f->a;
+                MICROJET__RETURN();
+                break;
+            }
+            break;
+        }
+    }
+#undef MICROJET__CALL
+#undef MICROJET__RETURN
+    if (microjet__peek(ld, 0)->kind != MICROJET__T_EOF) return microjet__unexpected(ld, microjet__peek(ld, 0));
+    ld->tmp.used = mark;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ code */
+
+static int microjet__emit(microjet__ld* ld, const void* bytes, size_t n) {
+    if (ld->code_cap - ld->code_len < n) return microjet__no_memory(ld, "program buffer");
+    memcpy(ld->code + ld->code_len, bytes, n);
+    ld->code_len += n;
+    if (ld->code_len > 0xFFFF) return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support rules this large");
+    return 0;
+}
+
+static int microjet__emit1(microjet__ld* ld, int ins) {
+    unsigned char b = (unsigned char)ins;
+    return microjet__emit(ld, &b, 1);
+}
+
+static int microjet__emit_u16(microjet__ld* ld, int ins, unsigned v) {
+    unsigned char b[3];
+    b[0] = (unsigned char)ins;
+    b[1] = (unsigned char)(v & 0xFF);
+    b[2] = (unsigned char)(v >> 8);
+    return microjet__emit(ld, b, 3);
+}
+
+static void microjet__patch_u16(microjet__ld* ld, size_t at, size_t target) {
+    ld->code[at + 1] = (unsigned char)(target & 0xFF);
+    ld->code[at + 2] = (unsigned char)(target >> 8);
+}
+
+static void microjet__grow(microjet__ld* ld, int by) {
+    ld->height += by;
+    if (ld->height > ld->max_height) ld->max_height = ld->height;
+}
+
+/* ------------------------------------------------------------------ checker
+ * One forward pass over the post-order nodes: a stack of value types mirrors the stack the
+ * evaluator will have, and the code is written as the types are checked. */
+
+typedef struct microjet__tv {
+    int type;
+    uint32_t pos;
+    int aux; /* MICROJET__FN_TYPE: the type the lambda returns */
+} microjet__tv;
+
+typedef struct microjet__ctl {
+    size_t jump;    /* the jump to patch */
+    size_t reserve; /* COND: four bytes for converting the then-branch; lambdas: the loop's start */
+    int height;
+    int iter; /* lambdas: a microjet__iter */
+    const microjet__resolved* resolved;
+} microjet__ctl;
+
+static int microjet__unsupported(microjet__ld* ld, uint32_t pos, const char* what) {
+    return microjet__fail_at(ld, "unsupported", (long)pos, "micro-jet does not support %s yet", what);
+}
+
+static int microjet__find_name(microjet__ld* ld, const char* s, size_t n) {
+    int k;
+    for (k = 0; k < ld->n_names; ++k)
+        if (ld->names[k].len == n && memcmp(ld->names[k].s, s, n) == 0) return k;
+    return -1;
+}
+
+static const microjet__resolved* microjet__lookup(const char* key) {
+    size_t lo = 0, hi = MICROJET__COUNT(microjet__resolve_table);
+    while (lo < hi) {
+        size_t mid = (lo + hi) / 2;
+        int c = strcmp(microjet__resolve_table[mid].key, key);
+        if (c == 0) return &microjet__resolve_table[mid];
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return NULL;
+}
+
+static int microjet__method_supported(const char* name, size_t n) {
+    size_t k;
+    for (k = 0; k < MICROJET__COUNT(microjet__resolve_table); ++k) {
+        const char* key = microjet__resolve_table[k].key;
+        if (strncmp(key, "method:", 7) == 0 && strncmp(key + 7, name, n) == 0 && key[7 + n] == '(') return 1;
+    }
+    return 0;
+}
+
+/* Inputs and steps by name; record names are not values. */
+static int microjet__find_value(microjet__ld* ld, const char* s, size_t n) {
+    int k = microjet__find_name(ld, s, n);
+    return k >= 0 && ld->names[k].kind == MICROJET__TYPE ? -1 : k;
+}
+
+static const char* microjet__tn(microjet__ld* ld, int which, int t) {
+    return microjet__type_text(ld->types, t, ld->type_text[which], sizeof ld->type_text[which]);
+}
+
+/* A result rule's or signature's type text, such as "list<int>"; MICROJET__NO_TYPE if micro-jet
+ * has no such type. */
+static int microjet__type_from(const char* s, size_t n) {
+    int lists = 0, t;
+    while (n > 6 && strncmp(s, "list<", 5) == 0 && s[n - 1] == '>') {
+        s += 5;
+        n -= 6;
+        ++lists;
+    }
+    t = microjet__type_of(s, n);
+    return t == MICROJET_TYPE_NONE ? MICROJET__NO_TYPE : t + lists * MICROJET__LIST1;
+}
+
+/* list<t>, unless that nests too deeply. */
+static int microjet__list_of(microjet__ld* ld, int t, int* out) {
+    if (MICROJET__DEPTH(t) + 2 > MICROJET__MAX_DEPTH)
+        return microjet__fail_at(ld, "invalid_program", -1, "list type is nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH);
+    *out = t + MICROJET__LIST1;
+    return 0;
+}
+
+/* The shape of a type in resolve keys: see generator/resolve.py. */
+static const char* microjet__shape(microjet__ld* ld, int t, char* buf, size_t size) {
+    int el = microjet__el(t);
+    if (t == MICROJET__FN_TYPE) return "fn";
+    if (MICROJET__DEPTH(t) == 0) return ld->types[t].kind == MICROJET_TYPE_RECORD ? "*" : ld->types[t].name;
+    if (MICROJET__DEPTH(el) == 0 && ld->types[el].kind != MICROJET_TYPE_RECORD) snprintf(buf, size, "list<%s>", ld->types[el].name);
+    else snprintf(buf, size, "list<*>");
+    return buf;
+}
+
+/* Converts the value `offset` places below the top of the stack from type `from` to `to`. */
+static int microjet__emit_widen(microjet__ld* ld, int from, int to, int offset) {
+    unsigned char b[4];
+    if (!microjet__widens(from, to)) return 0;
+    b[0] = MICROJET__I_TO_DOUBLE;
+    b[1] = (unsigned char)(offset & 0xFF);
+    b[2] = (unsigned char)(offset >> 8);
+    b[3] = (unsigned char)MICROJET__DEPTH(from);
+    return microjet__emit(ld, b, 4);
+}
+
+/* Parameter `i` of a signature such as "int, list<double> -> bool", as a type. */
+static int microjet__param_type(const char* sig, int i) {
+    const char* p = sig;
+    size_t n = 0;
+    int depth = 0;
+    while (i > 0 && *p) {
+        depth += *p == '<';
+        depth -= *p == '>';
+        if (*p == ',' && depth == 0) --i;
+        ++p;
+    }
+    while (*p == ' ') ++p;
+    depth = 0;
+    while (p[n] && !(depth == 0 && (p[n] == ',' || p[n] == ' '))) {
+        depth += p[n] == '<';
+        depth -= p[n] == '>';
+        ++n;
+    }
+    return microjet__type_from(p, n);
+}
+
+/* A built-in method (0), a host function (1, *host is its index), unknown_method, or
+ * unsupported for a method micro-jet leaves out. */
+static int microjet__check_method(microjet__ld* ld, const char* tok, size_t tok_len, uint32_t pos, int* host) {
+    size_t m;
+    int k;
+    *host = -1;
+    for (m = 0; m < MICROJET__COUNT(microjet__methods); ++m)
+        if (microjet__eq(tok, tok_len, microjet__methods[m])) break;
+    if (m == MICROJET__COUNT(microjet__methods)) {
+        microjet__suggest sg;
+        char hint[64];
+        size_t mark = ld->tmp.used;
+        const char* h;
+        for (k = 0; k < ld->n_hosts; ++k)
+            if (microjet__eq(tok, tok_len, ld->hosts[k].f->name)) {
+                *host = k;
+                return 1;
+            }
+        microjet__suggest_begin(ld, &sg, tok, tok_len);
+        for (m = 0; m < MICROJET__COUNT(microjet__methods); ++m) microjet__suggest_add(&sg, microjet__methods[m], strlen(microjet__methods[m]));
+        for (k = 0; k < ld->n_hosts; ++k) microjet__suggest_add(&sg, ld->hosts[k].f->name, strlen(ld->hosts[k].f->name));
+        h = microjet__suggest_end(&sg, hint, sizeof hint);
+        ld->tmp.used = mark;
+        return microjet__fail_hint(ld, "unknown_method", (long)pos, h, "unknown method '%.*s'", (int)tok_len, tok);
+    }
+    if (!microjet__method_supported(tok, tok_len))
+        return microjet__fail_at(ld, "unsupported", (long)pos, "micro-jet does not support '%.*s' yet", (int)tok_len, tok);
+    return 0;
+}
+
+/* The resolve table's entry for a call with these argument types, or NULL. */
+static const microjet__resolved* microjet__find_call(microjet__ld* ld, const char* kind, const char* tok, size_t tok_len, const microjet__tv* args, int argc) {
+    char key[128], shape[32];
+    size_t n;
+    int k;
+    n = (size_t)snprintf(key, sizeof key, "%s:%.*s(", kind, (int)tok_len, tok);
+    for (k = 0; k < argc && n < sizeof key; ++k)
+        n += (size_t)snprintf(key + n, sizeof key - n, "%s%s", k ? "," : "", microjet__shape(ld, args[k].type, shape, sizeof shape));
+    if (n >= sizeof key - 1) return NULL;
+    snprintf(key + n, sizeof key - n, ")");
+    return microjet__lookup(key);
+}
+
+static int microjet__no_match(microjet__ld* ld, const char* kind, const char* tok, size_t tok_len, const microjet__tv* args, int argc, uint32_t pos) {
+    char msg[160];
+    size_t m;
+    int k;
+    if (strcmp(kind, "method") == 0) {
+        m = (size_t)snprintf(msg, sizeof msg, "no '%.*s' method for %s", (int)tok_len, tok, microjet__tn(ld, 0, args[0].type));
+        for (k = 1; k < argc && m < sizeof msg; ++k)
+            m += (size_t)snprintf(msg + m, sizeof msg - m, "%s%s", k > 1 ? ", " : " with (", microjet__tn(ld, 0, args[k].type));
+        if (argc > 1 && m < sizeof msg) snprintf(msg + m, sizeof msg - m, ")");
+    } else {
+        m = (size_t)snprintf(msg, sizeof msg, "cannot apply '%.*s' to %s", (int)tok_len, tok, microjet__tn(ld, 0, args[0].type));
+        for (k = 1; k < argc && m < sizeof msg; ++k) m += (size_t)snprintf(msg + m, sizeof msg - m, " and %s", microjet__tn(ld, 0, args[k].type));
+    }
+    return microjet__fail_at(ld, "type_mismatch", (long)pos, "%s", msg);
+}
+
+/* A call of a host function on the top `argc` types of the stack: they must fit its signature. */
+static int microjet__host_call(microjet__ld* ld, microjet__tv* ts, int* sp, int hi, int argc, uint32_t pos) {
+    const microjet__host* h = &ld->hosts[hi];
+    const char* name = h->f->name;
+    microjet__tv* args = ts + *sp - argc;
+    unsigned char b[4];
+    int k, ok;
+    for (k = 0; k < argc; ++k)
+        if (args[k].type == MICROJET__FN_TYPE)
+            return microjet__fail_at(ld, "invalid_call", (long)args[k].pos, "'%s' is a host function and cannot take a lambda", name);
+    if (h->ret == MICROJET__NO_TYPE)
+        return microjet__fail_at(ld, "unsupported", (long)pos, "micro-jet does not support the types of '%s' yet", name);
+    ok = argc == h->n_params;
+    for (k = 0; ok && k < argc; ++k) ok = microjet__join(args[k].type, h->params[k]) == h->params[k];
+    if (!ok) {
+        char msg[160];
+        size_t m = (size_t)snprintf(msg, sizeof msg, "no '%s' method for %s", name, microjet__tn(ld, 0, args[0].type));
+        for (k = 1; k < argc && m < sizeof msg; ++k)
+            m += (size_t)snprintf(msg + m, sizeof msg - m, "%s%s", k > 1 ? ", " : " with (", microjet__tn(ld, 0, args[k].type));
+        if (argc > 1 && m < sizeof msg) m += (size_t)snprintf(msg + m, sizeof msg - m, ")");
+        if (m < sizeof msg) m += (size_t)snprintf(msg + m, sizeof msg - m, "; expected %s.%s(", microjet__tn(ld, 0, h->params[0]), name);
+        for (k = 1; k < h->n_params && m < sizeof msg; ++k)
+            m += (size_t)snprintf(msg + m, sizeof msg - m, "%s%s", k > 1 ? ", " : "", microjet__tn(ld, 0, h->params[k]));
+        if (m < sizeof msg) snprintf(msg + m, sizeof msg - m, ")");
+        return microjet__fail_at(ld, "type_mismatch", (long)pos, "%s", msg);
+    }
+    for (k = 0; k < argc; ++k)
+        if (microjet__emit_widen(ld, args[k].type, h->params[k], argc - 1 - k)) return -1;
+    b[0] = MICROJET__I_HOST;
+    b[1] = (unsigned char)(hi & 0xFF);
+    b[2] = (unsigned char)(hi >> 8);
+    b[3] = (unsigned char)argc;
+    if (microjet__emit(ld, b, 4)) return -1;
+    microjet__grow(ld, 1 - argc);
+    *sp -= argc;
+    ts[*sp].type = h->ret;
+    ts[*sp].pos = pos;
+    ts[*sp].aux = 0;
+    ++*sp;
+    return 0;
+}
+
+/* A call of an operator or method on the top `argc` types of the stack. A lambda argument's
+ * loop is already written (see MICROJET__N_LAMBDA); the call only gives the result its type. */
+static int microjet__resolve(microjet__ld* ld, microjet__tv* ts, int* sp, const char* kind, const char* tok, size_t tok_len, int argc,
+                       uint32_t pos, int lazy) {
+    int k, result, fn = -1, host;
+    const microjet__resolved* r;
+    microjet__tv* args = ts + *sp - argc;
+
+    if (strcmp(kind, "method") == 0) {
+        int m = microjet__check_method(ld, tok, tok_len, pos, &host);
+        if (m < 0) return -1;
+        if (m) return microjet__host_call(ld, ts, sp, host, argc, pos);
+    }
+    r = microjet__find_call(ld, kind, tok, tok_len, args, argc);
+    if (!r) return microjet__no_match(ld, kind, tok, tok_len, args, argc, pos);
+    for (k = 0; k < argc; ++k)
+        if (args[k].type == MICROJET__FN_TYPE) fn = k;
+    if (strcmp(r->rule, "$0") == 0) result = args[0].type;
+    else if (strcmp(r->rule, "el$0") == 0) result = microjet__el(args[0].type);
+    else if (strcmp(r->rule, "join$0$1") == 0) result = microjet__join(args[0].type, args[1].type);
+    else if (strcmp(r->rule, "list$fn") == 0) {
+        if (fn < 0 || microjet__list_of(ld, args[fn].aux, &result)) return fn < 0 ? microjet__unsupported(ld, pos, "this call") : -1;
+    } else {
+        result = microjet__type_from(r->rule, strlen(r->rule));
+        if (result == MICROJET__NO_TYPE) return microjet__unsupported(ld, pos, "this call");
+    }
+    if (result == MICROJET__NO_TYPE) return microjet__no_match(ld, kind, tok, tok_len, args, argc, pos);
+    if (!lazy && fn < 0) {
+        unsigned char b[4];
+        for (k = 0; k < argc; ++k) {
+            int want = strcmp(r->rule, "join$0$1") == 0 ? result : microjet__param_type(microjet__op_sigs[r->op], k);
+            if (microjet__emit_widen(ld, args[k].type, want, argc - 1 - k)) return -1;
+        }
+        b[0] = MICROJET__I_CALL;
+        b[1] = (unsigned char)(r->op & 0xFF);
+        b[2] = (unsigned char)(r->op >> 8);
+        b[3] = (unsigned char)argc;
+        if (microjet__emit(ld, b, 4)) return -1;
+        microjet__grow(ld, 1 - argc);
+    }
+    *sp -= argc;
+    ts[*sp].type = result;
+    ts[*sp].pos = pos;
+    ts[*sp].aux = 0;
+    ++*sp;
+    return 0;
+}
+
+static int microjet__unknown_name(microjet__ld* ld, const char* s, size_t n, uint32_t pos) {
+    microjet__suggest sg;
+    char hint[64];
+    const char* h;
+    size_t mark = ld->tmp.used;
+    int k;
+    microjet__suggest_begin(ld, &sg, s, n);
+    for (k = 0; k < ld->n_lams; ++k) microjet__suggest_add(&sg, ld->lams[k].s, ld->lams[k].len);
+    for (k = 0; k < ld->n_names; ++k)
+        if (ld->names[k].kind != MICROJET__TYPE) microjet__suggest_add(&sg, ld->names[k].s, ld->names[k].len);
+    h = microjet__suggest_end(&sg, hint, sizeof hint);
+    ld->tmp.used = mark;
+    return microjet__fail_hint(ld, "unknown_name", (long)pos, h, "unknown name '%.*s'", (int)n, s);
+}
+
+/* The node after the LAMBDA that closes the LAMBDA_BEGIN at nodes[k]. */
+static int microjet__lambda_end(const microjet__node* nodes, int count, int k) {
+    int depth = 0;
+    for (; k < count; ++k) {
+        if (nodes[k].kind == MICROJET__N_LAMBDA_BEGIN) ++depth;
+        else if (nodes[k].kind == MICROJET__N_LAMBDA && --depth == 0) return k + 1;
+    }
+    return count;
+}
+
+/* Starts the loop of a lambda argument: checks the call it belongs to as far as it can be
+ * checked before the lambda's body, as the other runtimes do, and puts its parameter in scope.
+ * Every lambda in the spec is the second and last argument; any other is skipped here and the
+ * call then fails to resolve. Returns 1 if the lambda was skipped. */
+static int microjet__lambda_begin(microjet__ld* ld, const microjet__node* nodes, int count, int* k, microjet__tv* ts, int sp, microjet__ctl* c) {
+    const microjet__node* nd = &nodes[*k];
+    const microjet__node* call;
+    const microjet__resolved* r;
+    const char* param = ld->text + nd->at;
+    microjet__tv args[2];
+    int end = microjet__lambda_end(nodes, count, *k), j, it, item;
+    unsigned char b[5];
+
+    call = end < count && nodes[end].kind == MICROJET__N_CALL ? &nodes[end] : NULL;
+    if (!call || nd->argc != 1 || call->argc != 2) {
+        *k = end - 1; /* skip the body; the call reports the mismatch */
+        return 1;
+    }
+    j = microjet__check_method(ld, ld->text + call->at, call->len, call->pos, &it);
+    if (j < 0) return -1;
+    if (j) return microjet__fail_at(ld, "invalid_call", (long)nd->pos, "'%.*s' is a host function and cannot take a lambda", (int)call->len, ld->text + call->at);
+    args[0] = ts[sp - 1];
+    args[1].type = MICROJET__FN_TYPE;
+    r = microjet__find_call(ld, "method", ld->text + call->at, call->len, args, 2);
+    if (!r) return microjet__no_match(ld, "method", ld->text + call->at, call->len, args, 2, call->pos);
+    item = microjet__el(args[0].type);
+    if (MICROJET__BASE(item) == 0) return microjet__fail_at(ld, "type_mismatch", (long)call->pos, "cannot infer the element type of '[]' here");
+    for (j = 0; j < ld->n_lams; ++j)
+        if (ld->lams[j].len == nd->len && memcmp(ld->lams[j].s, param, nd->len) == 0) break;
+    if (j < ld->n_lams || microjet__find_value(ld, param, nd->len) >= 0)
+        return microjet__fail_at(ld, "shadowing", (long)nd->pos, "lambda parameter '%.*s' shadows an existing name", (int)nd->len, param);
+
+    if (r->op == MICROJET__OP_map) it = MICROJET__IT_MAP;
+    else if (r->op == MICROJET__OP_filter) it = MICROJET__IT_FILTER;
+    else if (r->op == MICROJET__OP_all) it = MICROJET__IT_ALL;
+    else if (r->op == MICROJET__OP_any) it = MICROJET__IT_ANY;
+    else if (r->op == MICROJET__OP_count) it = MICROJET__IT_COUNT;
+    else if (r->op == MICROJET__OP_sort_by) it = MICROJET__IT_SORT_BY;
+    else return microjet__unsupported(ld, call->pos, "this lambda");
+
+    ld->lams[ld->n_lams].s = param;
+    ld->lams[ld->n_lams].len = nd->len;
+    ld->lams[ld->n_lams].type = item;
+    ld->lams[ld->n_lams].slot = ld->first_lambda_slot + ld->n_lambda_slots++;
+    if (ld->lams[ld->n_lams].slot > 0xFFFF) return microjet__unsupported(ld, nd->pos, "rules this large");
+
+    b[0] = MICROJET__I_ITER_BEGIN;
+    b[1] = (unsigned char)it;
+    if (microjet__emit(ld, b, 2)) return -1;
+    microjet__grow(ld, 2);
+    c->reserve = ld->code_len; /* the loop starts here */
+    c->jump = ld->code_len;    /* ITER_NEXT's exit, patched at the end */
+    c->iter = it;
+    c->resolved = r;
+    b[0] = MICROJET__I_ITER_NEXT;
+    b[1] = (unsigned char)(ld->lams[ld->n_lams].slot & 0xFF);
+    b[2] = (unsigned char)(ld->lams[ld->n_lams].slot >> 8);
+    b[3] = b[4] = 0;
+    if (microjet__emit(ld, b, 5)) return -1;
+    ++ld->n_lams;
+    return 0;
+}
+
+/* A string literal, quotes and escapes as the lexer checked them: decoded into the code, behind
+ * a CONST_S that skips over it. */
+static int microjet__emit_string(microjet__ld* ld, const char* text, size_t len) {
+    size_t at = ld->code_len + 5, blob, i, n = 0;
+    unsigned char b[5];
+    char* out;
+    int64_t count;
+    at += (size_t)(-(intptr_t)(ld->code + at)) & 7u;
+    blob = at;
+    if (blob + 8 + len + 1 > 0xFFFF || blob + 8 + len + 1 > ld->code_cap) {
+        if (blob + 8 + len + 1 > ld->code_cap) return microjet__no_memory(ld, "program buffer");
+        return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support rules this large");
+    }
+    out = (char*)ld->code + blob + 8;
+    for (i = 1; i + 1 < len; ++i) {
+        char c = text[i];
+        if (c != '\\') {
+            out[n++] = c;
+            continue;
+        }
+        c = text[++i];
+        if (c == 'n') out[n++] = '\n';
+        else if (c == 't') out[n++] = '\t';
+        else if (c == 'r') out[n++] = '\r';
+        else if (c == 'u') {
+            uint32_t cp = 0;
+            for (i += 2; text[i] != '}'; ++i) cp = cp * 16 + (uint32_t)(microjet__is_digit(text[i]) ? text[i] - '0' : (text[i] | 32) - 'a' + 10);
+            n += microjet__utf8(out + n, cp);
+        } else {
+            out[n++] = c;
+        }
+    }
+    out[n] = '\0';
+    count = (int64_t)n;
+    memcpy(ld->code + blob, &count, 8);
+    b[0] = MICROJET__I_CONST_S;
+    b[1] = (unsigned char)(blob & 0xFF);
+    b[2] = (unsigned char)(blob >> 8);
+    b[3] = (unsigned char)((blob + 8 + n + 1) & 0xFF);
+    b[4] = (unsigned char)((blob + 8 + n + 1) >> 8);
+    memcpy(ld->code + ld->code_len, b, 5);
+    memset(ld->code + ld->code_len + 5, 0, blob - ld->code_len - 5);
+    ld->code_len = blob + 8 + n + 1;
+    return 0;
+}
+
+/* Type checks the parsed nodes and writes their code; *type gets the expression's type. */
+static int microjet__check(microjet__ld* ld, const microjet__node* nodes, int count, int* type) {
+    size_t mark = ld->tmp.used;
+    microjet__tv* ts = (microjet__tv*)microjet__tmp(ld, (size_t)(count + 1) * sizeof(microjet__tv));
+    microjet__ctl* cs = (microjet__ctl*)microjet__tmp(ld, (size_t)(count + 1) * sizeof(microjet__ctl));
+    int sp = 0, cp = 0, k, outer_lams = ld->n_lams;
+    if (!ts || !cs) return -1;
+    for (k = 0; k < count; ++k) {
+        const microjet__node* nd = &nodes[k];
+        const char* text = ld->text + nd->at;
+        switch (nd->kind) {
+        case MICROJET__N_INT: {
+            int64_t v = 0;
+            uint32_t j;
+            unsigned char b[9];
+            for (j = 0; j < nd->len; ++j) v = v * 10 + (text[j] - '0');
+            b[0] = MICROJET__I_CONST_I;
+            memcpy(b + 1, &v, 8);
+            if (microjet__emit(ld, b, 9)) return -1;
+            microjet__grow(ld, 1);
+            ts[sp].type = MICROJET_TYPE_INT;
+            ts[sp++].pos = nd->pos;
+            break;
+        }
+        case MICROJET__N_DOUBLE: {
+            char buf[64];
+            double d = 0;
+            unsigned char b[9];
+            if (nd->len < sizeof buf) {
+                memcpy(buf, text, nd->len);
+                buf[nd->len] = '\0';
+                d = strtod(buf, NULL);
+            }
+            b[0] = MICROJET__I_CONST_D;
+            memcpy(b + 1, &d, 8);
+            if (microjet__emit(ld, b, 9)) return -1;
+            microjet__grow(ld, 1);
+            ts[sp].type = MICROJET_TYPE_DOUBLE;
+            ts[sp++].pos = nd->pos;
+            break;
+        }
+        case MICROJET__N_BOOL:
+            if (microjet__emit1(ld, text[0] == 't' ? MICROJET__I_TRUE : MICROJET__I_FALSE)) return -1;
+            microjet__grow(ld, 1);
+            ts[sp].type = MICROJET_TYPE_BOOL;
+            ts[sp++].pos = nd->pos;
+            break;
+        case MICROJET__N_STR:
+            if (microjet__emit_string(ld, text, nd->len)) return -1;
+            microjet__grow(ld, 1);
+            ts[sp].type = MICROJET_TYPE_STRING;
+            ts[sp].aux = 0;
+            ts[sp++].pos = nd->pos;
+            break;
+        case MICROJET__N_LIST: {
+            int n = (int)nd->len, t = 0, j;
+            unsigned char b[3];
+            microjet__tv* items = ts + sp - n;
+            if (n > 0xFFFF) return microjet__unsupported(ld, nd->pos, "list literals this long");
+            for (j = 0; j < n; ++j) {
+                int joined = microjet__join(t, items[j].type);
+                if (joined == MICROJET__NO_TYPE)
+                    return microjet__fail_at(ld, "type_mismatch", (long)items[j].pos, "list items have different types: %s and %s",
+                                             microjet__tn(ld, 0, t), microjet__tn(ld, 1, items[j].type));
+                t = joined;
+            }
+            for (j = 0; j < n; ++j)
+                if (microjet__emit_widen(ld, items[j].type, t, n - 1 - j)) return -1;
+            if (microjet__list_of(ld, t, &t)) return -1;
+            b[0] = MICROJET__I_LIST;
+            b[1] = (unsigned char)(n & 0xFF);
+            b[2] = (unsigned char)(n >> 8);
+            if (microjet__emit(ld, b, 3)) return -1;
+            microjet__grow(ld, 1 - n);
+            sp -= n;
+            ts[sp].type = t;
+            ts[sp].aux = 0;
+            ts[sp++].pos = nd->pos;
+            break;
+        }
+        case MICROJET__N_LAMBDA_BEGIN: {
+            int skipped = microjet__lambda_begin(ld, nodes, count, &k, ts, sp, &cs[cp]);
+            if (skipped < 0) return -1;
+            if (skipped) {
+                ts[sp].type = MICROJET__FN_TYPE;
+                ts[sp].aux = 0;
+                ts[sp++].pos = nd->pos;
+            } else {
+                ++cp;
+            }
+            break;
+        }
+        case MICROJET__N_LAMBDA: {
+            microjet__ctl* c = &cs[--cp];
+            int body = ts[sp - 1].type, ok, it = c->iter;
+            unsigned char b[4];
+            const char* want = c->resolved->fnret;
+            const char* name = it == MICROJET__IT_SORT_BY ? "sort_by" : it == MICROJET__IT_FILTER ? "filter" : it == MICROJET__IT_ALL ? "all"
+                             : it == MICROJET__IT_ANY ? "any" : it == MICROJET__IT_COUNT ? "count" : "map";
+            if (*want) {
+                /* "int|double|string": the body must fit one of them */
+                const char* w = want;
+                ok = 0;
+                while (*w && !ok) {
+                    const char* bar = strchr(w, '|');
+                    size_t n = bar ? (size_t)(bar - w) : strlen(w);
+                    int t = microjet__type_from(w, n);
+                    ok = t != MICROJET__NO_TYPE && microjet__join(body, t) == t;
+                    w += n + (bar ? 1 : 0);
+                }
+                if (!ok) {
+                    char list[64];
+                    size_t m = 0;
+                    for (w = want; *w && m < sizeof list - 5; ++w) {
+                        if (*w == '|') {
+                            memcpy(list + m, " or ", 4);
+                            m += 4;
+                        } else {
+                            list[m++] = *w;
+                        }
+                    }
+                    list[m] = '\0';
+                    return microjet__fail_at(ld, "type_mismatch", (long)ts[sp - 1].pos, "'%s' needs a lambda returning %s, got %s", name, list,
+                                             microjet__tn(ld, 0, body));
+                }
+            }
+            b[0] = MICROJET__I_ITER_STEP;
+            b[1] = (unsigned char)it;
+            b[2] = (unsigned char)(c->reserve & 0xFF);
+            b[3] = (unsigned char)(c->reserve >> 8);
+            if (microjet__emit(ld, b, 4)) return -1;
+            microjet__grow(ld, -1);
+            ld->code[c->jump + 3] = (unsigned char)(ld->code_len & 0xFF);
+            ld->code[c->jump + 4] = (unsigned char)(ld->code_len >> 8);
+            b[0] = MICROJET__I_ITER_END;
+            b[1] = (unsigned char)it;
+            b[2] = (unsigned char)(MICROJET__BASE(body) == MICROJET_TYPE_INT ? MICROJET__ORDER_INT
+                                   : MICROJET__BASE(body) == MICROJET_TYPE_STRING ? MICROJET__ORDER_STRING : MICROJET__ORDER_DOUBLE);
+            if (microjet__emit(ld, b, 3)) return -1;
+            microjet__grow(ld, -2);
+            --ld->n_lams;
+            ts[sp - 1].type = MICROJET__FN_TYPE;
+            ts[sp - 1].aux = body;
+            break;
+        }
+        case MICROJET__N_NAME: {
+            int id, j;
+            if (ld->constant)
+                return microjet__fail_at(ld, "not_constant", (long)nd->pos, "a default value must be a literal, but uses '%.*s'", (int)nd->len, text);
+            for (j = ld->n_lams - 1; j >= 0; --j)
+                if (ld->lams[j].len == nd->len && memcmp(ld->lams[j].s, text, nd->len) == 0) break;
+            if (j >= 0) {
+                if (microjet__emit_u16(ld, MICROJET__I_LOAD, (unsigned)ld->lams[j].slot)) return -1;
+                microjet__grow(ld, 1);
+                ts[sp].type = ld->lams[j].type;
+                ts[sp++].pos = nd->pos;
+                break;
+            }
+            id = microjet__find_value(ld, text, nd->len);
+            if (id < 0) return microjet__unknown_name(ld, text, nd->len, nd->pos);
+            if (microjet__emit_u16(ld, MICROJET__I_LOAD, (unsigned)ld->names[id].slot)) return -1;
+            microjet__grow(ld, 1);
+            ts[sp].type = ld->names[id].type;
+            ts[sp++].pos = nd->pos;
+            break;
+        }
+        case MICROJET__N_FIELD: {
+            int rt_id = ts[sp - 1].type;
+            const microjet__type* rt = microjet__kind(ld->types, rt_id) == MICROJET_TYPE_RECORD ? &ld->types[rt_id] : NULL;
+            const char* h = NULL;
+            char hint[64];
+            int f;
+            if (rt) {
+                microjet__suggest sg;
+                size_t mark2 = ld->tmp.used;
+                for (f = 0; f < rt->n_fields; ++f)
+                    if (microjet__eq(text, nd->len, rt->fields[f].name)) break;
+                if (f < rt->n_fields) {
+                    const microjet__field* fd = &rt->fields[f];
+                    int ref = microjet__kind(ld->types, fd->type) == MICROJET_TYPE_RECORD;
+                    if (microjet__emit_u16(ld, ref ? MICROJET__I_FIELD_REF : MICROJET__I_FIELD, (unsigned)fd->offset)) return -1;
+                    ts[sp - 1].type = fd->type;
+                    ts[sp - 1].pos = nd->pos;
+                    break;
+                }
+                microjet__suggest_begin(ld, &sg, text, nd->len);
+                for (f = 0; f < rt->n_fields; ++f) microjet__suggest_add(&sg, rt->fields[f].name, strlen(rt->fields[f].name));
+                h = microjet__suggest_end(&sg, hint, sizeof hint);
+                ld->tmp.used = mark2;
+            }
+            return microjet__fail_hint(ld, "unknown_field", (long)nd->pos, h, "%s has no field '%.*s'", microjet__tn(ld, 0, rt_id), (int)nd->len, text);
+        }
+        case MICROJET__N_INDEX:
+            if (microjet__resolve(ld, ts, &sp, "index", "[]", 2, 2, nd->pos, 0)) return -1;
+            break;
+        case MICROJET__N_UNARY:
+            if (microjet__resolve(ld, ts, &sp, "unary", text, nd->len, 1, nd->pos, 0)) return -1;
+            break;
+        case MICROJET__N_CALL:
+            if (microjet__resolve(ld, ts, &sp, "method", text, nd->len, nd->argc, nd->pos, 0)) return -1;
+            break;
+        case MICROJET__N_LAZY: /* && and ||: skip the right side when the left decides */
+            cs[cp].jump = ld->code_len;
+            if (microjet__emit_u16(ld, microjet__eq(text, nd->len, "&&") ? MICROJET__I_AND : MICROJET__I_OR, 0)) return -1;
+            microjet__grow(ld, -1);
+            ++cp;
+            break;
+        case MICROJET__N_BINARY: {
+            int lazy = microjet__eq(text, nd->len, "&&") || microjet__eq(text, nd->len, "||");
+            if (microjet__resolve(ld, ts, &sp, "binary", text, nd->len, 2, nd->pos, lazy)) return -1;
+            if (lazy) {
+                --cp;
+                microjet__patch_u16(ld, cs[cp].jump, ld->code_len);
+                microjet__grow(ld, 0);
+            }
+            break;
+        }
+        case MICROJET__N_THEN:
+            if (ts[sp - 1].type != MICROJET_TYPE_BOOL)
+                return microjet__fail_at(ld, "type_mismatch", (long)ts[sp - 1].pos, "condition must be bool, got %s", microjet__tn(ld, 0, ts[sp - 1].type));
+            --sp;
+            cs[cp].jump = ld->code_len;
+            if (microjet__emit_u16(ld, MICROJET__I_JUMP_IF_FALSE, 0)) return -1;
+            microjet__grow(ld, -1);
+            cs[cp].height = ld->height;
+            ++cp;
+            break;
+        case MICROJET__N_ELSE: {
+            microjet__ctl* c = &cs[cp - 1];
+            unsigned char nops[4] = {MICROJET__I_NOP, MICROJET__I_NOP, MICROJET__I_NOP, MICROJET__I_NOP};
+            c->reserve = ld->code_len; /* room to convert the then-branch, if the else-branch says so */
+            if (microjet__emit(ld, nops, 4)) return -1;
+            {
+                size_t jf = c->jump;
+                c->jump = ld->code_len;
+                if (microjet__emit_u16(ld, MICROJET__I_JUMP, 0)) return -1;
+                microjet__patch_u16(ld, jf, ld->code_len);
+            }
+            ld->height = c->height;
+            break;
+        }
+        case MICROJET__N_COND: {
+            microjet__ctl* c = &cs[--cp];
+            int a = ts[sp - 2].type, b = ts[sp - 1].type, t = microjet__join(a, b);
+            if (t == MICROJET__NO_TYPE)
+                return microjet__fail_at(ld, "type_mismatch", (long)nd->pos, "'then' and 'else' have different types: %s and %s",
+                                   microjet__tn(ld, 0, a), microjet__tn(ld, 1, b));
+            if (microjet__widens(a, t)) {
+                ld->code[c->reserve] = MICROJET__I_TO_DOUBLE;
+                ld->code[c->reserve + 1] = 0;
+                ld->code[c->reserve + 2] = 0;
+                ld->code[c->reserve + 3] = (unsigned char)MICROJET__DEPTH(a);
+            }
+            if (microjet__emit_widen(ld, b, t, 0)) return -1;
+            microjet__patch_u16(ld, c->jump, ld->code_len);
+            sp -= 2;
+            ts[sp].type = t;
+            ts[sp].aux = 0;
+            ts[sp++].pos = nd->pos;
+            break;
+        }
+        }
+    }
+    *type = ts[0].type;
+    ld->n_lams = outer_lams;
+    ld->tmp.used = mark;
+    return 0;
+}
+
+/* ------------------------------------------------------------------ program sections */
+
+/* Copies a decoded JSON string into `arena`, NUL-terminated. */
+static const char* microjet__decode_into(microjet__ld* ld, microjet__arena* arena, const char* raw, size_t len, size_t* out_len, const char* which) {
+    char* s = (char*)microjet__alloc(arena, len + 1);
+    if (!s) {
+        microjet__no_memory(ld, which);
+        return NULL;
+    }
+    *out_len = microjet__json_decode(raw, len, s);
+    s[*out_len] = '\0';
+    return s;
+}
+
+/* Checks a new name of `kind`. The same key twice in one JSON object (two inputs called "a") is
+ * valid JSON, and the other runtimes' JSON parsers keep the last one; micro-jet reads the rule in
+ * one pass and has already used the first, so it reports such a rule as unsupported. */
+static int microjet__declare(microjet__ld* ld, const char* name, size_t len, int kind) {
+    int at;
+    if (!microjet__valid_name(name, len)) return microjet__fail_at(ld, "invalid_program", -1, "invalid name '%.*s'", (int)len, name);
+    at = microjet__find_name(ld, name, len);
+    if (at >= 0 && ld->names[at].kind == kind)
+        return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support the key '%.*s' twice in one object", (int)len, name);
+    if (at >= 0) return microjet__fail_at(ld, "invalid_program", -1, "'%.*s' is declared more than once", (int)len, name);
+    return 0;
+}
+
+/* A declared type: bool, int, double, string, a record or a list of those; json is reported as unsupported. */
+static int microjet__parse_type(microjet__ld* ld, const char* s, size_t n, int* type) {
+    size_t i = 0, a, b;
+    int lists = 0, k, record;
+    const char* name;
+    size_t name_len;
+    static const char* const prims[] = {"bool", "int", "double", "string", "json"};
+    /* trimmed text for messages */
+    a = 0;
+    b = n;
+    while (a < b && microjet__is_space(s[a])) ++a;
+    while (b > a && microjet__is_space(s[b - 1])) --b;
+#define MICROJET__WS() while (i < n && microjet__is_space(s[i])) ++i
+    for (;;) {
+        MICROJET__WS();
+        if (i >= n || !microjet__is_name_start(s[i])) return microjet__fail_at(ld, "invalid_program", -1, "invalid type '%.*s'", (int)(b - a), s + a);
+        name = s + i;
+        while (i < n && microjet__is_name_char(s[i])) ++i;
+        name_len = (size_t)(s + i - name);
+        if (!microjet__eq(name, name_len, "list")) break;
+        MICROJET__WS();
+        if (i >= n || s[i] != '<') return microjet__fail_at(ld, "invalid_program", -1, "invalid type '%.*s'", (int)(b - a), s + a);
+        ++i;
+        if (++lists >= MICROJET__MAX_DEPTH)
+            return microjet__fail_at(ld, "invalid_program", -1, "type '%.*s%s' is nested too deeply (more than %d levels)",
+                               (int)(b - a > 40 ? 40 : b - a), s + a, b - a > 40 ? "..." : "", MICROJET__MAX_DEPTH);
+    }
+    for (k = 0; k < 5; ++k)
+        if (microjet__eq(name, name_len, prims[k])) break;
+    record = microjet__find_name(ld, name, name_len);
+    if (record >= 0 && ld->names[record].kind != MICROJET__TYPE) record = -1;
+    if (k == 5 && record < 0) {
+        microjet__suggest sg;
+        char hint[64];
+        const char* h;
+        size_t mark = ld->tmp.used;
+        microjet__suggest_begin(ld, &sg, name, name_len);
+        for (k = 0; k < 5; ++k) microjet__suggest_add(&sg, prims[k], strlen(prims[k]));
+        for (k = 0; k < ld->n_names; ++k)
+            if (ld->names[k].kind == MICROJET__TYPE) microjet__suggest_add(&sg, ld->names[k].s, ld->names[k].len);
+        h = microjet__suggest_end(&sg, hint, sizeof hint);
+        ld->tmp.used = mark;
+        return microjet__fail_hint(ld, "unknown_type", -1, h, "unknown type '%.*s'", (int)name_len, name);
+    }
+    for (k = 0; k < lists; ++k) {
+        MICROJET__WS();
+        if (i >= n || s[i] != '>') return microjet__fail_at(ld, "invalid_program", -1, "invalid type '%.*s'", (int)(b - a), s + a);
+        ++i;
+    }
+    MICROJET__WS();
+    if (i != n) return microjet__fail_at(ld, "invalid_program", -1, "invalid type '%.*s'", (int)(b - a), s + a);
+#undef MICROJET__WS
+    *type = record >= 0 ? ld->names[record].type : microjet__type_of(name, name_len);
+    if (*type == MICROJET_TYPE_NONE) {
+        char what[48];
+        snprintf(what, sizeof what, "the type '%.*s'", (int)(b - a > 30 ? 30 : b - a), s + a);
+        return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support %s yet", what);
+    }
+    *type += lists * MICROJET__LIST1;
+    return 0;
+}
+
+/* The input at `name`: "type" or "type = default". Writes the default's code. */
+static int microjet__load_input(microjet__ld* ld, microjet__in* in, const char* raw, size_t raw_len) {
+    size_t len, eq;
+    const char* text = microjet__decode_into(ld, &ld->tmp, raw, raw_len, &len, "scratch buffer");
+    if (!text) return -1;
+    for (eq = 0; eq < len && text[eq] != '='; ++eq) {}
+    if (microjet__parse_type(ld, text, eq, &in->type)) return -1;
+    in->default_pc = -1;
+    if (eq < len) {
+        int t;
+        size_t mark = ld->tmp.used;
+        ld->text = text;
+        ld->text_len = len;
+        if (microjet__parse(ld, eq + 1, len)) return -1;
+        in->default_pc = (int32_t)ld->code_len;
+        ld->height = 0;
+        ld->constant = 1;
+        if (microjet__check(ld, ld->nodes, ld->n_nodes, &t)) return -1;
+        ld->constant = 0;
+        if (microjet__join(t, in->type) != in->type)
+            return microjet__fail_at(ld, "type_mismatch", (long)(eq + 1), "expected %s but got %s", microjet__tn(ld, 0, in->type), microjet__tn(ld, 1, t));
+        if (microjet__emit_widen(ld, t, in->type, 0)) return -1;
+        if (microjet__emit_u16(ld, MICROJET__I_STORE, (unsigned)in->slot) || microjet__emit1(ld, MICROJET__I_RET)) return -1;
+        ld->tmp.used = mark;
+    }
+    return 0;
+}
+
+/* Checks steps in dependency order (depth first, by name), without recursion. */
+static int microjet__check_steps(microjet__ld* ld) {
+    int* stack = (int*)microjet__tmp(ld, (size_t)(ld->n_steps + 1) * sizeof(int));
+    int sp = 0, root, next_slot = ld->n_inputs;
+    if (!stack) return -1;
+    ld->height = 0;
+    for (root = 0; root < ld->n_steps; ++root) {
+        if (ld->steps[root].state) continue;
+        stack[sp++] = root;
+        while (sp > 0) {
+            microjet__step* st = &ld->steps[stack[sp - 1]];
+            if (st->state == 0) {
+                st->state = 1;
+                st->iter = 0;
+            }
+            if (st->iter < st->n_deps) {
+                int d = st->deps[st->iter++];
+                if (ld->steps[d].state == 2) continue;
+                if (ld->steps[d].state == 1) {
+                    /* the cycle runs from d's place on the stack to here, and back to d */
+                    char msg[160];
+                    size_t m = 0;
+                    int k = 0, on = 0;
+                    const microjet__name* dn = &ld->names[ld->steps[d].name];
+                    for (; k < sp; ++k) {
+                        const microjet__name* x = &ld->names[ld->steps[stack[k]].name];
+                        on = on || stack[k] == d;
+                        if (on && m < sizeof msg) m += (size_t)snprintf(msg + m, sizeof msg - m, "%s -> ", x->s);
+                    }
+                    microjet__set_where(ld, "steps", dn->s, dn->len);
+                    return microjet__fail_at(ld, "cycle", -1, "circular reference: %s%s", msg, dn->s);
+                }
+                stack[sp++] = d;
+                continue;
+            }
+            {
+                microjet__name* nm = &ld->names[st->name];
+                int t;
+                microjet__set_where(ld, "steps", nm->s, nm->len);
+                ld->text = st->src;
+                ld->text_len = st->src_len;
+                if (microjet__check(ld, st->nodes, st->n_nodes, &t)) return -1;
+                if (MICROJET__BASE(t) == 0) return microjet__fail_at(ld, "type_mismatch", 0, "cannot infer the element type of '[]' here");
+                nm->type = t;
+                nm->slot = next_slot++;
+                if (microjet__emit_u16(ld, MICROJET__I_STORE, (unsigned)nm->slot)) return -1;
+                ld->height = 0;
+                st->state = 2;
+                --sp;
+            }
+        }
+    }
+    return 0;
+}
+
+static int microjet__step_less(microjet__ld* ld, const microjet__step* a, const microjet__step* b) {
+    const microjet__name *x = &ld->names[a->name], *y = &ld->names[b->name];
+    return microjet__less(x->s, x->len, y->s, y->len);
+}
+
+/* Sets ld->where to "types.Record.field". */
+static void microjet__set_where2(microjet__ld* ld, const char* record, const char* field, size_t field_len) {
+    microjet__set_where(ld, "types", record, strlen(record));
+    {
+        size_t n = strlen(ld->where);
+        if (n + 1 < sizeof ld->where) {
+            ld->where[n] = '.';
+            microjet__copy(ld->where + n + 1, sizeof ld->where - n - 1, field, field_len);
+        }
+    }
+}
+
+/* Records: names first (so fields can refer to records declared later), then fields, then a
+ * depth-first walk by name that finds cycles and lays every record out flat. */
+static int microjet__load_types(microjet__ld* ld, microjet__jr* r, size_t at) {
+    const char* key;
+    size_t key_len;
+    int k, n = ld->n_types - MICROJET__FIRST_RECORD, *order, *state, *height, *stack, *iter, sp;
+    microjet__set_where(ld, "types", NULL, 0);
+    r->i = at;
+    if (microjet__jr_peek(r) != '{') return microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+    ++r->i;
+    k = 0;
+    while (microjet__jr_member(r, &key, &key_len)) {
+        size_t len;
+        const char* name = microjet__decode_into(ld, &ld->prog, key, key_len, &len, "program buffer");
+        microjet__name* nm;
+        if (!name) return -1;
+        microjet__set_where(ld, "types", name, len);
+        if (microjet__type_of(name, len) != MICROJET_TYPE_NONE || microjet__eq(name, len, "string") || microjet__eq(name, len, "json") || microjet__eq(name, len, "list"))
+            return microjet__fail_at(ld, "invalid_program", -1, "'%.*s' is a built-in type", (int)len, name);
+        if (microjet__declare(ld, name, len, MICROJET__TYPE)) return -1;
+        nm = &ld->names[ld->n_names++];
+        nm->s = name;
+        nm->len = len;
+        nm->kind = MICROJET__TYPE;
+        nm->type = MICROJET__FIRST_RECORD + k;
+        nm->slot = -1;
+        ld->types[MICROJET__FIRST_RECORD + k].kind = MICROJET_TYPE_RECORD;
+        ld->types[MICROJET__FIRST_RECORD + k].name = name;
+        ++k;
+        microjet__jr_skip(r);
+    }
+    r->i = at;
+    microjet__jr_peek(r);
+    ++r->i;
+    k = 0;
+    while (microjet__jr_member(r, &key, &key_len)) {
+        microjet__type* t = &ld->types[MICROJET__FIRST_RECORD + k];
+        microjet__field* fields;
+        size_t start;
+        int count = 0, f = 0;
+        microjet__set_where(ld, "types", t->name, strlen(t->name));
+        if (microjet__jr_peek(r) != '{') return microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+        start = r->i;
+        ++r->i;
+        while (microjet__jr_member(r, &key, &key_len)) {
+            ++count;
+            microjet__jr_skip(r);
+        }
+        fields = (microjet__field*)microjet__alloc(&ld->prog, (size_t)(count ? count : 1) * sizeof(microjet__field));
+        if (!fields) return microjet__no_memory(ld, "program buffer");
+        r->i = start + 1;
+        while (microjet__jr_member(r, &key, &key_len)) {
+            size_t len;
+            const char* name = microjet__decode_into(ld, &ld->prog, key, key_len, &len, "program buffer");
+            if (!name) return -1;
+            microjet__set_where2(ld, t->name, name, len);
+            if (!microjet__valid_name(name, len)) return microjet__fail_at(ld, "invalid_program", -1, "invalid field name '%.*s'", (int)len, name);
+            if (microjet__jr_peek(r) != '"') return microjet__fail_at(ld, "invalid_program", -1, "expected a type string");
+            {
+                const char* v;
+                size_t vl, tl;
+                size_t mark = ld->tmp.used;
+                const char* text;
+                microjet__jr_string(r, &v, &vl);
+                text = microjet__decode_into(ld, &ld->tmp, v, vl, &tl, "scratch buffer");
+                if (!text) return -1;
+                fields[f].name = name;
+                fields[f].offset = 0;
+                if (microjet__parse_type(ld, text, tl, &fields[f].type)) return -1;
+                ld->tmp.used = mark;
+            }
+            ++f;
+        }
+        t->fields = fields;
+        t->n_fields = count;
+        ++k;
+    }
+
+    /* walk the records by name; a record may not contain itself, directly or not */
+    order = (int*)microjet__tmp(ld, (size_t)(n + 1) * 5 * sizeof(int));
+    if (!order) return -1;
+    state = order + n + 1;
+    height = state + n + 1;
+    stack = height + n + 1;
+    iter = stack + n + 1;
+    for (k = 0; k < n; ++k) {
+        int j = k - 1;
+        state[k] = height[k] = 0;
+        while (j >= 0 && strcmp(ld->types[MICROJET__FIRST_RECORD + k].name, ld->types[MICROJET__FIRST_RECORD + order[j]].name) < 0) {
+            order[j + 1] = order[j];
+            --j;
+        }
+        order[j + 1] = k;
+    }
+    for (k = 0; k < n; ++k) {
+        int root = order[k];
+        if (state[root] == 2) continue;
+        microjet__set_where(ld, "types", ld->types[MICROJET__FIRST_RECORD + root].name, strlen(ld->types[MICROJET__FIRST_RECORD + root].name));
+        sp = 0;
+        stack[sp] = root;
+        iter[sp++] = 0;
+        state[root] = 1;
+        height[root] = 1;
+        while (sp > 0) {
+            int rec = stack[sp - 1];
+            microjet__type* t = &ld->types[MICROJET__FIRST_RECORD + rec];
+            if (iter[sp - 1] < t->n_fields) {
+                int ft = t->fields[iter[sp - 1]++].type, c;
+                /* a record may hold a list of itself, but not itself */
+                if (MICROJET__DEPTH(ft) || ld->types[ft].kind != MICROJET_TYPE_RECORD) continue;
+                c = ft - MICROJET__FIRST_RECORD;
+                if (state[c] == 2) {
+                    if (1 + height[c] > height[rec]) height[rec] = 1 + height[c];
+                    continue;
+                }
+                if (state[c] == 1) {
+                    char msg[160];
+                    size_t m = 0;
+                    int j;
+                    for (j = 0; j < sp && m < sizeof msg; ++j)
+                        m += (size_t)snprintf(msg + m, sizeof msg - m, "%s -> ", ld->types[MICROJET__FIRST_RECORD + stack[j]].name);
+                    return microjet__fail_at(ld, "cycle", -1, "record cycle: %s%s", msg, ld->types[ft].name);
+                }
+                if (sp >= MICROJET__MAX_DEPTH)
+                    return microjet__fail_at(ld, "invalid_program", -1, "records are nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH);
+                state[c] = 1;
+                height[c] = 1;
+                stack[sp] = c;
+                iter[sp++] = 0;
+                continue;
+            }
+            /* all fields done: lay the record out */
+            if (height[rec] > MICROJET__MAX_DEPTH)
+                return microjet__fail_at(ld, "invalid_program", -1, "records are nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH);
+            {
+                long size = 0;
+                int f;
+                int* flat;
+                microjet__field* fields = (microjet__field*)t->fields;
+                for (f = 0; f < t->n_fields; ++f) {
+                    int ft = fields[f].type;
+                    fields[f].offset = (int)size;
+                    size += microjet__kind(ld->types, ft) == MICROJET_TYPE_RECORD ? ld->types[ft].size : 1;
+                    if (size > 0xFFFF) return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support records this large");
+                }
+                flat = (int*)microjet__alloc(&ld->prog, (size_t)(size ? size : 1) * sizeof(int));
+                if (!flat) return microjet__no_memory(ld, "program buffer");
+                for (f = 0; f < t->n_fields; ++f) {
+                    int ft = fields[f].type;
+                    if (microjet__kind(ld->types, ft) == MICROJET_TYPE_RECORD) memcpy(flat + fields[f].offset, ld->types[ft].flat, (size_t)ld->types[ft].size * sizeof(int));
+                    else flat[fields[f].offset] = ft;
+                }
+                t->size = (int)size;
+                t->flat = flat;
+            }
+            state[rec] = 2;
+            --sp;
+            if (sp > 0 && 1 + height[rec] > height[stack[sp - 1]]) height[stack[sp - 1]] = 1 + height[rec];
+        }
+    }
+
+    /* how deep each record's data can nest, lists included: raise heights until nothing
+     * changes. A record that holds a list of itself can nest without end; input data is
+     * capped at MICROJET__MAX_DEPTH levels, so its height is too. */
+    for (k = 0; k < n; ++k) ld->types[MICROJET__FIRST_RECORD + k].height = 1;
+    for (;;) {
+        int changed = 0;
+        for (k = 0; k < n; ++k) {
+            microjet__type* t = &ld->types[MICROJET__FIRST_RECORD + k];
+            int f;
+            for (f = 0; f < t->n_fields; ++f) {
+                int h = 1 + microjet__height(ld->types, t->fields[f].type);
+                if (h > MICROJET__MAX_DEPTH) h = MICROJET__MAX_DEPTH;
+                if (h > t->height) {
+                    t->height = h;
+                    changed = 1;
+                }
+            }
+        }
+        if (!changed) break;
+    }
+    return 0;
+}
+
+/* Host functions: their names and signatures. A bad registration is a bug in the app, not in
+ * the rule, so it fails the load with "invalid_function". */
+static int microjet__load_hosts(microjet__ld* ld, const microjet_function* fns, int n) {
+    int k;
+    ld->hosts = (microjet__host*)microjet__alloc(&ld->prog, (size_t)(n > 0 ? n : 1) * sizeof(microjet__host));
+    if (!ld->hosts) return microjet__no_memory(ld, "program buffer");
+    ld->n_hosts = n > 0 ? n : 0;
+    for (k = 0; k < ld->n_hosts; ++k) {
+        const microjet_function* f = &fns[k];
+        microjet__host* h = &ld->hosts[k];
+        const char* sig = f->signature ? f->signature : "";
+        const char *arrow = NULL, *c;
+        size_t name_len = f->name ? strlen(f->name) : 0, m;
+        int count = 0, depth = 0, i = 0, *params;
+        h->f = f;
+        h->ret = MICROJET__NO_TYPE;
+        microjet__set_where(ld, "functions", f->name ? f->name : "", name_len);
+        if (!f->name || !microjet__valid_name(f->name, name_len))
+            return microjet__fail_at(ld, "invalid_function", -1, "function '%s': invalid name", f->name ? f->name : "");
+        for (m = 0; m < MICROJET__COUNT(microjet__methods); ++m)
+            if (strcmp(f->name, microjet__methods[m]) == 0)
+                return microjet__fail_at(ld, "invalid_function", -1, "function '%s': '%s' is a built-in method and cannot be replaced", f->name, f->name);
+        if (!f->fn) return microjet__fail_at(ld, "invalid_function", -1, "function '%s': no function given", f->name);
+        for (c = sig; (c = strstr(c, "->")) != NULL; c += 2) arrow = c;
+        if (!arrow) return microjet__fail_at(ld, "invalid_function", -1, "function '%s': expected a signature like \"string, string -> bool\"", f->name);
+        for (c = sig; c <= arrow; ++c) { /* the parameters: arrow-separated, commas at depth 0 */
+            depth += *c == '<';
+            depth -= *c == '>';
+            if ((c == arrow || (*c == ',' && depth == 0))) ++count;
+        }
+        params = (int*)microjet__alloc(&ld->prog, (size_t)count * sizeof(int));
+        if (!params) return microjet__no_memory(ld, "program buffer");
+        {
+            const char* from = sig;
+            int bad = 0;
+            depth = 0;
+            for (c = sig; c <= arrow && !bad; ++c) {
+                depth += *c == '<';
+                depth -= *c == '>';
+                if (c == arrow || (*c == ',' && depth == 0)) {
+                    const char* t = from;
+                    while (t < c && (*t == ' ' || *t == '\t')) ++t;
+                    if (t < c && microjet__parse_type(ld, from, (size_t)(c - from), &params[i++])) bad = 1;
+                    from = c + 1;
+                }
+            }
+            if (!bad && i == 0) return microjet__fail_at(ld, "invalid_function", -1, "function '%s': needs at least one parameter (the value it is called on)", f->name);
+            if (!bad && microjet__parse_type(ld, arrow + 2, strlen(arrow + 2), &h->ret)) bad = 1;
+            if (bad) {
+                if (ld->problem && strcmp(ld->problem->code, "unsupported") == 0) {
+                    /* fine until a rule calls it */
+                    ld->status = MICROJET_OK;
+                    memset(ld->problem, 0, sizeof *ld->problem);
+                    h->ret = MICROJET__NO_TYPE;
+                } else if (ld->problem) {
+                    char msg[sizeof ld->problem->message];
+                    snprintf(msg, sizeof msg, "function '%.32s': %.110s", f->name, ld->problem->message);
+                    memcpy(ld->problem->message, msg, sizeof msg);
+                    microjet__copy(ld->problem->code, sizeof ld->problem->code, "invalid_function", 16);
+                    return -1;
+                } else {
+                    return -1;
+                }
+            }
+        }
+        h->n_params = i;
+        h->params = params;
+    }
+    return 0;
+}
+
+static microjet_status microjet__load(microjet__ld* ld, const char* json, size_t json_len, microjet_program* program) {
+    microjet__jr r;
+    const char* key;
+    size_t key_len;
+    long at_types = -1, at_inputs = -1, at_steps = -1, at_outputs = -1, at_jet = -1;
+    int n_inputs = 0, n_steps = 0, k;
+    static const char* const top[] = {"jet", "description", "types", "inputs", "steps", "outputs"};
+
+    microjet__set_where(ld, "program", NULL, 0);
+    if (microjet__json_check(json, json_len)) {
+        microjet__fail_at(ld, "invalid_json", -1, "not valid JSON");
+        return ld->status;
+    }
+    r.s = json;
+    r.n = json_len;
+    r.i = 0;
+    if (microjet__jr_peek(&r) != '{') {
+        microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+        return ld->status;
+    }
+    ++r.i;
+    while (microjet__jr_member(&r, &key, &key_len)) {
+        size_t len;
+        size_t mark = ld->tmp.used;
+        const char* name = microjet__decode_into(ld, &ld->tmp, key, key_len, &len, "scratch buffer");
+        if (!name) return ld->status;
+        if (microjet__eq(name, len, "jet")) at_jet = (long)r.i;
+        else if (microjet__eq(name, len, "types")) at_types = (long)r.i;
+        else if (microjet__eq(name, len, "inputs")) at_inputs = (long)r.i;
+        else if (microjet__eq(name, len, "steps")) at_steps = (long)r.i;
+        else if (microjet__eq(name, len, "outputs")) at_outputs = (long)r.i;
+        else if (!microjet__eq(name, len, "description")) {
+            microjet__suggest sg;
+            char hint[64];
+            const char* h;
+            microjet__suggest_begin(ld, &sg, name, len);
+            for (k = 0; k < 6; ++k) microjet__suggest_add(&sg, top[k], strlen(top[k]));
+            h = microjet__suggest_end(&sg, hint, sizeof hint);
+            microjet__fail_hint(ld, "invalid_program", -1, h, "unknown key '%.*s'", (int)len, name);
+            return ld->status;
+        }
+        ld->tmp.used = mark;
+        microjet__jr_skip(&r);
+    }
+    {
+        int ok = 0;
+        if (at_jet >= 0) {
+            r.i = (size_t)at_jet;
+            if (microjet__jr_peek(&r) == '"') {
+                const char* v;
+                size_t vl;
+                microjet__jr_string(&r, &v, &vl);
+                ok = microjet__eq(v, vl, MICROJET_VERSION);
+            }
+        }
+        if (!ok) {
+            microjet__fail_at(ld, "invalid_program", -1, "expected \"jet\": \"%s\"", MICROJET_VERSION);
+            return ld->status;
+        }
+    }
+
+    /* count records, inputs and steps, so their tables can be allocated once */
+    {
+        long at[3];
+        int* counts[3];
+        int n_types = 0;
+        at[0] = at_types;
+        at[1] = at_inputs;
+        at[2] = at_steps;
+        counts[0] = &n_types;
+        counts[1] = &n_inputs;
+        counts[2] = &n_steps;
+        for (k = 0; k < 3; ++k) {
+            if (at[k] < 0) continue;
+            r.i = (size_t)at[k];
+            if (microjet__jr_peek(&r) != '{') continue;
+            ++r.i;
+            while (microjet__jr_member(&r, &key, &key_len)) {
+                ++*counts[k];
+                microjet__jr_skip(&r);
+            }
+        }
+        ld->out = (microjet__prog*)microjet__alloc(&ld->prog, sizeof(microjet__prog));
+        ld->n_types = MICROJET__FIRST_RECORD + n_types;
+        ld->types = (microjet__type*)microjet__alloc(&ld->prog, (size_t)ld->n_types * sizeof(microjet__type));
+        if (!ld->out || !ld->types) return (microjet_status)(microjet__no_memory(ld, "program buffer"), ld->status);
+        memset(ld->types, 0, (size_t)ld->n_types * sizeof(microjet__type));
+        for (k = 1; k < MICROJET__FIRST_RECORD; ++k) {
+            static const char* const names[] = {"?", "bool", "int", "double", "string"};
+            ld->types[k].kind = k;
+            ld->types[k].name = names[k];
+            ld->types[k].size = 1;
+        }
+        ld->types[0].name = "?";
+        ld->names = (microjet__name*)microjet__tmp(ld, (size_t)(n_types + n_inputs + n_steps + 1) * sizeof(microjet__name));
+        ld->steps = (microjet__step*)microjet__tmp(ld, (size_t)(n_steps + 1) * sizeof(microjet__step));
+        /* nested lambdas are nested expressions, so at most MICROJET__MAX_DEPTH are in scope */
+        ld->lams = (microjet__lam*)microjet__tmp(ld, (MICROJET__MAX_DEPTH + 1) * sizeof(microjet__lam));
+        ld->first_lambda_slot = n_inputs + n_steps;
+        if (!ld->names || !ld->steps || !ld->lams) return ld->status;
+        if (at_types >= 0 && microjet__load_types(ld, &r, (size_t)at_types)) return ld->status;
+        if (microjet__load_hosts(ld, ld->functions, ld->n_functions)) return ld->status;
+    }
+    ld->inputs = (microjet__in*)microjet__alloc(&ld->prog, (size_t)(n_inputs ? n_inputs : 1) * sizeof(microjet__in));
+    if (!ld->inputs) return (microjet_status)(microjet__no_memory(ld, "program buffer"), ld->status);
+    /* input names live in the program; the code follows them */
+    if (at_inputs >= 0) {
+        r.i = (size_t)at_inputs;
+        if (microjet__jr_peek(&r) != '{') {
+            microjet__set_where(ld, "inputs", NULL, 0);
+            microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+            return ld->status;
+        }
+        ++r.i;
+        while (microjet__jr_member(&r, &key, &key_len)) {
+            size_t len;
+            const char* name = microjet__decode_into(ld, &ld->prog, key, key_len, &len, "program buffer");
+            microjet__name* nm;
+            if (!name) return ld->status;
+            microjet__set_where(ld, "inputs", name, len);
+            if (microjet__declare(ld, name, len, MICROJET__INPUT)) return ld->status;
+            nm = &ld->names[ld->n_names++];
+            nm->s = name;
+            nm->len = len;
+            nm->kind = MICROJET__INPUT;
+            nm->type = MICROJET_TYPE_NONE;
+            nm->slot = ld->n_inputs;
+            ld->inputs[ld->n_inputs].name = name;
+            ld->inputs[ld->n_inputs].slot = ld->n_inputs;
+            ++ld->n_inputs;
+            microjet__jr_skip(&r);
+        }
+    }
+    ld->code = ld->prog.base + ld->prog.used;
+    ld->code_cap = ld->prog.size - ld->prog.used;
+    ld->code_len = 0;
+
+    /* inputs: types and defaults */
+    if (at_inputs >= 0) {
+        int i = 0, first_input = ld->n_names - ld->n_inputs;
+        r.i = (size_t)at_inputs + 1;
+        microjet__jr_peek(&r);
+        r.i = (size_t)at_inputs;
+        microjet__jr_peek(&r);
+        ++r.i;
+        while (microjet__jr_member(&r, &key, &key_len)) {
+            microjet__in* in = &ld->inputs[i];
+            microjet__name* nm = &ld->names[first_input + i];
+            microjet__set_where(ld, "inputs", nm->s, nm->len);
+            if (microjet__jr_peek(&r) != '"') {
+                microjet__fail_at(ld, "invalid_program", -1, "expected a type string, e.g. \"int\" or \"bool = false\"");
+                return ld->status;
+            }
+            {
+                const char* v;
+                size_t vl;
+                microjet__jr_string(&r, &v, &vl);
+                if (microjet__load_input(ld, in, v, vl)) return ld->status;
+            }
+            nm->type = in->type;
+            ++i;
+        }
+    }
+
+    /* steps: declare and parse every one, then check them in dependency order */
+    microjet__set_where(ld, "steps", NULL, 0);
+    if (at_steps < 0) {
+        microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+        return ld->status;
+    }
+    r.i = (size_t)at_steps;
+    if (microjet__jr_peek(&r) != '{') {
+        microjet__fail_at(ld, "invalid_program", -1, "expected an object");
+        return ld->status;
+    }
+    ++r.i;
+    while (microjet__jr_member(&r, &key, &key_len)) {
+        size_t len;
+        const char* name = microjet__decode_into(ld, &ld->tmp, key, key_len, &len, "scratch buffer");
+        microjet__name* nm;
+        microjet__step* st;
+        if (!name) return ld->status;
+        microjet__set_where(ld, "steps", name, len);
+        if (microjet__declare(ld, name, len, MICROJET__STEP)) return ld->status;
+        nm = &ld->names[ld->n_names];
+        nm->s = name;
+        nm->len = len;
+        nm->kind = MICROJET__STEP;
+        nm->type = MICROJET_TYPE_NONE;
+        nm->slot = -1;
+        nm->index = ld->n_steps;
+        st = &ld->steps[ld->n_steps++];
+        memset(st, 0, sizeof *st);
+        st->name = ld->n_names++;
+        if (microjet__jr_peek(&r) != '"') {
+            microjet__fail_at(ld, "invalid_program", -1, "expected an expression string");
+            return ld->status;
+        }
+        {
+            const char* v;
+            size_t vl;
+            microjet__jr_string(&r, &v, &vl);
+            st->src = microjet__decode_into(ld, &ld->tmp, v, vl, &st->src_len, "scratch buffer");
+            if (!st->src) return ld->status;
+        }
+    }
+    for (k = 0; k < ld->n_steps; ++k) {
+        microjet__step* st = &ld->steps[k];
+        microjet__name* nm = &ld->names[st->name];
+        microjet__set_where(ld, "steps", nm->s, nm->len);
+        ld->text = st->src;
+        ld->text_len = st->src_len;
+        if (microjet__parse(ld, 0, st->src_len)) return ld->status;
+        st->nodes = ld->nodes;
+        st->n_nodes = ld->n_nodes;
+    }
+    /* sort steps by name (insertion sort: no recursion, and n is small) */
+    for (k = 1; k < ld->n_steps; ++k) {
+        microjet__step tmp = ld->steps[k];
+        int j = k - 1;
+        while (j >= 0 && microjet__step_less(ld, &tmp, &ld->steps[j])) {
+            ld->steps[j + 1] = ld->steps[j];
+            --j;
+        }
+        ld->steps[j + 1] = tmp;
+    }
+    for (k = 0; k < ld->n_steps; ++k) ld->names[ld->steps[k].name].index = k;
+    /* dependencies: the steps each step names, ascending */
+    for (k = 0; k < ld->n_steps; ++k) {
+        microjet__step* st = &ld->steps[k];
+        int j, count = 0;
+        for (j = 0; j < st->n_nodes; ++j)
+            if (st->nodes[j].kind == MICROJET__N_NAME) ++count;
+        st->deps = (int*)microjet__tmp(ld, (size_t)(count + 1) * sizeof(int));
+        if (!st->deps) return ld->status;
+        for (j = 0; j < st->n_nodes; ++j) {
+            const microjet__node* nd = &st->nodes[j];
+            int id, d, m, dup = 0;
+            if (nd->kind != MICROJET__N_NAME) continue;
+            id = microjet__find_value(ld, st->src + nd->at, nd->len);
+            if (id < 0 || ld->names[id].kind != MICROJET__STEP) continue;
+            d = ld->names[id].index;
+            for (m = 0; m < st->n_deps; ++m) dup |= st->deps[m] == d;
+            if (dup) continue;
+            m = st->n_deps++;
+            while (m > 0 && st->deps[m - 1] > d) {
+                st->deps[m] = st->deps[m - 1];
+                --m;
+            }
+            st->deps[m] = d;
+        }
+    }
+    ld->max_height = 0;
+    ld->out->main_pc = (uint32_t)ld->code_len;
+    if (microjet__check_steps(ld)) return ld->status;
+    if (microjet__emit1(ld, MICROJET__I_RET)) return ld->status;
+    ld->prog.used += ld->code_len;
+
+    /* outputs */
+    microjet__set_where(ld, "outputs", NULL, 0);
+    {
+        int n_outputs = 0, i = 0;
+        microjet__out* outs;
+        r.i = at_outputs >= 0 ? (size_t)at_outputs : 0;
+        if (at_outputs < 0 || microjet__jr_peek(&r) != '[') {
+            microjet__fail_at(ld, "invalid_program", -1, "expected a list of names");
+            return ld->status;
+        }
+        ++r.i;
+        while (microjet__jr_element(&r)) {
+            ++n_outputs;
+            microjet__jr_skip(&r);
+        }
+        outs = (microjet__out*)microjet__alloc(&ld->prog, (size_t)(n_outputs ? n_outputs : 1) * sizeof(microjet__out));
+        if (!outs) return (microjet_status)(microjet__no_memory(ld, "program buffer"), ld->status);
+        r.i = (size_t)at_outputs;
+        microjet__jr_peek(&r);
+        ++r.i;
+        while (microjet__jr_element(&r)) {
+            char where[24];
+            snprintf(where, sizeof where, "outputs[%d]", i);
+            microjet__set_where(ld, where, NULL, 0);
+            if (microjet__jr_peek(&r) != '"') {
+                microjet__fail_at(ld, "invalid_program", -1, "expected a name");
+                return ld->status;
+            }
+            {
+                const char* v;
+                size_t vl, len;
+                const char* name;
+                int id, j;
+                microjet__jr_string(&r, &v, &vl);
+                name = microjet__decode_into(ld, &ld->prog, v, vl, &len, "program buffer");
+                if (!name) return ld->status;
+                for (j = 0; j < i; ++j)
+                    if (strcmp(outs[j].name, name) == 0) {
+                        microjet__fail_at(ld, "invalid_program", -1, "'%s' is listed twice", name);
+                        return ld->status;
+                    }
+                id = microjet__find_value(ld, name, len);
+                if (id < 0) {
+                    microjet__unknown_name(ld, name, len, (uint32_t)-1);
+                    ld->problem->line = ld->problem->column = 0;
+                    return ld->status;
+                }
+                outs[i].name = name;
+                outs[i].slot = ld->names[id].slot;
+                outs[i].type = ld->names[id].type;
+            }
+            ++i;
+        }
+        ld->out->outputs = outs;
+        ld->out->n_outputs = n_outputs;
+    }
+    ld->out->types = ld->types;
+    ld->out->hosts = ld->hosts;
+    ld->out->n_hosts = ld->n_hosts;
+    ld->out->n_types = ld->n_types;
+    ld->out->n_inputs = ld->n_inputs;
+    ld->out->inputs = ld->inputs;
+    ld->out->n_slots = ld->first_lambda_slot + ld->n_lambda_slots;
+    ld->out->max_stack = ld->max_height;
+    ld->out->code = ld->code;
+    ld->out->code_len = (uint32_t)ld->code_len;
+    ld->out->size = ld->prog.used;
+    program->impl_ = ld->out;
+    return MICROJET_OK;
+}
+
+microjet_status microjet_load_json(microjet_program* program, const char* json, size_t json_len, void* program_buf, size_t program_size,
+                       void* scratch, size_t scratch_size, microjet_problem* problem) {
+    return microjet_load_json_with(program, json, json_len, NULL, 0, program_buf, program_size, scratch, scratch_size, problem);
+}
+
+microjet_status microjet_load_json_with(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                        int n_functions, void* program_buf, size_t program_size, void* scratch, size_t scratch_size,
+                                        microjet_problem* problem) {
+    microjet__ld ld;
+    microjet_status s;
+    memset(&ld, 0, sizeof ld);
+    ld.functions = functions;
+    ld.n_functions = functions ? n_functions : 0;
+    ld.prog.base = (unsigned char*)program_buf;
+    ld.prog.size = program_size;
+    ld.tmp.base = (unsigned char*)scratch;
+    ld.tmp.size = scratch_size;
+    ld.problem = problem;
+    ld.status = MICROJET_OK;
+    if (problem) memset(problem, 0, sizeof *problem);
+    program->impl_ = NULL;
+    s = microjet__load(&ld, json, json_len, program);
+    if (s != MICROJET_OK) program->impl_ = NULL;
+    return s;
+}
+
+/* ------------------------------------------------------------------ evaluator */
+
+#define MICROJET__PROG(p) ((const microjet__prog*)(p)->impl_)
+
+/* Converts an int, or a list (of lists...) of ints `depth` deep, to doubles. Lists are copied:
+ * the ints may be shared with other values. */
+static int microjet__widen(microjet__vm* vm, microjet__val* v, int depth) {
+    typedef struct {
+        const microjet__val* src;
+        microjet__val* dst;
+        int64_t i;
+    } level;
+    level* st;
+    int sp = 1;
+    if (depth == 0) {
+        v->d = (double)v->i;
+        return 0;
+    }
+    st = (level*)microjet__alloc(&vm->heap, (size_t)depth * sizeof(level));
+    if (!st) {
+        microjet__list_new(vm, -1); /* reports the full arena */
+        return -1;
+    }
+    st[0].src = v->p;
+    st[0].dst = microjet__list_new(vm, MICROJET__LEN(v->p));
+    st[0].i = 0;
+    if (!st[0].dst) return -1;
+    v->p = st[0].dst;
+    while (sp > 0) {
+        level* f = &st[sp - 1];
+        const microjet__val* item;
+        if (f->i == MICROJET__LEN(f->src)) {
+            --sp;
+            continue;
+        }
+        item = &f->src[1 + f->i++];
+        if (sp == depth) {
+            f->dst[f->i].d = (double)item->i;
+        } else {
+            microjet__val* d = microjet__list_new(vm, MICROJET__LEN(item->p));
+            if (!d) return -1;
+            f->dst[f->i].p = d;
+            st[sp].src = item->p;
+            st[sp].dst = d;
+            st[sp].i = 0;
+            ++sp;
+        }
+    }
+    return 0;
+}
+
+static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result);
+
+/* Runs code from pc until RET: 0, or -1 for a runtime error, -2 when the arena runs out. */
+static int microjet__exec(microjet_run* run, uint32_t pc) {
+    const microjet__prog* p = MICROJET__PROG(run->program);
+    const unsigned char* code = p->code;
+    microjet__val* slots = (microjet__val*)run->slots_;
+    microjet__val* sp = (microjet__val*)run->stack_;
+    microjet__vm state, *vm = &state;
+    int result = 0;
+    state.failed = 0;
+#if MICROJET_ERROR_STRINGS
+    state.error = run->error;
+    state.error_size = sizeof run->error;
+#else
+    state.error = NULL;
+    state.error_size = 0;
+#endif
+    state.heap.base = run->arena_;
+    state.heap.size = run->arena_size_;
+    state.heap.used = run->arena_used_;
+#define MICROJET__U16(at) ((uint32_t)(code[at] | (code[(at) + 1] << 8)))
+    for (;;) {
+        unsigned ins = code[pc++];
+        switch (ins) {
+        case MICROJET__I_RET: goto done;
+        case MICROJET__I_TRUE: (sp++)->i = 1; break;
+        case MICROJET__I_FALSE: (sp++)->i = 0; break;
+        case MICROJET__I_CONST_I: memcpy(&(sp++)->i, code + pc, 8); pc += 8; break;
+        case MICROJET__I_CONST_D: memcpy(&(sp++)->d, code + pc, 8); pc += 8; break;
+        case MICROJET__I_LOAD: *sp++ = slots[MICROJET__U16(pc)]; pc += 2; break;
+        case MICROJET__I_STORE: slots[MICROJET__U16(pc)] = *--sp; pc += 2; break;
+        case MICROJET__I_JUMP: pc = MICROJET__U16(pc); break;
+        case MICROJET__I_JUMP_IF_FALSE:
+            pc = (--sp)->b ? pc + 2 : MICROJET__U16(pc);
+            break;
+        case MICROJET__I_AND: /* left is false: that's the result; else evaluate the right side */
+            if (sp[-1].b) {
+                --sp;
+                pc += 2;
+            } else {
+                pc = MICROJET__U16(pc);
+            }
+            break;
+        case MICROJET__I_OR:
+            if (!sp[-1].b) {
+                --sp;
+                pc += 2;
+            } else {
+                pc = MICROJET__U16(pc);
+            }
+            break;
+        case MICROJET__I_TO_DOUBLE:
+            if (microjet__widen(vm, sp - 1 - MICROJET__U16(pc), code[pc + 2])) goto failed;
+            pc += 3;
+            break;
+        case MICROJET__I_CALL: {
+            unsigned op = MICROJET__U16(pc);
+            unsigned argc = code[pc + 2];
+            microjet__val* a = sp - argc;
+            microjet__val r;
+            pc += 3;
+            switch (op) {
+@@EVAL_CASES@@
+            default: r = MICROJET__I(0); break;
+            }
+            if (vm->failed) goto failed;
+            a[0] = r;
+            sp = a + 1;
+            break;
+        }
+        case MICROJET__I_FIELD: sp[-1] = sp[-1].p[MICROJET__U16(pc)]; pc += 2; break;
+        case MICROJET__I_FIELD_REF: sp[-1].p += MICROJET__U16(pc); pc += 2; break;
+        case MICROJET__I_NOP: break;
+        case MICROJET__I_HOST: {
+            unsigned argc = code[pc + 2];
+            microjet__val* a = sp - argc;
+            int r;
+            run->arena_used_ = state.heap.used;
+            r = microjet__call_host(run, (int)MICROJET__U16(pc), a, (int)argc, a);
+            state.heap.used = run->arena_used_;
+            if (r) {
+                result = r;
+                goto done;
+            }
+            sp = a + 1;
+            pc += 3;
+            break;
+        }
+        case MICROJET__I_CONST_S:
+            (sp++)->p = (const microjet__val*)(const void*)(code + MICROJET__U16(pc));
+            pc = MICROJET__U16(pc + 2);
+            break;
+        case MICROJET__I_LIST: {
+            uint32_t n = MICROJET__U16(pc);
+            microjet__val* l = microjet__list_new(vm, (int64_t)n);
+            pc += 2;
+            if (!l) goto failed;
+            sp -= n;
+            if (n) memcpy(l + 1, sp, n * sizeof(microjet__val));
+            (sp++)->p = l;
+            break;
+        }
+        case MICROJET__I_ITER_BEGIN: { /* xs -> xs, i, acc */
+            int64_t n = MICROJET__LEN(sp[-1].p);
+            microjet__val* acc = NULL;
+            int kind = code[pc++];
+            sp[0].i = 0;
+            sp[1].i = 0;
+            if (kind == MICROJET__IT_MAP || kind == MICROJET__IT_FILTER || kind == MICROJET__IT_SORT_BY) {
+                acc = microjet__list_new(vm, n);
+                if (!acc) goto failed;
+                if (kind == MICROJET__IT_FILTER) acc[0].i = 0;
+                sp[1].p = acc;
+            } else if (kind == MICROJET__IT_ALL) {
+                sp[1].b = 1;
+            }
+            sp += 2;
+            break;
+        }
+        case MICROJET__I_ITER_NEXT:
+            if (sp[-2].i < MICROJET__LEN(sp[-3].p)) {
+                slots[MICROJET__U16(pc)] = sp[-3].p[1 + sp[-2].i];
+                pc += 4;
+            } else {
+                pc = MICROJET__U16(pc + 2);
+            }
+            break;
+        case MICROJET__I_ITER_STEP: { /* xs, i, acc, r -> xs, i + 1, acc */
+            microjet__val r = *--sp;
+            const microjet__val* xs = sp[-3].p;
+            int64_t i = sp[-2].i;
+            microjet__val* acc = (microjet__val*)sp[-1].p;
+            switch (code[pc]) {
+            case MICROJET__IT_MAP: acc[1 + i] = r; break;
+            case MICROJET__IT_SORT_BY: acc[1 + i] = r; break;
+            case MICROJET__IT_FILTER:
+                if (r.b) acc[1 + acc[0].i++] = xs[1 + i];
+                break;
+            case MICROJET__IT_ALL: /* the first false decides: stop */
+                if (!r.b) {
+                    sp[-1].b = 0;
+                    i = MICROJET__LEN(xs) - 1;
+                }
+                break;
+            case MICROJET__IT_ANY:
+                if (r.b) {
+                    sp[-1].b = 1;
+                    i = MICROJET__LEN(xs) - 1;
+                }
+                break;
+            case MICROJET__IT_COUNT: sp[-1].i += r.b; break;
+            }
+            sp[-2].i = i + 1;
+            pc = MICROJET__U16(pc + 1);
+            break;
+        }
+        case MICROJET__I_ITER_END: { /* xs, i, acc -> result */
+            microjet__val acc = sp[-1];
+            if (code[pc] == MICROJET__IT_SORT_BY) {
+                microjet__val out = microjet__slice(vm, sp[-3].p, 0, MICROJET__LEN(sp[-3].p));
+                if (vm->failed || microjet__sort(vm, (microjet__val*)acc.p, (microjet__val*)out.p, MICROJET__LEN(out.p), code[pc + 1])) goto failed;
+                acc = out;
+            }
+            pc += 2;
+            sp -= 2;
+            sp[-1] = acc;
+            break;
+        }
+        default: result = -1; goto done;
+        }
+    }
+failed:
+    result = vm->failed == 2 ? -2 : -1;
+done:
+#undef MICROJET__U16
+    run->arena_used_ = state.heap.used;
+    return result;
+}
+
+size_t microjet_program_size(const microjet_program* program) { return program->impl_ ? MICROJET__PROG(program)->size : 0; }
+
+size_t microjet_run_size(const microjet_program* program) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    size_t n;
+    int i;
+    if (!p) return 0;
+    n = (size_t)(p->n_slots ? p->n_slots : 1) * sizeof(microjet__val) + (size_t)(p->max_stack + 1) * sizeof(microjet__val) +
+        (size_t)(p->n_inputs ? p->n_inputs : 1) + 24;
+    for (i = 0; i < p->n_inputs; ++i)
+        if (microjet__kind(p->types, p->inputs[i].type) == MICROJET_TYPE_RECORD) n += (size_t)p->types[p->inputs[i].type].size * sizeof(microjet__val) + 8;
+    return n;
+}
+
+int microjet_input_count(const microjet_program* program) { return program->impl_ ? MICROJET__PROG(program)->n_inputs : 0; }
+int microjet_output_count(const microjet_program* program) { return program->impl_ ? MICROJET__PROG(program)->n_outputs : 0; }
+
+int microjet_input_index(const microjet_program* program, const char* name) {
+    int k;
+    for (k = 0; k < microjet_input_count(program); ++k)
+        if (strcmp(MICROJET__PROG(program)->inputs[k].name, name) == 0) return k;
+    return -1;
+}
+
+int microjet_output_index(const microjet_program* program, const char* name) {
+    int k;
+    for (k = 0; k < microjet_output_count(program); ++k)
+        if (strcmp(MICROJET__PROG(program)->outputs[k].name, name) == 0) return k;
+    return -1;
+}
+
+const char* microjet_input_name(const microjet_program* program, int i) {
+    return i >= 0 && i < microjet_input_count(program) ? MICROJET__PROG(program)->inputs[i].name : NULL;
+}
+const char* microjet_output_name(const microjet_program* program, int i) {
+    return i >= 0 && i < microjet_output_count(program) ? MICROJET__PROG(program)->outputs[i].name : NULL;
+}
+microjet_type microjet_input_type(const microjet_program* program, int i) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    return i >= 0 && i < microjet_input_count(program) ? (microjet_type)microjet__kind(p->types, p->inputs[i].type) : MICROJET_TYPE_NONE;
+}
+microjet_type microjet_output_type(const microjet_program* program, int i) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    return i >= 0 && i < microjet_output_count(program) ? (microjet_type)microjet__kind(p->types, p->outputs[i].type) : MICROJET_TYPE_NONE;
+}
+
+/* The flattened index of a scalar field of a record type, by path ("a.b"); -1 if none. */
+static int microjet__field_path(const microjet__prog* p, int type, const char* path, microjet_type* out) {
+    int offset = 0;
+    while (*path) {
+        const microjet__type* t = &p->types[MICROJET__BASE(type)];
+        const char* dot = strchr(path, '.');
+        size_t n = dot ? (size_t)(dot - path) : strlen(path);
+        int f;
+        if (microjet__kind(p->types, type) != MICROJET_TYPE_RECORD) return -1;
+        for (f = 0; f < t->n_fields; ++f)
+            if (microjet__eq(path, n, t->fields[f].name)) break;
+        if (f == t->n_fields) return -1;
+        offset += t->fields[f].offset;
+        type = t->fields[f].type;
+        path += n + (dot ? 1 : 0);
+    }
+    if (microjet__kind(p->types, type) == MICROJET_TYPE_RECORD || microjet__kind(p->types, type) == MICROJET_TYPE_LIST) return -1;
+    if (out) *out = (microjet_type)p->types[type].kind;
+    return offset;
+}
+
+int microjet_input_field(const microjet_program* program, int input, const char* path, microjet_type* type) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    if (!p || input < 0 || input >= p->n_inputs || microjet__kind(p->types, p->inputs[input].type) != MICROJET_TYPE_RECORD) return -1;
+    return microjet__field_path(p, p->inputs[input].type, path, type);
+}
+
+int microjet_output_field(const microjet_program* program, int output, const char* path, microjet_type* type) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    if (!p || output < 0 || output >= p->n_outputs || microjet__kind(p->types, p->outputs[output].type) != MICROJET_TYPE_RECORD) return -1;
+    return microjet__field_path(p, p->outputs[output].type, path, type);
+}
+
+static void microjet__run_error(microjet_run* run, const char* format, ...) {
+#if MICROJET_ERROR_STRINGS
+    va_list args;
+    va_start(args, format);
+    vsnprintf(run->error, sizeof run->error, format, args);
+    va_end(args);
+#else
+    (void)run;
+    (void)format;
+#endif
+}
+
+microjet_status microjet_begin(microjet_run* run, const microjet_program* program, void* arena, size_t arena_size) {
+    const microjet__prog* p = MICROJET__PROG(program);
+    microjet__arena a;
+    int i;
+    memset(run, 0, sizeof *run);
+    run->program = program;
+    if (!p) return MICROJET_ERR_LOAD;
+    a.base = (unsigned char*)arena;
+    a.size = arena_size;
+    a.used = 0;
+    run->slots_ = microjet__alloc(&a, (size_t)(p->n_slots ? p->n_slots : 1) * sizeof(microjet__val));
+    run->stack_ = microjet__alloc(&a, (size_t)(p->max_stack + 1) * sizeof(microjet__val));
+    run->set_ = (unsigned char*)microjet__alloc(&a, (size_t)(p->n_inputs ? p->n_inputs : 1));
+    for (i = 0; run->slots_ && i < p->n_inputs; ++i) {
+        const microjet__type* t = &p->types[p->inputs[i].type];
+        if (microjet__kind(p->types, p->inputs[i].type) != MICROJET_TYPE_RECORD) continue;
+        /* a record input gets room for its fields; its slot points there */
+        ((microjet__val*)run->slots_)[p->inputs[i].slot].p = (const microjet__val*)microjet__alloc(&a, (size_t)t->size * sizeof(microjet__val));
+        if (!((microjet__val*)run->slots_)[p->inputs[i].slot].p) run->slots_ = NULL;
+    }
+    if (!run->slots_ || !run->stack_ || !run->set_) {
+        run->slots_ = NULL;
+        microjet__run_error(run, "the arena is too small for this program (needs %lu bytes)", (unsigned long)microjet_run_size(program));
+        return MICROJET_ERR_NO_MEMORY;
+    }
+    memset(run->set_, 0, (size_t)(p->n_inputs ? p->n_inputs : 1));
+    run->arena_ = a.base;
+    run->arena_size_ = a.size;
+    run->arena_used_ = a.used;
+    run->inputs_end_ = a.used;
+    return MICROJET_OK;
+}
+
+static microjet_status microjet__input(microjet_run* run, int i, const microjet__in** in) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    if (!p || !run->slots_) return MICROJET_ERR_LOAD;
+    if (i < 0 || i >= p->n_inputs) {
+        microjet__run_error(run, "no input %d", i);
+        return MICROJET_ERR_INDEX;
+    }
+    *in = &p->inputs[i];
+    return MICROJET_OK;
+}
+
+/* Stores v, of type `type`, where a value of type `want` belongs; an int fits a double. */
+static microjet_status microjet__store(microjet_run* run, microjet__val* dest, int want, int type, microjet__val v, const char* name) {
+    const microjet__prog* p = MICROJET__PROG(run->program);
+    if (want == MICROJET_TYPE_DOUBLE && type == MICROJET_TYPE_INT) {
+        v.d = (double)v.i;
+        type = MICROJET_TYPE_DOUBLE;
+    }
+    if (want != type) {
+        char text[64];
+        microjet__run_error(run, "%s: expected %s", name, microjet__type_text(p->types, want, text, sizeof text));
+        return MICROJET_ERR_TYPE;
+    }
+    *dest = v;
+    return MICROJET_OK;
+}
+
+static microjet_status microjet__set(microjet_run* run, int i, int type, microjet__val v) {
+    const microjet__in* in;
+    microjet_status s = microjet__input(run, i, &in);
+    if (s == MICROJET_OK) s = microjet__store(run, &((microjet__val*)run->slots_)[in->slot], in->type, type, v, in->name);
+    if (s == MICROJET_OK) run->set_[i] = 1;
+    return s;
+}
+
+microjet_status microjet_set_bool(microjet_run* run, int input, int value) { return microjet__set(run, input, MICROJET_TYPE_BOOL, MICROJET__B(value)); }
+microjet_status microjet_set_int(microjet_run* run, int input, int64_t value) { return microjet__set(run, input, MICROJET_TYPE_INT, MICROJET__I(value)); }
+microjet_status microjet_set_double(microjet_run* run, int input, double value) { return microjet__set(run, input, MICROJET_TYPE_DOUBLE, MICROJET__D(value)); }
+
+microjet_status microjet_set_string(microjet_run* run, int input, const char* value, size_t len) {
+    microjet__arena a;
+    microjet__val* str;
+    microjet_status s;
+    if (!run->program || !run->slots_) return MICROJET_ERR_LOAD;
+    a.base = run->arena_;
+    a.size = run->arena_size_;
+    a.used = run->arena_used_;
+    str = (microjet__val*)microjet__alloc(&a, sizeof(microjet__val) + len + 1);
+    if (!str) {
+        microjet__run_error(run, "the arena is too small for this input");
+        return MICROJET_ERR_NO_MEMORY;
+    }
+    str[0].i = (int64_t)len;
+    if (len) memcpy(str + 1, value, len);
+    ((char*)(str + 1))[len] = '\0';
+    s = microjet__set(run, input, MICROJET_TYPE_STRING, MICROJET__L(str));
+    if (s == MICROJET_OK) run->arena_used_ = run->inputs_end_ = a.used;
+    return s;
+}
+
+static microjet_status microjet__set_field(microjet_run* run, int i, int field, int type, microjet__val v) {
+    const microjet__in* in;
+    const microjet__type* t;
+    microjet_status s = microjet__input(run, i, &in);
+    if (s != MICROJET_OK) return s;
+    t = &MICROJET__PROG(run->program)->types[MICROJET__BASE(in->type)];
+    if (microjet__kind(MICROJET__PROG(run->program)->types, in->type) != MICROJET_TYPE_RECORD || field < 0 || field >= t->size) {
+        microjet__run_error(run, "%s: no field %d", in->name, field);
+        return MICROJET_ERR_INDEX;
+    }
+    s = microjet__store(run, (microjet__val*)&((microjet__val*)run->slots_)[in->slot].p[field], t->flat[field], type, v, in->name);
+    if (s == MICROJET_OK) run->set_[i] = 1;
+    return s;
+}
+
+microjet_status microjet_set_field_bool(microjet_run* run, int input, int field, int value) { return microjet__set_field(run, input, field, MICROJET_TYPE_BOOL, MICROJET__B(value)); }
+microjet_status microjet_set_field_int(microjet_run* run, int input, int field, int64_t value) { return microjet__set_field(run, input, field, MICROJET_TYPE_INT, MICROJET__I(value)); }
+microjet_status microjet_set_field_double(microjet_run* run, int input, int field, double value) { return microjet__set_field(run, input, field, MICROJET_TYPE_DOUBLE, MICROJET__D(value)); }
+
+/* A JSON number's text as int, the way the other runtimes accept it (3 and 3.0, not 3.5). */
+static int microjet__json_int(const char* s, size_t n, int64_t* out) {
+    size_t k;
+    int neg = s[0] == '-', frac = 0;
+    uint64_t v = 0;
+    for (k = 0; k < n; ++k) frac |= s[k] == '.' || s[k] == 'e' || s[k] == 'E';
+    if (!frac) {
+        for (k = (size_t)neg; k < n; ++k) {
+            unsigned d = (unsigned)(s[k] - '0');
+            if (v > (UINT64_MAX - d) / 10) return 0;
+            v = v * 10 + d;
+        }
+        if (neg ? v > (uint64_t)INT64_MAX + 1 : v > (uint64_t)INT64_MAX) return 0;
+        *out = neg ? (int64_t)(0 - v) : (int64_t)v;
+        return 1;
+    } else {
+        char buf[64];
+        double d;
+        if (n >= sizeof buf) return 0;
+        memcpy(buf, s, n);
+        buf[n] = '\0';
+        d = strtod(buf, NULL);
+        if (!isfinite(d) || trunc(d) != d || d < -9223372036854775808.0 || d >= 9223372036854775808.0) return 0;
+        *out = (int64_t)d;
+        return 1;
+    }
+}
+
+static double microjet__json_double(const char* s, size_t n) {
+    char buf[64];
+    if (n >= sizeof buf) return strtod(s, NULL); /* long numbers: read in place, they end at a delimiter */
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    return strtod(buf, NULL);
+}
+
+/* Compares a raw JSON key with a name, decoding escapes into `tmp` if there are any. */
+static int microjet__key_is(microjet__arena tmp, const char* key, size_t key_len, const char* name) {
+    char* d;
+    size_t dl;
+    if (!memchr(key, '\\', key_len)) return microjet__eq(key, key_len, name);
+    d = (char*)microjet__alloc(&tmp, key_len + 1);
+    if (!d) return 0;
+    dl = microjet__json_decode(key, key_len, d);
+    return dl == strlen(name) && memcmp(d, name, dl) == 0;
+}
+
+/* The free part of a run's arena, for scratch space that only lives during one call. */
+static microjet__arena microjet__free_arena(const microjet_run* run) {
+    microjet__arena a;
+    a.base = run->arena_;
+    a.size = run->arena_size_;
+    a.used = run->arena_used_;
+    return a;
+}
+
+/* Converting JSON data into values, with an explicit stack instead of recursion. */
+typedef struct microjet__rd {
+    int type;            /* a record or a list */
+    microjet__val* dest; /* records: their fields; lists: the list */
+    size_t pos;          /* records: the object; lists: where the next item starts */
+    int64_t at;          /* the next field or item */
+    const char* name;    /* in error paths: the field or input name, or NULL for a list item */
+    int64_t index;
+} microjet__rd;
+
+typedef struct microjet__reader {
+    microjet_run* run;
+    const microjet__prog* p;
+    const char* json;
+    size_t n;
+    microjet__arena heap;
+    microjet__rd* fr;
+    int sp;
+} microjet__reader;
+
+/* "orders[3].price: what", the path of the value being read (name or index) below the frames. */
+static void microjet__data_path(microjet__reader* rd, const char* name, int64_t index, const char* what) {
+#if MICROJET_ERROR_STRINGS
+    char* e = rd->run->error;
+    size_t m = 0, size = sizeof rd->run->error;
+    int k;
+    for (k = 0; k <= rd->sp && m < size; ++k) {
+        const char* nm = k < rd->sp ? rd->fr[k].name : name;
+        int64_t ix = k < rd->sp ? rd->fr[k].index : index;
+        if (k == rd->sp && !name && index < 0) break;
+        if (nm) m += (size_t)snprintf(e + m, size - m, "%s%s", k ? "." : "", nm);
+        else m += (size_t)snprintf(e + m, size - m, "[%lld]", (long long)ix);
+    }
+    if (m < size) snprintf(e + m, size - m, ": %s", what);
+#else
+    (void)rd;
+    (void)name;
+    (void)index;
+    (void)what;
+#endif
+}
+
+/* One scalar at json[pos]; 0 if it has another kind. */
+static int microjet__read_scalar(const char* json, size_t n, size_t pos, int kind, microjet__val* dest) {
+    microjet__jr r;
+    char c;
+    size_t start;
+    r.s = json;
+    r.n = n;
+    r.i = pos;
+    c = microjet__jr_peek(&r);
+    start = r.i;
+    microjet__jr_skip(&r);
+    dest->i = 0;
+    if (kind == MICROJET_TYPE_BOOL && (c == 't' || c == 'f')) {
+        dest->b = c == 't';
+        return 1;
+    }
+    if (c != '-' && !microjet__is_digit(c)) return 0;
+    if (kind == MICROJET_TYPE_INT) return microjet__json_int(json + start, r.i - start, &dest->i);
+    if (kind == MICROJET_TYPE_DOUBLE) {
+        dest->d = microjet__json_double(json + start, r.i - start);
+        return 1;
+    }
+    return 0;
+}
+
+/* Reads the value at json[pos] into *dest; a record or list gets a frame for its contents.
+ * `fields`: where a record's fields go (inline in a parent record, or an input's storage);
+ * NULL to take room for them from the arena. */
+static microjet_status microjet__read_value(microjet__reader* rd, int type, microjet__val* dest, microjet__val* fields, size_t pos,
+                                            const char* name, int64_t index) {
+    const microjet__prog* p = rd->p;
+    int kind = microjet__kind(p->types, type);
+    microjet__jr r;
+    char c, what[64];
+    microjet__rd* f;
+    if (kind == MICROJET_TYPE_STRING) {
+        r.s = rd->json;
+        r.n = rd->n;
+        r.i = pos;
+        if (microjet__jr_peek(&r) == '"') {
+            const char* raw;
+            size_t raw_len;
+            microjet__val* str;
+            microjet__jr_string(&r, &raw, &raw_len);
+            str = (microjet__val*)microjet__alloc(&rd->heap, sizeof(microjet__val) + raw_len + 1);
+            if (!str) return MICROJET_ERR_NO_MEMORY;
+            str[0].i = (int64_t)microjet__json_decode(raw, raw_len, (char*)(str + 1));
+            ((char*)(str + 1))[str[0].i] = '\0';
+            dest->p = str;
+            return MICROJET_OK;
+        }
+    }
+    if (kind != MICROJET_TYPE_RECORD && kind != MICROJET_TYPE_LIST) {
+        if (kind != MICROJET_TYPE_STRING && microjet__read_scalar(rd->json, rd->n, pos, kind, dest)) return MICROJET_OK;
+        snprintf(what, sizeof what, "expected %s", p->types[type].name);
+        microjet__data_path(rd, name, index, what);
+        return MICROJET_ERR_INPUT;
+    }
+    /* records can hold lists of themselves, so data can nest without end: cap it like rules */
+    if (rd->sp + 1 > MICROJET__MAX_DEPTH) {
+        snprintf(what, sizeof what, "nested too deeply (more than %d levels)", MICROJET__MAX_DEPTH);
+        microjet__data_path(rd, name, index, what);
+        return MICROJET_ERR_INPUT;
+    }
+    r.s = rd->json;
+    r.n = rd->n;
+    r.i = pos;
+    c = microjet__jr_peek(&r);
+    if (c != (kind == MICROJET_TYPE_LIST ? '[' : '{')) {
+        snprintf(what, sizeof what, "expected %s", kind == MICROJET_TYPE_LIST ? "list" : p->types[type].name);
+        microjet__data_path(rd, name, index, what);
+        return MICROJET_ERR_INPUT;
+    }
+    f = &rd->fr[rd->sp];
+    f->type = type;
+    f->at = 0;
+    f->name = name;
+    f->index = index;
+    if (kind == MICROJET_TYPE_LIST) {
+        int64_t count = 0;
+        microjet__vm vm;
+        microjet__val* l;
+        ++r.i;
+        f->pos = r.i;
+        while (microjet__jr_element(&r)) {
+            ++count;
+            microjet__jr_skip(&r);
+        }
+        vm.failed = 0;
+        vm.error = NULL;
+        vm.error_size = 0;
+        vm.heap = rd->heap;
+        l = microjet__list_new(&vm, count);
+        if (!l) return MICROJET_ERR_NO_MEMORY;
+        rd->heap = vm.heap;
+        dest->p = l;
+        f->dest = l;
+    } else {
+        if (!fields) {
+            fields = (microjet__val*)microjet__alloc(&rd->heap, (size_t)(p->types[type].size ? p->types[type].size : 1) * sizeof(microjet__val));
+            if (!fields) return MICROJET_ERR_NO_MEMORY;
+            dest->p = fields;
+        }
+        f->pos = r.i;
+        f->dest = fields;
+    }
+    ++rd->sp;
+    return MICROJET_OK;
+}
+
+static microjet_status microjet__read(microjet_run* run, int type, microjet__val* dest, const char* json, size_t n, size_t pos, const char* name) {
+    microjet__reader rd;
+    microjet_status s;
+    size_t frames;
+    int height;
+    rd.run = run;
+    rd.p = MICROJET__PROG(run->program);
+    rd.json = json;
+    rd.n = n;
+    rd.sp = 0;
+    rd.heap.base = run->arena_;
+    rd.heap.size = run->arena_size_;
+    rd.heap.used = run->arena_used_;
+    rd.fr = NULL;
+    height = microjet__height(rd.p->types, type);
+    if (height) {
+        /* the frames go at the far end of the arena, out of the way of the lists being read */
+        if (height > MICROJET__MAX_DEPTH) height = MICROJET__MAX_DEPTH;
+        frames = (size_t)(height + 1) * sizeof(microjet__rd) + 8;
+        if (rd.heap.size - rd.heap.used < frames) {
+            microjet__run_error(run, "%s: the arena is too small for this input", name);
+            return MICROJET_ERR_NO_MEMORY;
+        }
+        rd.heap.size = (rd.heap.size - frames) & ~(size_t)7;
+        rd.fr = (microjet__rd*)(void*)(rd.heap.base + rd.heap.size + (size_t)(-(intptr_t)(rd.heap.base + rd.heap.size) & 7));
+    }
+    s = microjet__read_value(&rd, type, dest, microjet__kind(rd.p->types, type) == MICROJET_TYPE_RECORD ? (microjet__val*)dest->p : NULL, pos, name, -1);
+    while (s == MICROJET_OK && rd.sp > 0) {
+        microjet__rd* f = &rd.fr[rd.sp - 1];
+        microjet__jr r;
+        r.s = json;
+        r.n = n;
+        if (MICROJET__DEPTH(f->type)) {
+            size_t at;
+            int64_t i = f->at;
+            if (i == MICROJET__LEN(f->dest)) {
+                --rd.sp;
+                continue;
+            }
+            r.i = f->pos;
+            microjet__jr_element(&r);
+            at = r.i;
+            microjet__jr_skip(&r);
+            f->pos = r.i;
+            ++f->at;
+            s = microjet__read_value(&rd, microjet__el(f->type), (microjet__val*)&f->dest[1 + i], NULL, at, NULL, i);
+        } else {
+            const microjet__type* t = &rd.p->types[f->type];
+            const microjet__field* fd;
+            const char* key;
+            size_t key_len, found = 0;
+            int have = 0;
+            if (f->at == t->n_fields) {
+                --rd.sp;
+                continue;
+            }
+            fd = &t->fields[f->at++];
+            r.i = f->pos + 1;
+            while (microjet__jr_member(&r, &key, &key_len)) {
+                if (microjet__key_is(rd.heap, key, key_len, fd->name)) {
+                    found = r.i;
+                    have = 1;
+                }
+                microjet__jr_skip(&r);
+            }
+            if (!have) {
+                char what[64];
+                snprintf(what, sizeof what, "missing field '%s'", fd->name);
+                microjet__data_path(&rd, NULL, -1, what);
+                return MICROJET_ERR_INPUT;
+            }
+            s = microjet__read_value(&rd, fd->type, f->dest + fd->offset,
+                                     microjet__kind(rd.p->types, fd->type) == MICROJET_TYPE_RECORD ? f->dest + fd->offset : NULL, found, fd->name, -1);
+        }
+    }
+    if (s == MICROJET_ERR_NO_MEMORY)
+        microjet__run_error(run, "%s: the arena is too small for this input", name);
+    run->arena_used_ = rd.heap.used;
+    return s;
+}
+
+microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, size_t json_len) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    microjet__jr r;
+    const char* key;
+    size_t key_len;
+    if (!p || !run->slots_) return MICROJET_ERR_LOAD;
+    if (microjet__json_check(json, json_len)) {
+        microjet__run_error(run, "inputs are not valid JSON");
+        return MICROJET_ERR_INPUT;
+    }
+    r.s = json;
+    r.n = json_len;
+    r.i = 0;
+    if (microjet__jr_peek(&r) != '{') {
+        microjet__run_error(run, "inputs must be an object");
+        return MICROJET_ERR_INPUT;
+    }
+    ++r.i;
+    while (microjet__jr_member(&r, &key, &key_len)) {
+        int i;
+        for (i = 0; i < p->n_inputs; ++i)
+            if (microjet__key_is(microjet__free_arena(run), key, key_len, p->inputs[i].name)) break;
+        if (i < p->n_inputs) {
+            const microjet__in* in = &p->inputs[i];
+            microjet_status s = microjet__read(run, in->type, &((microjet__val*)run->slots_)[in->slot], json, json_len, r.i, in->name);
+            if (s != MICROJET_OK) return s;
+            run->set_[i] = 1;
+        }
+        microjet__jr_skip(&r);
+    }
+    run->inputs_end_ = run->arena_used_;
+    return MICROJET_OK;
+}
+
+microjet_status microjet_eval(microjet_run* run) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    int i, k;
+    if (!p || !run->slots_) return MICROJET_ERR_LOAD;
+    run->evaluated_ = 0;
+    run->arena_used_ = run->inputs_end_; /* what an earlier evaluation made is gone */
+#if MICROJET_ERROR_STRINGS
+    run->error[0] = '\0';
+#endif
+    for (i = 0; i < p->n_inputs; ++i) {
+        if (run->set_[i]) continue;
+        if (p->inputs[i].default_pc < 0) {
+            microjet__run_error(run, "missing input '%s'", p->inputs[i].name);
+            return MICROJET_ERR_MISSING_INPUT;
+        }
+        k = microjet__exec(run, (uint32_t)p->inputs[i].default_pc);
+        if (k) return k == -2 ? MICROJET_ERR_NO_MEMORY : MICROJET_ERR_RUNTIME;
+    }
+    k = microjet__exec(run, p->main_pc);
+    if (k) return k == -2 ? MICROJET_ERR_NO_MEMORY : MICROJET_ERR_RUNTIME;
+    run->evaluated_ = 1;
+    return MICROJET_OK;
+}
+
+static microjet_status microjet__output(const microjet_run* run, int i, const microjet__out** out) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    if (!p || !run->evaluated_) return MICROJET_ERR_LOAD;
+    if (i < 0 || i >= p->n_outputs) return MICROJET_ERR_INDEX;
+    *out = &p->outputs[i];
+    return MICROJET_OK;
+}
+
+/* An output's value (field < 0) or one field of a record output, as type `want`. */
+static microjet_status microjet__get(const microjet_run* run, int output, int field, int want, microjet__val* v) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    const microjet__out* o;
+    int kind;
+    microjet_status s = microjet__output(run, output, &o);
+    if (s != MICROJET_OK) return s;
+    *v = ((const microjet__val*)run->slots_)[o->slot];
+    kind = microjet__kind(p->types, o->type);
+    if (field >= 0) {
+        if (kind != MICROJET_TYPE_RECORD || field >= p->types[o->type].size) return MICROJET_ERR_INDEX;
+        kind = microjet__kind(p->types, p->types[o->type].flat[field]);
+        *v = v->p[field];
+    }
+    if (kind == MICROJET_TYPE_INT && want == MICROJET_TYPE_DOUBLE) {
+        v->d = (double)v->i;
+        return MICROJET_OK;
+    }
+    return kind == want ? MICROJET_OK : MICROJET_ERR_TYPE;
+}
+
+microjet_status microjet_get_bool(const microjet_run* run, int output, int* value) {
+    microjet__val v;
+    microjet_status s = microjet__get(run, output, -1, MICROJET_TYPE_BOOL, &v);
+    if (s == MICROJET_OK) *value = v.b;
+    return s;
+}
+microjet_status microjet_get_int(const microjet_run* run, int output, int64_t* value) {
+    microjet__val v;
+    microjet_status s = microjet__get(run, output, -1, MICROJET_TYPE_INT, &v);
+    if (s == MICROJET_OK) *value = v.i;
+    return s;
+}
+microjet_status microjet_get_string(const microjet_run* run, int output, const char** value, size_t* len) {
+    microjet__val v;
+    microjet_status s = microjet__get(run, output, -1, MICROJET_TYPE_STRING, &v);
+    if (s != MICROJET_OK) return s;
+    *value = (const char*)(v.p + 1);
+    if (len) *len = (size_t)v.p[0].i;
+    return MICROJET_OK;
+}
+
+microjet_status microjet_get_double(const microjet_run* run, int output, double* value) {
+    microjet__val v;
+    microjet_status s = microjet__get(run, output, -1, MICROJET_TYPE_DOUBLE, &v);
+    if (s == MICROJET_OK) *value = v.d;
+    return s;
+}
+microjet_status microjet_get_field_bool(const microjet_run* run, int output, int field, int* value) {
+    microjet__val v;
+    microjet_status s = field < 0 ? MICROJET_ERR_INDEX : microjet__get(run, output, field, MICROJET_TYPE_BOOL, &v);
+    if (s == MICROJET_OK) *value = v.b;
+    return s;
+}
+microjet_status microjet_get_field_int(const microjet_run* run, int output, int field, int64_t* value) {
+    microjet__val v;
+    microjet_status s = field < 0 ? MICROJET_ERR_INDEX : microjet__get(run, output, field, MICROJET_TYPE_INT, &v);
+    if (s == MICROJET_OK) *value = v.i;
+    return s;
+}
+microjet_status microjet_get_field_double(const microjet_run* run, int output, int field, double* value) {
+    microjet__val v;
+    microjet_status s = field < 0 ? MICROJET_ERR_INDEX : microjet__get(run, output, field, MICROJET_TYPE_DOUBLE, &v);
+    if (s == MICROJET_OK) *value = v.d;
+    return s;
+}
+
+typedef struct microjet__writer {
+    char* buf;
+    size_t size;
+    size_t len;
+} microjet__writer;
+
+static void microjet__put(microjet__writer* w, const char* s, size_t n) {
+    if (w->len < w->size) {
+        size_t room = w->size - w->len;
+        memcpy(w->buf + w->len, s, n < room ? n : room);
+    }
+    w->len += n;
+}
+
+static void microjet__put_int(microjet__writer* w, int64_t v) {
+    char buf[24];
+    size_t k = sizeof buf;
+    uint64_t u = v < 0 ? 0 - (uint64_t)v : (uint64_t)v;
+    do {
+        buf[--k] = (char)('0' + u % 10);
+        u /= 10;
+    } while (u);
+    if (v < 0) buf[--k] = '-';
+    microjet__put(w, buf + k, sizeof buf - k);
+}
+
+/* The shortest text that reads back as the same double; non-finite values are null, as in JSON. */
+static void microjet__put_double(microjet__writer* w, double d) {
+    char buf[32];
+    int prec;
+    if (!isfinite(d)) {
+        microjet__put(w, "null", 4);
+        return;
+    }
+    for (prec = 1; prec <= 17; ++prec) {
+        snprintf(buf, sizeof buf, "%.*g", prec, d);
+        if (strtod(buf, NULL) == d) break;
+    }
+    microjet__put(w, buf, strlen(buf));
+}
+
+/* A string as JSON: quotes, and escapes for quotes, backslashes and control characters. */
+static void microjet__put_string(microjet__writer* w, const microjet__val* s) {
+    const char* d = (const char*)(s + 1);
+    size_t i, from = 0, n = (size_t)s[0].i;
+    microjet__put(w, "\"", 1);
+    for (i = 0; i < n; ++i) {
+        unsigned char c = (unsigned char)d[i];
+        char esc[8];
+        if (c >= 0x20 && c != '"' && c != '\\') continue;
+        microjet__put(w, d + from, i - from);
+        from = i + 1;
+        if (c == '"' || c == '\\') {
+            esc[0] = '\\';
+            esc[1] = (char)c;
+            microjet__put(w, esc, 2);
+        } else {
+            snprintf(esc, sizeof esc, "\\u%04x", c);
+            microjet__put(w, esc, 6);
+        }
+    }
+    microjet__put(w, d + from, n - from);
+    microjet__put(w, "\"", 1);
+}
+
+static void microjet__put_scalar(microjet__writer* w, int kind, microjet__val v) {
+    if (kind == MICROJET_TYPE_STRING) microjet__put_string(w, v.p);
+    else if (kind == MICROJET_TYPE_BOOL) microjet__put(w, v.b ? "true" : "false", v.b ? 4 : 5);
+    else if (kind == MICROJET_TYPE_INT) microjet__put_int(w, v.i);
+    else microjet__put_double(w, v.d);
+}
+
+/* Writes a value as JSON, records and lists with an explicit stack instead of recursion. */
+typedef struct microjet__wr {
+    int type;
+    const microjet__val* src; /* records: their fields; lists: the list */
+    int64_t at;
+} microjet__wr;
+
+static int microjet__put_value(const microjet_run* run, microjet__writer* w, int type, microjet__val v) {
+    const microjet__prog* p = MICROJET__PROG(run->program);
+    microjet__arena tmp = microjet__free_arena(run);
+    microjet__wr* fr;
+    int sp = 0, kind = microjet__kind(p->types, type);
+    if (kind != MICROJET_TYPE_RECORD && kind != MICROJET_TYPE_LIST) {
+        if (kind == MICROJET_TYPE_NONE) microjet__put(w, "null", 4);
+        else microjet__put_scalar(w, kind, v);
+        return 0;
+    }
+    fr = (microjet__wr*)microjet__alloc(&tmp, (size_t)(microjet__height(p->types, type) + 1) * sizeof(microjet__wr));
+    if (!fr) return -1;
+    for (;;) {
+        /* v, of type `type`, is next: write it, or open it */
+        kind = microjet__kind(p->types, type);
+        if (kind == MICROJET_TYPE_RECORD || kind == MICROJET_TYPE_LIST) {
+            fr[sp].type = type;
+            fr[sp].src = v.p;
+            fr[sp].at = 0;
+            ++sp;
+            microjet__put(w, kind == MICROJET_TYPE_LIST ? "[" : "{", 1);
+        } else if (kind == MICROJET_TYPE_NONE) {
+            microjet__put(w, "null", 4);
+        } else {
+            microjet__put_scalar(w, kind, v);
+        }
+        /* then find what comes next */
+        for (;;) {
+            microjet__wr* f;
+            if (sp == 0) return 0;
+            f = &fr[sp - 1];
+            if (MICROJET__DEPTH(f->type)) {
+                if (f->at == MICROJET__LEN(f->src)) {
+                    microjet__put(w, "]", 1);
+                    --sp;
+                    continue;
+                }
+                if (f->at) microjet__put(w, ",", 1);
+                type = microjet__el(f->type);
+                v = f->src[1 + f->at++];
+            } else {
+                const microjet__type* t = &p->types[f->type];
+                const microjet__field* fd;
+                if (f->at == t->n_fields) {
+                    microjet__put(w, "}", 1);
+                    --sp;
+                    continue;
+                }
+                fd = &t->fields[f->at];
+                if (f->at++) microjet__put(w, ",", 1);
+                microjet__put(w, "\"", 1);
+                microjet__put(w, fd->name, strlen(fd->name));
+                microjet__put(w, "\":", 2);
+                type = fd->type;
+                if (microjet__kind(p->types, type) == MICROJET_TYPE_RECORD) v.p = f->src + fd->offset; /* inline */
+                else v = f->src[fd->offset];
+            }
+            break;
+        }
+    }
+}
+
+/* Calls host function hi: arguments out as JSON, its result back in. 0, -1 or -2 as for exec. */
+static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result) {
+    const microjet__prog* p = MICROJET__PROG(run->program);
+    const microjet__host* h = &p->hosts[hi];
+    microjet__arena heap;
+    microjet__writer w;
+    char where[80], *buf, *res;
+    size_t len, res_size, res_len;
+    int k, pass;
+    microjet_status s;
+    microjet__jr r;
+    snprintf(where, sizeof where, "%s() result", h->f->name);
+    heap.base = run->arena_;
+    heap.size = run->arena_size_;
+    heap.used = run->arena_used_;
+    buf = NULL;
+    len = 0;
+    for (pass = 0; pass < 2; ++pass) { /* measure, then write */
+        w.buf = buf;
+        w.size = buf ? len + 1 : 0;
+        w.len = 0;
+        microjet__put(&w, "[", 1);
+        for (k = 0; k < argc; ++k) {
+            if (k) microjet__put(&w, ",", 1);
+            if (microjet__put_value(run, &w, h->params[k], args[k])) goto no_memory;
+        }
+        microjet__put(&w, "]", 1);
+        if (pass == 0) {
+            len = w.len;
+            buf = (char*)microjet__alloc(&heap, len + 1);
+            if (!buf) goto no_memory;
+            run->arena_used_ = heap.used; /* the writer's scratch space comes after it */
+        }
+    }
+    buf[len] = '\0';
+    res_size = (heap.size - heap.used) / 2;
+    if (res_size > MICROJET_HOST_RESULT_SIZE) res_size = MICROJET_HOST_RESULT_SIZE;
+    res = res_size >= 2 ? (char*)microjet__alloc(&heap, res_size) : NULL;
+    if (!res) goto no_memory;
+    run->arena_used_ = heap.used;
+    res[0] = '\0';
+    k = h->f->fn(h->f->user, buf, len, res, res_size);
+    res[res_size - 1] = '\0';
+    if (k) {
+        microjet__run_error(run, "%s() failed: %s", h->f->name, res);
+        return -1;
+    }
+    res_len = strlen(res);
+    if (microjet__json_check(res, res_len)) {
+        microjet__run_error(run, "%s: not valid JSON", where);
+        return -1;
+    }
+    if (microjet__kind(p->types, h->ret) == MICROJET_TYPE_RECORD) {
+        result->p = (const microjet__val*)microjet__alloc(&heap, (size_t)p->types[h->ret].size * sizeof(microjet__val) + 1);
+        if (!result->p) goto no_memory;
+        run->arena_used_ = heap.used;
+    }
+    r.s = res;
+    r.n = res_len;
+    r.i = 0;
+    microjet__jr_peek(&r);
+    s = microjet__read(run, h->ret, result, res, res_len, r.i, where);
+    return s == MICROJET_OK ? 0 : s == MICROJET_ERR_NO_MEMORY ? -2 : -1;
+no_memory:
+    microjet__run_error(run, "the arena is too small for this evaluation");
+    return -2;
+}
+
+microjet_status microjet_get_outputs_json(const microjet_run* run, char* buf, size_t size, size_t* len) {
+    const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
+    microjet__writer w;
+    int i;
+    if (!p || !run->evaluated_) return MICROJET_ERR_LOAD;
+    w.buf = buf;
+    w.size = size;
+    w.len = 0;
+    microjet__put(&w, "{", 1);
+    for (i = 0; i < p->n_outputs; ++i) {
+        const microjet__out* o = &p->outputs[i];
+        if (i) microjet__put(&w, ",", 1);
+        microjet__put(&w, "\"", 1);
+        microjet__put(&w, o->name, strlen(o->name));
+        microjet__put(&w, "\":", 2);
+        if (microjet__put_value(run, &w, o->type, ((const microjet__val*)run->slots_)[o->slot])) {
+            if (size) snprintf(buf, size, "the arena is too small to write the outputs");
+            return MICROJET_ERR_NO_MEMORY;
+        }
+    }
+    microjet__put(&w, "}", 1);
+    if (len) *len = w.len;
+    if (w.len >= size) {
+        if (size) buf[size - 1] = '\0';
+        return MICROJET_ERR_NO_MEMORY;
+    }
+    buf[w.len] = '\0';
+    return MICROJET_OK;
+}
+
+microjet_status microjet_evaluate_json(const microjet_program* program, const char* inputs, size_t inputs_len, char* outputs, size_t outputs_size,
+                           void* arena, size_t arena_size) {
+    microjet_run run;
+    microjet_status s = microjet_begin(&run, program, arena, arena_size);
+    if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs, inputs_len);
+    if (s == MICROJET_OK) s = microjet_eval(&run);
+    if (s == MICROJET_OK) return microjet_get_outputs_json(&run, outputs, outputs_size, NULL);
+#if MICROJET_ERROR_STRINGS
+    if (outputs_size) snprintf(outputs, outputs_size, "%s", run.error);
+#else
+    if (outputs_size) outputs[0] = '\0';
+#endif
+    return s;
+}
+
+const char* microjet_run_error(const microjet_run* run) {
+#if MICROJET_ERROR_STRINGS
+    return run->error;
+#else
+    (void)run;
+    return "";
+#endif
+}
+
+const char* microjet_status_name(microjet_status status) {
+    switch (status) {
+    case MICROJET_OK: return "ok";
+    case MICROJET_ERR_LOAD: return "load error";
+    case MICROJET_ERR_NO_MEMORY: return "buffer too small";
+    case MICROJET_ERR_RUNTIME: return "runtime error";
+    case MICROJET_ERR_INPUT: return "invalid input";
+    case MICROJET_ERR_MISSING_INPUT: return "missing input";
+    case MICROJET_ERR_TYPE: return "wrong type";
+    case MICROJET_ERR_INDEX: return "no such input or output";
+    }
+    return "unknown status";
+}
+
+size_t microjet_problem_format(const microjet_problem* p, char* buf, size_t size) {
+    int n;
+    if (p->line > 1) n = snprintf(buf, size, "%s, line %d, column %d: %s", p->path, p->line, p->column, p->message);
+    else if (p->line == 1) n = snprintf(buf, size, "%s, column %d: %s", p->path, p->column, p->message);
+    else n = snprintf(buf, size, "%s: %s", p->path, p->message);
+    return n < 0 ? 0 : (size_t)n;
+}
+
+#endif /* MICROJET__IMPLEMENTED */
+#endif /* MICROJET_IMPLEMENTATION */

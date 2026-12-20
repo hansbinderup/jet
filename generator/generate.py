@@ -129,10 +129,63 @@ def quote(s: str, escapes: dict | None = None) -> str:
     return out
 
 
+def key_shapes(key: str) -> list[str]:
+    """'binary:+(int,list<int>)' -> ['int', 'list<int>']"""
+    inner = key[key.index("(", key.index(":") + 2) + 1:-1]
+    out, depth, cur = [], 0, ""
+    for c in inner:
+        depth += c == "<"
+        depth -= c == ">"
+        if c == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += c
+    return out + ([cur] if cur else [])
+
+
+def apply_profile(profile: dict, full_rows: list[Row], full_table: list) -> tuple[list[Row], list]:
+    """Keep only the overloads a profile supports (a runtime that implements a subset of Jet).
+
+    Resolution must not change: the table is the full one with the other overloads dropped, so a
+    call picks the same overload as in every other runtime. And a call whose argument shapes and
+    result are all supported must not land on a dropped overload, or a rule the profile can
+    express would be refused; the generator stops and names it instead.
+    """
+    by_id = {r.op["id"]: r for r in full_rows}
+    ids = profile["ops"]
+    for i in ids:
+        if i not in by_id:
+            raise GenError(f"{profile['$file']}: '{i}' is not an overload in spec/jet.spec.json")
+    if len(set(ids)) != len(ids):
+        raise GenError(f"{profile['$file']}: an overload is listed twice")
+    keep = [r for r in full_rows if r.op["id"] in set(ids)]
+    remap = {r.index: i for i, r in enumerate(keep)}
+    rows_out = [Row(i, r.kind, r.token, r.prec, r.lazy, r.nonassoc, r.op) for i, r in enumerate(keep)]
+    types = set(profile["types"])
+    table = []
+    for e in full_table:
+        if e.op in remap:
+            table.append(resolve.Entry(e.key, remap[e.op], e.rule, e.fnret))
+            continue
+        shapes = key_shapes(e.key)
+        # A result rule ($0, el$0, ...) derives from the arguments, which are all supported here.
+        result_ok = e.rule in types or "$" in e.rule
+        if shapes and result_ok and all(s in types for s in shapes):
+            raise GenError(f"{profile['$file']}: '{e.key}' resolves to {full_rows[e.op].op['id']}, "
+                           f"which the profile leaves out; add it to \"ops\"")
+    return rows_out, table
+
+
 def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives: bool = False) -> str:
     global BOOLS
     BOOLS = tuple(pack.get("bools", ("true", "false")))
     all_rows = rows(spec)
+    profile = None
+    if pack.get("profile"):
+        profile_path = ROOT / pack["profile"]
+        profile = json.loads(profile_path.read_text(encoding="utf-8"))
+        profile["$file"] = pack["profile"]
     fmt: dict = pack["formats"]
     escapes = pack.get("string_escapes", {})
 
@@ -141,12 +194,17 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
 
     ops_file = pack["ops"]
     ops_text = (pack_dir / ops_file).read_text(encoding="utf-8")
-    check_tags(ops_text, all_rows, f"langs/{lang}/{ops_file}")
 
     try:
         table = resolve.build(all_rows)
     except resolve.ResolveError as e:
         raise GenError(str(e)) from e
+    if profile:
+        all_rows, table = apply_profile(profile, all_rows, table)
+    if pack.get("resolve_sorted"):
+        # For runtimes that look keys up by binary search (strcmp order).
+        table = sorted(table, key=lambda e: e.key.encode())
+    check_tags(ops_text, all_rows, f"langs/{lang}/{ops_file}", "spec/micro.json" if profile else "spec/jet.spec.json")
     # Every overload gets a named constant in the runtime's Op enum ("op_enum"), and the
     # resolve table and evaluator refer to it by name ("op_ref") rather than by number.
     def op_ref(r: Row) -> str:
@@ -205,6 +263,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
+        "OP_SIGS": fmt.get("op_sig_sep", ",\n").join(fill(fmt["op_sig"], id=r.op["id"], sig=string_literal(r.op["sig"]))
+                                                     for r in all_rows) if "op_sig" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
     }
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
@@ -242,7 +302,7 @@ TAG = re.compile(r"jet:op\s+([A-Za-z_][A-Za-z0-9_]*)")
 IDE_BEGIN, IDE_END = "jet:ide-only:begin", "jet:ide-only:end"
 
 
-def check_tags(text: str, all_rows: list[Row], where: str) -> None:
+def check_tags(text: str, all_rows: list[Row], where: str, source: str = "spec/jet.spec.json") -> None:
     """Every overload in the spec must have exactly one tagged implementation, and nothing else may be tagged."""
     lines = text.split("\n")
     found: dict[str, int] = {}
@@ -255,7 +315,8 @@ def check_tags(text: str, all_rows: list[Row], where: str) -> None:
             raise GenError(f"{where}:{n + 1}: '{op}' is tagged twice (also line {found[op]})")
         found[op] = n + 1
         following = "\n".join(lines[n + 1:n + 4])
-        if not re.search(rf"\b{re.escape(op)}\s*[(<]", following):
+        # The function may carry a prefix, e.g. microjet__op_add_int in C, which has no namespaces.
+        if not re.search(rf"(?:\b|_){re.escape(op)}\s*[(<]", following):
             raise GenError(f"{where}:{n + 1}: the tag 'jet:op {op}' must be followed by a function named '{op}'")
     ids = [r.op["id"] for r in all_rows]
     missing = [i for i in ids if i not in found]
@@ -263,7 +324,7 @@ def check_tags(text: str, all_rows: list[Row], where: str) -> None:
         raise GenError(f"{where}: no implementation tagged for {', '.join(missing)}")
     unknown = [i for i in found if i not in ids]
     if unknown:
-        raise GenError(f"{where}: tagged '{unknown[0]}' (line {found[unknown[0]]}) is not in spec/jet.spec.json")
+        raise GenError(f"{where}: tagged '{unknown[0]}' (line {found[unknown[0]]}) is not in {source}")
 
 
 def splice(text: str, where: str, directive: str | None) -> str:

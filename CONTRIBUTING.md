@@ -37,7 +37,13 @@ npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
 npm run test:python # generate jet_runtime.py and run the suite
 npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
+npm run test:c-micro # generate microjet.h (micro-jet, for microcontrollers) and run the suite
 ```
+
+micro-jet (`langs/c-micro`) implements a subset of Jet, listed in
+`spec/micro.json`. It only has to implement the overloads listed there, and the
+generator checks that every call whose types it supports resolves to one of
+them. Its conformance runner counts the cases that need more as unsupported.
 
 Every runtime also has a fuzzer that throws random rules and inputs at it,
 and CI runs the C++ suite under AddressSanitizer and UBSan. See
