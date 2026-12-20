@@ -80,7 +80,8 @@
         "packages/csharp/JetLang.Runtime.csproj",
         "packages/cpp/CMakeLists.txt",
         "packages/c-micro/CMakeLists.txt",
-        "docs/languages/cpp.md"
+        "docs/languages/cpp.md",
+        "docs/languages/micro.md"
       ]
     }
   }
