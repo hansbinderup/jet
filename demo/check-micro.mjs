@@ -1,25 +1,25 @@
-// Builds and runs the micro-jet programs in demo/micro/ (the site's micro-jet view), in C and in
-// C++, against the generated microjet.h. Each must print exactly the lines listed under "prints" in
+// Builds and runs the micro-jet programs in demo/micro/ (the site's micro-jet view) as Zephyr apps,
+// in C and in C++, on a Cortex-M3 in QEMU (qemu_cortex_m3). Each must print exactly the lines listed under "prints" in
 // micro.json, and a scenario with "same_as" must print the same values as that scenario of
 // demo/runtimes/ (JSON compared by value): the same rules give the same answers everywhere.
 //
-//   python3 generator/generate.py c-micro && node demo/check-micro.mjs
-//
-// Needs cc and c++ (gcc or clang). Each program runs in a fresh folder holding its rule files.
+// Needs a west workspace with this checkout as its manifest (west.yml at the repo root):
+//   west init -l jet && west update && node jet/demo/check-micro.mjs
+// Needs qemu-system-arm. JET_ZEPHYR_BOARD=native_sim/native/64 runs them on the host instead
+// (C only: native_sim's C++ library is the host's, whose headers clash with some Zephyr drivers').
 
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = join(ROOT, "demo", "micro");
 const RULES = join(ROOT, "demo", "runtimes");
+const BUILD = join(ROOT, "build", "micro-examples");
 const micro = JSON.parse(readFileSync(join(DIR, "micro.json"), "utf8"));
 const runtimes = JSON.parse(readFileSync(join(RULES, "runtimes.json"), "utf8"));
-const cc = process.env.CC || "cc", cxx = process.env.CXX || "c++";
-const warn = ["-Wall", "-Wextra", "-Wpedantic", "-Werror"];
+const board = process.env.JET_ZEPHYR_BOARD || "qemu_cortex_m3";
 
 /** A line for comparing runtimes: JSON by value with sorted keys, anything else as is. */
 function normalize(line) {
@@ -28,18 +28,20 @@ function normalize(line) {
   try { return JSON.stringify(sortKeys(JSON.parse(line))); } catch { return line.trimEnd(); }
 }
 
-// The package layout: include/microjet/microjet.h and microjet.hpp, and one file with the implementation.
-const build = mkdtempSync(join(tmpdir(), "jet-micro-"));
-mkdirSync(join(build, "include", "microjet"), { recursive: true });
-copyFileSync(join(ROOT, "dist", "c-micro", "microjet.h"), join(build, "include", "microjet", "microjet.h"));
-copyFileSync(join(ROOT, "langs", "c-micro", "microjet.hpp"), join(build, "include", "microjet", "microjet.hpp"));
-writeFileSync(join(build, "impl.c"), '#define MICROJET_IMPLEMENTATION\n#include "microjet/microjet.h"\n');
-execFileSync(cc, ["-std=c99", ...warn, "-c", "-I", join(build, "include"), join(build, "impl.c"), "-o", join(build, "impl.o")], { stdio: "inherit" });
+/** Runs a built program and returns what it printed. The programs never exit, as on a device, so
+ * each runs for a few seconds. */
+function run(dir) {
+  const r = board.startsWith("native_sim")
+    ? spawnSync(join(dir, "zephyr", "zephyr.exe"), ["-stop_at=1"], { encoding: "utf8" })
+    : spawnSync("qemu-system-arm", ["-machine", "lm3s6965evb", "-cpu", "cortex-m3", "-nographic", "-kernel", join(dir, "zephyr", "zephyr.elf")],
+      { encoding: "utf8", timeout: 8000, killSignal: "SIGKILL" });
+  return r.stdout || "";
+}
 
-const compile = {
-  c: (src, out) => execFileSync(cc, ["-std=c99", "-D_POSIX_C_SOURCE=200809L", ...warn, "-I", join(build, "include", "microjet"), src, "-o", out, "-lm"], { stdio: "inherit" }),
-  cpp: (src, out) => execFileSync(cxx, ["-std=c++17", ...warn, "-I", join(build, "include"), src, join(build, "impl.o"), "-o", out, "-lm"], { stdio: "inherit" }),
-};
+/** What the program printed: native_sim's own lines left out. */
+function printed(text) {
+  return text.split("\n").map((l) => l.trimEnd()).filter((l) => l && !/^Stopped at /.test(l) && !/connected to pseudotty/.test(l));
+}
 
 let failed = 0, passed = 0;
 for (const s of micro.scenarios) {
@@ -52,24 +54,24 @@ for (const s of micro.scenarios) {
   }
   for (const lang of micro.languages) {
     const file = `${s.id}.${lang.ext}`;
-    const cwd = mkdtempSync(join(tmpdir(), "jet-micro-example-"));
+    const dir = join(BUILD, `${s.id}-${lang.id}`);
     try {
-      for (const r of s.rules) copyFileSync(join(RULES, r), join(cwd, r));
-      const exe = join(cwd, "example");
-      compile[lang.id](join(DIR, file), exe);
-      const out = execFileSync(exe, [], { cwd, encoding: "utf8" }).trimEnd().split("\n");
+      try {
+        execFileSync("west", ["build", "-p", "auto", "-b", board, "-d", dir, join(DIR, "app"), "--", `-DEXAMPLE=${file}`],
+          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      } catch (e) {
+        throw new Error(`build failed:\n${`${e.stdout || ""}${e.stderr || ""}`.split("\n").slice(-40).join("\n")}`);
+      }
+      const out = printed(run(dir));
       if (JSON.stringify(out) !== JSON.stringify(s.prints)) {
         failed++;
         console.error(`FAIL demo/micro/${file}\n  expected:\n    ${s.prints.join("\n    ")}\n  printed:\n    ${out.join("\n    ")}`);
       } else passed++;
     } catch (e) {
       failed++;
-      console.error(`FAIL demo/micro/${file}: ${e.stderr || e.message}`);
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      console.error(`FAIL demo/micro/${file}: ${e.message}`);
     }
   }
 }
-rmSync(build, { recursive: true, force: true });
 console.log(`micro-jet examples: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

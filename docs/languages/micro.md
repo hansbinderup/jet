@@ -21,6 +21,55 @@ over it that needs no exceptions, RTTI, virtual functions or heap.
 
 ## Install
 
+### Zephyr
+
+Jet is a Zephyr module. List it in your app's `west.yml` and run `west update`:
+
+```yaml
+manifest:
+  projects:
+    - name: jet
+      url: https://github.com/hansbinderup/jet
+      revision: v0.5.1  # x-release-please-version
+      path: modules/lib/jet
+```
+
+Turn it on in `prj.conf`, and pick what to build in:
+
+```
+CONFIG_JET_MICRO=y
+CONFIG_JET_MICRO_PRESET_NUMERIC=y     # or FULL (the default), MINIMAL
+```
+
+The module generates `microjet.h` from the checkout when the app builds (with
+the Python Zephyr already uses) and builds it as a library, so the app only
+includes it:
+
+```c
+#include <microjet/microjet.h>      // C
+#include <microjet/microjet.hpp>    // C++ (CONFIG_CPP, CONFIG_STD_CPP17 or later)
+```
+
+| Kconfig | Default | |
+|---|---|---|
+| `CONFIG_JET_MICRO` | n | Build micro-jet. Selects a full C library. |
+| `CONFIG_JET_MICRO_PRESET_FULL`, `_NUMERIC`, `_MINIMAL` | FULL | Which features are built in ([Features](#features)). |
+| `CONFIG_JET_MICRO_DOUBLES`, `_STRINGS`, `_LISTS`, `_DATES`, `_HOST_FUNCTIONS`, `_ALLOCATOR` | from the preset | Turn single features on or off on top of the preset. Doubles select printf with floating point. |
+| `CONFIG_JET_MICRO_ERROR_STRINGS` | y | Keep error messages; problem codes and positions stay without them. |
+| `CONFIG_JET_MICRO_CHUNK_SIZE`, `_LOAD_SIZE` | 1024, 4096 | How runs and loading take memory from a pool ([A memory pool](#a-memory-pool)). |
+| `CONFIG_JET_MICRO_CPP` | y with C++ | The C++ wrapper; selects the full C++ library. |
+
+For many rules, load them from a `k_heap` with an allocator of a few lines
+([A memory pool](#a-memory-pool)).
+
+`zephyr/samples/micro-jet` loads rules into a fixed buffer and from a
+`k_heap`, and `zephyr/tests/micro-jet` runs with each preset in CI, on
+`native_sim` and on a Cortex-M3 without an FPU. The programs on
+[the site's micro-jet page](https://hansbinderup.github.io/jet/#micro) are
+Zephyr apps too.
+
+### CMake
+
 Each [release](https://github.com/hansbinderup/jet/releases) has a CMake
 package, `jet-micro-X.Y.Z.tar.gz`, with one target: `microjet::microjet`.
 
@@ -43,7 +92,9 @@ error messages out. Problem codes and positions stay; the messages go.
 `cmake -S jet-micro-X.Y.Z -B build && cmake --install build`, and use
 `find_package(microjet REQUIRED)`.
 
-**ESP-IDF, or no CMake package**: download
+### ESP-IDF, or no CMake package
+
+Download
 [`microjet.h`](https://github.com/hansbinderup/jet/releases/latest/download/microjet.h)
 (and [`microjet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/microjet.hpp)
 for C++) into a component, add one `.c` file that holds the implementation,
@@ -60,7 +111,7 @@ and register it: `idf_component_register(SRCS "microjet.c" INCLUDE_DIRS ".")`.
 ```cpp
 #include <microjet/microjet.hpp>
 
-static unsigned char buf[8192];        // the program, and room to load and run it
+static unsigned char buf[4096];        // the program, and room to load and run it
 
 // Load once, when the rule arrives: parses and type-checks it into buf.
 auto rules = microjet::parse(rule_text, buf);
@@ -98,9 +149,9 @@ Getters return `Result<T>`: check `ok()` or use `value_or()`. Nothing throws.
 ## Load and evaluate (C)
 
 ```c
-#include "microjet.h"
+#include <microjet/microjet.h>
 
-static unsigned char buf[8192];
+static unsigned char buf[4096];
 microjet_program prog;
 microjet_problem problem;
 
@@ -211,17 +262,21 @@ arena of its own: `microjet_begin_in(&run, &prog, arena, sizeof arena)`
 ### A memory pool
 
 Any heap or pool works: Zephyr's `k_heap`, FreeRTOS's `pvPortMalloc`, TLSF, a
-`std::pmr` resource, or plain `malloc`. micro-jet only allocates and frees;
-it never reallocates. In C++, an allocator is any type with `allocate` and
-`deallocate`, passed as a template parameter, so there are no virtual
-functions:
+`std::pmr` resource, or plain `malloc`. micro-jet only allocates and frees; it
+never reallocates. You write the allocator, which takes a few lines; here it is
+over a Zephyr `k_heap`.
+
+In C++, an allocator is any type with `allocate` and `deallocate`, passed as a
+template parameter, so there are no virtual functions. One with no state is
+made as needed:
 
 ```cpp
+#include <zephyr/kernel.h>
 #include <microjet/microjet.hpp>
 
-K_HEAP_DEFINE(rules_heap, 32 * 1024);
+K_HEAP_DEFINE(rules_heap, 16 * 1024);
 
-struct RulesHeap {                     // no state: made as needed
+struct RulesHeap {
     void* allocate(std::size_t n) { return k_heap_alloc(&rules_heap, n, K_NO_WAIT); }
     void deallocate(void* p) { k_heap_free(&rules_heap, p); }
 };
@@ -236,31 +291,42 @@ run.eval();
 // the run and the programs give their memory back when they go
 ```
 
-A pool with state is passed by reference, and must outlive the programs and
-runs that use it:
+One with state, such as a heap picked at run time, is passed by reference and
+must outlive the programs and runs that use it:
 
 ```cpp
-struct Pool {
+struct KHeap {
     k_heap* heap;
     void* allocate(std::size_t n) { return k_heap_alloc(heap, n, K_NO_WAIT); }
     void deallocate(void* p) { k_heap_free(heap, p); }
 };
-Pool pool{&rules_heap};
-auto rules = microjet::Program<Pool>::parse(text, pool);
+KHeap pool{&rules_heap};
+auto rules = microjet::Program<KHeap>::parse(text, pool);
 ```
+
+Don't let the allocator wait (`K_NO_WAIT`, or your heap's equivalent): when
+the heap is full, return `nullptr` and micro-jet reports
+`MICROJET_ERR_NO_MEMORY`. A `k_heap` is thread-safe, so programs and runs in
+several threads can share one.
 
 `Program<Pool>` and `Run` are move-only and free what they hold in their
 destructors, so they can live in containers and class members, and swapping in
 a rule that just arrived is an assignment: `thermostat = Rules::parse(new_text);`.
 A program must not move while runs of it exist. `microjet::Pmr` adapts a
-`std::pmr::memory_resource` where the toolchain has one.
+`std::pmr::memory_resource` where the toolchain has one (not on Zephyr).
 
-In C, describe the allocator once; programs and runs keep a copy:
+In C, describe the allocator once, as two functions and the pointer they get;
+programs and runs keep a copy:
 
 ```c
-static void* heap_alloc(void* user, size_t n) { return k_heap_alloc(user, n, K_NO_WAIT); }
-static void heap_free(void* user, void* p) { k_heap_free(user, p); }
-static const microjet_allocator pool = {heap_alloc, heap_free, &rules_heap, 0};
+#include <zephyr/kernel.h>
+#include <microjet/microjet.h>
+
+K_HEAP_DEFINE(rules_heap, 16 * 1024);
+
+static void* heap_alloc(void* heap, size_t n) { return k_heap_alloc(heap, n, K_NO_WAIT); }
+static void heap_free(void* heap, void* p) { k_heap_free(heap, p); }
+static const microjet_allocator pool = {heap_alloc, heap_free, &rules_heap, 0};   // 0: no cap
 
 microjet_program prog;
 microjet_load_json_alloc(&prog, text, len, NULL, 0, &pool, &problem);
@@ -298,16 +364,21 @@ and a callback that gets its arguments as a JSON array and writes its result
 as JSON.
 
 ```c
-static int shout(void* user, const char* args, size_t args_len, char* result, size_t result_size) {
-    // args is ["text"]; write the result as JSON. Return nonzero to fail, with result as the message.
-    ...
+static struct sensor_value cpu_temp;   // sensor_channel_get(dev, SENSOR_CHAN_DIE_TEMP, &cpu_temp)
+
+static int reading(void* user, const char* args, size_t args_len, char* result, size_t result_size) {
+    // args is ["cpu_temp"]; write the result as JSON. Return nonzero to fail, with result as the message.
+    snprintk(result, result_size, "%d.%06d", cpu_temp.val1, cpu_temp.val2);
+    return 0;
 }
 
-static const microjet_function functions[] = {{"shout", "string -> string", shout, NULL}};
+static const microjet_function functions[] = {{"reading", "string -> double", reading, NULL}};
 microjet_load_json_with(&prog, text, len, functions, 1, buf, sizeof buf, &problem);
 ```
 
-The rule calls it as a method on its first argument: `name.shout()`.
+A rule calls it like any function, `reading('cpu_temp') > max_temp`, or as a
+method on its first argument: `'cpu_temp'.reading()`.
+
 
 ## Errors
 
@@ -322,7 +393,7 @@ The rule calls it as a method on its first argument: `name.shout()`.
 ## Features
 
 Each feature can be left out to save flash. Pick a preset, then turn single
-features on or off on top of it (with the CMake package,
+features on or off on top of it (on Zephyr with Kconfig, `CONFIG_JET_MICRO_DATES=n`; with the CMake package,
 `target_compile_definitions(microjet PUBLIC MICROJET_DATES=0)`).
 
 | Preset (`MICROJET_PRESET`) | Builds in |

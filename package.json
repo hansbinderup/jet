@@ -9,7 +9,7 @@
     "test:js": "python3 generator/spec_examples.py --check && python3 generator/generate.py js && node conformance/run-js.mjs && node demo/check-examples.mjs && node demo/check-docs.mjs && node editor/completion.test.mjs",
     "test:cpp": "python3 generator/generate.py cpp --line-directives && cmake -S conformance/cpp -B build/cpp && cmake --build build/cpp && ctest --test-dir build/cpp --output-on-failure",
     "test:runtime-examples": "python3 generator/generate.py js && python3 generator/generate.py python && node demo/check-runtimes.mjs",
-    "test:micro-examples": "python3 generator/generate.py c-micro && node demo/check-micro.mjs",
+    "test:micro-examples": "node demo/check-micro.mjs",
     "test:python": "python3 generator/generate.py python && python3 conformance/run-py.py",
     "test:csharp": "python3 generator/generate.py csharp --line-directives && dotnet run --project conformance/csharp",
     "test:c-micro": "python3 generator/generate.py c-micro --line-directives && cmake -S conformance/c-micro -B build/c-micro && cmake --build build/c-micro && ctest --test-dir build/c-micro --output-on-failure",

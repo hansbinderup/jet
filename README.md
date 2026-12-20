@@ -46,7 +46,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 
 - **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
 - **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
-- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M: micro-jet fits in 35 to 70 KB of flash, in one buffer you own or a pool you choose.
+- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M: micro-jet fits in 35 to 70 KB of flash, in one buffer you own or a pool you choose, and is a Zephyr module configured with Kconfig.
 - **The same answer everywhere.** Every runtime passes one shared conformance suite.
 - **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
 - **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
@@ -62,7 +62,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 | ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | [jet-lang-runtime](https://pypi.org/project/jet-lang-runtime/) | `pip install jet-lang-runtime` | [Python guide](docs/languages/python.md) |
 | ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
 | ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
-| ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
+| ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
 
 ## Using it in your app
 

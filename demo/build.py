@@ -83,6 +83,7 @@ def load_micro() -> dict:
                 raise SystemExit(f"{path.relative_to(ROOT)}: missing (every scenario needs C++ and C)")
             s["code"][lang["id"]] = path.read_text(encoding="utf-8")
         s["rules"] = [{"name": name, "text": (DEMO / "runtimes" / name).read_text(encoding="utf-8")} for name in s["rules"]]
+    data["rules"] = {r["name"]: r["text"] for s in data["scenarios"] for r in s["rules"]}
     return data
 
 

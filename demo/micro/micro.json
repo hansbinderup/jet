@@ -4,6 +4,19 @@
     { "id": "c", "name": "C", "ext": "c" }
   ],
   "install": {
+    "zephyr": [
+      "# west.yml: Jet as a module",
+      "manifest:",
+      "  projects:",
+      "    - name: jet",
+      "      url: https://github.com/hansbinderup/jet",
+      "      revision: v{version}",
+      "      path: modules/lib/jet",
+      "",
+      "# prj.conf",
+      "CONFIG_JET_MICRO=y",
+      "CONFIG_JET_MICRO_PRESET_FULL=y   # or NUMERIC, MINIMAL"
+    ],
     "cmake": [
       "include(FetchContent)",
       "FetchContent_Declare(microjet URL https://github.com/hansbinderup/jet/releases/download/v{version}/jet-micro-{version}.tar.gz)",
@@ -19,8 +32,8 @@
     ]
   },
   "facts": [
-    { "title": "The same rules", "text": "Loads the same .jet.json text as every other runtime and gives the same answers. The programs on this page use the rules from Use in your app." },
-    { "title": "No malloc", "text": "One buffer you own, or a heap or pool you choose. Too little memory is MICROJET_ERR_NO_MEMORY, never a crash." },
+    { "title": "The same rules", "text": "Loads the same .jet.json text as every other runtime and gives the same answers. Most programs on this page use the rules from Use in your app." },
+    { "title": "No malloc", "text": "One buffer you own, or a heap or pool you choose, such as a Zephyr k_heap. Too little memory is MICROJET_ERR_NO_MEMORY, never a crash." },
     { "title": "No recursion", "text": "Parsing, checking and evaluating use loops and explicit stacks: a rule nested 95 levels deep runs in a 32 KB stack." },
     { "title": "C99, one header", "text": "microjet.h, plus microjet.hpp for C++17 without exceptions, RTTI or virtual functions." }
   ],
@@ -65,10 +78,9 @@
     {
       "id": "host-functions",
       "title": "Your own functions",
-      "summary": "Register functions with a signature, as in every runtime. Arguments arrive as a JSON array and the result goes back as JSON, so any JSON library, or none, will do.",
-      "rules": ["signup.jet.json"],
-      "same_as": "host-functions",
-      "prints": ["{\"valid\":true,\"email_ok\":true,\"username_ok\":true}", "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"]
+      "summary": "Give rules access to the device: register functions with a signature, as in every runtime. Arguments arrive as a JSON array and the result goes back as JSON text, so no JSON library is needed.",
+      "rules": ["limits.jet.json"],
+      "prints": ["{\"alarm\":false,\"temp\":42.5}", "{\"alarm\":true,\"temp\":71.5}"]
     },
     {
       "id": "errors",
