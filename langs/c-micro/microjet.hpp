@@ -1,11 +1,11 @@
 // micro-jet for C++: a thin C++17 layer over microjet.h. No exceptions, no RTTI, no heap:
 // the app owns every buffer, as in C, and errors come back as statuses.
 //
-//   static unsigned char program_buf[2048], scratch[4096], arena[4096];
-//   auto rules = microjet::Program::parse(text, program_buf, scratch);
+//   static unsigned char buf[8192];
+//   auto rules = microjet::Program::parse(text, buf);
 //   if (!rules) printf("%s\n", rules.problem().message);
 //
-//   microjet::Run run(rules, arena);
+//   microjet::Run run(rules);
 //   run.set("temp", 21.5);
 //   if (run.eval() == MICROJET_OK) fan = run.get_int("fan").value_or(0);
 //
@@ -51,39 +51,37 @@ private:
     Status status_;
 };
 
-/** A loaded, checked rule. Load once, evaluate many times. Its contents live in the program buffer. */
+/** A loaded, checked rule. Load once, evaluate many times. Its contents live at the start of the buffer it was loaded into. */
 class Program {
 public:
     Program() = default;
 
     /**
-     * Load rule text. `program_buf` must outlive the program; `scratch` is only used during the
-     * call. `functions` (host functions, see microjet.h) must outlive the program too.
+     * Load rule text into `buf`, which must outlive the program: the program stays at its start,
+     * and runs use the rest. `functions` (host functions, see microjet.h) must outlive the
+     * program too.
      */
-    static Program parse(std::string_view text, void* program_buf, std::size_t program_size, void* scratch, std::size_t scratch_size,
-                         const Function* functions = nullptr, int n_functions = 0) {
+    static Program parse(std::string_view text, void* buf, std::size_t size, const Function* functions = nullptr, int n_functions = 0) {
         Program p;
-        p.status_ = microjet_load_json_with(&p.program_, text.data(), text.size(), functions, n_functions, program_buf, program_size, scratch,
-                                            scratch_size, &p.problem_);
+        p.status_ = microjet_load_json_with(&p.program_, text.data(), text.size(), functions, n_functions, buf, size, &p.problem_);
         return p;
     }
 
-    template <std::size_t P, std::size_t S>
-    static Program parse(std::string_view text, unsigned char (&program_buf)[P], unsigned char (&scratch)[S], const Function* functions = nullptr,
-                         int n_functions = 0) {
-        return parse(text, program_buf, P, scratch, S, functions, n_functions);
+    template <std::size_t N>
+    static Program parse(std::string_view text, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
+        return parse(text, buf, N, functions, n_functions);
     }
 
     bool ok() const { return status_ == MICROJET_OK; }
     explicit operator bool() const { return ok(); }
-    /** MICROJET_ERR_LOAD (see problem()) or MICROJET_ERR_NO_MEMORY (a buffer is too small) if it didn't load. */
+    /** MICROJET_ERR_LOAD (see problem()) or MICROJET_ERR_NO_MEMORY (the buffer is too small) if it didn't load. */
     Status status() const { return status_; }
     /** Why the rule didn't load: code, path, line, column, message, hint. */
     const Problem& problem() const { return problem_; }
     /** problem() as one line: "steps.total, column 12: unknown name 'qty'". */
     std::size_t describe(char* buf, std::size_t size) const { return microjet_problem_format(&problem_, buf, size); }
 
-    /** Bytes of the program buffer in use, and the least arena a run needs before any lists or strings. */
+    /** Bytes at the start of the buffer the program keeps, and the least arena a run needs before any lists or strings. */
     std::size_t size() const { return microjet_program_size(&program_); }
     std::size_t run_size() const { return microjet_run_size(&program_); }
 
@@ -113,13 +111,16 @@ private:
 };
 
 /**
- * One evaluation: its inputs, its outputs and its last error, in an arena the app owns. Lists and
- * strings the rule makes live there too; evaluating again reuses the space.
+ * One evaluation: its inputs, its outputs and its last error. It lives in the part of the
+ * program's buffer the program leaves free, or in an arena of its own; lists and strings the
+ * rule makes live there too, and evaluating again reuses the space. The program's buffer holds
+ * one run at a time: give runs that must exist together arenas of their own.
  */
 class Run {
 public:
+    explicit Run(const Program& program) : program_(&program), status_(microjet_begin(&run_, program.c())) {}
     Run(const Program& program, void* arena, std::size_t arena_size)
-        : program_(&program), status_(microjet_begin(&run_, program.c(), arena, arena_size)) {}
+        : program_(&program), status_(microjet_begin_in(&run_, program.c(), arena, arena_size)) {}
     template <std::size_t N>
     Run(const Program& program, unsigned char (&arena)[N]) : Run(program, arena, N) {}
 
@@ -140,6 +141,13 @@ public:
     Status set(std::string_view input, const char* value) { return set(input, std::string_view(value)); }
     /** Inputs from a JSON object, as the other runtimes take them. */
     Status set_json(std::string_view inputs) { return microjet_set_inputs_json(&run_, inputs.data(), inputs.size()); }
+
+    /**
+     * Forget every input and output and free the arena space they used. Call it before each
+     * round of inputs in a run that is fed strings, lists or records forever, so its memory
+     * stays flat.
+     */
+    Status reset() { return microjet_reset(&run_); }
 
     /** Evaluate. Unset inputs take their default, or fail with MICROJET_ERR_MISSING_INPUT; see error(). */
     Status eval() { return microjet_eval(&run_); }
@@ -193,10 +201,15 @@ private:
 
 /**
  * Everything in one call, like evaluate() in the C++ runtime: inputs as a JSON object in, outputs
- * as a JSON object out. On an error `outputs` gets the message instead.
+ * as a JSON object out, evaluated in the program's buffer. On an error `outputs` gets the message
+ * instead.
  */
-inline Status evaluate(const Program& program, std::string_view inputs, char* outputs, std::size_t outputs_size, void* arena, std::size_t arena_size) {
-    return microjet_evaluate_json(program.c(), inputs.data(), inputs.size(), outputs, outputs_size, arena, arena_size);
+inline Status evaluate(const Program& program, std::string_view inputs, char* outputs, std::size_t outputs_size) {
+    return microjet_evaluate_json(program.c(), inputs.data(), inputs.size(), outputs, outputs_size);
+}
+template <std::size_t N>
+Status evaluate(const Program& program, std::string_view inputs, char (&outputs)[N]) {
+    return evaluate(program, inputs, outputs, N);
 }
 
 /** A status as text: "ok", "load error", "buffer too small", ... */
