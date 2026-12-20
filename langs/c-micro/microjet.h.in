@@ -3039,8 +3039,14 @@ static microjet_status microjet__load(microjet__ld* ld, const char* json, size_t
         ld->types[0].name = "?";
         ld->names = (microjet__name*)microjet__tmp(ld, (size_t)(n_types + n_inputs + n_steps + 1) * sizeof(microjet__name));
         ld->steps = (microjet__step*)microjet__tmp(ld, (size_t)(n_steps + 1) * sizeof(microjet__step));
-        /* nested lambdas are nested expressions, so at most MICROJET__MAX_DEPTH are in scope */
-        ld->lams = (microjet__lam*)microjet__tmp(ld, (MICROJET__MAX_DEPTH + 1) * sizeof(microjet__lam));
+        {
+            /* nested lambdas are nested expressions, so at most MICROJET__MAX_DEPTH are in scope,
+             * and no more than the rule has arrows */
+            size_t arrows = 0, i;
+            for (i = 0; i + 1 < r.n; ++i) arrows += r.s[i] == '=' && r.s[i + 1] == '>';
+            if (arrows > MICROJET__MAX_DEPTH) arrows = MICROJET__MAX_DEPTH;
+            ld->lams = (microjet__lam*)microjet__tmp(ld, (arrows + 1) * sizeof(microjet__lam));
+        }
         ld->first_lambda_slot = n_inputs + n_steps;
         if (!ld->names || !ld->steps || !ld->lams) return ld->status;
         if (at_types >= 0 && microjet__load_types(ld, &r, (size_t)at_types)) return ld->status;
@@ -4032,7 +4038,11 @@ static void microjet__data_path(microjet__reader* rd, const char* name, int64_t 
         int64_t ix = k < rd->sp ? rd->fr[k].index : index;
         if (k == rd->sp && !name && index < 0) break;
         if (nm) m += (size_t)snprintf(e + m, size - m, "%s%s", k ? "." : "", nm);
-        else m += (size_t)snprintf(e + m, size - m, "[%lld]", (long long)ix);
+        else {
+            char text[21];
+            microjet__i64(ix, text);
+            m += (size_t)snprintf(e + m, size - m, "[%s]", text);
+        }
     }
     if (m < size) snprintf(e + m, size - m, ": %s", what);
 #else

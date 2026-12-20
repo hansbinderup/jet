@@ -1,0 +1,10 @@
+# Jet as a Zephyr module: list this repository in the app's west.yml and set CONFIG_JET_MICRO=y.
+# See docs/languages/micro.md, "Zephyr".
+name: jet
+build:
+  cmake: zephyr
+  kconfig: zephyr/Kconfig
+samples:
+  - zephyr/samples
+tests:
+  - zephyr/tests

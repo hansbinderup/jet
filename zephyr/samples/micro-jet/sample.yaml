@@ -1,0 +1,23 @@
+sample:
+  name: micro-jet
+  description: Jet rules on the device, in a fixed buffer and in a k_heap pool
+common:
+  tags: jet
+  harness: console
+  harness_config:
+    type: multi_line
+    ordered: true
+    regex:
+      - "fan at 18\\.5 C: 0"
+      - "fan at 27\\.0 C: 2"
+      - "fan at 31\\.5 C: 3"
+      - "shipping: \\{\"fee\":39,\"total\":271\\}"
+      - "split: \\{\"share\":25\\}"
+      - "pool: 0 bytes in use"
+tests:
+  sample.jet.micro:
+    platform_allow:
+      - native_sim
+      - qemu_cortex_m3
+    integration_platforms:
+      - native_sim

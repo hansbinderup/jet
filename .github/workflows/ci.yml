@@ -97,9 +97,6 @@ jobs:
       - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build/c-micro
       - run: ctest --test-dir build/c-micro --output-on-failure
-      - name: The site's micro-jet programs, in C and C++
-        if: matrix.sanitize == 'OFF'
-        run: node demo/check-micro.mjs
       - name: Build without error strings
         run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
       - name: Code size on microcontrollers
@@ -139,6 +136,37 @@ jobs:
         run: |
           clang -std=c99 ${{ matrix.flags }} -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
           clang -std=c99 ${{ matrix.flags }} -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+
+  # micro-jet as a Zephyr module (zephyr/): the tests with each preset and the sample, on native_sim
+  # and on a Cortex-M3 without an FPU in QEMU, and the site's micro-jet programs as Zephyr apps.
+  zephyr:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: jet
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: QEMU for the Cortex-M3 runs
+        # The runner's Microsoft package source can answer 403, which fails apt-get update; QEMU
+        # comes from Ubuntu's own archive, so leave that source out.
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-arm
+      - name: West workspace (west.yml) and the Zephyr SDK
+        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          app-path: jet
+          toolchains: arm-zephyr-eabi
+      - name: Tests and sample
+        run: west twister -T jet/zephyr -p native_sim/native/64 -p qemu_cortex_m3 --inline-logs -v
+      - name: The site's micro-jet programs, in C and C++
+        run: node jet/demo/check-micro.mjs
 
   python:
     strategy:
