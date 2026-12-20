@@ -4,7 +4,9 @@ Jet is a small, typed expression language that lives inside JSON. You write a
 rule as a JSON object: the **inputs** it takes, a few named **steps** that
 read like code, and the **outputs** to return. Every runtime loads that JSON
 directly and evaluates it. There is no compile step and no build server, so a
-rule can be edited in the cloud and sent to a device while it runs.
+rule can be edited in the cloud and sent to a device while it runs. Jet runs
+everywhere: in the browser, on servers, and on microcontrollers with
+[micro-jet](../languages/micro.md), with the same answer in each.
 
 ```json
 {
