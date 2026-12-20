@@ -308,7 +308,7 @@
   .nav a:hover { color: var(--fg); }
   .nav a[aria-current="page"] { background: var(--muted); color: var(--fg); box-shadow: inset 0 0 0 1px var(--border-strong); }
   body:not([data-view="play"]) .play-only { display: none !important; }
-  body[data-view="ref"] .run-only, body[data-view="use"] .run-only, body[data-view="docs"] .run-only { display: none !important; }
+  body[data-view="ref"] .run-only, body[data-view="use"] .run-only, body[data-view="micro"] .run-only, body[data-view="docs"] .run-only { display: none !important; }
 
   /* ---------- segmented control ---------- */
   .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border); }
@@ -435,7 +435,7 @@
   .code-out { margin: 0; padding: var(--space-3) var(--space-4); overflow: auto; background: var(--bg); font: var(--code-size)/var(--code-line) var(--font-mono); font-variant-ligatures: none; white-space: pre; flex: 1; }
 
   /* ---------- reference ---------- */
-  #view-ref, #view-use { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
+  #view-ref, #view-use, #view-micro { display: grid; grid-template-columns: 240px minmax(0, 1fr); }
   .ref-side { border-right: 1px solid var(--border); background: var(--surface); padding: var(--space-4) var(--space-3); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
   .ref-side a { display: flex; justify-content: space-between; padding: 6px var(--space-2); border-radius: 7px; color: var(--fg-2); text-decoration: none; font-size: 14px; transition: background-color 150ms ease; border-left: 2px solid transparent; }
   .ref-side a:hover { background: var(--surface-2); color: var(--fg); }
@@ -522,6 +522,20 @@
   .t-cmt { color: #7c8aa0; font-style: italic; }
   .use-top .seg button { height: 30px; padding: 0 14px; font-size: 13px; }
   .use-stack { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+  /* ---------- micro-jet ---------- */
+  .micro-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+  .micro-fact { padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+  .micro-fact h3 { margin: 0 0 var(--space-1); font-size: 14px; font-weight: 600; color: var(--accent-hover); }
+  .micro-fact p { margin: 0; font-size: 13px; color: var(--fg-2); }
+  .micro-memory { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); margin-bottom: var(--space-4); }
+  .micro-card { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: inherit; text-decoration: none; transition: border-color 150ms ease; }
+  .micro-card:hover { border-color: var(--border-strong); }
+  .micro-card h3 { margin: 0; font-size: 16px; font-weight: 600; }
+  .micro-card .for { margin: 0; font-size: 13px; color: var(--accent-hover); }
+  .micro-card ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--fg-2); display: grid; gap: 2px; }
+  .micro-card .more { margin-top: auto; font-size: 13px; color: var(--fg-muted); }
+  table.ops td.kb { font: 12px var(--font-mono); text-align: right; white-space: nowrap; }
+  table.ops th.kb { text-align: right; }
   .snippet { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
   .snippet[hidden] { display: none; }
   .snippet-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 34px; padding: 2px var(--space-2) 2px var(--space-3); border-bottom: 1px solid var(--border); background: var(--surface-2); }
@@ -707,7 +721,8 @@
     .app > header { flex-wrap: wrap; height: auto; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
     .nav { order: 10; width: 100%; margin: 0; }
     .nav a { flex: 1; justify-content: center; }
-    #view-play, #view-ref, #view-use, #view-docs { grid-template-columns: 1fr; }
+    #view-play, #view-ref, #view-use, #view-micro, #view-docs { grid-template-columns: 1fr; }
+    .micro-facts, .micro-memory { grid-template-columns: 1fr; }
     .docs-side { display: none; border-right: 0; border-bottom: 1px solid var(--border); }
     .docs-menu-open .docs-side { display: block; }
     .docs-menu { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: 48px; padding: 0 var(--space-4); border: 0; border-bottom: 1px solid var(--border); background: var(--surface); color: var(--fg); font-size: 15px; font-weight: 500; text-align: left; }
@@ -759,6 +774,7 @@
   <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></symbol>
   <symbol id="i-input" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
   <symbol id="i-output" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></symbol>
@@ -792,6 +808,7 @@
       <a href="#docs" data-view="docs" aria-current="page" title="Docs"><svg class="icon"><use href="#i-book-open"/></svg><span class="nav-text">Docs</span><span class="sr-only"> (docs)</span></a>
       <a href="#sandbox" data-view="play" title="Sandbox"><svg class="icon"><use href="#i-flask"/></svg><span class="nav-text">Sandbox</span><span class="sr-only"> (sandbox)</span></a>
       <a href="#use" data-view="use" title="Use in your app"><svg class="icon"><use href="#i-code"/></svg><span class="nav-text">Use in your app</span><span class="sr-only"> (use in your app)</span></a>
+      <a href="#micro" data-view="micro" title="micro-jet: Jet on microcontrollers"><svg class="icon"><use href="#i-chip"/></svg><span class="nav-text">micro-jet</span><span class="sr-only"> (micro-jet)</span></a>
       <a href="#reference" data-view="ref" title="Reference"><svg class="icon"><use href="#i-braces"/></svg><span class="nav-text">Reference</span><span class="sr-only"> (reference)</span></a>
     </nav>
     <div class="header-spacer"></div>
@@ -968,6 +985,18 @@
       <div class="ref-inner" id="use-content"></div>
     </div>
   </div>
+  <!-- ===== micro-jet ===== -->
+  <div class="view" id="view-micro" hidden>
+    <nav class="ref-side" id="micro-toc" aria-label="micro-jet contents"></nav>
+    <div class="ref-main">
+      <div class="ref-top use-top">
+        <h1>micro-jet: Jet on a microcontroller</h1>
+        <p>The same rules on an ESP32 or a Cortex-M, in C99 or C++17. Pick a language; the choice is remembered.</p>
+        <div class="seg" id="micro-langs" role="group" aria-label="Language"></div>
+      </div>
+      <div class="ref-inner" id="micro-content"></div>
+    </div>
+  </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <dialog class="search-dialog" id="search-dialog" aria-label="Search">
@@ -990,6 +1019,7 @@
 const EXAMPLES = /*@@EXAMPLES@@*/[];
 const SPEC = /*@@SPEC@@*/{};
 const RUNTIMES = /*@@RUNTIMES@@*/{};
+const MICRO = /*@@MICRO@@*/{};
 // ---- the docs pages (demo/docs.json) and which version this page is ----
 const DOCS = /*@@DOCS@@*/{};
 const SITE = /*@@SITE@@*/{};

@@ -34,6 +34,12 @@
       ]
     },
     {
+      "title": "micro-jet",
+      "pages": [
+        { "id": "micro", "file": "docs/languages/micro.md", "label": "Guide" }
+      ]
+    },
+    {
       "title": "Project",
       "pages": [
         { "id": "changelog", "file": "CHANGELOG.md" },

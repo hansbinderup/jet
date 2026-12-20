@@ -35,9 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "demo"
 OUT = ROOT / "dist" / "demo" / "jet-sandbox.html"
 # The page's scripts, in load order. They share one module scope.
-APP_FILES = ["common.js", "autocomplete.js", "result.js", "playground.js", "builder.js", "sandbox.js", "reference.js", "runtimes.js", "docs.js", "search.js", "main.js"]
+APP_FILES = ["common.js", "autocomplete.js", "result.js", "playground.js", "builder.js", "sandbox.js", "reference.js", "runtimes.js", "micro.js", "docs.js", "search.js", "main.js"]
 # Hashes the page itself handles (see demo/app/main.js); docs may link to them as "#reference" etc.
-SITE_ROUTES = ("sandbox", "draft", "examples", "build", "reference", "use", "docs")
+SITE_ROUTES = ("sandbox", "draft", "examples", "build", "reference", "use", "micro", "docs")
 
 
 def as_script(source: str) -> str:
@@ -66,6 +66,23 @@ def load_runtimes() -> dict:
             rules[name] = (folder / name).read_text(encoding="utf-8")
         s["rules"] = [{"name": name, "text": rules[name]} for name in s["rules"]]
     data["rules"] = rules
+    return data
+
+
+def load_micro() -> dict:
+    """demo/micro/micro.json with each scenario's code (C++ and C) and rule files filled in."""
+    folder = DEMO / "micro"
+    data = json.loads((folder / "micro.json").read_text(encoding="utf-8"))
+    version = (ROOT / "version.txt").read_text(encoding="utf-8").strip()
+    data["install"] = {k: "\n".join(v).replace("{version}", version) for k, v in data["install"].items()}
+    for s in data["scenarios"]:
+        s["code"] = {}
+        for lang in data["languages"]:
+            path = folder / f"{s['id']}.{lang['ext']}"
+            if not path.exists():
+                raise SystemExit(f"{path.relative_to(ROOT)}: missing (every scenario needs C++ and C)")
+            s["code"][lang["id"]] = path.read_text(encoding="utf-8")
+        s["rules"] = [{"name": name, "text": (DEMO / "runtimes" / name).read_text(encoding="utf-8")} for name in s["rules"]]
     return data
 
 
@@ -251,6 +268,7 @@ def main() -> int:
         examples.append(ex)
 
     runtimes = load_runtimes()
+    micro = load_micro()
     docs = load_docs(args.site_version)
     site = {"version": args.site_version, "release": (ROOT / "version.txt").read_text(encoding="utf-8").strip()}
 
@@ -260,6 +278,7 @@ def main() -> int:
         "/*@@FUNCTIONS_JS@@*/": as_script(functions),
         "/*@@EXAMPLES@@*/[]": json.dumps(examples, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@RUNTIMES@@*/{}": json.dumps(runtimes, ensure_ascii=False).replace("</", "<\\/"),
+        "/*@@MICRO@@*/{}": json.dumps(micro, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@SPEC@@*/{}": json.dumps(spec, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@DOCS@@*/{}": json.dumps(docs, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@SITE@@*/{}": json.dumps(site),
