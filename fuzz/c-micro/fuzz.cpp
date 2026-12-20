@@ -97,6 +97,25 @@ bool same(const json& a, const json& b) {
     return a == b;
 }
 
+// An allocator that counts what it lends and runs dry after `budget` blocks.
+struct Pool {
+    std::size_t live = 0, calls = 0, budget = 0;
+};
+void* pool_alloc(void* user, std::size_t size) {
+    auto* p = static_cast<Pool*>(user);
+    if (p->calls++ >= p->budget) return nullptr;
+    auto* b = static_cast<std::size_t*>(std::malloc(size + 16));
+    if (!b) return nullptr;
+    *b = size;
+    p->live += size;
+    return reinterpret_cast<unsigned char*>(b) + 16;
+}
+void pool_free(void* user, void* ptr) {
+    auto* b = reinterpret_cast<std::size_t*>(static_cast<unsigned char*>(ptr) - 16);
+    static_cast<Pool*>(user)->live -= *b;
+    std::free(b);
+}
+
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -157,6 +176,24 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (tight == MICROJET_OK) tight = microjet_eval(&run);
     if (tight != got && tight != MICROJET_ERR_NO_MEMORY)
         bug("a small arena changed the result", microjet_status_name(tight));
+
+    // With memory from an allocator: the same result as in the buffer (or NO_MEMORY at the cap),
+    // and everything given back. Then with an allocator that runs dry part of the way.
+    for (const std::size_t budget : {static_cast<std::size_t>(-1), size % 24}) {
+        Pool pool;
+        pool.budget = budget;
+        const microjet_allocator allocator{pool_alloc, pool_free, &pool, 1 << 20};
+        microjet_program pooled;
+        microjet_status s = microjet_load_json_alloc(&pooled, text.data(), text.size(), micro_functions, 4, &allocator, &problem);
+        static char pooled_out[sizeof outputs];
+        if (s == MICROJET_OK) s = microjet_evaluate_json(&pooled, in.data(), in.size(), pooled_out, sizeof pooled_out);
+        else if (s != MICROJET_ERR_NO_MEMORY || budget == static_cast<std::size_t>(-1))
+            bug("an allocator changed the load", microjet_status_name(s));
+        if (s != got && s != MICROJET_ERR_NO_MEMORY) bug("an allocator changed the result", microjet_status_name(s));
+        if (s == MICROJET_OK && std::strcmp(pooled_out, outputs) != 0) bug("an allocator changed the outputs", pooled_out);
+        microjet_program_free(&pooled);
+        if (pool.live) bug("memory not given back to the allocator", std::to_string(pool.live) + " bytes");
+    }
 
     // Loading into a small buffer, which the program and the loader's scratch space share, must
     // load the same way or report that the buffer is too small. (This reuses the buffer, so it

@@ -1,13 +1,25 @@
-// micro-jet for C++: a thin C++17 layer over microjet.h. No exceptions, no RTTI, no heap:
-// the app owns every buffer, as in C, and errors come back as statuses.
+// micro-jet for C++: a thin C++17 layer over microjet.h. No exceptions, no RTTI, no virtual
+// functions, and no heap unless you give it one; errors come back as statuses.
+//
+// One rule in a fixed buffer:
 //
 //   static unsigned char buf[8192];
-//   auto rules = microjet::Program::parse(text, buf);
+//   auto rules = microjet::parse(text, buf);
 //   if (!rules) printf("%s\n", rules.problem().message);
 //
 //   microjet::Run run(rules);
 //   run.set("temp", 21.5);
 //   if (run.eval() == MICROJET_OK) fan = run.get_int("fan").value_or(0);
+//
+// Many rules from a pool: any type with allocate(size) and deallocate(ptr) is an allocator.
+//
+//   struct Heap {
+//       void* allocate(std::size_t n) { return k_heap_alloc(&rules_heap, n, K_NO_WAIT); }
+//       void deallocate(void* p) { k_heap_free(&rules_heap, p); }
+//   };
+//   using Rules = microjet::Program<Heap>;
+//   Rules rules = Rules::parse(text);   // gives its memory back when it goes
+//   microjet::Run run(rules);           // so does the run, which takes chunks from the same pool
 //
 // Include microjet.h with MICROJET_IMPLEMENTATION defined in one .c or .cpp file of the app (the
 // CMake package's microjet::microjet library does that for you).
@@ -23,6 +35,21 @@
 #include <cstring>
 #include <string_view>
 #include <type_traits>
+
+/* microjet::Pmr, an allocator over a std::pmr::memory_resource, where the standard library has one. */
+#ifndef MICROJET_PMR
+#if defined(__has_include)
+#if __has_include(<memory_resource>) && MICROJET_ALLOCATOR
+#define MICROJET_PMR 1
+#endif
+#endif
+#endif
+#ifndef MICROJET_PMR
+#define MICROJET_PMR 0
+#endif
+#if MICROJET_PMR
+#include <memory_resource>
+#endif
 
 namespace microjet {
 
@@ -51,45 +78,117 @@ private:
     Status status_;
 };
 
-/** A loaded, checked rule. Load once, evaluate many times. Its contents live at the start of the buffer it was loaded into. */
+/** The allocator of a program that lives in a buffer the app passes: Program<> is Program<Fixed>. */
+struct Fixed {};
+
+namespace detail {
+
+#if MICROJET_ALLOCATOR
+template <class A>
+inline constexpr bool stateless = std::is_empty_v<A> && std::is_default_constructible_v<A>;
+
+/* The C allocator for A: functions that call A's allocate and deallocate, on `user` (an A the app
+ * keeps), or on a fresh A when A has no state. */
+template <class A>
+struct Thunks {
+    static void* alloc(void* user, std::size_t size) {
+        if constexpr (stateless<A>) {
+            (void)user;
+            return A{}.allocate(size);
+        } else {
+            return static_cast<A*>(user)->allocate(size);
+        }
+    }
+    static void free(void* user, void* ptr) {
+        if constexpr (stateless<A>) {
+            (void)user;
+            A{}.deallocate(ptr);
+        } else {
+            static_cast<A*>(user)->deallocate(ptr);
+        }
+    }
+    static microjet_allocator make(A* a, std::size_t max_bytes) { return microjet_allocator{alloc, free, a, max_bytes}; }
+};
+#endif
+
+}  // namespace detail
+
+/**
+ * A loaded, checked rule. Load once, evaluate many times.
+ *
+ * Program<> (Program<Fixed>) lives at the start of a buffer the app passes; see microjet::parse.
+ * Program<Alloc> takes exactly its own size from an allocator, gives it back when it is destroyed,
+ * and is move-only. Alloc is any type with `void* allocate(std::size_t)` and `void deallocate(void*)`:
+ * one with no state is made as needed (Program<Alloc>::parse(text)); one with state is passed by
+ * reference and must outlive the program and its runs (Program<Alloc>::parse(text, pool)).
+ * A program must stay where it is while runs of it exist.
+ */
+template <class Alloc = Fixed>
 class Program {
 public:
+    static constexpr bool fixed = std::is_same_v<Alloc, Fixed>;
+
     Program() = default;
+    Program(const Program&) = delete;
+    Program& operator=(const Program&) = delete;
+    Program(Program&& other) noexcept { take(other); }
+    Program& operator=(Program&& other) noexcept {
+        if (this != &other) {
+            microjet_program_free(&program_);
+            take(other);
+        }
+        return *this;
+    }
+    ~Program() { microjet_program_free(&program_); }
 
     /**
      * Load rule text into `buf`, which must outlive the program: the program stays at its start,
      * and runs use the rest. `functions` (host functions, see microjet.h) must outlive the
      * program too.
      */
+    template <class A = Alloc, std::enable_if_t<std::is_same_v<A, Fixed>, int> = 0>
     static Program parse(std::string_view text, void* buf, std::size_t size, const Function* functions = nullptr, int n_functions = 0) {
         Program p;
         p.status_ = microjet_load_json_with(&p.program_, text.data(), text.size(), functions, n_functions, buf, size, &p.problem_);
         return p;
     }
-
-    template <std::size_t N>
+    template <std::size_t N, class A = Alloc, std::enable_if_t<std::is_same_v<A, Fixed>, int> = 0>
     static Program parse(std::string_view text, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
         return parse(text, buf, N, functions, n_functions);
     }
 
+#if MICROJET_ALLOCATOR
+    /** Load rule text with memory from an allocator that has no state. `max_bytes` (0: no limit)
+     * caps the program, and each run of it. */
+    template <class A = Alloc, std::enable_if_t<!std::is_same_v<A, Fixed> && detail::stateless<A>, int> = 0>
+    static Program parse(std::string_view text, const Function* functions = nullptr, int n_functions = 0, std::size_t max_bytes = 0) {
+        return load(text, nullptr, functions, n_functions, max_bytes);
+    }
+    /** Load rule text with memory from `pool`, which must outlive the program and its runs. */
+    template <class A = Alloc, std::enable_if_t<!std::is_same_v<A, Fixed>, int> = 0>
+    static Program parse(std::string_view text, A& pool, const Function* functions = nullptr, int n_functions = 0, std::size_t max_bytes = 0) {
+        return load(text, &pool, functions, n_functions, max_bytes);
+    }
+#endif
+
     bool ok() const { return status_ == MICROJET_OK; }
     explicit operator bool() const { return ok(); }
-    /** MICROJET_ERR_LOAD (see problem()) or MICROJET_ERR_NO_MEMORY (the buffer is too small) if it didn't load. */
+    /** MICROJET_ERR_LOAD (see problem()) or MICROJET_ERR_NO_MEMORY (the buffer, or the allocator, has too little) if it didn't load. */
     Status status() const { return status_; }
     /** Why the rule didn't load: code, path, line, column, message, hint. */
     const Problem& problem() const { return problem_; }
     /** problem() as one line: "steps.total, column 12: unknown name 'qty'". */
     std::size_t describe(char* buf, std::size_t size) const { return microjet_problem_format(&problem_, buf, size); }
 
-    /** Bytes at the start of the buffer the program keeps, and the least arena a run needs before any lists or strings. */
+    /** Bytes the program keeps, and the least arena a run needs before any lists or strings. */
     std::size_t size() const { return microjet_program_size(&program_); }
     std::size_t run_size() const { return microjet_run_size(&program_); }
 
     int input_count() const { return microjet_input_count(&program_); }
     int output_count() const { return microjet_output_count(&program_); }
     /** An input's or output's index, or -1. */
-    int input(std::string_view name) const { return find(name, microjet_input_count, microjet_input_name); }
-    int output(std::string_view name) const { return find(name, microjet_output_count, microjet_output_name); }
+    int input(std::string_view name) const { return find(&program_, name, microjet_input_count, microjet_input_name); }
+    int output(std::string_view name) const { return find(&program_, name, microjet_output_count, microjet_output_name); }
     const char* input_name(int i) const { return microjet_input_name(&program_, i); }
     const char* output_name(int i) const { return microjet_output_name(&program_, i); }
     Type input_type(int i) const { return microjet_input_type(&program_, i); }
@@ -98,11 +197,28 @@ public:
     /** The C program, for the C API. */
     const microjet_program* c() const { return &program_; }
 
-private:
-    int find(std::string_view name, int (*count)(const microjet_program*), const char* (*name_of)(const microjet_program*, int)) const {
-        for (int i = 0; i < count(&program_); ++i)
-            if (name == name_of(&program_, i)) return i;
+    static int find(const microjet_program* p, std::string_view name, int (*count)(const microjet_program*),
+                    const char* (*name_of)(const microjet_program*, int)) {
+        for (int i = 0; i < count(p); ++i)
+            if (name == name_of(p, i)) return i;
         return -1;
+    }
+
+private:
+#if MICROJET_ALLOCATOR
+    static Program load(std::string_view text, Alloc* pool, const Function* functions, int n_functions, std::size_t max_bytes) {
+        Program p;
+        const microjet_allocator allocator = detail::Thunks<Alloc>::make(pool, max_bytes);
+        p.status_ = microjet_load_json_alloc(&p.program_, text.data(), text.size(), functions, n_functions, &allocator, &p.problem_);
+        return p;
+    }
+#endif
+    void take(Program& other) {
+        program_ = other.program_;
+        problem_ = other.problem_;
+        status_ = other.status_;
+        other.program_ = microjet_program{};
+        other.status_ = MICROJET_ERR_LOAD;
     }
 
     microjet_program program_{};
@@ -110,19 +226,78 @@ private:
     Status status_ = MICROJET_ERR_LOAD;
 };
 
+#if MICROJET_PMR
 /**
- * One evaluation: its inputs, its outputs and its last error. It lives in the part of the
- * program's buffer the program leaves free, or in an arena of its own; lists and strings the
- * rule makes live there too, and evaluating again reuses the space. The program's buffer holds
- * one run at a time: give runs that must exist together arenas of their own.
+ * An allocator over a std::pmr::memory_resource (a monotonic or pool resource, say):
+ *   microjet::Pmr pool(&resource);
+ *   auto rules = microjet::Program<microjet::Pmr>::parse(text, pool);
+ * A memory resource reports failure by throwing; built without exceptions, that ends the program,
+ * so give it an upstream that has room, or use an allocator that returns nullptr.
+ */
+class Pmr {
+public:
+    explicit Pmr(std::pmr::memory_resource* resource = std::pmr::get_default_resource()) : resource_(resource) {}
+    void* allocate(std::size_t size) {
+        if (size > static_cast<std::size_t>(-1) - head) return nullptr;
+        auto* p = static_cast<unsigned char*>(resource_->allocate(size + head, alignof(std::max_align_t)));
+        std::memcpy(p, &size, sizeof size); // deallocate needs the size back
+        return p + head;
+    }
+    void deallocate(void* ptr) {
+        auto* p = static_cast<unsigned char*>(ptr) - head;
+        std::size_t size;
+        std::memcpy(&size, p, sizeof size);
+        resource_->deallocate(p, size + head, alignof(std::max_align_t));
+    }
+
+private:
+    static constexpr std::size_t head = alignof(std::max_align_t) > sizeof(std::size_t) ? alignof(std::max_align_t) : sizeof(std::size_t);
+    std::pmr::memory_resource* resource_;
+};
+#endif
+
+/** Load rule text into `buf`, as Program<>::parse: one rule in a fixed buffer. */
+inline Program<> parse(std::string_view text, void* buf, std::size_t size, const Function* functions = nullptr, int n_functions = 0) {
+    return Program<>::parse(text, buf, size, functions, n_functions);
+}
+template <std::size_t N>
+Program<> parse(std::string_view text, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
+    return Program<>::parse(text, buf, N, functions, n_functions);
+}
+
+/**
+ * One evaluation: its inputs, its outputs and its last error. Lists and strings the rule makes
+ * live in its arena, and evaluating again reuses the space. A run of a Program<> lives in the part
+ * of the program's buffer the program leaves free (one run at a time there), or in an arena of its
+ * own; a run of a Program<Alloc> takes chunks from the program's allocator, and any number can
+ * exist at once. A run is move-only and gives back what it took when it is destroyed.
  */
 class Run {
 public:
-    explicit Run(const Program& program) : program_(&program), status_(microjet_begin(&run_, program.c())) {}
-    Run(const Program& program, void* arena, std::size_t arena_size)
-        : program_(&program), status_(microjet_begin_in(&run_, program.c(), arena, arena_size)) {}
-    template <std::size_t N>
-    Run(const Program& program, unsigned char (&arena)[N]) : Run(program, arena, N) {}
+    template <class A>
+    explicit Run(const Program<A>& program) : status_(microjet_begin(&run_, program.c())) {}
+    template <class A>
+    Run(const Program<A>& program, void* arena, std::size_t arena_size) : status_(microjet_begin_in(&run_, program.c(), arena, arena_size)) {}
+    template <class A, std::size_t N>
+    Run(const Program<A>& program, unsigned char (&arena)[N]) : Run(program, arena, N) {}
+
+    Run(const Run&) = delete;
+    Run& operator=(const Run&) = delete;
+    Run(Run&& other) noexcept : run_(other.run_), status_(other.status_) {
+        other.run_ = microjet_run{};
+        other.status_ = MICROJET_ERR_LOAD;
+    }
+    Run& operator=(Run&& other) noexcept {
+        if (this != &other) {
+            microjet_end(&run_);
+            run_ = other.run_;
+            status_ = other.status_;
+            other.run_ = microjet_run{};
+            other.status_ = MICROJET_ERR_LOAD;
+        }
+        return *this;
+    }
+    ~Run() { microjet_end(&run_); }
 
     /** MICROJET_OK, or why the run could not start (the arena is too small, the program didn't load). */
     Status status() const { return status_; }
@@ -191,24 +366,28 @@ public:
     const microjet_run* c() const { return &run_; }
 
 private:
-    int index(std::string_view name) const { return program_->input(name); }
-    int out(std::string_view name) const { return program_->output(name); }
+    int index(std::string_view name) const {
+        return run_.program ? Program<>::find(run_.program, name, microjet_input_count, microjet_input_name) : -1;
+    }
+    int out(std::string_view name) const {
+        return run_.program ? Program<>::find(run_.program, name, microjet_output_count, microjet_output_name) : -1;
+    }
 
-    const Program* program_;
     microjet_run run_{};
     Status status_;
 };
 
 /**
  * Everything in one call, like evaluate() in the C++ runtime: inputs as a JSON object in, outputs
- * as a JSON object out, evaluated in the program's buffer. On an error `outputs` gets the message
+ * as a JSON object out, evaluated in the program's buffer (or its allocator). On an error `outputs` gets the message
  * instead.
  */
-inline Status evaluate(const Program& program, std::string_view inputs, char* outputs, std::size_t outputs_size) {
+template <class A>
+Status evaluate(const Program<A>& program, std::string_view inputs, char* outputs, std::size_t outputs_size) {
     return microjet_evaluate_json(program.c(), inputs.data(), inputs.size(), outputs, outputs_size);
 }
-template <std::size_t N>
-Status evaluate(const Program& program, std::string_view inputs, char (&outputs)[N]) {
+template <class A, std::size_t N>
+Status evaluate(const Program<A>& program, std::string_view inputs, char (&outputs)[N]) {
     return evaluate(program, inputs, outputs, N);
 }
 

@@ -55,11 +55,13 @@ extern "C" {
  *   MICROJET_LISTS           list types, list literals, and the list methods and lambdas
  *   MICROJET_DATES           time(), date(), datetime() and the date and time methods on int times
  *   MICROJET_HOST_FUNCTIONS  functions the app provides (microjet_load_json_with)
+ *   MICROJET_ALLOCATOR       programs and runs that take memory from the app's allocator
+ *                            (microjet_load_json_alloc), not only from one fixed buffer
  *
  * MICROJET_PRESET picks a starting point, and any feature set to 0 or 1 overrides it:
  *   MICROJET_PRESET_FULL     everything (the default)
- *   MICROJET_PRESET_NUMERIC  bool, int, double, records, lists and host functions; no strings or dates
- *   MICROJET_PRESET_MINIMAL  bool, int and records only
+ *   MICROJET_PRESET_NUMERIC  bool, int, double, records, lists, host functions and allocators; no strings or dates
+ *   MICROJET_PRESET_MINIMAL  bool, int and records only, in a fixed buffer
  */
 #define MICROJET_PRESET_MINIMAL 1
 #define MICROJET_PRESET_NUMERIC 2
@@ -81,6 +83,9 @@ extern "C" {
 #endif
 #ifndef MICROJET_HOST_FUNCTIONS
 #define MICROJET_HOST_FUNCTIONS (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
+#endif
+#ifndef MICROJET_ALLOCATOR
+#define MICROJET_ALLOCATOR (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
 #endif
 
 typedef enum microjet_status {
@@ -111,12 +116,44 @@ typedef struct microjet_problem {
     char hint[64];
 } microjet_problem;
 
-/** A loaded rule. Its contents live at the start of the buffer given to microjet_load_json. */
+#if MICROJET_ALLOCATOR
+/**
+ * Memory from the app: a heap or a pool (Zephyr k_heap, FreeRTOS pvPortMalloc, TLSF, malloc).
+ * `alloc` returns at least `size` bytes aligned for a pointer, or NULL; `free` gives them back.
+ * micro-jet never reallocates. `max_bytes` (0: no limit) caps what one program, and what one
+ * run, holds at a time; past it they fail with MICROJET_ERR_NO_MEMORY. Programs and runs keep a
+ * copy of this struct, so it may go away; what `user` points to must stay.
+ */
+typedef struct microjet_allocator {
+    void* (*alloc)(void* user, size_t size);
+    void (*free)(void* user, void* ptr);
+    void* user;
+    size_t max_bytes;
+} microjet_allocator;
+
+/** Runs take memory from the allocator in chunks of this many bytes (a bigger list or string gets
+ * a chunk of its own). */
+#ifndef MICROJET_CHUNK_SIZE
+#define MICROJET_CHUNK_SIZE 1024
+#endif
+
+/** The first block microjet_load_json_alloc tries to load in; it doubles until the rule fits. */
+#ifndef MICROJET_LOAD_SIZE
+#define MICROJET_LOAD_SIZE 4096
+#endif
+#endif
+
+/** A loaded rule. Its contents live at the start of the buffer given to microjet_load_json, or
+ * in a block from the allocator given to microjet_load_json_alloc. */
 typedef struct microjet_program {
     const void* impl_;
     /* private: the rest of the buffer, where microjet_begin evaluates */
     unsigned char* spare_;
     size_t spare_size_;
+#if MICROJET_ALLOCATOR
+    microjet_allocator allocator_; /* a copy; alloc is NULL for a program in a buffer */
+    void* block_;
+#endif
 } microjet_program;
 
 /** One evaluation of a program: its inputs, its outputs and its last error. */
@@ -131,6 +168,13 @@ typedef struct microjet_run {
     size_t arena_used_;
     size_t inputs_end_;
     size_t start_;
+#if MICROJET_ALLOCATOR
+    microjet_allocator allocator_; /* a copy; alloc is NULL for a run in a buffer */
+    void* chunk_; /* the chunk arena_ points into */
+    void* inputs_chunk_;
+    void* start_chunk_;
+    size_t taken_;
+#endif
     int evaluated_;
 #if MICROJET_ERROR_STRINGS
     char error[128];
@@ -176,6 +220,22 @@ typedef struct microjet_function {
 microjet_status microjet_load_json_with(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
                                         int n_functions, void* buf, size_t buf_size, microjet_problem* problem);
 
+#if MICROJET_ALLOCATOR
+/**
+ * microjet_load_json_with, taking memory from `allocator` instead of a buffer: for apps that
+ * keep several rules, or load and replace rules while they run. The program holds exactly
+ * microjet_program_size bytes from the allocator (loading takes more for a moment, and gives it
+ * back), until microjet_program_free. Its runs take their memory from the same allocator.
+ * `functions` may be NULL.
+ */
+microjet_status microjet_load_json_alloc(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                         int n_functions, const microjet_allocator* allocator, microjet_problem* problem);
+#endif
+
+/** Gives a program's memory back to its allocator. Does nothing for a program in a buffer, whose
+ * memory is the app's. Its runs must be ended first. */
+void microjet_program_free(microjet_program* program);
+
 /** Bytes at the start of the buffer that the loaded program keeps. */
 size_t microjet_program_size(const microjet_program* program);
 
@@ -196,10 +256,21 @@ microjet_type microjet_output_type(const microjet_program* program, int index);
 /**
  * Start a run of `program` in the part of its buffer the program leaves free. Inputs start
  * unset. That space holds one run at a time: starting another run there ends the last one.
+ * For a program loaded with microjet_load_json_alloc, the run takes memory from the program's
+ * allocator instead (see microjet_begin_alloc), and any number of runs can exist at once.
  */
 microjet_status microjet_begin(microjet_run* run, const microjet_program* program);
 /** Start a run in an arena of its own, for example to evaluate a program in two tasks at once. */
 microjet_status microjet_begin_in(microjet_run* run, const microjet_program* program, void* arena, size_t arena_size);
+#if MICROJET_ALLOCATOR
+/**
+ * Start a run whose arena grows in chunks from `allocator` (microjet_begin does this for a
+ * program loaded with microjet_load_json_alloc, with its allocator). End it with microjet_end.
+ */
+microjet_status microjet_begin_alloc(microjet_run* run, const microjet_program* program, const microjet_allocator* allocator);
+#endif
+/** Ends a run: gives what it took back to its allocator. Does nothing for a run in a buffer. */
+void microjet_end(microjet_run* run);
 
 /**
  * Set inputs. An int may be given for a double input. Setting an input discards the outputs of
@@ -853,6 +924,7 @@ typedef struct microjet__ld {
     microjet__arena tmp;
     microjet_problem* problem;
     microjet_status status;
+    int hint_dropped; /* a "did you mean" hint did not fit in the scratch space */
 
     microjet__type* types; /* bool, int, double, then the records */
     int n_types;
@@ -969,22 +1041,29 @@ static size_t microjet__low(const microjet__ld* ld) {
     return code_end > ld->prog.used ? code_end : ld->prog.used;
 }
 
-/* Scratch space (freed when loading ends), or NULL. */
+/* Scratch space (freed when loading ends), or NULL. It comes from the end of ld->tmp when that
+ * is a buffer of its own (microjet_load_json_alloc's last pass). */
 static void* microjet__talloc(microjet__ld* ld, size_t n) {
-    size_t end = ld->prog.size - ld->tmp.used, off;
+    unsigned char* base = ld->tmp.base ? ld->tmp.base : ld->prog.base;
+    size_t size = ld->tmp.base ? ld->tmp.size : ld->prog.size;
+    size_t low = ld->tmp.base ? 0 : microjet__low(ld);
+    size_t end = size - ld->tmp.used, off;
     if (n > end) return NULL;
     off = end - n;
-    off -= (size_t)((uintptr_t)(ld->prog.base + off) & 7u);
-    if (off < microjet__low(ld) || off > end) return NULL;
-    ld->tmp.used = ld->prog.size - off;
-    return ld->prog.base + off;
+    off -= (size_t)((uintptr_t)(base + off) & 7u);
+    if (off < low || off > end) return NULL;
+    ld->tmp.used = size - off;
+    return base + off;
 }
+
+/* The end of the room the program may grow into. */
+static size_t microjet__room(const microjet__ld* ld) { return ld->prog.size - (ld->tmp.base ? 0 : ld->tmp.used); }
 
 /* Program space (kept after loading), or NULL. */
 static void* microjet__palloc(microjet__ld* ld, size_t n) {
     microjet__arena a = ld->prog;
     void* p;
-    a.size = ld->prog.size - ld->tmp.used;
+    a.size = microjet__room(ld);
     p = microjet__alloc(&a, n);
     if (p) ld->prog.used = a.used;
     return p;
@@ -1029,6 +1108,7 @@ static void microjet__suggest_begin(microjet__ld* ld, microjet__suggest* sg, con
     if (sg->limit > len - 1) sg->limit = len - 1;
     sg->best_d = sg->limit + 1;
     sg->rows = (size_t*)microjet__talloc(ld, 2 * (len + 1) * sizeof(size_t)); /* no hint if it doesn't fit */
+    if (!sg->rows) ld->hint_dropped = 1;
 }
 
 static int microjet__less(const char* a, size_t an, const char* b, size_t bn) {
@@ -1642,7 +1722,7 @@ static int microjet__parse(microjet__ld* ld, size_t start, size_t end) {
 /* ------------------------------------------------------------------ code */
 
 static int microjet__emit(microjet__ld* ld, const void* bytes, size_t n) {
-    if (ld->prog.size - ld->tmp.used - (size_t)(ld->code - ld->prog.base) - ld->code_len < n) return microjet__no_memory(ld, "buffer");
+    if (microjet__room(ld) - (size_t)(ld->code - ld->prog.base) - ld->code_len < n) return microjet__no_memory(ld, "buffer");
     memcpy(ld->code + ld->code_len, bytes, n);
     ld->code_len += n;
     if (ld->code_len > 0xFFFF) return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support rules this large");
@@ -2057,7 +2137,7 @@ static int microjet__lambda_begin(microjet__ld* ld, const microjet__node* nodes,
 /* A string literal, quotes and escapes as the lexer checked them: decoded into the code, behind
  * a CONST_S that skips over it. */
 static int microjet__emit_string(microjet__ld* ld, const char* text, size_t len) {
-    size_t at = ld->code_len + 5, blob, i, n = 0, cap = ld->prog.size - ld->tmp.used - (size_t)(ld->code - ld->prog.base);
+    size_t at = ld->code_len + 5, blob, i, n = 0, cap = microjet__room(ld) - (size_t)(ld->code - ld->prog.base);
     unsigned char b[5];
     char* out;
     int64_t count;
@@ -3196,8 +3276,10 @@ microjet_status microjet_load_json(microjet_program* program, const char* json, 
     return microjet_load_json_with(program, json, json_len, NULL, 0, buf, buf_size, problem);
 }
 
-microjet_status microjet_load_json_with(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
-                                        int n_functions, void* buf, size_t buf_size, microjet_problem* problem) {
+/* Loads into buf; scratch space comes from the end of buf, or from `scratch` if not NULL. */
+static microjet_status microjet__load_into(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                           int n_functions, void* buf, size_t buf_size, void* scratch, size_t scratch_size,
+                                           microjet_problem* problem, int* hint_dropped) {
     microjet__ld ld;
     microjet_status s;
     memset(&ld, 0, sizeof ld);
@@ -3205,13 +3287,14 @@ microjet_status microjet_load_json_with(microjet_program* program, const char* j
     ld.n_functions = functions ? n_functions : 0;
     ld.prog.base = (unsigned char*)buf;
     ld.prog.size = buf ? buf_size : 0;
+    ld.tmp.base = (unsigned char*)scratch;
+    ld.tmp.size = scratch ? scratch_size : 0;
     ld.problem = problem;
     ld.status = MICROJET_OK;
     if (problem) memset(problem, 0, sizeof *problem);
-    program->impl_ = NULL;
-    program->spare_ = NULL;
-    program->spare_size_ = 0;
+    memset(program, 0, sizeof *program);
     s = microjet__load(&ld, json, json_len, program);
+    if (hint_dropped) *hint_dropped = ld.hint_dropped;
     if (s != MICROJET_OK) {
         program->impl_ = NULL;
     } else {
@@ -3225,9 +3308,147 @@ microjet_status microjet_load_json_with(microjet_program* program, const char* j
     return s;
 }
 
+microjet_status microjet_load_json_with(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                        int n_functions, void* buf, size_t buf_size, microjet_problem* problem) {
+    return microjet__load_into(program, json, json_len, functions, n_functions, buf, buf_size, NULL, 0, problem, NULL);
+}
+
+#if MICROJET_ALLOCATOR
+/* The part of a block from the allocator that starts 8-byte aligned, so that every pass lays the
+ * program out the same way. */
+static size_t microjet__pad8(const void* p) { return (size_t)(-(intptr_t)p) & 7u; }
+
+microjet_status microjet_load_json_alloc(microjet_program* program, const char* json, size_t json_len, const microjet_function* functions,
+                                         int n_functions, const microjet_allocator* allocator, microjet_problem* problem) {
+    size_t size = MICROJET_LOAD_SIZE, max = allocator->max_bytes;
+    unsigned char* block;
+    microjet_status s;
+    int hint_dropped = 0;
+    /* load into a block that doubles until the rule fits (with room for its hint, if it fails) */
+    for (;;) {
+        if (max && size > max) size = max;
+        block = size > 8 ? (unsigned char*)allocator->alloc(allocator->user, size) : NULL;
+        if (!block) {
+            memset(program, 0, sizeof *program);
+            if (problem) {
+                memset(problem, 0, sizeof *problem);
+                microjet__copy(problem->code, sizeof problem->code, "no_memory", 9);
+#if MICROJET_ERROR_STRINGS
+                snprintf(problem->message, sizeof problem->message, "the allocator has no %lu bytes to load this rule in", (unsigned long)size);
+#endif
+            }
+            return MICROJET_ERR_NO_MEMORY;
+        }
+        s = microjet__load_into(program, json, json_len, functions, n_functions, block + microjet__pad8(block), size - microjet__pad8(block), NULL, 0,
+                                problem, &hint_dropped);
+        if (!(s == MICROJET_ERR_NO_MEMORY || (s == MICROJET_ERR_LOAD && hint_dropped)) || (max && size >= max) || size > (SIZE_MAX >> 2)) break;
+        allocator->free(allocator->user, block);
+        size *= 2;
+    }
+    if (s != MICROJET_OK) {
+        allocator->free(allocator->user, block);
+        if (s == MICROJET_ERR_NO_MEMORY && problem) {
+            microjet__copy(problem->path, sizeof problem->path, "allocator", 9);
+#if MICROJET_ERROR_STRINGS
+            snprintf(problem->message, sizeof problem->message, "this rule needs more than the allocator's max_bytes (%lu)", (unsigned long)max);
+#endif
+        }
+        return s;
+    }
+    {
+        /* the program needs only its own size: load it once more into a block of just that, with
+         * the big block as scratch space, and give the big block back */
+        size_t need = microjet_program_size(program) + 8;
+        unsigned char* exact = need < size && (!max || need <= max - size) ? (unsigned char*)allocator->alloc(allocator->user, need) : NULL;
+        if (exact) {
+            microjet_program small;
+            if (microjet__load_into(&small, json, json_len, functions, n_functions, exact + microjet__pad8(exact), need - microjet__pad8(exact),
+                                    block + microjet__pad8(block), size - microjet__pad8(block), NULL, NULL) == MICROJET_OK) {
+                allocator->free(allocator->user, block);
+                *program = small;
+                block = exact;
+            } else {
+                allocator->free(allocator->user, exact);
+            }
+        }
+    }
+    program->spare_ = NULL; /* runs take their memory from the allocator */
+    program->spare_size_ = 0;
+    program->allocator_ = *allocator;
+    program->block_ = block;
+    return MICROJET_OK;
+}
+#endif
+
+void microjet_program_free(microjet_program* program) {
+#if MICROJET_ALLOCATOR
+    if (program->block_) program->allocator_.free(program->allocator_.user, program->block_);
+#endif
+    memset(program, 0, sizeof *program);
+}
+
 /* ------------------------------------------------------------------ evaluator */
 
 #define MICROJET__PROG(p) ((const microjet__prog*)(p)->impl_)
+
+/* A run's arena as an arena value, to allocate from; microjet__run_keep stores it back. A copy
+ * that is not kept must be dropped (microjet__drop(&a, MICROJET__RUN_CHUNK(run))) so that chunks
+ * it took go back to the allocator. */
+static microjet__arena microjet__run_arena(const microjet_run* run) {
+    microjet__arena a;
+    a.base = run->arena_;
+    a.size = run->arena_size_;
+    a.used = run->arena_used_;
+#if MICROJET_ALLOCATOR
+    a.al = run->allocator_.alloc ? &run->allocator_ : NULL;
+    a.chunk = (microjet__chunk*)run->chunk_;
+    a.taken = (size_t*)&run->taken_; /* runs are never const objects, only const views */
+#endif
+    return a;
+}
+
+static void microjet__run_keep(microjet_run* run, const microjet__arena* a) {
+#if MICROJET_ALLOCATOR
+    if ((void*)a->chunk != run->chunk_) {
+        run->chunk_ = a->chunk;
+        run->arena_ = a->base;
+        run->arena_size_ = a->chunk ? a->chunk->size - MICROJET__CHUNK_HEAD : 0; /* not a->size: the reader shrinks that */
+    }
+#endif
+    run->arena_used_ = a->used;
+}
+
+#if MICROJET_ALLOCATOR
+#define MICROJET__RUN_CHUNK(run) ((run)->chunk_)
+#define MICROJET__INPUTS_CHUNK(run) ((run)->inputs_chunk_)
+#define MICROJET__START_CHUNK(run) ((run)->start_chunk_)
+#else
+#define MICROJET__RUN_CHUNK(run) ((void*)0)
+#define MICROJET__INPUTS_CHUNK(run) ((void*)0)
+#define MICROJET__START_CHUNK(run) ((void*)0)
+#endif
+
+/* Back to a mark (a chunk and an offset in it), giving back the chunks taken since. */
+static void microjet__run_rewind(microjet_run* run, void* chunk, size_t used) {
+#if MICROJET_ALLOCATOR
+    microjet__arena a = microjet__run_arena(run);
+    microjet__drop(&a, chunk);
+    run->chunk_ = a.chunk;
+    run->arena_ = a.base;
+    run->arena_size_ = a.size;
+#else
+    (void)chunk;
+#endif
+    run->arena_used_ = used;
+}
+
+/* Where the inputs end: evaluating starts from here. */
+static void microjet__mark_inputs(microjet_run* run) {
+    run->inputs_end_ = run->arena_used_;
+#if MICROJET_ALLOCATOR
+    run->inputs_chunk_ = run->chunk_;
+#endif
+}
 
 #if MICROJET_DOUBLES
 /* Converts an int, or a list (of lists...) of ints `depth` deep, to doubles. Lists are copied:
@@ -3298,9 +3519,7 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
     state.error = NULL;
     state.error_size = 0;
 #endif
-    state.heap.base = run->arena_;
-    state.heap.size = run->arena_size_;
-    state.heap.used = run->arena_used_;
+    state.heap = microjet__run_arena(run);
 #define MICROJET__U16(at) ((uint32_t)(code[at] | (code[(at) + 1] << 8)))
     for (;;) {
         unsigned ins = code[pc++];
@@ -3361,9 +3580,9 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
             unsigned argc = code[pc + 2];
             microjet__val* a = sp - argc;
             int r;
-            run->arena_used_ = state.heap.used;
+            microjet__run_keep(run, &state.heap);
             r = microjet__call_host(run, (int)MICROJET__U16(pc), a, (int)argc, a);
-            state.heap.used = run->arena_used_;
+            state.heap = microjet__run_arena(run);
             if (r) {
                 result = r;
                 goto done;
@@ -3464,7 +3683,7 @@ failed:
     result = vm->failed == 2 ? -2 : -1;
 done:
 #undef MICROJET__U16
-    run->arena_used_ = state.heap.used;
+    microjet__run_keep(run, &state.heap);
     return result;
 }
 
@@ -3560,19 +3779,18 @@ static void microjet__run_error(microjet_run* run, const char* format, ...) {
 }
 
 microjet_status microjet_begin(microjet_run* run, const microjet_program* program) {
+#if MICROJET_ALLOCATOR
+    if (program->allocator_.alloc) return microjet_begin_alloc(run, program, &program->allocator_);
+#endif
     return microjet_begin_in(run, program, program->spare_, program->spare_size_);
 }
 
-microjet_status microjet_begin_in(microjet_run* run, const microjet_program* program, void* arena, size_t arena_size) {
+/* Sets the run up in arena `a`; run is zeroed. */
+static microjet_status microjet__start(microjet_run* run, const microjet_program* program, microjet__arena a) {
     const microjet__prog* p = MICROJET__PROG(program);
-    microjet__arena a;
     int i;
-    memset(run, 0, sizeof *run);
     run->program = program;
     if (!p) return MICROJET_ERR_LOAD;
-    a.base = (unsigned char*)arena;
-    a.size = arena_size;
-    a.used = 0;
     run->slots_ = microjet__alloc(&a, (size_t)(p->n_slots ? p->n_slots : 1) * sizeof(microjet__val));
     run->stack_ = microjet__alloc(&a, (size_t)(p->max_stack + 1) * sizeof(microjet__val));
     run->set_ = (unsigned char*)microjet__alloc(&a, (size_t)(p->n_inputs ? p->n_inputs : 1));
@@ -3585,6 +3803,7 @@ microjet_status microjet_begin_in(microjet_run* run, const microjet_program* pro
     }
     if (!run->slots_ || !run->stack_ || !run->set_) {
         run->slots_ = NULL;
+        microjet__drop(&a, NULL);
         microjet__run_error(run, "the arena is too small for this program (needs %lu bytes)", (unsigned long)microjet_run_size(program));
         return MICROJET_ERR_NO_MEMORY;
     }
@@ -3592,15 +3811,45 @@ microjet_status microjet_begin_in(microjet_run* run, const microjet_program* pro
     run->arena_ = a.base;
     run->arena_size_ = a.size;
     run->arena_used_ = a.used;
+#if MICROJET_ALLOCATOR
+    run->chunk_ = run->inputs_chunk_ = run->start_chunk_ = a.chunk;
+#endif
     run->inputs_end_ = a.used;
     run->start_ = a.used;
     return MICROJET_OK;
 }
 
+microjet_status microjet_begin_in(microjet_run* run, const microjet_program* program, void* arena, size_t arena_size) {
+    microjet__arena a;
+    memset(run, 0, sizeof *run);
+    memset(&a, 0, sizeof a);
+    a.base = (unsigned char*)arena;
+    a.size = arena ? arena_size : 0;
+    return microjet__start(run, program, a);
+}
+
+#if MICROJET_ALLOCATOR
+microjet_status microjet_begin_alloc(microjet_run* run, const microjet_program* program, const microjet_allocator* allocator) {
+    microjet__arena a;
+    memset(run, 0, sizeof *run);
+    memset(&a, 0, sizeof a);
+    run->allocator_ = *allocator;
+    a.al = &run->allocator_;
+    a.taken = &run->taken_;
+    return microjet__start(run, program, a);
+}
+#endif
+
+void microjet_end(microjet_run* run) {
+    microjet__run_rewind(run, NULL, 0);
+    run->slots_ = NULL;
+    run->evaluated_ = 0;
+}
+
 /* Setting an input discards the outputs of the last evaluation and the space it used. */
 static void microjet__new_inputs(microjet_run* run) {
     run->evaluated_ = 0;
-    run->arena_used_ = run->inputs_end_;
+    microjet__run_rewind(run, MICROJET__INPUTS_CHUNK(run), run->inputs_end_);
 }
 
 microjet_status microjet_reset(microjet_run* run) {
@@ -3608,7 +3857,8 @@ microjet_status microjet_reset(microjet_run* run) {
     if (!p || !run->slots_) return MICROJET_ERR_LOAD;
     memset(run->set_, 0, (size_t)(p->n_inputs ? p->n_inputs : 1));
     run->evaluated_ = 0;
-    run->arena_used_ = run->inputs_end_ = run->start_;
+    microjet__run_rewind(run, MICROJET__START_CHUNK(run), run->start_);
+    microjet__mark_inputs(run);
 #if MICROJET_ERROR_STRINGS
     run->error[0] = '\0';
 #endif
@@ -3661,9 +3911,7 @@ microjet_status microjet_set_string(microjet_run* run, int input, const char* va
     microjet_status s;
     if (!run->program || !run->slots_) return MICROJET_ERR_LOAD;
     microjet__new_inputs(run);
-    a.base = run->arena_;
-    a.size = run->arena_size_;
-    a.used = run->arena_used_;
+    a = microjet__run_arena(run);
     str = (microjet__val*)microjet__alloc(&a, sizeof(microjet__val) + len + 1);
     if (!str) {
         microjet__run_error(run, "the arena is too small for this input");
@@ -3673,7 +3921,12 @@ microjet_status microjet_set_string(microjet_run* run, int input, const char* va
     if (len) memcpy(str + 1, value, len);
     ((char*)(str + 1))[len] = '\0';
     s = microjet__set(run, input, MICROJET_TYPE_STRING, MICROJET__L(str));
-    if (s == MICROJET_OK) run->arena_used_ = run->inputs_end_ = a.used;
+    if (s == MICROJET_OK) {
+        microjet__run_keep(run, &a);
+        microjet__mark_inputs(run);
+    } else {
+        microjet__drop(&a, MICROJET__RUN_CHUNK(run));
+    }
     return s;
 }
 
@@ -3735,22 +3988,17 @@ static double microjet__json_double(const char* s, size_t n) {
 
 /* Compares a raw JSON key with a name, decoding escapes into `tmp` if there are any. */
 static int microjet__key_is(microjet__arena tmp, const char* key, size_t key_len, const char* name) {
+    void* keep = MICROJET__CHUNK(tmp);
     char* d;
     size_t dl;
+    int same;
     if (!memchr(key, '\\', key_len)) return microjet__eq(key, key_len, name);
     d = (char*)microjet__alloc(&tmp, key_len + 1);
     if (!d) return 0;
     dl = microjet__json_decode(key, key_len, d);
-    return dl == strlen(name) && memcmp(d, name, dl) == 0;
-}
-
-/* The free part of a run's arena, for scratch space that only lives during one call. */
-static microjet__arena microjet__free_arena(const microjet_run* run) {
-    microjet__arena a;
-    a.base = run->arena_;
-    a.size = run->arena_size_;
-    a.used = run->arena_used_;
-    return a;
+    same = dl == strlen(name) && memcmp(d, name, dl) == 0;
+    microjet__drop(&tmp, keep); /* the decoded key was scratch */
+    return same;
 }
 
 /* Converting JSON data into values, with an explicit stack instead of recursion. */
@@ -3915,21 +4163,32 @@ static microjet_status microjet__read(microjet_run* run, int type, microjet__val
     rd.json = json;
     rd.n = n;
     rd.sp = 0;
-    rd.heap.base = run->arena_;
-    rd.heap.size = run->arena_size_;
-    rd.heap.used = run->arena_used_;
+    rd.heap = microjet__run_arena(run);
     rd.fr = NULL;
     height = microjet__height(rd.p->types, type);
     if (height) {
         /* the frames go at the far end of the arena, out of the way of the lists being read */
         if (height > MICROJET__MAX_DEPTH) height = MICROJET__MAX_DEPTH;
         frames = (size_t)(height + 1) * sizeof(microjet__rd) + 8;
-        if (rd.heap.size - rd.heap.used < frames) {
-            microjet__run_error(run, "%s: the arena is too small for this input", name);
-            return MICROJET_ERR_NO_MEMORY;
+#if MICROJET_ALLOCATOR
+        if (rd.heap.al) {
+            /* with an allocator the frames are taken like any value; they go when the inputs do */
+            rd.fr = (microjet__rd*)microjet__alloc(&rd.heap, frames);
+            if (!rd.fr) {
+                microjet__drop(&rd.heap, MICROJET__RUN_CHUNK(run));
+                microjet__run_error(run, "%s: the arena is too small for this input", name);
+                return MICROJET_ERR_NO_MEMORY;
+            }
+        } else
+#endif
+        {
+            if (rd.heap.size - rd.heap.used < frames) {
+                microjet__run_error(run, "%s: the arena is too small for this input", name);
+                return MICROJET_ERR_NO_MEMORY;
+            }
+            rd.heap.size = (rd.heap.size - frames) & ~(size_t)7;
+            rd.fr = (microjet__rd*)(void*)(rd.heap.base + rd.heap.size + (size_t)(-(intptr_t)(rd.heap.base + rd.heap.size) & 7));
         }
-        rd.heap.size = (rd.heap.size - frames) & ~(size_t)7;
-        rd.fr = (microjet__rd*)(void*)(rd.heap.base + rd.heap.size + (size_t)(-(intptr_t)(rd.heap.base + rd.heap.size) & 7));
     }
     s = microjet__read_value(&rd, type, dest, microjet__kind(rd.p->types, type) == MICROJET_TYPE_RECORD ? (microjet__val*)dest->p : NULL, pos, name, -1);
     while (s == MICROJET_OK && rd.sp > 0) {
@@ -3974,6 +4233,7 @@ static microjet_status microjet__read(microjet_run* run, int type, microjet__val
                 char what[64];
                 snprintf(what, sizeof what, "missing field '%s'", fd->name);
                 microjet__data_path(&rd, NULL, -1, what);
+                microjet__run_keep(run, &rd.heap);
                 return MICROJET_ERR_INPUT;
             }
             s = microjet__read_value(&rd, fd->type, f->dest + fd->offset,
@@ -3982,7 +4242,7 @@ static microjet_status microjet__read(microjet_run* run, int type, microjet__val
     }
     if (s == MICROJET_ERR_NO_MEMORY)
         microjet__run_error(run, "%s: the arena is too small for this input", name);
-    run->arena_used_ = rd.heap.used;
+    microjet__run_keep(run, &rd.heap);
     return s;
 }
 
@@ -4008,7 +4268,7 @@ microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, si
     while (microjet__jr_member(&r, &key, &key_len)) {
         int i;
         for (i = 0; i < p->n_inputs; ++i)
-            if (microjet__key_is(microjet__free_arena(run), key, key_len, p->inputs[i].name)) break;
+            if (microjet__key_is(microjet__run_arena(run), key, key_len, p->inputs[i].name)) break;
         if (i < p->n_inputs) {
             const microjet__in* in = &p->inputs[i];
             microjet_status s = microjet__read(run, in->type, &((microjet__val*)run->slots_)[in->slot], json, json_len, r.i, in->name);
@@ -4017,7 +4277,7 @@ microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, si
         }
         microjet__jr_skip(&r);
     }
-    run->inputs_end_ = run->arena_used_;
+    microjet__mark_inputs(run);
     return MICROJET_OK;
 }
 
@@ -4026,7 +4286,7 @@ microjet_status microjet_eval(microjet_run* run) {
     int i, k;
     if (!p || !run->slots_) return MICROJET_ERR_LOAD;
     run->evaluated_ = 0;
-    run->arena_used_ = run->inputs_end_; /* what an earlier evaluation made is gone */
+    microjet__run_rewind(run, MICROJET__INPUTS_CHUNK(run), run->inputs_end_); /* what an earlier evaluation made is gone */
 #if MICROJET_ERROR_STRINGS
     run->error[0] = '\0';
 #endif
@@ -4199,9 +4459,8 @@ typedef struct microjet__wr {
     int64_t at;
 } microjet__wr;
 
-static int microjet__put_value(const microjet_run* run, microjet__writer* w, int type, microjet__val v) {
+static int microjet__put_frames(const microjet_run* run, microjet__writer* w, int type, microjet__val v, microjet__arena* tmp) {
     const microjet__prog* p = MICROJET__PROG(run->program);
-    microjet__arena tmp = microjet__free_arena(run);
     microjet__wr* fr;
     int sp = 0, kind = microjet__kind(p->types, type);
     if (kind != MICROJET_TYPE_RECORD && kind != MICROJET_TYPE_LIST) {
@@ -4209,7 +4468,7 @@ static int microjet__put_value(const microjet_run* run, microjet__writer* w, int
         else microjet__put_scalar(w, kind, v);
         return 0;
     }
-    fr = (microjet__wr*)microjet__alloc(&tmp, (size_t)(microjet__height(p->types, type) + 1) * sizeof(microjet__wr));
+    fr = (microjet__wr*)microjet__alloc(tmp, (size_t)(microjet__height(p->types, type) + 1) * sizeof(microjet__wr));
     if (!fr) return -1;
     for (;;) {
         /* v, of type `type`, is next: write it, or open it */
@@ -4261,6 +4520,14 @@ static int microjet__put_value(const microjet_run* run, microjet__writer* w, int
     }
 }
 
+/* Writes v as JSON, with scratch space for its frames from the free part of the run's arena. */
+static int microjet__put_value(const microjet_run* run, microjet__writer* w, int type, microjet__val v) {
+    microjet__arena tmp = microjet__run_arena(run);
+    int r = microjet__put_frames(run, w, type, v, &tmp);
+    microjet__drop(&tmp, MICROJET__RUN_CHUNK(run));
+    return r;
+}
+
 #if MICROJET_HOST_FUNCTIONS
 /* Calls host function hi: arguments out as JSON, its result back in. 0, -1 or -2 as for exec. */
 static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result) {
@@ -4274,9 +4541,7 @@ static int microjet__call_host(microjet_run* run, int hi, const microjet__val* a
     microjet_status s;
     microjet__jr r;
     snprintf(where, sizeof where, "%s() result", h->f->name);
-    heap.base = run->arena_;
-    heap.size = run->arena_size_;
-    heap.used = run->arena_used_;
+    heap = microjet__run_arena(run);
     buf = NULL;
     len = 0;
     for (pass = 0; pass < 2; ++pass) { /* measure, then write */
@@ -4293,15 +4558,18 @@ static int microjet__call_host(microjet_run* run, int hi, const microjet__val* a
             len = w.len;
             buf = (char*)microjet__alloc(&heap, len + 1);
             if (!buf) goto no_memory;
-            run->arena_used_ = heap.used; /* the writer's scratch space comes after it */
+            microjet__run_keep(run, &heap); /* the writer's scratch space comes after it */
         }
     }
     buf[len] = '\0';
     res_size = (heap.size - heap.used) / 2;
+#if MICROJET_ALLOCATOR
+    if (heap.al) res_size = MICROJET_HOST_RESULT_SIZE; /* a new chunk if this one has less */
+#endif
     if (res_size > MICROJET_HOST_RESULT_SIZE) res_size = MICROJET_HOST_RESULT_SIZE;
     res = res_size >= 2 ? (char*)microjet__alloc(&heap, res_size) : NULL;
     if (!res) goto no_memory;
-    run->arena_used_ = heap.used;
+    microjet__run_keep(run, &heap);
     res[0] = '\0';
     k = h->f->fn(h->f->user, buf, len, res, res_size);
     res[res_size - 1] = '\0';
@@ -4317,7 +4585,7 @@ static int microjet__call_host(microjet_run* run, int hi, const microjet__val* a
     if (microjet__kind(p->types, h->ret) == MICROJET_TYPE_RECORD) {
         result->p = (const microjet__val*)microjet__alloc(&heap, (size_t)p->types[h->ret].size * sizeof(microjet__val) + 1);
         if (!result->p) goto no_memory;
-        run->arena_used_ = heap.used;
+        microjet__run_keep(run, &heap);
     }
     r.s = res;
     r.n = res_len;
@@ -4366,12 +4634,17 @@ microjet_status microjet_evaluate_json(const microjet_program* program, const ch
     microjet_status s = microjet_begin(&run, program);
     if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs, inputs_len);
     if (s == MICROJET_OK) s = microjet_eval(&run);
-    if (s == MICROJET_OK) return microjet_get_outputs_json(&run, outputs, outputs_size, NULL);
+    if (s == MICROJET_OK) {
+        s = microjet_get_outputs_json(&run, outputs, outputs_size, NULL);
+        microjet_end(&run);
+        return s;
+    }
 #if MICROJET_ERROR_STRINGS
     if (outputs_size) snprintf(outputs, outputs_size, "%s", run.error);
 #else
     if (outputs_size) outputs[0] = '\0';
 #endif
+    microjet_end(&run);
     return s;
 }
 

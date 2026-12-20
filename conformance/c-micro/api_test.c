@@ -5,6 +5,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifndef MICROJET_TEST_STACK
@@ -353,6 +354,121 @@ static void test_long_lived(void) {
     CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT);
 }
 
+#if MICROJET_ALLOCATOR
+/* An allocator that counts what it lends, and can be told to fail after `budget` blocks. */
+typedef struct {
+    size_t live, blocks, calls, budget;
+} pool_t;
+static void* pool_alloc(void* user, size_t size) {
+    pool_t* p = (pool_t*)user;
+    size_t* b;
+    if (p->calls++ >= p->budget) return NULL;
+    b = (size_t*)malloc(size + 16);
+    if (!b) return NULL;
+    b[0] = size;
+    p->live += size;
+    ++p->blocks;
+    return (unsigned char*)b + 16;
+}
+static void pool_free(void* user, void* ptr) {
+    pool_t* p = (pool_t*)user;
+    size_t* b = (size_t*)(void*)((unsigned char*)ptr - 16);
+    p->live -= b[0];
+    --p->blocks;
+    free(b);
+}
+
+static const char* const LISTS =
+    "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\", \"xs\": \"list<int>\", \"n\": \"int = 3\"},"
+    " \"steps\": {\"hi\": \"name.upper()\", \"ys\": \"xs.map(x => x * n).filter(y => y > 2)\", \"big\": \"xs.map(x => [x, x + 1, x + 2])\"},"
+    " \"outputs\": [\"hi\", \"ys\", \"big\"]}";
+
+static void test_allocator(void) {
+    pool_t pool = {0, 0, 0, (size_t)-1};
+    microjet_allocator al = {pool_alloc, pool_free, &pool, 0};
+    microjet_program prog, prog2;
+    microjet_problem problem;
+    microjet_run run, run2;
+    char out[4096], json[2048];
+    size_t n = 0, after_load;
+    int k, ok = 1;
+
+    /* the program keeps one block of about its own size; loading gives the rest back */
+    CHECK(microjet_load_json_alloc(&prog, LISTS, strlen(LISTS), NULL, 0, &al, &problem) == MICROJET_OK);
+    CHECK(pool.blocks == 1 && pool.live == microjet_program_size(&prog) + 8);
+    after_load = pool.live;
+
+    /* two runs of one program at once, each in chunks of its own */
+    CHECK(microjet_begin(&run, &prog) == MICROJET_OK);
+    CHECK(microjet_begin(&run2, &prog) == MICROJET_OK);
+    n += (size_t)snprintf(json + n, sizeof json - n, "{\"name\": \"ada\", \"xs\": [");
+    for (k = 0; k < 200; ++k) n += (size_t)snprintf(json + n, sizeof json - n, "%s%d", k ? ", " : "", k);
+    n += (size_t)snprintf(json + n, sizeof json - n, "]}");
+    CHECK(microjet_set_inputs_json(&run, json, n) == MICROJET_OK);
+    CHECK(microjet_set_inputs_json(&run2, "{\"name\": \"bo\", \"xs\": [1]}", 25) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK && microjet_eval(&run2) == MICROJET_OK);
+    CHECK(microjet_get_outputs_json(&run2, out, sizeof out, NULL) == MICROJET_OK && strcmp(out, "{\"hi\":\"BO\",\"ys\":[3],\"big\":[[1,2,3]]}") == 0);
+    CHECK(pool.live > after_load + 200 * 4 * 8);
+
+    /* evaluating again and again, and new inputs after reset, keep memory flat */
+    {
+        size_t before = pool.live;
+        for (k = 0; k < 2000 && ok; ++k) {
+            ok = microjet_reset(&run2) == MICROJET_OK && microjet_set_inputs_json(&run2, json, n) == MICROJET_OK && microjet_eval(&run2) == MICROJET_OK;
+            ok = ok && microjet_eval(&run2) == MICROJET_OK;
+        }
+        CHECK(ok);
+        CHECK(pool.live <= before + 16384);
+        before = pool.live;
+        for (k = 0; k < 2000 && ok; ++k) ok = microjet_reset(&run2) == MICROJET_OK && microjet_set_inputs_json(&run2, json, n) == MICROJET_OK && microjet_eval(&run2) == MICROJET_OK;
+        CHECK(ok && pool.live == before);
+    }
+    microjet_end(&run);
+    microjet_end(&run2);
+    CHECK(pool.live == after_load && pool.blocks == 1);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_LOAD); /* an ended run is not usable */
+
+    /* max_bytes caps a run (begun with an allocator of its own): past it, setting inputs or
+     * evaluating fails cleanly */
+    al.max_bytes = 1500;
+    CHECK(microjet_begin_alloc(&run, &prog, &al) == MICROJET_OK);
+    CHECK(microjet_set_inputs_json(&run, json, n) == MICROJET_ERR_NO_MEMORY);
+    CHECK(microjet_set_inputs_json(&run, "{\"name\": \"ada\", \"xs\": [1, 2]}", 29) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+    microjet_end(&run);
+    CHECK(pool.live == after_load);
+    /* ...and a program */
+    al.max_bytes = 600;
+    CHECK(microjet_load_json_alloc(&prog2, LISTS, strlen(LISTS), NULL, 0, &al, &problem) == MICROJET_ERR_NO_MEMORY);
+    CHECK(strcmp(problem.code, "no_memory") == 0 && strcmp(problem.path, "allocator") == 0);
+    CHECK(pool.live == after_load);
+    al.max_bytes = 0;
+
+    microjet_program_free(&prog);
+    CHECK(pool.live == 0 && pool.blocks == 0);
+
+    /* an allocator that runs dry at any point: every call either works or says NO_MEMORY, and
+     * nothing is lost */
+    for (pool.budget = 0; pool.budget < 60; ++pool.budget) {
+        microjet_status s;
+        pool.calls = 0;
+        s = microjet_load_json_alloc(&prog, LISTS, strlen(LISTS), NULL, 0, &al, &problem);
+        CHECK(s == MICROJET_OK || s == MICROJET_ERR_NO_MEMORY);
+        if (s == MICROJET_OK) {
+            s = microjet_begin(&run, &prog);
+            if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, json, n);
+            if (s == MICROJET_OK) s = microjet_eval(&run);
+            if (s == MICROJET_OK) s = microjet_get_outputs_json(&run, out, sizeof out, NULL);
+            CHECK(s == MICROJET_OK || s == MICROJET_ERR_NO_MEMORY);
+            if (pool.budget == 59) CHECK(s == MICROJET_OK); /* enough blocks for everything */
+            microjet_end(&run);
+            microjet_program_free(&prog);
+        }
+        CHECK(pool.live == 0 && pool.blocks == 0);
+    }
+}
+#endif
+
 /* Deeply nested rules load and run inside a 32 KB stack (sanitizers aside): nothing in micro-jet recurses. */
 static const char* deep_rule(void) {
     static char text[4096];
@@ -408,6 +524,9 @@ int main(void) {
     test_lists();
     test_strings_and_hosts();
     test_long_lived();
+#if MICROJET_ALLOCATOR
+    test_allocator();
+#endif
     test_small_stack();
     printf("c-micro api: %s\n", failures ? "FAILED" : "all passed");
     return failures ? 1 : 0;

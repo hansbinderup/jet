@@ -3,8 +3,10 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 static int failures = 0;
 
@@ -28,7 +30,7 @@ static constexpr std::string_view RULE = R"j({"jet": "0.1",
   "outputs": ["level", "hot", "label"]})j";
 
 static void test_typed() {
-    auto rules = microjet::Program::parse(RULE, g_buf);
+    auto rules = microjet::parse(RULE, g_buf);
     char why[256];
     rules.describe(why, sizeof why);
     if (!rules.ok()) std::printf("%s\n", why);
@@ -74,7 +76,7 @@ static void test_typed() {
 }
 
 static void test_problems() {
-    auto bad = microjet::Program::parse(R"j({"jet": "0.1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_buf);
+    auto bad = microjet::parse(R"j({"jet": "0.1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_buf);
     CHECK(!bad);
     CHECK(bad.status() == MICROJET_ERR_LOAD);
     CHECK(std::strcmp(bad.problem().code, "unknown_name") == 0);
@@ -83,7 +85,7 @@ static void test_problems() {
     CHECK(std::strstr(line, "'c'") != nullptr);
 
     unsigned char tiny[16];
-    auto small = microjet::Program::parse(RULE, tiny, sizeof tiny);
+    auto small = microjet::parse(RULE, tiny, sizeof tiny);
     CHECK(small.status() == MICROJET_ERR_NO_MEMORY);
 
     // A run on a program that didn't load can't start.
@@ -102,7 +104,7 @@ static int shout(void*, const char* args, std::size_t len, char* result, std::si
 
 static void test_functions_and_evaluate() {
     static const microjet::Function functions[] = {{"shout", "string -> string", shout, nullptr}};
-    auto rules = microjet::Program::parse(R"j({"jet": "0.1", "inputs": {"name": "string"}, "steps": {"msg": "name.shout()"}, "outputs": ["msg"]})j",
+    auto rules = microjet::parse(R"j({"jet": "0.1", "inputs": {"name": "string"}, "steps": {"msg": "name.shout()"}, "outputs": ["msg"]})j",
                                           g_buf, functions, 1);
     CHECK(rules.ok());
     char out[128];
@@ -111,10 +113,100 @@ static void test_functions_and_evaluate() {
     CHECK(microjet::evaluate(rules, R"j({})j", out) != MICROJET_OK);
 }
 
+#if MICROJET_ALLOCATOR
+// A pool with state, passed by reference; and one without, made as needed.
+struct CountingPool {
+    std::size_t live = 0, blocks = 0;
+    void* allocate(std::size_t n) {
+        auto* p = static_cast<std::size_t*>(std::malloc(n + 16));
+        if (!p) return nullptr;
+        *p = n;
+        live += n;
+        ++blocks;
+        return reinterpret_cast<unsigned char*>(p) + 16;
+    }
+    void deallocate(void* ptr) {
+        auto* p = reinterpret_cast<std::size_t*>(static_cast<unsigned char*>(ptr) - 16);
+        live -= *p;
+        --blocks;
+        std::free(p);
+    }
+};
+struct GlobalHeap {
+    void* allocate(std::size_t n) { return pool_of().allocate(n); }
+    void deallocate(void* p) { pool_of().deallocate(p); }
+    static CountingPool& pool_of() {
+        static CountingPool pool;
+        return pool;
+    }
+};
+
+static void test_allocators() {
+    CountingPool pool;
+    {
+        using Rules = microjet::Program<CountingPool>;
+        Rules rules = Rules::parse(RULE, pool);
+        CHECK(rules.ok());
+        CHECK(pool.blocks == 1);
+        // runs take chunks from the pool; several at once, each freed when it goes
+        microjet::Run a(rules), b(rules);
+        CHECK(a.set("temp", 30) == MICROJET_OK && a.set("room", "attic") == MICROJET_OK && a.eval() == MICROJET_OK);
+        CHECK(b.set("temp", 18) == MICROJET_OK && b.eval() == MICROJET_OK);
+        CHECK(a.get_string("label").value_or("") == "ATTIC 3");
+        CHECK(b.get_int("level").value_or(-1) == 0);
+        CHECK(pool.blocks >= 3);
+        // moving keeps one owner
+        microjet::Run c(std::move(a));
+        CHECK(c.get_string("label").value_or("") == "ATTIC 3");
+        Rules moved = std::move(rules);
+        CHECK(moved.ok() && !rules.ok());
+        char out[128];
+        CHECK(microjet::evaluate(moved, R"j({"temp": 22})j", out) == MICROJET_OK);
+        CHECK(std::string_view(out) == R"j({"level":2,"hot":false,"label":"HALL 2"})j");
+    }
+    CHECK(pool.live == 0 && pool.blocks == 0);
+
+    // a stateless allocator: no instance to pass
+    {
+        using Rules = microjet::Program<GlobalHeap>;
+        auto rules = Rules::parse(RULE);
+        CHECK(rules.ok());
+        microjet::Run run(rules);
+        CHECK(run.set("temp", 26.0) == MICROJET_OK && run.eval() == MICROJET_OK);
+        CHECK(run.get_bool("hot").value_or(false));
+        CHECK(GlobalHeap::pool_of().live > 0);
+    }
+    CHECK(GlobalHeap::pool_of().live == 0);
+
+    // a cap the rule doesn't fit in
+    {
+        auto rules = microjet::Program<CountingPool>::parse(RULE, pool, nullptr, 0, 256);
+        CHECK(rules.status() == MICROJET_ERR_NO_MEMORY);
+        CHECK(std::strcmp(rules.problem().path, "allocator") == 0);
+    }
+    CHECK(pool.live == 0);
+
+#if MICROJET_PMR
+    {
+        std::pmr::monotonic_buffer_resource resource;
+        microjet::Pmr pmr(&resource);
+        auto rules = microjet::Program<microjet::Pmr>::parse(RULE, pmr);
+        CHECK(rules.ok());
+        microjet::Run run(rules);
+        CHECK(run.set("temp", 20) == MICROJET_OK && run.eval() == MICROJET_OK);
+        CHECK(run.get_int("level").value_or(-1) == 1);
+    }
+#endif
+}
+#endif
+
 int main() {
     test_typed();
     test_problems();
     test_functions_and_evaluate();
+#if MICROJET_ALLOCATOR
+    test_allocators();
+#endif
     if (failures) {
         std::printf("%d check(s) failed\n", failures);
         return 1;

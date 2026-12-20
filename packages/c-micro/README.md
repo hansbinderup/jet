@@ -21,7 +21,7 @@ target_link_libraries(app PRIVATE microjet::microjet)
 
 static unsigned char buf[8192];  // the program, and room to load and run it
 
-auto rules = microjet::Program::parse(text, buf);
+auto rules = microjet::parse(text, buf);
 microjet::Run run(rules);
 run.set("temp", 21.5);
 if (run.eval() == MICROJET_OK) fan = run.get_int("fan").value_or(0);

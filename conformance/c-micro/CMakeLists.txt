@@ -36,7 +36,18 @@ target_link_libraries(run-c-micro PRIVATE microjet nlohmann_json::nlohmann_json)
 add_executable(api-test api_test.c)
 target_link_libraries(api-test PRIVATE microjet Threads::Threads)
 
-foreach(target microjet run-c-micro api-test)
+# The same runner with runs that take 64-byte chunks from the allocator, so that values span
+# many chunks (run it with --alloc).
+add_library(microjet-small-chunks STATIC impl.c)
+target_include_directories(microjet-small-chunks PUBLIC ${JET_ROOT}/dist/c-micro)
+target_compile_definitions(microjet-small-chunks PRIVATE MICROJET_CHUNK_SIZE=64 MICROJET_LOAD_SIZE=64)
+if(NOT MSVC)
+  target_link_libraries(microjet-small-chunks PUBLIC m)
+endif()
+add_executable(run-c-micro-small-chunks run.cpp)
+target_link_libraries(run-c-micro-small-chunks PRIVATE microjet-small-chunks nlohmann_json::nlohmann_json)
+
+foreach(target microjet run-c-micro api-test microjet-small-chunks run-c-micro-small-chunks)
   if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Werror)
   elseif(MSVC)
@@ -56,6 +67,8 @@ endif()
 enable_testing()
 add_test(NAME conformance COMMAND run-c-micro ${JET_ROOT}/conformance/cases)
 add_test(NAME api COMMAND api-test)
+add_test(NAME conformance-alloc COMMAND run-c-micro ${JET_ROOT}/conformance/cases --alloc)
+add_test(NAME conformance-small-chunks COMMAND run-c-micro-small-chunks ${JET_ROOT}/conformance/cases --alloc)
 
 # The C++ wrapper, built the way a microcontroller app would build it: no exceptions, no RTTI.
 add_executable(wrapper-test wrapper_test.cpp)
