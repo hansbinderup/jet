@@ -10,9 +10,10 @@ results, with three differences that suit firmware:
 - **No recursion.** Parsing, checking and evaluating use loops and explicit
   stacks in those buffers, so the call stack stays small (the tests load and
   run a rule nested 95 levels deep in a 32 KB thread stack).
-- **A subset of Jet.** Everything except the `json` type. A rule that uses it
-  fails to load with the problem code `unsupported`, so a device never
-  evaluates a rule it can't run the same way as the server.
+- **A subset of Jet.** Everything except the `json` type, and you can leave
+  out more to save flash ([Features](#features)). A rule that needs something
+  this build doesn't have fails to load with the problem code `unsupported`,
+  so a device never evaluates a rule it can't run the same way as the server.
 
 The core is C99 in one header, `microjet.h`. `microjet.hpp` is a C++17 layer
 over it that needs no exceptions, RTTI or heap.
@@ -33,8 +34,9 @@ FetchContent_MakeAvailable(microjet)
 target_link_libraries(app PRIVATE microjet::microjet)
 ```
 
-Pass `-DMICROJET_ERROR_STRINGS=OFF` to leave the error messages out of the
-build. Problem codes and positions stay; the messages go.
+Pass `-DMICROJET_PRESET=NUMERIC` or `MINIMAL` to build in fewer features
+([Features](#features)), and `-DMICROJET_ERROR_STRINGS=OFF` to leave the
+error messages out. Problem codes and positions stay; the messages go.
 
 **Installed, with find_package**: unpack the tarball, then
 `cmake -S jet-micro-X.Y.Z -B build && cmake --install build`, and use
@@ -191,11 +193,45 @@ The rule calls it as a method on its first argument: `name.shout()`.
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
 
+## Features
+
+Each feature can be left out to save flash. Pick a preset, then turn single
+features on or off on top of it (with the CMake package,
+`target_compile_definitions(microjet PUBLIC MICROJET_DATES=0)`).
+
+| Preset (`MICROJET_PRESET`) | Builds in |
+|---|---|
+| `MICROJET_PRESET_FULL` (default) | everything below |
+| `MICROJET_PRESET_NUMERIC` | bool, int, double, records, lists and lambdas, host functions |
+| `MICROJET_PRESET_MINIMAL` | bool, int and records |
+
+| Flag | Leaves out when 0 |
+|---|---|
+| `MICROJET_DOUBLES` | the `double` type and int to double promotion |
+| `MICROJET_STRINGS` | the `string` type and its methods |
+| `MICROJET_LISTS` | list types, list literals, the list methods and lambdas |
+| `MICROJET_DATES` | `time()`, `date()`, `datetime()` and the date methods on int times |
+| `MICROJET_HOST_FUNCTIONS` | functions the app provides |
+| `MICROJET_ERROR_STRINGS` | error messages (codes and positions stay) |
+
+A rule that needs a feature this build leaves out fails to load with the code
+`unsupported`. Since the overloads that need it are left out too, a call that
+matches none of the overloads that remain also reports `unsupported` (not
+`type_mismatch`) in a build with any feature left out: the rule may be fine on
+a full build. Check rules against the build your devices run before you send
+them.
+
 ## Size
 
 CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
-flash its own code takes (`scripts/micro-size.sh`). At this release it is
-about 62 to 68 KB on Cortex-M and 68 to 74 KB on RISC-V (ESP32-C3), plus the
-C library functions it calls (`snprintf`, `strtod`, `pow`, ...), which most
-firmware links already. It has no static data: all the RAM it uses is the
-buffers you pass in.
+flash its own code takes (`scripts/micro-size.sh`). At this release:
+
+| Target | Full | Numeric | Minimal | Minimal without error strings |
+|---|---|---|---|---|
+| Cortex-M0+ | 66 KB | 54 KB | 37 KB | 34 KB |
+| Cortex-M4F | 68 KB | 57 KB | 39 KB | 35 KB |
+| RISC-V rv32imc (ESP32-C3) | 74 KB | 61 KB | 42 KB | 38 KB |
+
+Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
+which most firmware links already. It has no static data: all the RAM it uses
+is the buffers you pass in.

@@ -78,6 +78,7 @@ static microjet__val microjet__fail(microjet__vm* vm, const char* message) {
     return MICROJET__I(0);
 }
 
+#if MICROJET_DOUBLES || MICROJET_STRINGS || MICROJET_LISTS || MICROJET_DATES
 static microjet__val microjet__failf(microjet__vm* vm, const char* format, ...) {
     vm->failed = 1;
 #if MICROJET_ERROR_STRINGS
@@ -92,6 +93,7 @@ static microjet__val microjet__failf(microjet__vm* vm, const char* format, ...) 
 #endif
     return MICROJET__I(0);
 }
+#endif
 
 /* A new list of n items (uninitialised) from the arena, or NULL with vm->failed set. */
 static microjet__val* microjet__list_new(microjet__vm* vm, int64_t n) {
@@ -120,6 +122,7 @@ static microjet__val MICROJET__L(const microjet__val* l) {
 
 /* A new string of n bytes (uninitialised, NUL-terminated) from the arena, or NULL with
  * vm->failed set. Write its bytes through the returned pointer's data. */
+#if MICROJET_STRINGS
 static microjet__val* microjet__str_new(microjet__vm* vm, size_t n) {
     microjet__val* s = NULL;
     if (n < SIZE_MAX - sizeof(microjet__val) - 1) s = (microjet__val*)microjet__alloc(&vm->heap, sizeof(microjet__val) + n + 1);
@@ -140,3 +143,4 @@ static microjet__val microjet__str(microjet__vm* vm, const char* data, size_t n)
     if (n) memcpy(s + 1, data, n);
     return MICROJET__L(s);
 }
+#endif

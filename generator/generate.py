@@ -211,9 +211,28 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         return fill(fmt["op_ref"], id=r.op["id"], index=r.index)
 
     op_enum = fmt.get("op_enum_sep", "\n").join(fill(fmt["op_enum"], id=r.op["id"], index=r.index) for r in all_rows)
+
+    # Optional features (micro-jet's compile-time flags): an overload needs a feature when its
+    # signature mentions one of the feature's types, or when the feature lists it by id.
+    features = pack.get("features", [])
+    for f in features:
+        for i in f.get("ops", []):
+            if i not in {r.op["id"] for r in all_rows}:
+                raise GenError(f"langs/{lang}/pack.json: feature {f['macro']} lists '{i}', which is not a supported overload")
+
+    def op_features(r: Row) -> list[dict]:
+        words = set(re.findall(r"[a-z]+", r.op["sig"]))
+        return [f for f in features if words & set(f.get("sig", [])) or r.op["id"] in f.get("ops", [])]
+
+    def guarded(text: str, r: Row) -> str:
+        needs = op_features(r)
+        if not needs:
+            return text
+        return "\n".join([fill(fmt["feature_if"], cond=" && ".join(f["macro"] for f in needs)), text, fmt["feature_endif"]])
+
     resolve_rows = fmt.get("resolve_sep", "\n").join(
-        fill(fmt["resolve"], key=string_literal(e.key), op=op_ref(all_rows[e.op]),
-             rule=string_literal(e.rule), fnret=string_literal(e.fnret))
+        guarded(fill(fmt["resolve"], key=string_literal(e.key), op=op_ref(all_rows[e.op]),
+                     rule=string_literal(e.rule), fnret=string_literal(e.fnret)), all_rows[e.op])
         for e in table
     )
 
@@ -245,7 +264,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
                 args.append(pack["extract"][kind].replace("{v}", fill(fmt["arg_ref"], i=i)))
 
         call = fill(fmt["call"], id=r.op["id"], args=", ".join(args))
-        cases.append(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call))
+        # Only compiled when the features the overload needs are built in.
+        cases.append(guarded(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call), r))
 
     c = pack["comment"]
     directive = pack.get("line_directive") if line_directives else None
@@ -260,12 +280,17 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "METHODS": fmt.get("method_sep", ", ").join(methods),
         "RESOLVE": resolve_rows,
         "RESOLVE_COUNT": str(len(table)),
-        "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive),
+        "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive, {
+            r.op["id"]: (fill(fmt["feature_if"], cond=" && ".join(f["macro"] for f in op_features(r))), fmt["feature_endif"])
+            for r in all_rows if op_features(r)}),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
         "OP_SIGS": fmt.get("op_sig_sep", ",\n").join(fill(fmt["op_sig"], id=r.op["id"], sig=string_literal(r.op["sig"]))
                                                      for r in all_rows) if "op_sig" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
+        "OP_FEATURES": fmt.get("op_feature_sep", ",\n").join(
+            fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(f["bit"] for f in op_features(r)) or "0")
+            for r in all_rows) if "op_feature" in fmt else "",
     }
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
 
@@ -327,10 +352,37 @@ def check_tags(text: str, all_rows: list[Row], where: str, source: str = "spec/j
         raise GenError(f"{where}: tagged '{unknown[0]}' (line {found[unknown[0]]}) is not in {source}")
 
 
-def splice(text: str, where: str, directive: str | None) -> str:
-    """Drop IDE-only blocks; with a line directive format, map lines back to the source file."""
+def braces(line: str) -> int:
+    """{ minus } in a line of C-like code, ignoring string and character literals and // comments."""
+    depth, quote, i = 0, "", 0
+    while i < len(line):
+        c = line[i]
+        if quote:
+            if c == "\\":
+                i += 1
+            elif c == quote:
+                quote = ""
+        elif c in "\"'":
+            quote = c
+        elif line.startswith("//", i):
+            break
+        elif c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+        i += 1
+    return depth
+
+
+def splice(text: str, where: str, directive: str | None, guards: dict[str, tuple[str, str]] | None = None) -> str:
+    """Drop IDE-only blocks; with a line directive format, map lines back to the source file.
+
+    guards maps an overload id to the (open, close) lines that wrap its tagged function, for
+    overloads that are only compiled with some features (see "features" in a pack).
+    """
     out: list[str] = []
     skipping = False
+    guard_depth = None  # brace depth inside a guarded function, once its body has opened
     if directive:
         out.append(fill(directive, line=1, file=where))
     for n, line in enumerate(text.rstrip("\n").split("\n")):
@@ -342,10 +394,30 @@ def splice(text: str, where: str, directive: str | None) -> str:
             if directive:
                 out.append(fill(directive, line=n + 2, file=where))
             continue
-        if not skipping:
+        if skipping:
+            continue
+        tag = TAG.search(line) if guards else None
+        if tag and tag.group(1) in guards:
+            close = guards[tag.group(1)][1]
+            out.append(guards[tag.group(1)][0])
+            if directive:
+                out.append(fill(directive, line=n + 1, file=where))
+            guard_depth = 0
             out.append(line)
+            continue
+        out.append(line)
+        if guard_depth is not None:
+            opened = guard_depth > 0 or "{" in line
+            guard_depth += braces(line)
+            if opened and guard_depth <= 0:
+                out.append(close)
+                if directive:
+                    out.append(fill(directive, line=n + 2, file=where))
+                guard_depth = None
     if skipping:
         raise GenError(f"{where}: '{IDE_BEGIN}' without '{IDE_END}'")
+    if guard_depth is not None:
+        raise GenError(f"{where}: a guarded function does not end")
     return "\n".join(out)
 
 

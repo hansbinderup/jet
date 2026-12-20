@@ -16,6 +16,11 @@ else()
 endif()
 option(MICROJET_INSTALL "Add install rules and a microjetConfig.cmake package" ${MICROJET_IS_TOP_LEVEL})
 option(MICROJET_ERROR_STRINGS "Keep error messages (turn off to save flash)" ON)
+set(MICROJET_PRESET FULL CACHE STRING "Features to build in: FULL, NUMERIC (no strings or dates) or MINIMAL (bool and int)")
+set_property(CACHE MICROJET_PRESET PROPERTY STRINGS FULL NUMERIC MINIMAL)
+if(NOT MICROJET_PRESET MATCHES "^(FULL|NUMERIC|MINIMAL)$")
+  message(FATAL_ERROR "MICROJET_PRESET must be FULL, NUMERIC or MINIMAL, not '${MICROJET_PRESET}'")
+endif()
 
 add_library(microjet STATIC src/microjet.c)
 add_library(microjet::microjet ALIAS microjet)
@@ -23,6 +28,9 @@ target_include_directories(microjet PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_compile_features(microjet PUBLIC c_std_99)
+# Single features can be turned on or off on top of the preset, after adding this directory:
+#   target_compile_definitions(microjet PUBLIC MICROJET_DATES=0)
+target_compile_definitions(microjet PUBLIC MICROJET_PRESET=MICROJET_PRESET_${MICROJET_PRESET})
 if(NOT MICROJET_ERROR_STRINGS)
   target_compile_definitions(microjet PUBLIC MICROJET_ERROR_STRINGS=0)
 endif()

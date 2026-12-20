@@ -48,6 +48,43 @@ extern "C" {
 #define MICROJET_ERROR_STRINGS 1
 #endif
 
+/*
+ * Features, to fit micro-jet to the flash you have. A rule that needs a feature that is left out
+ * fails to load with the problem code "unsupported", like a rule that needs more than micro-jet
+ * has at all.
+ *   MICROJET_DOUBLES         the double type, and int to double promotion
+ *   MICROJET_STRINGS         the string type and its methods
+ *   MICROJET_LISTS           list types, list literals, and the list methods and lambdas
+ *   MICROJET_DATES           time(), date(), datetime() and the date and time methods on int times
+ *   MICROJET_HOST_FUNCTIONS  functions the app provides (microjet_load_json_with)
+ *
+ * MICROJET_PRESET picks a starting point, and any feature set to 0 or 1 overrides it:
+ *   MICROJET_PRESET_FULL     everything (the default)
+ *   MICROJET_PRESET_NUMERIC  bool, int, double, records, lists and host functions; no strings or dates
+ *   MICROJET_PRESET_MINIMAL  bool, int and records only
+ */
+#define MICROJET_PRESET_MINIMAL 1
+#define MICROJET_PRESET_NUMERIC 2
+#define MICROJET_PRESET_FULL 3
+#ifndef MICROJET_PRESET
+#define MICROJET_PRESET MICROJET_PRESET_FULL
+#endif
+#ifndef MICROJET_DOUBLES
+#define MICROJET_DOUBLES (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
+#endif
+#ifndef MICROJET_STRINGS
+#define MICROJET_STRINGS (MICROJET_PRESET >= MICROJET_PRESET_FULL)
+#endif
+#ifndef MICROJET_LISTS
+#define MICROJET_LISTS (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
+#endif
+#ifndef MICROJET_DATES
+#define MICROJET_DATES (MICROJET_PRESET >= MICROJET_PRESET_FULL)
+#endif
+#ifndef MICROJET_HOST_FUNCTIONS
+#define MICROJET_HOST_FUNCTIONS (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
+#endif
+
 typedef enum microjet_status {
     MICROJET_OK = 0,
     MICROJET_ERR_LOAD,          /* the rule is invalid or unsupported; see the microjet_problem */
@@ -254,6 +291,18 @@ enum microjet__op {
 /* Signature of each supported overload, for int to double promotion of its arguments. */
 static const char* const microjet__op_sigs[] = {
 @@OP_SIGS@@
+};
+
+/* The optional features each overload needs (see MICROJET_DOUBLES and the others). */
+#define MICROJET__F_DOUBLES 1
+#define MICROJET__F_STRINGS 2
+#define MICROJET__F_LISTS 4
+#define MICROJET__F_DATES 8
+#define MICROJET__FEATURES                                                                      \
+    ((MICROJET_DOUBLES ? MICROJET__F_DOUBLES : 0) | (MICROJET_STRINGS ? MICROJET__F_STRINGS : 0) | \
+     (MICROJET_LISTS ? MICROJET__F_LISTS : 0) | (MICROJET_DATES ? MICROJET__F_DATES : 0))
+static const unsigned char microjet__op_features[] = {
+@@OP_FEATURES@@
 };
 
 typedef struct microjet__resolved {
@@ -1593,6 +1642,18 @@ static int microjet__unsupported(microjet__ld* ld, uint32_t pos, const char* wha
     return microjet__fail_at(ld, "unsupported", (long)pos, "micro-jet does not support %s yet", what);
 }
 
+/* Fails for a rule that needs features this build leaves out (MICROJET_STRINGS=0, ...). */
+static int microjet__without(microjet__ld* ld, long pos, int features) {
+    const char* what = (features & MICROJET__F_DOUBLES) ? "doubles (MICROJET_DOUBLES)"
+                     : (features & MICROJET__F_STRINGS) ? "strings (MICROJET_STRINGS)"
+                     : (features & MICROJET__F_LISTS)   ? "lists (MICROJET_LISTS)"
+                                                        : "dates (MICROJET_DATES)";
+    (void)what;
+    return microjet__fail_at(ld, "unsupported", pos, "this micro-jet was built without %s", what);
+}
+#define MICROJET__NEEDS(ld, pos, features) \
+    if ((features) & ~MICROJET__FEATURES) return microjet__without((ld), (long)(pos), (features) & ~MICROJET__FEATURES)
+
 static int microjet__find_name(microjet__ld* ld, const char* s, size_t n) {
     int k;
     for (k = 0; k < ld->n_names; ++k)
@@ -1750,9 +1811,15 @@ static int microjet__no_match(microjet__ld* ld, const char* kind, const char* to
         m = (size_t)snprintf(msg, sizeof msg, "cannot apply '%.*s' to %s", (int)tok_len, tok, microjet__tn(ld, 0, args[0].type));
         for (k = 1; k < argc && m < sizeof msg; ++k) m += (size_t)snprintf(msg + m, sizeof msg - m, " and %s", microjet__tn(ld, 0, args[k].type));
     }
+#if MICROJET_DOUBLES && MICROJET_STRINGS && MICROJET_LISTS && MICROJET_DATES
     return microjet__fail_at(ld, "type_mismatch", (long)pos, "%s", msg);
+#else
+    /* The overload may be one this build leaves out, such as round() of an int without doubles. */
+    return microjet__fail_at(ld, "unsupported", (long)pos, "%s, or this micro-jet was built without the feature it needs", msg);
+#endif
 }
 
+#if MICROJET_HOST_FUNCTIONS
 /* A call of a host function on the top `argc` types of the stack: they must fit its signature. */
 static int microjet__host_call(microjet__ld* ld, microjet__tv* ts, int* sp, int hi, int argc, uint32_t pos) {
     const microjet__host* h = &ld->hosts[hi];
@@ -1794,6 +1861,7 @@ static int microjet__host_call(microjet__ld* ld, microjet__tv* ts, int* sp, int 
     ++*sp;
     return 0;
 }
+#endif
 
 /* A call of an operator or method on the top `argc` types of the stack. A lambda argument's
  * loop is already written (see MICROJET__N_LAMBDA); the call only gives the result its type. */
@@ -1806,10 +1874,13 @@ static int microjet__resolve(microjet__ld* ld, microjet__tv* ts, int* sp, const 
     if (strcmp(kind, "method") == 0) {
         int m = microjet__check_method(ld, tok, tok_len, pos, &host);
         if (m < 0) return -1;
+#if MICROJET_HOST_FUNCTIONS
         if (m) return microjet__host_call(ld, ts, sp, host, argc, pos);
+#endif
     }
     r = microjet__find_call(ld, kind, tok, tok_len, args, argc);
     if (!r) return microjet__no_match(ld, kind, tok, tok_len, args, argc, pos);
+    MICROJET__NEEDS(ld, pos, microjet__op_features[r->op]);
     for (k = 0; k < argc; ++k)
         if (args[k].type == MICROJET__FN_TYPE) fn = k;
     if (strcmp(r->rule, "$0") == 0) result = args[0].type;
@@ -2005,6 +2076,7 @@ static int microjet__check(microjet__ld* ld, const microjet__node* nodes, int co
             char buf[64];
             double d = 0;
             unsigned char b[9];
+            MICROJET__NEEDS(ld, nd->pos, MICROJET__F_DOUBLES);
             if (nd->len < sizeof buf) {
                 memcpy(buf, text, nd->len);
                 buf[nd->len] = '\0';
@@ -2025,6 +2097,7 @@ static int microjet__check(microjet__ld* ld, const microjet__node* nodes, int co
             ts[sp++].pos = nd->pos;
             break;
         case MICROJET__N_STR:
+            MICROJET__NEEDS(ld, nd->pos, MICROJET__F_STRINGS);
             if (microjet__emit_string(ld, text, nd->len)) return -1;
             microjet__grow(ld, 1);
             ts[sp].type = MICROJET_TYPE_STRING;
@@ -2035,6 +2108,7 @@ static int microjet__check(microjet__ld* ld, const microjet__node* nodes, int co
             int n = (int)nd->len, t = 0, j;
             unsigned char b[3];
             microjet__tv* items = ts + sp - n;
+            MICROJET__NEEDS(ld, nd->pos, MICROJET__F_LISTS);
             if (n > 0xFFFF) return microjet__unsupported(ld, nd->pos, "list literals this long");
             for (j = 0; j < n; ++j) {
                 int joined = microjet__join(t, items[j].type);
@@ -2058,7 +2132,9 @@ static int microjet__check(microjet__ld* ld, const microjet__node* nodes, int co
             break;
         }
         case MICROJET__N_LAMBDA_BEGIN: {
-            int skipped = microjet__lambda_begin(ld, nodes, count, &k, ts, sp, &cs[cp]);
+            int skipped;
+            MICROJET__NEEDS(ld, nd->pos, MICROJET__F_LISTS);
+            skipped = microjet__lambda_begin(ld, nodes, count, &k, ts, sp, &cs[cp]);
             if (skipped < 0) return -1;
             if (skipped) {
                 ts[sp].type = MICROJET__FN_TYPE;
@@ -2331,6 +2407,9 @@ static int microjet__parse_type(microjet__ld* ld, const char* s, size_t n, int* 
         snprintf(what, sizeof what, "the type '%.*s'", (int)(b - a > 30 ? 30 : b - a), s + a);
         return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support %s yet", what);
     }
+    if (lists) MICROJET__NEEDS(ld, -1, MICROJET__F_LISTS);
+    if (*type == MICROJET_TYPE_DOUBLE) MICROJET__NEEDS(ld, -1, MICROJET__F_DOUBLES);
+    if (*type == MICROJET_TYPE_STRING) MICROJET__NEEDS(ld, -1, MICROJET__F_STRINGS);
     *type += lists * MICROJET__LIST1;
     return 0;
 }
@@ -2622,6 +2701,13 @@ static int microjet__load_types(microjet__ld* ld, microjet__jr* r, size_t at) {
 /* Host functions: their names and signatures. A bad registration is a bug in the app, not in
  * the rule, so it fails the load with "invalid_function". */
 static int microjet__load_hosts(microjet__ld* ld, const microjet_function* fns, int n) {
+#if !MICROJET_HOST_FUNCTIONS
+    (void)fns;
+    ld->hosts = NULL;
+    ld->n_hosts = 0;
+    if (n > 0) return microjet__fail_at(ld, "unsupported", -1, "this micro-jet was built without host functions (MICROJET_HOST_FUNCTIONS)");
+    return 0;
+#else
     int k;
     ld->hosts = (microjet__host*)microjet__alloc(&ld->prog, (size_t)(n > 0 ? n : 1) * sizeof(microjet__host));
     if (!ld->hosts) return microjet__no_memory(ld, "program buffer");
@@ -2688,6 +2774,7 @@ static int microjet__load_hosts(microjet__ld* ld, const microjet_function* fns, 
         h->params = params;
     }
     return 0;
+#endif
 }
 
 static microjet_status microjet__load(microjet__ld* ld, const char* json, size_t json_len, microjet_program* program) {
@@ -3049,6 +3136,7 @@ microjet_status microjet_load_json_with(microjet_program* program, const char* j
 
 #define MICROJET__PROG(p) ((const microjet__prog*)(p)->impl_)
 
+#if MICROJET_DOUBLES
 /* Converts an int, or a list (of lists...) of ints `depth` deep, to doubles. Lists are copied:
  * the ints may be shared with other values. */
 static int microjet__widen(microjet__vm* vm, microjet__val* v, int depth) {
@@ -3095,8 +3183,11 @@ static int microjet__widen(microjet__vm* vm, microjet__val* v, int depth) {
     }
     return 0;
 }
+#endif
 
+#if MICROJET_HOST_FUNCTIONS
 static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result);
+#endif
 
 /* Runs code from pc until RET: 0, or -1 for a runtime error, -2 when the arena runs out. */
 static int microjet__exec(microjet_run* run, uint32_t pc) {
@@ -3148,10 +3239,12 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
                 pc = MICROJET__U16(pc);
             }
             break;
+#if MICROJET_DOUBLES
         case MICROJET__I_TO_DOUBLE:
             if (microjet__widen(vm, sp - 1 - MICROJET__U16(pc), code[pc + 2])) goto failed;
             pc += 3;
             break;
+#endif
         case MICROJET__I_CALL: {
             unsigned op = MICROJET__U16(pc);
             unsigned argc = code[pc + 2];
@@ -3170,6 +3263,7 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
         case MICROJET__I_FIELD: sp[-1] = sp[-1].p[MICROJET__U16(pc)]; pc += 2; break;
         case MICROJET__I_FIELD_REF: sp[-1].p += MICROJET__U16(pc); pc += 2; break;
         case MICROJET__I_NOP: break;
+#if MICROJET_HOST_FUNCTIONS
         case MICROJET__I_HOST: {
             unsigned argc = code[pc + 2];
             microjet__val* a = sp - argc;
@@ -3185,10 +3279,14 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
             pc += 3;
             break;
         }
+#endif
+#if MICROJET_STRINGS
         case MICROJET__I_CONST_S:
             (sp++)->p = (const microjet__val*)(const void*)(code + MICROJET__U16(pc));
             pc = MICROJET__U16(pc + 2);
             break;
+#endif
+#if MICROJET_LISTS
         case MICROJET__I_LIST: {
             uint32_t n = MICROJET__U16(pc);
             microjet__val* l = microjet__list_new(vm, (int64_t)n);
@@ -3265,6 +3363,7 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
             sp[-1] = acc;
             break;
         }
+#endif
         default: result = -1; goto done;
         }
     }
@@ -4042,6 +4141,7 @@ static int microjet__put_value(const microjet_run* run, microjet__writer* w, int
     }
 }
 
+#if MICROJET_HOST_FUNCTIONS
 /* Calls host function hi: arguments out as JSON, its result back in. 0, -1 or -2 as for exec. */
 static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result) {
     const microjet__prog* p = MICROJET__PROG(run->program);
@@ -4109,6 +4209,7 @@ no_memory:
     microjet__run_error(run, "the arena is too small for this evaluation");
     return -2;
 }
+#endif
 
 microjet_status microjet_get_outputs_json(const microjet_run* run, char* buf, size_t size, size_t* len) {
     const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
