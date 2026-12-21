@@ -15,11 +15,45 @@ pub fn to_bytecode(source: &str) -> Result<Vec<u8>, JetError> {
 /// with the same signatures.
 #[cfg(feature = "bytecode")]
 pub fn to_bytecode_with_functions(source: &str, functions: &Functions) -> Result<Vec<u8>, JetError> {
+    to_bytecode_for(source, functions, &Target::FULL)
+}
+
+/// The features a micro-jet build has: its `MICROJET_*` flags, as its preset sets them or
+/// overrides. `to_bytecode_for` refuses a rule that needs one the target leaves out, so the
+/// device never sees bytecode it would refuse.
+#[cfg(feature = "bytecode")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub doubles: bool,
+    pub strings: bool,
+    pub lists: bool,
+    pub dates: bool,
+    pub host_functions: bool,
+}
+
+#[cfg(feature = "bytecode")]
+impl Target {
+    /// `MICROJET_PRESET_FULL`: everything.
+    pub const FULL: Target = Target { doubles: true, strings: true, lists: true, dates: true, host_functions: true };
+    /// `MICROJET_PRESET_NUMERIC`: bool, int, double, records, lists and host functions.
+    pub const NUMERIC: Target = Target { doubles: true, strings: false, lists: true, dates: false, host_functions: true };
+    /// `MICROJET_PRESET_MINIMAL`: bool, int and records.
+    pub const MINIMAL: Target = Target { doubles: false, strings: false, lists: false, dates: false, host_functions: false };
+
+    fn mask(&self) -> u8 {
+        self.doubles as u8 | (self.strings as u8) << 1 | (self.lists as u8) << 2 | (self.dates as u8) << 3
+    }
+}
+
+/// `to_bytecode_with_functions` for a micro-jet built with fewer features: a rule that needs one
+/// the target leaves out fails with `unsupported`, naming the feature.
+#[cfg(feature = "bytecode")]
+pub fn to_bytecode_for(source: &str, functions: &Functions, target: &Target) -> Result<Vec<u8>, JetError> {
     let program = Program::with_functions(source, functions)?;
     // Records are numbered in declaration order; the checked program keeps them by name.
     let value: Value = serde_json::from_str(source).map_err(|e| first_error(vec![json_problem(&e)]))?;
     let order: Vec<String> = value.get("types").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
-    bc::write(&program, &order, functions, bc::source_hash(source.as_bytes())).map_err(|m| JetError {
+    bc::write(&program, &order, functions, target, bc::source_hash(source.as_bytes())).map_err(|m| JetError {
         message: m,
         code: "unsupported".into(),
         path: None,
@@ -84,6 +118,25 @@ mod bc {
     const MOVE_LIST: u8 = 1;
 
     type B<T> = Result<T, String>;
+
+    // Target's feature bits, as MICRO_OPS gives them.
+    const FEATURES: [(&str, &str); 4] = [("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES")];
+
+    /// The features a value of type `t` needs.
+    fn type_needs(t: u32) -> u8 {
+        if t == NO_TYPE {
+            return 0;
+        }
+        (base(t) == T_DOUBLE) as u8 | ((base(t) == T_STRING) as u8) << 1 | ((depth(t) > 0) as u8) << 2
+    }
+
+    /// Err naming the first feature in `needs` the target leaves out.
+    fn need(have: u8, needs: u8) -> B<()> {
+        match FEATURES.iter().enumerate().find(|(k, _)| needs & !have & (1 << k) != 0) {
+            Some((_, (name, flag))) => Err(format!("the target has no {name} (MICROJET_{flag}), which this rule needs")),
+            None => Ok(()),
+        }
+    }
 
     /// FNV-1a 64 of the rule's JSON text: the bytecode's source hash.
     pub fn source_hash(bytes: &[u8]) -> u64 {
@@ -248,6 +301,8 @@ mod bc {
 
     struct Gen<'a> {
         types: &'a Types,
+        have: u8,
+        host_functions: bool,
         code: Vec<u8>,
         height: i32,
         max_height: i32,
@@ -301,6 +356,7 @@ mod bc {
         /// Writes the code of one checked expression; returns its type.
         fn expr(&mut self, n: &TNode) -> B<u32> {
             let t = if n.t == "fn" { NO_TYPE } else { self.types.of(&n.t)? };
+            need(self.have, type_needs(t))?;
             match &n.k {
                 N::Lit(v) => {
                     match v {
@@ -389,9 +445,10 @@ mod bc {
                 self.grow(0);
                 return Ok(());
             }
-            let Some(&(_, id, sig, join)) = MICRO_OPS.iter().find(|e| e.0 == op) else {
+            let Some(&(_, id, sig, join, needs)) = MICRO_OPS.iter().find(|e| e.0 == op) else {
                 return Err(format!("micro-jet does not support '{op:?}'"));
             };
+            need(self.have, needs)?;
             if let Some(N::Lambda(slot, body)) = args.get(1).map(|a| &a.k) {
                 // A lambda call is a loop over the list (SPEC.md, Bytecode).
                 let it = match op {
@@ -439,12 +496,21 @@ mod bc {
         }
 
         fn host(&mut self, call: &CustomCall) -> B<()> {
+            if !self.host_functions {
+                return Err(format!(
+                    "the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{}'",
+                    call.name
+                ));
+            }
             let index = match self.hosts.iter().position(|h| h.0 == call.name) {
                 Some(i) => i,
                 None => {
                     let sig = self.functions.list.iter().find(|f| f.0 == call.name).map(|f| f.1.clone()).unwrap_or_default();
                     let params = call.params.iter().map(|p| self.types.of(p)).collect::<B<Vec<u32>>>()?;
                     let ret = self.types.of(&call.ret)?;
+                    for &t in params.iter().chain([&ret]) {
+                        need(self.have, type_needs(t))?;
+                    }
                     self.hosts.push((call.name.clone(), sig, params, ret));
                     self.hosts.len() - 1
                 }
@@ -475,12 +541,20 @@ mod bc {
         }
     }
 
-    pub fn write(program: &Program, order: &[String], functions: &Functions, hash: u64) -> B<Vec<u8>> {
+    pub fn write(program: &Program, order: &[String], functions: &Functions, target: &Target, hash: u64) -> B<Vec<u8>> {
         let types = layout(program, order)?;
+        let have = target.mask();
+        for r in &types.recs {
+            for &(_, t) in &r.fields {
+                need(have, type_needs(t))?;
+            }
+        }
         let n_inputs = program.inputs.len();
         let n_steps = program.steps.len();
         let mut g = Gen {
             types: &types,
+            have,
+            host_functions: target.host_functions,
             code: Vec::new(),
             height: 0,
             max_height: 0,
@@ -494,6 +568,7 @@ mod bc {
         let mut inputs = Vec::new();
         for (slot, inp) in program.inputs.iter().enumerate() {
             let t = types.of(&inp.ty)?;
+            need(have, type_needs(t))?;
             let mut default_pc = NO_TYPE;
             if let Some(f) = &inp.fallback {
                 default_pc = g.code.len() as u32;

@@ -282,8 +282,16 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         full = rows(spec)
         keep = [r for r in full if r.op["id"] in set(micro["ops"])]
         joins = {full[e.op].op["id"] for e in resolve.build(full) if e.rule == "join$0$1"}
+        # The micro-jet features an overload needs, as a mask: bit k is langs/c-micro/pack.json's
+        # k-th feature (doubles 1, strings 2, lists 4, dates 8).
+        micro_features = json.loads((ROOT / "langs/c-micro/pack.json").read_text(encoding="utf-8"))["features"]
+
+        def micro_mask(r: Row) -> int:
+            words = set(re.findall(r"[a-z]+", r.op["sig"]))
+            return sum(1 << k for k, f in enumerate(micro_features) if words & set(f.get("sig", [])) or r.op["id"] in f.get("ops", []))
+
         micro_ops = fmt.get("micro_op_sep", "\n").join(
-            fill(fmt["micro_op"], id=r.op["id"], micro=i, sig=string_literal(r.op["sig"]), join=r.op["id"] in joins)
+            fill(fmt["micro_op"], id=r.op["id"], micro=i, sig=string_literal(r.op["sig"]), join=r.op["id"] in joins, features=micro_mask(r))
             for i, r in enumerate(keep))
         micro_hash = "0x%08X" % fnv1a32(",".join(r.op["id"] for r in keep))
 

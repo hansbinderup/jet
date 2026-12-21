@@ -41,6 +41,11 @@ extern "C" {
 /** The Jet language version this runtime loads. */
 #define MICROJET_VERSION @@VERSION@@
 
+/* The MICROJET_* flags below can come from a header: -DMICROJET_CONFIG_HEADER='"jet_config.h"'. */
+#ifdef MICROJET_CONFIG_HEADER
+#include MICROJET_CONFIG_HEADER
+#endif
+
 /** Set to 0 to leave every error message out of the build (codes and positions remain). */
 #ifndef MICROJET_ERROR_STRINGS
 #define MICROJET_ERROR_STRINGS 1
@@ -62,6 +67,9 @@ extern "C" {
  *   MICROJET_LOAD_JSON       rules as JSON text (microjet_load_json and the others). Set it to 0
  *                            on a device that only loads bytecode: the parser and type checker
  *                            are most of micro-jet's flash.
+ *
+ * The flags can also come from a header: build with -DMICROJET_CONFIG_HEADER='"jet_config.h"'
+ * (`jet-cli config-header` writes one from a target file).
  *
  * MICROJET_PRESET picks a starting point, and any feature set to 0 or 1 overrides it:
  *   MICROJET_PRESET_FULL     everything (the default), bytecode included

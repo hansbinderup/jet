@@ -155,6 +155,10 @@ with the same signatures: `to_bytecode_with_functions(&source, &functions)`.
 
 It fails like loading for a program with problems, and with the code
 `unsupported` for one micro-jet can't run, such as one with a `json` value.
+`to_bytecode_for(&source, &functions, &Target::NUMERIC)` compiles for a
+micro-jet built with fewer features (a preset, or a `Target` with each
+feature set), and fails with `unsupported`, naming the feature, for a rule
+that needs one the device leaves out.
 Compile for the micro-jet release your devices run: they refuse bytecode from
 another release.
 
