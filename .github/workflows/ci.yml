@@ -226,7 +226,14 @@ jobs:
         if: matrix.toolchain == 'stable'
         run: |
           cargo clippy --quiet --manifest-path tools/jet-cli/Cargo.toml -- -D warnings
-          cargo run --quiet --manifest-path tools/jet-cli/Cargo.toml -- compile examples/shipping.jet.json -o build/shipping.jetb
+          cargo build --quiet --manifest-path tools/jet-cli/Cargo.toml
+          jet=$PWD/tools/jet-cli/target/debug/jet-cli
+          $jet compile examples/shipping.jet.json -o build/shipping.jetb
+          (cd examples && $jet validate && $jet build && $jet config-header > build/jet_config.h)
+          # the header configures micro-jet: a bytecode-only full build
+          python3 generator/generate.py c-micro
+          cc -std=c99 -Wall -Werror -I dist/c-micro -I examples/build -DMICROJET_CONFIG_HEADER='"jet_config.h"' -c conformance/c-micro/impl.c -o build/impl.o
+          grep -q "MICROJET_LOAD_JSON 0" examples/build/jet_config.h
       - name: Bytecode from Rust, run by micro-jet
         if: matrix.toolchain == 'stable'
         run: |

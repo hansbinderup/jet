@@ -1,0 +1,7 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
+  "preset": "full",
+  "features": { "load_json": false },
+  "rules": ["*.jet.json"],
+  "out": "build"
+}

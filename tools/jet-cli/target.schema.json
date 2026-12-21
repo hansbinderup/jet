@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
+  "title": "Jet target",
+  "description": "A device that runs micro-jet, for jet-cli: its features, the host functions it registers and the rules to compile for it.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "preset": {
+      "description": "micro-jet's MICROJET_PRESET: where the features start.",
+      "enum": ["full", "numeric", "minimal"],
+      "default": "full"
+    },
+    "features": {
+      "description": "MICROJET_* flags that differ from the preset. A rule that needs a feature set to false fails to compile.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "doubles": { "type": "boolean", "description": "MICROJET_DOUBLES: the double type" },
+        "strings": { "type": "boolean", "description": "MICROJET_STRINGS: strings" },
+        "lists": { "type": "boolean", "description": "MICROJET_LISTS: lists and lambdas" },
+        "dates": { "type": "boolean", "description": "MICROJET_DATES: dates and times" },
+        "host_functions": { "type": "boolean", "description": "MICROJET_HOST_FUNCTIONS: functions the app gives" },
+        "allocator": { "type": "boolean", "description": "MICROJET_ALLOCATOR: memory from an allocator" },
+        "load_json": { "type": "boolean", "description": "MICROJET_LOAD_JSON: load rules as JSON text too" },
+        "bytecode": { "type": "boolean", "description": "MICROJET_BYTECODE: load bytecode (on in every preset here)" },
+        "error_strings": { "type": "boolean", "description": "MICROJET_ERROR_STRINGS: error messages" }
+      }
+    },
+    "functions": {
+      "description": "The host functions the device registers, name: signature, exactly as it registers them.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "examples": ["string, string -> bool"] }
+    },
+    "rules": {
+      "description": "The rules to build, relative to this file: files, directories (their *.jet.json) or names with * wildcards.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "out": {
+      "description": "Where jet-cli build writes the bytecode, relative to this file. Default: next to each rule.",
+      "type": "string"
+    }
+  }
+}
