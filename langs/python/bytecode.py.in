@@ -1,0 +1,490 @@
+@@NOTICE@@
+#
+# Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for a server
+# that sends rules to devices running micro-jet. A module of its own, so that apps which only
+# evaluate rules don't load it.
+#
+#   from jet_runtime.bytecode import to_bytecode, TARGETS
+#   data = to_bytecode(rules_json, target=TARGETS["numeric"])   # bytes
+
+import json
+import struct
+from typing import Any, Mapping, Optional, Union
+
+try:  # inside the jet_runtime package
+    from . import MAX_DEPTH, VERSION, JetError, Op, Program, _parse_custom_sig
+except ImportError:  # next to jet_runtime.py
+    from jet_runtime import MAX_DEPTH, VERSION, JetError, Op, Program, _parse_custom_sig
+
+# micro-jet's overloads as its bytecode numbers them: op -> (number, signature, whether the
+# result type joins the arguments', the micro-jet features it needs).
+_MICRO_OPS = {op: (i, sig, joins, features) for op, i, sig, joins, features in [
+@@MICRO_OPS@@
+]}
+_MICRO_OPS_HASH = @@MICRO_OPS_HASH@@
+
+# The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
+# overrides. to_bytecode refuses a rule that needs a feature the target leaves out, so the device
+# never gets bytecode it would refuse.
+TARGETS = {
+    # MICROJET_PRESET_FULL: everything.
+    "full": {"doubles": True, "strings": True, "lists": True, "dates": True, "host_functions": True},
+    # MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions.
+    "numeric": {"doubles": True, "strings": False, "lists": True, "dates": False, "host_functions": True},
+    # MICROJET_PRESET_MINIMAL: bool, int and records.
+    "minimal": {"doubles": False, "strings": False, "lists": False, "dates": False, "host_functions": False},
+}
+
+
+def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Mapping[str, Any]] = None,
+                target: Optional[Mapping[str, bool]] = None) -> bytes:
+    """Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as
+    instructions for micro-jet's stack machine. A device running micro-jet loads the result with
+    microjet_load_bytecode without parsing or type checking anything.
+
+    Raises JetError like Program for a program that doesn't load, and with the code "unsupported"
+    for one the target can't run: a `json` value, an operator or method micro-jet leaves out, a
+    feature the target leaves out, or a rule too large for 16-bit code offsets.
+
+    `source` is the program's JSON text (its hash goes into the bytecode) or a parsed dict.
+    `functions` registers host functions as for Program: the ones the devices give, with the same
+    signatures; their functions are never called. `target` is the device's features, such as
+    TARGETS["numeric"] (default TARGETS["full"]).
+    """
+    if isinstance(source, bytes):
+        text = source.decode("utf-8")
+    elif isinstance(source, str):
+        text = source
+    else:
+        text = json.dumps(source, separators=(",", ":"), ensure_ascii=False)
+    program = Program(text, functions)
+    tg = {**TARGETS["full"], **(target or {})}
+    try:
+        return _write(program, functions or {}, tg, _source_hash(text))
+    except _Unsupported as e:
+        raise JetError(str(e), None, "unsupported") from None
+
+
+class _Unsupported(Exception):
+    pass
+
+
+_FORMAT, _LIST1, _NO_TYPE, _FIRST_RECORD = 1, 0x10000, 0xFFFFFFFF, 5
+_T_BOOL, _T_INT, _T_DOUBLE, _T_STRING = 1, 2, 3, 4
+# Instructions: one byte, then operands.
+(_RET, _TRUE, _FALSE, _CONST_I, _CONST_D, _LOAD, _STORE, _JUMP, _JUMP_IF_FALSE, _AND, _OR, _TO_DOUBLE, _CALL,
+ _NOP, _FIELD, _FIELD_REF, _LIST, _ITER_BEGIN, _ITER_NEXT, _ITER_STEP, _ITER_END, _CONST_S, _HOST, _STORE_FREE,
+ _STORE_MOVE) = range(25)
+_ORDER_DOUBLE, _ORDER_INT, _ORDER_STRING = 0, 1, 2
+_MOVE_STRING, _MOVE_LIST = 0, 1
+_ITER_KINDS = {Op.map: 0, Op.filter: 1, Op.all: 2, Op.any: 3, Op.count: 4, Op.sort_by: 5}
+# The target's features, as _MICRO_OPS' masks number them.
+_FEATURES = [("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES")]
+
+
+def _source_hash(text):
+    """FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash."""
+    h = 0xCBF29CE484222325
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def _crc32(data):
+    """CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file."""
+    c = 0xFFFFFFFF
+    for b in data:
+        c ^= b
+        for _ in range(8):
+            c = (c >> 1) ^ (0xEDB88320 & -(c & 1))
+    return ~c & 0xFFFFFFFF
+
+
+def _depth(t):
+    return t // _LIST1
+
+
+def _base(t):
+    return t % _LIST1
+
+
+def _widens(src, dst):
+    return src != _NO_TYPE and dst != _NO_TYPE and _base(src) == _T_INT and _base(dst) == _T_DOUBLE
+
+
+def _type_needs(t):
+    """The features a value of type `t` needs, as a mask."""
+    if t == _NO_TYPE:
+        return 0
+    return (1 if _base(t) == _T_DOUBLE else 0) | (2 if _base(t) == _T_STRING else 0) | (4 if _depth(t) > 0 else 0)
+
+
+def _need(have, needs):
+    """Raises naming the first feature in `needs` the target leaves out."""
+    for k, (name, flag) in enumerate(_FEATURES):
+        if needs & ~have & (1 << k):
+            raise _Unsupported(f"the target has no {name} (MICROJET_{flag}), which this rule needs")
+
+
+class _Types:
+    def __init__(self, names):
+        self.names = names
+        self.recs = []  # each: {"fields": [(name, type)], "offsets", "size", "flat", "height"}
+
+    def of(self, t):
+        """A type's number: bool 1, int 2, double 3, string 4, records from 5 in declaration order,
+        plus 0x10000 for each list around it; "?" (the item of an empty list) is 0."""
+        s, lists = t, 0
+        while s.startswith("list<") and s.endswith(">"):
+            s, lists = s[5:-1], lists + 1
+        prims = {"?": 0, "bool": _T_BOOL, "int": _T_INT, "double": _T_DOUBLE, "string": _T_STRING}
+        if s in prims:
+            b = prims[s]
+        elif s in self.names:
+            b = _FIRST_RECORD + self.names.index(s)
+        else:
+            raise _Unsupported(f"micro-jet does not support the type '{s}'")
+        return b + lists * _LIST1
+
+    def is_record(self, t):
+        return _depth(t) == 0 and _base(t) >= _FIRST_RECORD
+
+    def rec(self, t):
+        return self.recs[_base(t) - _FIRST_RECORD]
+
+    def height(self, t):
+        return _depth(t) + (self.rec(t)["height"] if _base(t) >= _FIRST_RECORD else 0)
+
+
+def _layout(records):
+    """Lays the records out as micro-jet does: a record's fields in declaration order, one cell
+    each, except that a record field takes the cells of that record inline."""
+    types = _Types(list(records))
+    for fields in records.values():
+        types.recs.append({"fields": [(f, types.of(t)) for f, t in fields], "offsets": [], "size": 0, "flat": [], "height": 1})
+    # Sizes in dependency order: a record only holds records that don't hold it.
+    done = [False] * len(types.recs)
+    while not all(done):
+        progress = False
+        for k, r in enumerate(types.recs):
+            if done[k] or not all(not types.is_record(t) or done[_base(t) - _FIRST_RECORD] for _, t in r["fields"]):
+                continue
+            offsets, flat = [], []
+            for _, t in r["fields"]:
+                offsets.append(len(flat))
+                flat.extend(types.rec(t)["flat"] if types.is_record(t) else [t])
+            if len(flat) > 0xFFFF:
+                raise _Unsupported("micro-jet does not support records this large")
+            r.update(size=len(flat), offsets=offsets, flat=flat)
+            done[k] = progress = True
+        if not progress:
+            raise _Unsupported("record cycle")
+    # How deep each record's data can nest, lists included, capped at MAX_DEPTH.
+    changed = True
+    while changed:
+        changed = False
+        for r in types.recs:
+            for _, t in r["fields"]:
+                h = min(1 + types.height(t), MAX_DEPTH)
+                if h > r["height"]:
+                    r["height"], changed = h, True
+    return types
+
+
+def _param_type(types, sig, i):
+    """Parameter `i` of a signature such as "list<T>, int -> T" as a type number; _NO_TYPE for a
+    type variable or a lambda."""
+    params = sig[:sig.rindex("->")]
+    depth, start, k = 0, 0, 0
+    for j in range(len(params) + 1):
+        c = "," if j == len(params) else params[j]
+        if c == "<":
+            depth += 1
+        elif c == ">":
+            depth -= 1
+        elif c == "," and depth == 0:
+            if k == i:
+                try:
+                    return types.of(params[start:j].strip())
+                except _Unsupported:
+                    return _NO_TYPE
+            k, start = k + 1, j + 1
+    return _NO_TYPE
+
+
+class _Gen:
+    def __init__(self, types, have, target, functions, records, first_lambda):
+        self.types, self.have, self.target = types, have, target
+        self.functions, self.records, self.first_lambda = functions, records, first_lambda
+        self.code = bytearray()
+        self.height = self.max_height = self.lambdas = 0
+        self.hosts = []  # each: (name, sig, params, ret)
+
+    def grow(self, by):
+        self.height += by
+        self.max_height = max(self.max_height, self.height)
+
+    def put(self, *bs):
+        self.code.extend(b & 0xFF for b in bs)
+
+    def u16(self, ins, v):
+        if v > 0xFFFF:
+            raise _Unsupported("micro-jet does not support rules this large")
+        self.put(ins, v, v >> 8)
+
+    def patch(self, at, v):
+        self.code[at] = v & 0xFF
+        self.code[at + 1] = (v >> 8) & 0xFF
+
+    def widen(self, src, dst, offset):
+        """Converts the value `offset` places below the top of the stack from `src` to `dst`."""
+        if _widens(src, dst):
+            self.put(_TO_DOUBLE, offset, offset >> 8, _depth(src))
+
+    def string(self, s):
+        """A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it."""
+        b = s.encode("utf-8")
+        blob = (len(self.code) + 5 + 7) & ~7
+        nxt = blob + 8 + len(b) + 1
+        if nxt > 0xFFFF:
+            raise _Unsupported("micro-jet does not support rules this large")
+        self.put(_CONST_S, blob, blob >> 8, nxt, nxt >> 8)
+        self.code.extend(bytes(blob - len(self.code)))
+        self.code.extend(struct.pack("<q", len(b)) + b + b"\0")
+
+    def expr(self, n):
+        """Writes the code of one checked expression; returns its type."""
+        t = self.types.of(n.t)
+        _need(self.have, _type_needs(t))
+        k = n.k
+        if k == "lit":
+            if n.t == "bool":
+                self.put(_TRUE if n.v else _FALSE)
+            elif n.t == "int":
+                self.put(_CONST_I)
+                self.code.extend(struct.pack("<q", n.v))
+            elif n.t == "double":
+                self.put(_CONST_D)
+                self.code.extend(struct.pack("<d", float(n.v)))
+            elif n.t == "string":
+                self.string(n.v)
+            else:
+                raise _Unsupported("micro-jet does not support this literal")
+            self.grow(1)
+        elif k == "list":
+            el = t - _LIST1 if _depth(t) > 0 else 0
+            ts = [self.expr(x) for x in n.items]
+            for j, it in enumerate(ts):
+                self.widen(it, el, len(ts) - 1 - j)
+            self.u16(_LIST, len(ts))
+            self.grow(1 - len(ts))
+        elif k == "global":
+            self.u16(_LOAD, n.slot)
+            self.grow(1)
+        elif k == "local":
+            self.lambdas = max(self.lambdas, n.slot + 1)
+            self.u16(_LOAD, self.first_lambda + n.slot)
+            self.grow(1)
+        elif k == "field":
+            rec = self.types.rec(self.expr(n.obj))
+            i = next(j for j, (name, _) in enumerate(rec["fields"]) if name == n.name)
+            self.u16(_FIELD_REF if self.types.is_record(rec["fields"][i][1]) else _FIELD, rec["offsets"][i])
+        elif k == "cond":
+            self.expr(n.c)
+            jf = len(self.code)
+            self.u16(_JUMP_IF_FALSE, 0)
+            self.grow(-1)
+            h = self.height
+            xt = self.expr(n.a)
+            # room to convert the then-branch, if the else-branch says so
+            reserve = len(self.code)
+            self.put(_NOP, _NOP, _NOP, _NOP)
+            j = len(self.code)
+            self.u16(_JUMP, 0)
+            self.patch(jf + 1, len(self.code))
+            self.height = h
+            yt = self.expr(n.b)
+            if _widens(xt, t):
+                self.code[reserve:reserve + 4] = bytes([_TO_DOUBLE, 0, 0, _depth(xt)])
+            self.widen(yt, t, 0)
+            self.patch(j + 1, len(self.code))
+        elif k == "op":
+            self.op(n.op, n.args, t)
+        elif k == "custom":
+            self.host(n)
+        else:
+            raise _Unsupported(f"micro-jet does not support this {k}")
+        return t
+
+    def op(self, op, args, t):
+        if op in (Op.logical_and, Op.logical_or):
+            # && and ||: skip the right side when the left decides
+            self.expr(args[0])
+            at = len(self.code)
+            self.u16(_AND if op == Op.logical_and else _OR, 0)
+            self.grow(-1)
+            self.expr(args[1])
+            self.patch(at + 1, len(self.code))
+            return
+        micro = _MICRO_OPS.get(op)
+        if micro is None:
+            raise _Unsupported(f"micro-jet does not support '{Op(op).name}'")
+        mid, sig, joins, features = micro
+        _need(self.have, features)
+        lam = args[1] if len(args) > 1 and args[1].k == "lambda" else None
+        if lam is not None:
+            # A lambda call is a loop over the list (SPEC.md, Bytecode).
+            it = _ITER_KINDS.get(op)
+            if it is None:
+                raise _Unsupported(f"micro-jet does not support '{Op(op).name}'")
+            self.expr(args[0])
+            self.put(_ITER_BEGIN, it)
+            self.grow(2)
+            self.lambdas = max(self.lambdas, lam.slot + 1)
+            top = len(self.code)
+            self.u16(_ITER_NEXT, self.first_lambda + lam.slot)
+            self.put(0, 0)
+            bt = self.expr(lam.body)
+            self.put(_ITER_STEP, it, top, top >> 8)
+            self.grow(-1)
+            self.patch(top + 3, len(self.code))
+            order = _ORDER_INT if _base(bt) == _T_INT else _ORDER_STRING if _base(bt) == _T_STRING else _ORDER_DOUBLE
+            self.put(_ITER_END, it, order)
+            self.grow(-2)
+            return
+        ts = [self.expr(a) for a in args]
+        for j, at in enumerate(ts):
+            self.widen(at, t if joins else _param_type(self.types, sig, j), len(ts) - 1 - j)
+        self.put(_CALL, mid, mid >> 8, len(ts))
+        self.grow(1 - len(ts))
+
+    def host(self, n):
+        if not self.target["host_functions"]:
+            raise _Unsupported(f"the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{n.name}'")
+        index = next((i for i, h in enumerate(self.hosts) if h[0] == n.name), None)
+        if index is None:
+            d = self.functions[n.name]
+            sig = d.get("sig") if isinstance(d, Mapping) else d[0]
+            ps, ret = _parse_custom_sig(n.name, sig, set(self.records))
+            params = [self.types.of(p) for p in ps]
+            rt = self.types.of(ret)
+            for x in [*params, rt]:
+                _need(self.have, _type_needs(x))
+            self.hosts.append((n.name, sig, params, rt))
+            index = len(self.hosts) - 1
+        ts = [self.expr(a) for a in n.args]
+        for j, at in enumerate(ts):
+            self.widen(at, self.hosts[index][2][j], len(ts) - 1 - j)
+        self.put(_HOST, index, index >> 8, len(ts))
+        self.grow(1 - len(ts))
+
+
+def _write(program, functions, target, hash_):
+    records = program._records
+    types = _layout(records)
+    have = sum(1 << k for k, (name, _) in enumerate(_FEATURES) if target[name])
+    for r in types.recs:
+        for _, t in r["fields"]:
+            _need(have, _type_needs(t))
+    n_inputs, n_steps = len(program._inputs), len(program._steps)
+    g = _Gen(types, have, target, functions, records, n_inputs + n_steps)
+
+    # Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+    inputs = []
+    for slot, (name, ty, fallback) in enumerate(program._inputs):
+        t = types.of(ty)
+        _need(have, _type_needs(t))
+        default_pc = _NO_TYPE
+        if fallback is not None:
+            default_pc = len(g.code)
+            g.height = 0
+            g.widen(g.expr(fallback), t, 0)
+            g.u16(_STORE, slot)
+            g.put(_RET)
+        inputs.append((name, t, slot, default_pc))
+    main_pc = len(g.code)
+    g.height = 0
+    step_types = []
+    for j, step in enumerate(program._steps):
+        t = g.expr(step)
+        if _depth(t) > 0 and _base(t) == 0:
+            raise _Unsupported("cannot infer the element type of '[]' here")
+        # A step that ends in a bool, int or double holds no memory, so what it made on the way
+        # can go; one that ends in a string or a list of those is one block, moved down.
+        kind = _base(t - _LIST1) if _depth(t) == 1 else _base(t)
+        scalar = _T_BOOL <= kind <= _T_DOUBLE and _depth(t) <= 1
+        slot = n_inputs + j
+        if _depth(t) == 0 and scalar:
+            g.u16(_STORE_FREE, slot)
+        elif (_depth(t) == 0 and kind == _T_STRING) or (_depth(t) == 1 and scalar):
+            g.u16(_STORE_MOVE, slot)
+            g.put(_MOVE_LIST if _depth(t) > 0 else _MOVE_STRING)
+        else:
+            g.u16(_STORE, slot)
+        g.height = 0
+        step_types.append(t)
+    g.put(_RET)
+    if len(g.code) > 0xFFFF:
+        raise _Unsupported("micro-jet does not support rules this large")
+    n_slots = n_inputs + n_steps + g.lambdas
+    outputs = program._outputs
+    if max(n_slots, g.max_height, len(types.recs), n_inputs, len(outputs)) > 0xFFFF:
+        raise _Unsupported("this rule is too large for bytecode")
+
+    def slot_type(slot):
+        return inputs[slot][1] if slot < n_inputs else step_types[slot - n_inputs]
+
+    out = bytearray()
+
+    def u(v, n):
+        out.extend((v & ((1 << (8 * n)) - 1)).to_bytes(n, "little"))
+
+    def s(text):
+        b = text.encode("utf-8")
+        u(len(b), 2)
+        out.extend(b)
+
+    out.extend(b"JETB")
+    u(_FORMAT, 1)
+    u(0, 1)  # the code's address mod 8 when compiled: string literals are aligned to it
+    u(0, 2)
+    u(_MICRO_OPS_HASH, 4)
+    u(hash_, 8)
+    version = VERSION.encode("utf-8")
+    u(len(version), 1)
+    out.extend(version)
+    for v in (len(types.recs), n_inputs, len(outputs), n_slots, g.max_height):
+        u(v, 2)
+    u(main_pc, 4)
+    u(len(g.code), 4)
+    for k, r in enumerate(types.recs):
+        s(types.names[k])
+        u(len(r["fields"]), 2)
+        u(r["size"], 2)
+        u(r["height"], 1)
+        for (f, t), off in zip(r["fields"], r["offsets"]):
+            s(f)
+            u(t, 4)
+            u(off, 2)
+        for t in r["flat"]:
+            u(t, 4)
+    for name, t, slot, default_pc in inputs:
+        s(name)
+        u(t, 4)
+        u(slot, 2)
+        u(default_pc, 4)
+    for name, slot, _ in outputs:
+        s(name)
+        u(slot_type(slot), 4)
+        u(slot, 2)
+    u(len(g.hosts), 2)
+    for name, sig, params, ret in g.hosts:
+        s(name)
+        s(sig)
+        u(len(params), 1)
+        for p in params:
+            u(p, 4)
+        u(ret, 4)
+    out.extend(g.code)
+    u(_crc32(out), 4)
+    return bytes(out)

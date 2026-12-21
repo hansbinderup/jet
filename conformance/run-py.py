@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Runs the conformance suite against the generated Python runtime.
 
-    python3 conformance/run-py.py [path/to/jet_runtime.py] [filter]
+    python3 conformance/run-py.py [path/to/jet_runtime.py] [filter] [--write-bytecode DIR] [--target PRESET]
+
+--write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
+DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+--target full|numeric|minimal compiles for that micro-jet preset.
 """
 import copy
 import importlib.util
@@ -11,12 +15,35 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-runtime = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "python" / "jet_runtime.py"
-name_filter = sys.argv[2] if len(sys.argv) > 2 else None
+args = sys.argv[1:]
+
+
+def flag(name):
+    if name not in args:
+        return None
+    i = args.index(name)
+    value = args[i + 1]
+    del args[i:i + 2]
+    return value
+
+
+write_dir = flag("--write-bytecode")
+target_name = flag("--target") or "full"
+runtime = Path(args[0]) if len(args) > 0 else ROOT / "dist" / "python" / "jet_runtime.py"
+name_filter = args[1] if len(args) > 1 else None
 
 spec = importlib.util.spec_from_file_location("jet_runtime", runtime)
 jet = importlib.util.module_from_spec(spec)
+sys.modules["jet_runtime"] = jet
 spec.loader.exec_module(jet)
+if write_dir:
+    spec = importlib.util.spec_from_file_location("jet_bytecode", runtime.parent / "jet_bytecode.py")
+    jet_bytecode = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(jet_bytecode)
+    if target_name not in jet_bytecode.TARGETS:
+        sys.exit(f"--target: expected full, numeric or minimal, got {target_name}")
+    Path(write_dir).mkdir(parents=True, exist_ok=True)
+compiled, not_compiled = 0, []
 
 FETCH_URL = "https://api.example/items"
 FETCH_RESPONSE = {
@@ -116,6 +143,16 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
     if "compile_error" in suite:
         failures.append(f"{file}: expected load error containing '{suite['compile_error']}'")
         continue
+    if write_dir:
+        try:
+            data = jet_bytecode.to_bytecode(source, functions, jet_bytecode.TARGETS[target_name])
+            (Path(write_dir) / file.replace(".json", ".jetb")).write_bytes(data)
+            compiled += 1
+        except jet.JetError as e:
+            if e.code == "unsupported":
+                not_compiled.append(f"{file}: {e.message}")
+            else:
+                failures.append(f"{file}: to_bytecode: {e.code}: {e.message}")
     for c in suite["cases"]:
         where = f"{file} [{c['name']}]"
         try:
@@ -139,4 +176,6 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
 for f in failures:
     print(f"FAIL {f}")
 print(f"python: {passed} passed, {len(failures)} failed")
+if write_dir:
+    print(f"bytecode: {compiled} programs compiled to {write_dir}, {len(not_compiled)} not supported by micro-jet")
 sys.exit(1 if failures else 0)

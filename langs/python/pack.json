@@ -3,6 +3,7 @@
   "template": "jet.py.in",
   "ops": "ops.py",
   "output": "python/jet_runtime.py",
+  "extra_outputs": { "python/jet_bytecode.py": "bytecode.py.in" },
   "comment": "#",
   "bools": ["True", "False"],
   "formats": {
@@ -18,7 +19,8 @@
     "arg_lazy": "c[{i}](env, lc)",
     "arg_lambda": "_lambda(c[{i}], env, lc)",
     "call": "ops.{id}({args})",
-    "thunk": "lambda: {expr}"
+    "thunk": "lambda: {expr}",
+    "micro_op": "    (Op.{id}, {micro}, {sig}, {join}, {features}),"
   },
   "extract": {
     "bool": "{v}",
