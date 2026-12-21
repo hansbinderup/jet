@@ -129,7 +129,7 @@ micro-jet built with fewer features (a preset, or an object with `doubles`,
 `strings`, `lists`, `dates` and `hostFunctions`), and throws `unsupported`,
 naming the feature, for a rule that needs one the device leaves out.
 Compile for the micro-jet release your devices run: they refuse bytecode from
-another release. The output is the same, byte for byte, as Rust's
+another release. The output is the same, byte for byte, as the other runtimes'
 `to_bytecode`.
 
 ## Types at the boundary
