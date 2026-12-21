@@ -12,34 +12,32 @@ The JSON rule stays the source, and the bytecode carries a hash of it, so you
 can always find the rule a file came from. Bytecode is only for micro-jet:
 the other runtimes load the JSON.
 
-```
-shipping.jet.json  --(jet-cli, or to_bytecode in any runtime)-->  shipping.jetb  --(microjet_load_bytecode)-->  device
-```
+![Two ways onto the device: send the rule's JSON as it is, and micro-jet parses and type checks it on the device; or compile it ahead of time with jet-cli, to_bytecode or in the browser, and the device only loads and evaluates it, in half the flash.](../assets/micro-bytecode.svg)
 
-Try it in the browser: the **Compile to bytecode** panel in the site's
-micro-jet view compiles any rule for a preset and shows the bytes.
+There are three places to compile, and all of them write the same bytes:
 
-## Compile with jet-cli
+| Where | How | Fits |
+|---|---|---|
+| Your browser | The [Compile to bytecode](https://hansbinderup.github.io/jet/#micro/bytecode) panel in the micro-jet view | Trying it: pick a rule and a build, see the bytes, download them or copy a C array |
+| The command line | [`jet-cli`](../tools/jet-cli.md) | Rules that ship with the firmware, or a build step in CI |
+| Your server | `to_bytecode` in [any runtime](#compile-from-your-server) | Rules that change while devices run, sent over the air |
 
-`jet-cli` is the command line tool for rules. It checks a rule with the Rust
-runtime and writes the bytecode. It needs Rust and Python 3 to build:
+## Compile on the command line
+
+[`jet-cli`](../tools/jet-cli.md) checks a rule with the Rust runtime and
+writes its bytecode:
 
 ```sh
 cargo install --git https://github.com/hansbinderup/jet jet-cli
-jet-cli compile shipping.jet.json                  # writes shipping.jetb
-jet-cli compile shipping.jet.json -o out/rule.jetb
+jet-cli compile shipping.jet.json        # writes shipping.jetb
 ```
 
-or with Nix, without cloning anything:
-
-```sh
-nix run github:hansbinderup/jet -- compile shipping.jet.json
-nix profile install github:hansbinderup/jet         # puts jet-cli on your PATH
-```
-
-`jet-cli help compile` lists the options. For a device built with fewer
-features, or one that registers host functions, describe it in a
-[target file](#a-target-file).
+For a device built with fewer features, or one that registers host
+functions, describe it once in a [target file](../tools/jet-cli.md#a-target-file),
+`jet.target.json`. Then `jet-cli validate` checks every rule against it,
+`jet-cli build` compiles them all, and `jet-cli config-header` writes the
+device's `MICROJET_*` flags, so the firmware and the compiler can't disagree.
+The [jet-cli page](../tools/jet-cli.md) has every command and option.
 
 ## Compile from your server
 
@@ -155,45 +153,10 @@ A checksum doesn't stop bytes made on purpose, or by a broken compiler, so
 load bytecode only from a source you trust, as you would firmware: over TLS
 from your own server, or signed. A device that takes bytecode from anywhere
 else can build with `MICROJET_VERIFY=1` (`CONFIG_JET_MICRO_VERIFY=y` on
-Zephyr, `"verify": true` in a target file). The loader then also checks the
+Zephyr, `"verify": true` in a [target file](../tools/jet-cli.md#a-target-file)). The loader then also checks the
 type of every value on the stack, every jump and every loop, so any bytes that
 load are safe to evaluate, like a JSON rule. It costs about 5 KB of flash, and
 loading takes about three times as long.
-
-## A target file
-
-Describe the device once, in `jet.target.json` next to your rules: its
-preset and features, the host functions it registers, and the rules to build
-for it ([schema](../../tools/jet-cli/target.schema.json)):
-
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
-  "preset": "numeric",
-  "features": { "error_strings": false },
-  "functions": { "read_sensor": "int -> double" },
-  "rules": ["rules/*.jet.json"],
-  "out": "build/rules"
-}
-```
-
-Then, in that folder:
-
-```sh
-jet-cli validate        # every rule: problems, and whether this device can run it
-jet-cli build           # every rule to build/rules/<name>.jetb
-jet-cli config-header > jet_config.h        # the device's MICROJET_* flags
-jet-cli config-header --kconfig >> prj.conf # or as Zephyr Kconfig
-```
-
-A rule that needs a feature the device leaves out fails in `validate` and
-`build`, naming the feature. Build micro-jet with
-`-DMICROJET_CONFIG_HEADER='"jet_config.h"'` (or put the defines before
-`#include "microjet.h"`), and the firmware and the compiler can't disagree.
-`features` lists only what differs from the preset; every target file's device
-loads bytecode, so `bytecode` is on unless you turn it off.
-`jet-cli compile rule.jet.json --target jet.target.json` compiles a single
-rule for the device.
 
 ## What's in a file
 

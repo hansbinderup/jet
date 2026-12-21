@@ -12,6 +12,7 @@
 [Using it in your app](#using-it-in-your-app) ·
 [Performance](#performance) ·
 [micro-jet](#micro-jet-jet-on-microcontrollers) ·
+[jet-cli](#command-line-jet-cli) ·
 [Language reference](SPEC.md) ·
 [Contributing](CONTRIBUTING.md)
 
@@ -64,6 +65,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 | ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
 | ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
 | ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
+| ![Command line](https://img.shields.io/badge/Command%20line-334155?logo=gnubash&logoColor=white) | [jet-cli](tools/jet-cli) | checks rules and compiles them for micro-jet: `cargo install --git https://github.com/hansbinderup/jet jet-cli`, or `nix run github:hansbinderup/jet` | [jet-cli guide](docs/tools/jet-cli.md) |
 
 ## Using it in your app
 
@@ -179,14 +181,13 @@ if (microjet_eval(&run) == MICROJET_OK) {
 }
 ```
 
-Rules can also ship as bytecode: compile them on your server with
-`to_bytecode` in any runtime, or with the `jet-cli` command line tool, and the
-device loads them without parsing or type checking, 50 to 150 times faster,
-in a build that needs half the flash. See [Bytecode](docs/languages/bytecode.md).
+A rule reaches the device in one of two ways. The device can take the JSON as
+it is and check it itself, or the rule can be compiled ahead of time to
+[bytecode](docs/languages/bytecode.md), with [`jet-cli`](#command-line-jet-cli),
+`to_bytecode` in any runtime or [in your browser](https://hansbinderup.github.io/jet/#micro/bytecode).
+Bytecode loads 50 to 150 times faster, in a build that needs half the flash.
 
-```sh
-jet-cli compile shipping.jet.json        # writes shipping.jetb, for microjet_load_bytecode
-```
+<img src="docs/assets/micro-bytecode.svg" alt="Two ways onto the device: send the rule's JSON as it is, and micro-jet parses and type checks it on the device; or compile it ahead of time with jet-cli, to_bytecode or in the browser, and the device only loads and evaluates it, in half the flash." width="100%">
 
 Install it as a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), as the CMake
 package `microjet::microjet`, or copy `microjet.h`. The
@@ -256,6 +257,26 @@ Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-21.
 </details>
 
 <!-- bench-micro:end -->
+
+## Command line: jet-cli
+
+`jet-cli` checks rules and compiles them to bytecode for micro-jet, with the
+same problems, lines and columns as every runtime. Describe a device once in
+`jet.target.json` (its preset, features and host functions), and it checks
+every rule against that device, builds them all, and writes the device's
+configuration, so the firmware and the compiler can't disagree.
+
+```sh
+cargo install --git https://github.com/hansbinderup/jet jet-cli   # or: nix profile install github:hansbinderup/jet
+
+jet-cli compile shipping.jet.json      # one rule: writes shipping.jetb
+jet-cli validate                       # every rule in jet.target.json, for that device
+jet-cli build                          # every rule in jet.target.json, to bytecode
+jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
+```
+
+The [jet-cli guide](docs/tools/jet-cli.md) has every command, the target file
+and a CI step.
 
 ## Try it in your browser
 
