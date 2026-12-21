@@ -435,7 +435,9 @@ parsing or type checking anything. The JSON program stays the source; there
 is no way back from bytecode to JSON. Compiling is optional: a runtime that
 offers it does so behind an option (`to_bytecode` in Rust, with the crate's
 `bytecode` feature, and `jet-cli compile`, built on it; `toBytecode` in
-JavaScript, in its own module; micro-jet's own `microjet_compile`).
+JavaScript and `to_bytecode` in Python, each in its own module;
+`jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#,
+in its own file; micro-jet's own `microjet_compile`).
 
 A compiler must produce bytecode that micro-jet loads and that gives the same
 outputs as the JSON program, for every conformance case. It need not produce
