@@ -10,16 +10,15 @@
     in
     {
       packages = forAll (pkgs: rec {
-        jet-cli = pkgs.stdenv.mkDerivation {
+        jet-cli = pkgs.rustPlatform.buildRustPackage {
           pname = "jet-cli";
           version = nixpkgs.lib.removeSuffix "\n" (builtins.readFile ./version.txt);
           src = ./.;
-          nativeBuildInputs = [ pkgs.cmake pkgs.python3 ];
-          # microjet.h is generated from the spec and langs/c-micro, then built into the tool.
-          preConfigure = ''
-            python3 generator/generate.py c-micro
-            cmakeDir=$PWD/tools/jet-cli
-          '';
+          cargoRoot = "tools/jet-cli";
+          buildAndTestSubdir = "tools/jet-cli";
+          cargoLock.lockFile = ./tools/jet-cli/Cargo.lock;
+          # build.rs generates the Rust runtime from the spec and langs/rust.
+          nativeBuildInputs = [ pkgs.python3 ];
           meta = {
             description = "The Jet command line tool: compile Jet rules to micro-jet bytecode";
             homepage = "https://github.com/hansbinderup/jet";

@@ -9,3 +9,4 @@ target/
 Cargo.lock
 _site/
 result
+!tools/jet-cli/Cargo.lock

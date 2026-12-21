@@ -1,0 +1,24 @@
+# jet-cli: the Jet command line tool, on the Rust runtime.
+#
+#     cargo install --path tools/jet-cli        (needs python3: build.rs generates the runtime)
+#     cargo run --manifest-path tools/jet-cli/Cargo.toml -- compile rule.jet.json
+[package]
+name = "jet-cli"
+# The version printed by --version is version.txt's (see build.rs), so releases bump nothing here.
+version = "0.0.0"
+edition = "2021"
+description = "The Jet command line tool: compile rules to micro-jet bytecode"
+license = "MIT"
+repository = "https://github.com/hansbinderup/jet"
+publish = false
+
+[features]
+default = ["bytecode"]
+# The runtime's to_bytecode().
+bytecode = []
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+
+[workspace]
