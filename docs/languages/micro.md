@@ -231,10 +231,25 @@ the same space.
 How big the buffer needs to be depends on the rule and its inputs. Load your
 rules on a desktop first: `microjet_program_size` (`Program::size()`) says how
 many bytes the program keeps, and `microjet_run_size` (`Program::run_size()`)
-the least a run needs before any lists or strings; loading itself needs a
-little more than the program while it works. Then leave room for the largest
-lists and strings you expect. A buffer that is too small is never a crash:
-loading or evaluating returns `MICROJET_ERR_NO_MEMORY`.
+the least a run needs before any lists or strings. Loading needs about two and
+a half times the program while it works, since it parses and checks one step
+at a time. Then leave room for the largest lists and strings you expect. A
+buffer that is too small is never a crash: loading or evaluating returns
+`MICROJET_ERR_NO_MEMORY`.
+
+For the rules in [`bench/cases`](../../bench/cases) on a 64-bit desktop (a
+32-bit microcontroller needs less, since its pointers are half the size):
+
+| Rule | Program | Buffer to load it | Arena to evaluate it |
+|---|---:|---:|---:|
+| `shipping`: 4 steps | 726 B | 1.8 KB | 0.4 KB |
+| `checkout`: 13 steps over 12 cart lines | 1.5 KB | 3.6 KB | 1.2 KB |
+| `orders-10k`: 7 steps over 10,000 orders | 1.0 KB | 2.4 KB | 830 KB (625 KB of it the inputs) |
+
+A step that ends in a bool, int or double gives back the lists and strings it
+made on the way, and one that ends in a string or a list of numbers keeps only
+that. So a run needs room for its inputs, the lists and strings that steps
+keep, and the most that one step makes at a time.
 
 A run can live as long as the program and be evaluated again and again.
 Setting an input discards the last evaluation's outputs and the space they
@@ -422,14 +437,28 @@ them.
 ## Size
 
 CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
-flash its own code takes (`scripts/micro-size.sh`). At this release:
+flash its own code takes, and the stack below (`scripts/micro-size.sh`). At
+this release:
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---|---|---|---|
-| Cortex-M0+ | 68 KB | 56 KB | 37 KB | 34 KB |
-| Cortex-M4F | 70 KB | 58 KB | 39 KB | 35 KB |
-| RISC-V rv32imc (ESP32-C3) | 76 KB | 63 KB | 43 KB | 39 KB |
+| Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
+| Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
+| RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
 Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
 which most firmware links already. It has no static data: all the RAM it uses
 is the buffers you pass in, or what it takes from your pool.
+
+Nothing in micro-jet recurses, so its stack has a fixed worst case, which CI
+adds up from the compiler's frame sizes. With the full preset:
+
+| Target | Load | Set inputs as JSON | Evaluate | Get outputs as JSON |
+|---|---:|---:|---:|---:|
+| Cortex-M0+ | 1.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M4F | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+
+Add what your C library's `snprintf` and `strtod` take; loading calls
+`vsnprintf` only to write a problem's message. Evaluating is deepest when a
+rule calls a host function, whose own stack comes on top.

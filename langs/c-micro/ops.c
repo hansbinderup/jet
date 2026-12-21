@@ -464,6 +464,7 @@ static int microjet__before(microjet__val a, microjet__val b, int order) {
 /* Stable sort of keys[1..n] (and items[1..n] alongside, if not NULL): a bottom-up merge sort,
  * no recursion, with scratch space from the arena. Returns 0, or -1 when the arena is full. */
 static int microjet__sort(microjet__vm* vm, microjet__val* keys, microjet__val* items, int64_t n, int order) {
+    microjet__arena before = vm->heap; /* the scratch space goes back at the end */
     microjet__val *tk = microjet__list_new(vm, n), *ti = items ? microjet__list_new(vm, n) : NULL;
     int64_t width, lo;
     if (!tk || (items && !ti)) return -1;
@@ -482,6 +483,8 @@ static int microjet__sort(microjet__vm* vm, microjet__val* keys, microjet__val* 
         memcpy(keys + 1, tk + 1, (size_t)n * sizeof(microjet__val));
         if (items) memcpy(items + 1, ti + 1, (size_t)n * sizeof(microjet__val));
     }
+    microjet__drop(&vm->heap, MICROJET__CHUNK(before));
+    vm->heap.used = before.used;
     return 0;
 }
 #endif
@@ -516,6 +519,8 @@ static microjet__val microjet__unique(microjet__vm* vm, const microjet__val* xs,
         if (!seen) out[++n] = xs[k];
     }
     out[0].i = n;
+    if ((unsigned char*)(out + 1 + MICROJET__LEN(xs)) == vm->heap.base + vm->heap.used) /* the room it didn't use goes back */
+        vm->heap.used = (size_t)((unsigned char*)(out + 1 + n) - vm->heap.base);
     return MICROJET__L(out);
 }
 #endif
