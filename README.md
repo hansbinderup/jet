@@ -156,6 +156,7 @@ a server.
 | **Memory** | the language's own heap | no malloc: one buffer you own, or a pool you choose |
 | **Language** | all of Jet | all of Jet except the `json` type; leave out more to save flash |
 | **Inputs and outputs** | JSON | JSON, or typed setters and getters with no parsing at all |
+| **Loads rules as** | JSON | JSON, or [bytecode](docs/languages/bytecode.md) compiled ahead of time: no parser on the device |
 | **Fits in** | a package from your language's registry | 16 to 84 KB of flash, a Zephyr module configured with Kconfig |
 
 A rule that needs something a build leaves out fails to load with the code
@@ -176,6 +177,15 @@ if (microjet_eval(&run) == MICROJET_OK) {
     int64_t fan;
     microjet_get_int(&run, microjet_output_index(&prog, "fan"), &fan);
 }
+```
+
+Rules can also ship as bytecode: compile them on your server with
+`to_bytecode` in any runtime, or with the `jet-cli` command line tool, and the
+device loads them without parsing or type checking, 50 to 150 times faster,
+in a build that needs half the flash. See [Bytecode](docs/languages/bytecode.md).
+
+```sh
+jet-cli compile shipping.jet.json        # writes shipping.jetb, for microjet_load_bytecode
 ```
 
 Install it as a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), as the CMake
