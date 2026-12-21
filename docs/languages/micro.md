@@ -462,6 +462,41 @@ functions passed to `microjet_compile_with`). The device passes its own to
 `microjet_load_bytecode_with`, and loading fails with `invalid_function` if
 one the rule calls is missing or has another signature.
 
+### A target file
+
+Describe the device once, in `jet.target.json` next to your rules: its
+preset and features, the host functions it registers, and the rules to build
+for it ([schema](../../tools/jet-cli/target.schema.json)):
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
+  "preset": "numeric",
+  "features": { "error_strings": false },
+  "functions": { "read_sensor": "int -> double" },
+  "rules": ["rules/*.jet.json"],
+  "out": "build/rules"
+}
+```
+
+Then, in that folder:
+
+```sh
+jet-cli validate        # every rule: problems, and whether this device can run it
+jet-cli build           # every rule to build/rules/<name>.jetb
+jet-cli config-header > jet_config.h        # the device's MICROJET_* flags
+jet-cli config-header --kconfig >> prj.conf # or as Zephyr Kconfig
+```
+
+A rule that needs a feature the device leaves out fails in `validate` and
+`build`, naming the feature, so the device never gets bytecode it would
+refuse. Build micro-jet with `-DMICROJET_CONFIG_HEADER='"jet_config.h"'` (or
+put the defines before `#include "microjet.h"`), and the firmware and the
+compiler can't disagree. `features` lists only what differs from the preset;
+every target file's device loads bytecode, so `bytecode` is on unless you
+turn it off. `jet-cli compile rule.jet.json --target jet.target.json`
+compiles a single rule for the device.
+
 ## Features
 
 Each feature can be left out to save flash. Pick a preset, then turn single
