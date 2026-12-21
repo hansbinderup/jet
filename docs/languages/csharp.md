@@ -122,6 +122,36 @@ the rules as a `json` input.
 Arguments read like parsed JSON, so `(double)a[0]` works for a `double`
 parameter even when the rule passed an int such as `3`.
 
+## Compiling rules for micro-jet
+
+`JetBytecode.ToBytecode`, in a file of its own (`JetBytecode.cs`, part of the
+NuGet package), compiles a program to [micro-jet](micro.md#bytecode)
+bytecode, so a server in .NET can send devices rules they load without parsing
+or type checking (format in [SPEC.md](../../SPEC.md#10-bytecode-optional)).
+If you copy `Jet.cs` by hand, leave `JetBytecode.cs` out of an app that only
+evaluates rules.
+
+```csharp
+using Jet;
+
+byte[] bytes = JetBytecode.ToBytecode(rulesJson); // load it on the device with microjet_load_bytecode
+```
+
+Pass the JSON text, so the bytecode records its hash. A rule that calls host
+functions needs them passed as the devices register them, with the same
+signatures: `JetBytecode.ToBytecode(rulesJson, functions)` (they are never
+called).
+
+It throws `JetException` like loading for a program with problems, and with
+the code `unsupported` for one micro-jet can't run, such as one with a `json`
+value. `JetBytecode.ToBytecode(rulesJson, target: JetTarget.Numeric)` compiles
+for a micro-jet built with fewer features (a preset, or a `JetTarget` with
+`Doubles`, `Strings`, `Lists`, `Dates` and `HostFunctions`), and throws
+`unsupported`, naming the feature, for a rule that needs one the device leaves
+out. Compile for the micro-jet release your devices run: they refuse bytecode
+from another release. The output is the same, byte for byte, as the other
+runtimes'.
+
 ## Types at the boundary
 
 | Jet | JSON in | .NET out |

@@ -1,0 +1,551 @@
+@@NOTICE@@
+//
+// Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for a server
+// that sends rules to devices running micro-jet. A file of its own next to Jet.cs: leave it out
+// of an app that only evaluates rules.
+//
+//   using Jet;
+//   byte[] bytes = JetBytecode.ToBytecode(rulesJson, target: JetTarget.Numeric);
+#nullable enable
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text;
+
+namespace Jet;
+
+/// <summary>
+/// The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or overrides.
+/// <see cref="JetBytecode.ToBytecode"/> refuses a rule that needs a feature the target leaves out, so the
+/// device never gets bytecode it would refuse.
+/// </summary>
+/// <param name="Doubles">MICROJET_DOUBLES: double values.</param>
+/// <param name="Strings">MICROJET_STRINGS: string values.</param>
+/// <param name="Lists">MICROJET_LISTS: list values.</param>
+/// <param name="Dates">MICROJET_DATES: the date methods.</param>
+/// <param name="HostFunctions">MICROJET_HOST_FUNCTIONS: functions the device registers.</param>
+public sealed record JetTarget(bool Doubles = true, bool Strings = true, bool Lists = true, bool Dates = true, bool HostFunctions = true)
+{
+    /// <summary>MICROJET_PRESET_FULL: everything.</summary>
+    public static readonly JetTarget Full = new();
+    /// <summary>MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions.</summary>
+    public static readonly JetTarget Numeric = new(Strings: false, Dates: false);
+    /// <summary>MICROJET_PRESET_MINIMAL: bool, int and records.</summary>
+    public static readonly JetTarget Minimal = new(false, false, false, false, false);
+}
+
+/// <summary>Compiles Jet programs to micro-jet bytecode.</summary>
+public static class JetBytecode
+{
+    /// <summary>
+    /// Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as instructions for
+    /// micro-jet's stack machine. A device running micro-jet loads the result with microjet_load_bytecode
+    /// without parsing or type checking anything.
+    /// </summary>
+    /// <param name="source">The program's JSON text: its hash goes into the bytecode.</param>
+    /// <param name="functions">The host functions the devices register, with the same signatures; never called.</param>
+    /// <param name="target">The device's features, such as <see cref="JetTarget.Numeric"/> (default <see cref="JetTarget.Full"/>).</param>
+    /// <exception cref="JetException">The program doesn't load, or (code "unsupported") the target can't run it:
+    /// a <c>json</c> value, an operator or method micro-jet leaves out, a feature the target leaves out, or a rule
+    /// too large for 16-bit code offsets.</exception>
+    public static byte[] ToBytecode(string source, IReadOnlyDictionary<string, JetFunction>? functions = null, JetTarget? target = null)
+    {
+        var program = new JetProgram(source, functions);
+        try
+        {
+            return Write(program.Loaded, functions ?? new Dictionary<string, JetFunction>(), target ?? JetTarget.Full, SourceHash(source));
+        }
+        catch (UnsupportedException e)
+        {
+            throw new JetException(e.Message, null, "unsupported");
+        }
+    }
+
+    sealed class UnsupportedException : Exception
+    {
+        public UnsupportedException(string message) : base(message) { }
+    }
+
+    // micro-jet's overloads as its bytecode numbers them: op -> number, signature, whether the result type
+    // joins the arguments', and the micro-jet features it needs.
+    static readonly Dictionary<Op, (int Id, string Sig, bool Joins, int Features)> MicroOps = new()
+    {
+@@MICRO_OPS@@
+    };
+    const uint MicroOpsHash = @@MICRO_OPS_HASH@@;
+
+    const byte Format = 1;
+    const uint List1 = 0x10000, NoType = 0xFFFFFFFF, FirstRecord = 5;
+    const uint TBool = 1, TInt = 2, TDouble = 3, TString = 4;
+    // Instructions: one byte, then operands.
+    const byte RET = 0, TRUE = 1, FALSE = 2, CONST_I = 3, CONST_D = 4, LOAD = 5, STORE = 6, JUMP = 7, JUMP_IF_FALSE = 8,
+        AND = 9, OR = 10, TO_DOUBLE = 11, CALL = 12, NOP = 13, FIELD = 14, FIELD_REF = 15, LIST = 16, ITER_BEGIN = 17,
+        ITER_NEXT = 18, ITER_STEP = 19, ITER_END = 20, CONST_S = 21, HOST = 22, STORE_FREE = 23, STORE_MOVE = 24;
+    const byte OrderDouble = 0, OrderInt = 1, OrderString = 2, MoveString = 0, MoveList = 1;
+    static readonly Dictionary<Op, int> IterKinds = new()
+    {
+        [Op.map] = 0, [Op.filter] = 1, [Op.all] = 2, [Op.any] = 3, [Op.count] = 4, [Op.sort_by] = 5,
+    };
+    // The target's features, as MicroOps' masks number them.
+    static readonly (string Name, string Flag)[] Features = { ("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES") };
+
+    /// <summary>FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash.</summary>
+    static ulong SourceHash(string text)
+    {
+        ulong h = 0xcbf29ce484222325;
+        foreach (byte b in Encoding.UTF8.GetBytes(text)) h = unchecked((h ^ b) * 0x100000001b3);
+        return h;
+    }
+
+    /// <summary>CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file.</summary>
+    static uint Crc32(List<byte> bytes)
+    {
+        uint c = 0xFFFFFFFF;
+        foreach (byte b in bytes)
+        {
+            c ^= b;
+            for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        }
+        return ~c;
+    }
+
+    static uint Depth(uint t) => t / List1;
+    static uint Base(uint t) => t % List1;
+    static bool Widens(uint from, uint to) => from != NoType && to != NoType && Base(from) == TInt && Base(to) == TDouble;
+
+    /// <summary>The features a value of type <paramref name="t"/> needs, as a mask.</summary>
+    static int TypeNeeds(uint t) =>
+        t == NoType ? 0 : (Base(t) == TDouble ? 1 : 0) | (Base(t) == TString ? 2 : 0) | (Depth(t) > 0 ? 4 : 0);
+
+    /// <summary>Throws naming the first feature in <paramref name="needs"/> the target leaves out.</summary>
+    static void Need(int have, int needs)
+    {
+        for (int k = 0; k < Features.Length; k++)
+            if ((needs & ~have & (1 << k)) != 0)
+                throw new UnsupportedException($"the target has no {Features[k].Name} (MICROJET_{Features[k].Flag}), which this rule needs");
+    }
+
+    sealed class Rec
+    {
+        public List<(string Name, uint Type)> Fields = new();
+        public List<int> Offsets = new();
+        public List<uint> Flat = new();
+        public int Height = 1;
+    }
+
+    sealed class Types
+    {
+        public readonly List<string> Names;
+        public readonly List<Rec> Recs = new();
+        public Types(List<string> names) { Names = names; }
+
+        /// <summary>A type's number: bool 1, int 2, double 3, string 4, records from 5 in declaration order, plus
+        /// 0x10000 for each list around it; "?" (the item of an empty list) is 0.</summary>
+        public uint Of(string type)
+        {
+            string s = type;
+            uint lists = 0;
+            while (s.StartsWith("list<", StringComparison.Ordinal) && s.EndsWith(">", StringComparison.Ordinal))
+            {
+                s = s.Substring(5, s.Length - 6);
+                lists++;
+            }
+            uint b;
+            switch (s)
+            {
+                case "?": b = 0; break;
+                case "bool": b = TBool; break;
+                case "int": b = TInt; break;
+                case "double": b = TDouble; break;
+                case "string": b = TString; break;
+                default:
+                    int i = Names.IndexOf(s);
+                    if (i < 0) throw new UnsupportedException($"micro-jet does not support the type '{s}'");
+                    b = FirstRecord + (uint)i;
+                    break;
+            }
+            return b + lists * List1;
+        }
+
+        public bool IsRecord(uint t) => Depth(t) == 0 && Base(t) >= FirstRecord;
+        public Rec RecOf(uint t) => Recs[(int)(Base(t) - FirstRecord)];
+        public int HeightOf(uint t) => (int)Depth(t) + (Base(t) >= FirstRecord ? RecOf(t).Height : 0);
+    }
+
+    /// <summary>Lays the records out as micro-jet does: a record's fields in declaration order, one cell each,
+    /// except that a record field takes the cells of that record inline.</summary>
+    static Types Layout(Dictionary<string, List<Field>> records)
+    {
+        var types = new Types(records.Keys.ToList());
+        foreach (var fields in records.Values)
+            types.Recs.Add(new Rec { Fields = fields.Select(f => (f.Name, types.Of(f.Type))).ToList() });
+        // Sizes in dependency order: a record only holds records that don't hold it.
+        var done = new bool[types.Recs.Count];
+        while (done.Contains(false))
+        {
+            bool progress = false;
+            for (int k = 0; k < types.Recs.Count; k++)
+            {
+                if (done[k]) continue;
+                var r = types.Recs[k];
+                if (!r.Fields.All(f => !types.IsRecord(f.Type) || done[Base(f.Type) - FirstRecord])) continue;
+                r.Offsets.Clear();
+                r.Flat.Clear();
+                foreach (var (_, t) in r.Fields)
+                {
+                    r.Offsets.Add(r.Flat.Count);
+                    if (types.IsRecord(t)) r.Flat.AddRange(types.RecOf(t).Flat);
+                    else r.Flat.Add(t);
+                }
+                if (r.Flat.Count > 0xFFFF) throw new UnsupportedException("micro-jet does not support records this large");
+                done[k] = progress = true;
+            }
+            if (!progress) throw new UnsupportedException("record cycle");
+        }
+        // How deep each record's data can nest, lists included, capped at the depth limit.
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            foreach (var r in types.Recs)
+                foreach (var (_, t) in r.Fields)
+                {
+                    int h = Math.Min(1 + types.HeightOf(t), Lang.MaxDepth);
+                    if (h > r.Height) { r.Height = h; changed = true; }
+                }
+        }
+        return types;
+    }
+
+    /// <summary>Parameter <paramref name="i"/> of a signature such as "list&lt;T&gt;, int -&gt; T" as a type
+    /// number; NoType for a type variable or a lambda.</summary>
+    static uint ParamType(Types types, string sig, int i)
+    {
+        string ps = sig.Substring(0, sig.LastIndexOf("->", StringComparison.Ordinal));
+        int depth = 0, start = 0, k = 0;
+        for (int j = 0; j <= ps.Length; j++)
+        {
+            char c = j == ps.Length ? ',' : ps[j];
+            if (c == '<') depth++;
+            else if (c == '>') depth--;
+            else if (c == ',' && depth == 0)
+            {
+                if (k == i)
+                {
+                    try { return types.Of(ps.Substring(start, j - start).Trim()); }
+                    catch (UnsupportedException) { return NoType; }
+                }
+                k++;
+                start = j + 1;
+            }
+        }
+        return NoType;
+    }
+
+    sealed class Gen
+    {
+        readonly Types _types;
+        readonly int _have;
+        readonly JetTarget _target;
+        readonly IReadOnlyDictionary<string, JetFunction> _functions;
+        readonly ICollection<string> _records;
+        readonly int _firstLambda;
+        public readonly List<byte> Code = new();
+        public int Height, MaxHeight, Lambdas;
+        public readonly List<(string Name, string Sig, List<uint> Params, uint Ret)> Hosts = new();
+
+        public Gen(Types types, int have, JetTarget target, IReadOnlyDictionary<string, JetFunction> functions, ICollection<string> records, int firstLambda)
+        {
+            _types = types;
+            _have = have;
+            _target = target;
+            _functions = functions;
+            _records = records;
+            _firstLambda = firstLambda;
+        }
+
+        public void Grow(int by) { Height += by; MaxHeight = Math.Max(MaxHeight, Height); }
+        public void Put(params int[] bytes) { foreach (int b in bytes) Code.Add((byte)(b & 0xFF)); }
+        public void U16(byte ins, int v)
+        {
+            if (v > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+            Put(ins, v, v >> 8);
+        }
+        void Patch(int at, int v) { Code[at] = (byte)(v & 0xFF); Code[at + 1] = (byte)((v >> 8) & 0xFF); }
+        void Le64(long v) { for (int i = 0; i < 8; i++) Code.Add((byte)(v >> (8 * i))); }
+
+        /// <summary>Converts the value <paramref name="offset"/> places below the top of the stack.</summary>
+        public void Widen(uint from, uint to, int offset)
+        {
+            if (Widens(from, to)) Put(TO_DOUBLE, offset, offset >> 8, (int)Depth(from));
+        }
+
+        /// <summary>A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it.</summary>
+        void Str(string s)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(s);
+            int blob = (Code.Count + 5 + 7) & ~7;
+            int next = blob + 8 + b.Length + 1;
+            if (next > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+            Put(CONST_S, blob, blob >> 8, next, next >> 8);
+            while (Code.Count < blob) Code.Add(0);
+            Le64(b.Length);
+            Code.AddRange(b);
+            Code.Add(0);
+        }
+
+        /// <summary>Writes the code of one checked expression; returns its type.</summary>
+        public uint Expr(TNode n)
+        {
+            uint t = _types.Of(n.T);
+            Need(_have, TypeNeeds(t));
+            switch (n.K)
+            {
+                case NodeKind.Lit:
+                    if (n.T == "bool") Put((bool)n.V! ? TRUE : FALSE);
+                    else if (n.T == "int") { Put(CONST_I); Le64(Convert.ToInt64(n.V, System.Globalization.CultureInfo.InvariantCulture)); }
+                    else if (n.T == "double") { Put(CONST_D); Le64(BitConverter.DoubleToInt64Bits(Convert.ToDouble(n.V, System.Globalization.CultureInfo.InvariantCulture))); }
+                    else if (n.T == "string") Str((string)n.V!);
+                    else throw new UnsupportedException("micro-jet does not support this literal");
+                    Grow(1);
+                    break;
+                case NodeKind.List:
+                {
+                    uint el = Depth(t) > 0 ? t - List1 : 0;
+                    var ts = n.Args.Select(Expr).ToList();
+                    for (int j = 0; j < ts.Count; j++) Widen(ts[j], el, ts.Count - 1 - j);
+                    U16(LIST, ts.Count);
+                    Grow(1 - ts.Count);
+                    break;
+                }
+                case NodeKind.Global:
+                    U16(LOAD, n.Slot);
+                    Grow(1);
+                    break;
+                case NodeKind.Local:
+                    Lambdas = Math.Max(Lambdas, n.Slot + 1);
+                    U16(LOAD, _firstLambda + n.Slot);
+                    Grow(1);
+                    break;
+                case NodeKind.Field:
+                {
+                    var rec = _types.RecOf(Expr(n.Obj!));
+                    int i = rec.Fields.FindIndex(f => f.Name == n.Name);
+                    U16(_types.IsRecord(rec.Fields[i].Type) ? FIELD_REF : FIELD, rec.Offsets[i]);
+                    break;
+                }
+                case NodeKind.Cond:
+                {
+                    Expr(n.C!);
+                    int jf = Code.Count;
+                    U16(JUMP_IF_FALSE, 0);
+                    Grow(-1);
+                    int h = Height;
+                    uint xt = Expr(n.A!);
+                    // room to convert the then-branch, if the else-branch says so
+                    int reserve = Code.Count;
+                    Put(NOP, NOP, NOP, NOP);
+                    int j = Code.Count;
+                    U16(JUMP, 0);
+                    Patch(jf + 1, Code.Count);
+                    Height = h;
+                    uint yt = Expr(n.B!);
+                    if (Widens(xt, t))
+                    {
+                        Code[reserve] = TO_DOUBLE;
+                        Code[reserve + 1] = 0;
+                        Code[reserve + 2] = 0;
+                        Code[reserve + 3] = (byte)Depth(xt);
+                    }
+                    Widen(yt, t, 0);
+                    Patch(j + 1, Code.Count);
+                    break;
+                }
+                case NodeKind.Op: EmitOp(n.Op, n.Args, t); break;
+                case NodeKind.Custom: EmitHost(n); break;
+                default: throw new UnsupportedException($"micro-jet does not support this {n.K}");
+            }
+            return t;
+        }
+
+        void EmitOp(Op op, List<TNode> args, uint t)
+        {
+            if (op == Op.logical_and || op == Op.logical_or)
+            {
+                // && and ||: skip the right side when the left decides
+                Expr(args[0]);
+                int at = Code.Count;
+                U16(op == Op.logical_and ? AND : OR, 0);
+                Grow(-1);
+                Expr(args[1]);
+                Patch(at + 1, Code.Count);
+                return;
+            }
+            if (!MicroOps.TryGetValue(op, out var micro)) throw new UnsupportedException($"micro-jet does not support '{op}'");
+            Need(_have, micro.Features);
+            if (args.Count > 1 && args[1].K == NodeKind.Lambda)
+            {
+                // A lambda call is a loop over the list (SPEC.md, Bytecode).
+                var lambda = args[1];
+                if (!IterKinds.TryGetValue(op, out int it)) throw new UnsupportedException($"micro-jet does not support '{op}'");
+                Expr(args[0]);
+                Put(ITER_BEGIN, it);
+                Grow(2);
+                Lambdas = Math.Max(Lambdas, lambda.Slot + 1);
+                int top = Code.Count;
+                U16(ITER_NEXT, _firstLambda + lambda.Slot);
+                Put(0, 0);
+                uint bt = Expr(lambda.Body!);
+                Put(ITER_STEP, it, top, top >> 8);
+                Grow(-1);
+                Patch(top + 3, Code.Count);
+                int order = Base(bt) == TInt ? OrderInt : Base(bt) == TString ? OrderString : OrderDouble;
+                Put(ITER_END, it, order);
+                Grow(-2);
+                return;
+            }
+            var ts = args.Select(Expr).ToList();
+            for (int k = 0; k < ts.Count; k++)
+                Widen(ts[k], micro.Joins ? t : ParamType(_types, micro.Sig, k), ts.Count - 1 - k);
+            Put(CALL, micro.Id, micro.Id >> 8, ts.Count);
+            Grow(1 - ts.Count);
+        }
+
+        void EmitHost(TNode n)
+        {
+            if (!_target.HostFunctions)
+                throw new UnsupportedException($"the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{n.Name}'");
+            int index = Hosts.FindIndex(h => h.Name == n.Name);
+            if (index < 0)
+            {
+                string sig = _functions[n.Name!].Signature;
+                var (ps, ret) = Loader.ParseCustomSig(n.Name!, sig, _records);
+                var parameters = ps.Select(_types.Of).ToList();
+                uint rt = _types.Of(ret);
+                foreach (uint x in parameters.Append(rt)) Need(_have, TypeNeeds(x));
+                Hosts.Add((n.Name!, sig, parameters, rt));
+                index = Hosts.Count - 1;
+            }
+            var ts = n.Args.Select(Expr).ToList();
+            for (int k = 0; k < ts.Count; k++) Widen(ts[k], Hosts[index].Params[k], ts.Count - 1 - k);
+            Put(HOST, index, index >> 8, ts.Count);
+            Grow(1 - ts.Count);
+        }
+    }
+
+    static byte[] Write(Loaded program, IReadOnlyDictionary<string, JetFunction> functions, JetTarget target, ulong hash)
+    {
+        var types = Layout(program.Records);
+        int have = (target.Doubles ? 1 : 0) | (target.Strings ? 2 : 0) | (target.Lists ? 4 : 0) | (target.Dates ? 8 : 0);
+        foreach (var r in types.Recs)
+            foreach (var (_, t) in r.Fields) Need(have, TypeNeeds(t));
+        int nInputs = program.Inputs.Count, nSteps = program.Steps.Count;
+        var g = new Gen(types, have, target, functions, program.Records.Keys, nInputs + nSteps);
+
+        // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+        var inputs = new List<(string Name, uint T, int Slot, uint DefaultPc)>();
+        for (int slot = 0; slot < nInputs; slot++)
+        {
+            var inp = program.Inputs[slot];
+            uint t = types.Of(inp.Type);
+            Need(have, TypeNeeds(t));
+            uint defaultPc = NoType;
+            if (inp.Fallback != null)
+            {
+                defaultPc = (uint)g.Code.Count;
+                g.Height = 0;
+                g.Widen(g.Expr(inp.Fallback), t, 0);
+                g.U16(STORE, slot);
+                g.Put(RET);
+            }
+            inputs.Add((inp.Name, t, slot, defaultPc));
+        }
+        int mainPc = g.Code.Count;
+        g.Height = 0;
+        var stepTypes = new List<uint>();
+        for (int j = 0; j < nSteps; j++)
+        {
+            uint t = g.Expr(program.Steps[j]);
+            if (Depth(t) > 0 && Base(t) == 0) throw new UnsupportedException("cannot infer the element type of '[]' here");
+            // A step that ends in a bool, int or double holds no memory, so what it made on the way can go;
+            // one that ends in a string or a list of those is one block, moved down.
+            uint kind = Depth(t) == 1 ? Base(t - List1) : Base(t);
+            bool scalar = kind >= TBool && kind <= TDouble && Depth(t) <= 1;
+            int slot = nInputs + j;
+            if (Depth(t) == 0 && scalar) g.U16(STORE_FREE, slot);
+            else if ((Depth(t) == 0 && kind == TString) || (Depth(t) == 1 && scalar))
+            {
+                g.U16(STORE_MOVE, slot);
+                g.Put(Depth(t) > 0 ? MoveList : MoveString);
+            }
+            else g.U16(STORE, slot);
+            g.Height = 0;
+            stepTypes.Add(t);
+        }
+        g.Put(RET);
+        if (g.Code.Count > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+        int nSlots = nInputs + nSteps + g.Lambdas;
+        if (nSlots > 0xFFFF || g.MaxHeight > 0xFFFF || types.Recs.Count > 0xFFFF || nInputs > 0xFFFF || program.Outputs.Count > 0xFFFF)
+            throw new UnsupportedException("this rule is too large for bytecode");
+
+        var out_ = new List<byte>();
+        void U(ulong v, int n) { for (int i = 0; i < n; i++) out_.Add((byte)(v >> (8 * i))); }
+        void S(string text)
+        {
+            byte[] b = Encoding.UTF8.GetBytes(text);
+            U((ulong)b.Length, 2);
+            out_.AddRange(b);
+        }
+        out_.AddRange(Encoding.ASCII.GetBytes("JETB"));
+        U(Format, 1);
+        U(0, 1);  // the code's address mod 8 when compiled: string literals are aligned to it
+        U(0, 2);
+        U(MicroOpsHash, 4);
+        U(hash, 8);
+        byte[] version = Encoding.UTF8.GetBytes(JetProgram.Version);
+        U((ulong)version.Length, 1);
+        out_.AddRange(version);
+        foreach (int v in new[] { types.Recs.Count, nInputs, program.Outputs.Count, nSlots, g.MaxHeight }) U((ulong)v, 2);
+        U((ulong)mainPc, 4);
+        U((ulong)g.Code.Count, 4);
+        for (int k = 0; k < types.Recs.Count; k++)
+        {
+            var r = types.Recs[k];
+            S(types.Names[k]);
+            U((ulong)r.Fields.Count, 2);
+            U((ulong)r.Flat.Count, 2);
+            U((ulong)r.Height, 1);
+            for (int i = 0; i < r.Fields.Count; i++)
+            {
+                S(r.Fields[i].Name);
+                U(r.Fields[i].Type, 4);
+                U((ulong)r.Offsets[i], 2);
+            }
+            foreach (uint t in r.Flat) U(t, 4);
+        }
+        foreach (var inp in inputs)
+        {
+            S(inp.Name);
+            U(inp.T, 4);
+            U((ulong)inp.Slot, 2);
+            U(inp.DefaultPc, 4);
+        }
+        foreach (var o in program.Outputs)
+        {
+            S(o.Name);
+            U(o.Slot < nInputs ? inputs[o.Slot].T : stepTypes[o.Slot - nInputs], 4);
+            U((ulong)o.Slot, 2);
+        }
+        U((ulong)g.Hosts.Count, 2);
+        foreach (var (name, sig, ps, ret) in g.Hosts)
+        {
+            S(name);
+            S(sig);
+            U((ulong)ps.Count, 1);
+            foreach (uint p in ps) U(p, 4);
+            U(ret, 4);
+        }
+        out_.AddRange(g.Code);
+        U(Crc32(out_), 4);
+        return out_.ToArray();
+    }
+}
