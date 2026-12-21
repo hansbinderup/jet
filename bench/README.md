@@ -13,20 +13,24 @@ python3 bench/report.py compare build/bench-base build/bench   # change between 
 
 A runtime whose tools aren't installed is skipped.
 
-## The chart in the main README
+## The charts in the main README
 
-The [Performance](../README.md#performance) section of the main README and
-its chart, [`docs/assets/benchmarks.svg`](../docs/assets/benchmarks.svg), are
-generated from a run. After a change that moves the numbers, run every
-runtime on one machine and regenerate both:
+The main README has two overviews, generated from one run: the Jet runtimes
+in [Performance](../README.md#performance), with
+[`docs/assets/benchmarks.svg`](../docs/assets/benchmarks.svg), and micro-jet
+in [micro-jet performance](../README.md#micro-jet-performance), with
+[`docs/assets/benchmarks-micro.svg`](../docs/assets/benchmarks-micro.svg).
+After a change that moves the numbers, run every runtime on one machine and
+regenerate them:
 
 ```sh
 npm run bench
 npm run bench:readme       # or: python3 bench/readme.py build/bench --machine "an M2 MacBook Air"
 ```
 
-Commit the SVG and README together. Only the part between
-`<!-- bench:start -->` and `<!-- bench:end -->` is rewritten.
+Commit the SVGs and README together. Only the parts between
+`<!-- bench:start -->` and `<!-- bench:end -->`, and between
+`<!-- bench-micro:start -->` and `<!-- bench-micro:end -->`, are rewritten.
 
 | Runtime | Harness | Needs |
 |---------|---------|-------|
