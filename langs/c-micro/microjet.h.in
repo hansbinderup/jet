@@ -3404,7 +3404,7 @@ static microjet_status microjet__load(microjet__ld* ld, const char* json, size_t
             st->deps[m] = d;
         }
     }
-    ld->max_height = 0;
+    /* max_height keeps the inputs' defaults: they run on the same stack */
     ld->out->main_pc = (uint32_t)ld->code_len;
     if (microjet__check_steps(ld)) return ld->status;
     if (microjet__emit1(ld, MICROJET__I_RET)) return ld->status;
