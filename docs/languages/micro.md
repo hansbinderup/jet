@@ -421,8 +421,9 @@ jet-cli compile shipping.jet.json        # writes shipping.jetb
 microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem);
 ```
 
-[Bytecode](bytecode.md) covers it all: compiling from each language and the
-command line, target files, loading, and the checksum and verifier.
+[Bytecode](bytecode.md) covers it all: compiling from each language, loading,
+and the checksum and verifier. [jet-cli](../tools/jet-cli.md) covers the
+command line and the target file that describes a device.
 
 ## Features
 

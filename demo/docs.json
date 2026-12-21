@@ -41,6 +41,12 @@
       ]
     },
     {
+      "title": "Tools",
+      "pages": [
+        { "id": "jet-cli", "file": "docs/tools/jet-cli.md", "label": "jet-cli" }
+      ]
+    },
+    {
       "title": "Project",
       "pages": [
         { "id": "changelog", "file": "CHANGELOG.md" },
