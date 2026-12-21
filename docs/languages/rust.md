@@ -145,11 +145,13 @@ cargo add jet-lang-runtime --features bytecode
 ```
 
 ```rust
-use jet_lang_runtime::{to_bytecode, Functions};
+use jet_lang_runtime::to_bytecode;
 
-let functions = Functions::new(); // the host functions the devices register, same signatures
-let bytes = to_bytecode(&source, &functions)?; // load on the device with microjet_load_bytecode
+let bytes = to_bytecode(&source)?; // load on the device with microjet_load_bytecode
 ```
+
+A rule that calls host functions needs them registered as the devices do,
+with the same signatures: `to_bytecode_with_functions(&source, &functions)`.
 
 It fails like loading for a program with problems, and with the code
 `unsupported` for one micro-jet can't run, such as one with a `json` value.

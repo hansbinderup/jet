@@ -7,7 +7,14 @@
 /// leaves out, or a rule too large for 16-bit code offsets. The functions are matched on the
 /// device by name and signature, so register them with the same signatures there.
 #[cfg(feature = "bytecode")]
-pub fn to_bytecode(source: &str, functions: &Functions) -> Result<Vec<u8>, JetError> {
+pub fn to_bytecode(source: &str) -> Result<Vec<u8>, JetError> {
+    to_bytecode_with_functions(source, &Functions::new())
+}
+
+/// `to_bytecode` for a program that calls host functions: register the ones the devices give,
+/// with the same signatures.
+#[cfg(feature = "bytecode")]
+pub fn to_bytecode_with_functions(source: &str, functions: &Functions) -> Result<Vec<u8>, JetError> {
     let program = Program::with_functions(source, functions)?;
     // Records are numbered in declaration order; the checked program keeps them by name.
     let value: Value = serde_json::from_str(source).map_err(|e| first_error(vec![json_problem(&e)]))?;
