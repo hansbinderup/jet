@@ -495,14 +495,33 @@ them.
 ## Size
 
 CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
-flash its own code takes, and the stack below (`scripts/micro-size.sh`). At
-this release:
+flash its own code takes, and the stack below (`scripts/micro-size.sh`). The
+size depends most on how the device loads rules. At this release:
 
-| Target | Full | Numeric | Minimal | Minimal without error strings | Minimal, bytecode only | Minimal, bytecode only, without error strings |
-|---|---|---|---|---|---|---|
-| Cortex-M0+ | 73 KB | 57 KB | 38 KB | 34 KB | 17 KB | 15 KB |
-| Cortex-M4F | 76 KB | 60 KB | 40 KB | 36 KB | 17 KB | 16 KB |
-| RISC-V rv32imc (ESP32-C3) | 82 KB | 65 KB | 44 KB | 39 KB | 19 KB | 17 KB |
+**Loads JSON** (`MICROJET_BYTECODE=0`). The device checks each rule itself, so
+a bad one fails with its path, line and column, and rules need no compile
+step.
+
+| Target | Full | Numeric | Minimal | Minimal without error strings |
+|---|---:|---:|---:|---:|
+| Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
+| Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
+| RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
+
+**Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
+stay on the server, so the build is about half the size, and rules load 50 to
+150 times faster in less than half the memory. Rules are checked when
+`jet-cli` compiles them, for the release the device runs.
+
+| Target | Full | Numeric | Minimal | Minimal without error strings |
+|---|---:|---:|---:|---:|
+| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
+| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
+| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
+
+**Loads both** costs about 7 KB more than JSON alone: 75, 64, 45 and 40 KB on
+a Cortex-M0+. That's the full preset's default; the other presets load JSON
+only unless you set `MICROJET_BYTECODE=1`.
 
 Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
 which most firmware links already. It has no static data: all the RAM it uses
@@ -511,11 +530,11 @@ is the buffers you pass in, or what it takes from your pool.
 Nothing in micro-jet recurses, so its stack has a fixed worst case, which CI
 adds up from the compiler's frame sizes. With the full preset:
 
-| Target | Load | Set inputs as JSON | Evaluate | Get outputs as JSON |
-|---|---:|---:|---:|---:|
-| Cortex-M0+ | 1.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| Cortex-M4F | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Target | Load JSON | Load bytecode | Set inputs as JSON | Evaluate | Get outputs as JSON |
+|---|---:|---:|---:|---:|---:|
+| Cortex-M0+ | 1.3 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M4F | 1.1 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 
 Add what your C library's `snprintf` and `strtod` take; loading calls
 `vsnprintf` only to write a problem's message. Evaluating is deepest when a
