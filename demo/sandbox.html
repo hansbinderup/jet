@@ -534,6 +534,17 @@
   .micro-card .for { margin: 0; font-size: 13px; color: var(--accent-hover); }
   .micro-card ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--fg-2); display: grid; gap: 2px; }
   .micro-card .more { margin-top: auto; font-size: 13px; color: var(--fg-muted); }
+  .bc-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-4); margin-bottom: var(--space-3); }
+  .bc-bar .select { min-width: 220px; }
+  .bc-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--space-4); margin-bottom: var(--space-4); }
+  .bc-grid .panel { height: 460px; }
+  .bc-grid .editor { min-height: 0; }
+  .bc-out { flex: 1; overflow: auto; padding: var(--space-3) var(--space-4); background: var(--bg); display: flex; flex-direction: column; gap: var(--space-3); }
+  .bc-facts { flex: none; }
+  .bc-hex { margin: 0; white-space: pre; font-size: 12px; overflow-x: auto; }
+  .bc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--border); background: var(--surface-2); }
+  .bc-actions .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  @media (max-width: 900px) { .bc-grid { grid-template-columns: minmax(0, 1fr); } .bc-grid .panel { height: 380px; } }
   table.ops td.kb { font: 12px var(--font-mono); text-align: right; white-space: nowrap; }
   table.ops th.kb { text-align: right; }
   .snippet { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
@@ -1013,6 +1024,8 @@
 <script type="module">
 // ---- generated runtime (dist/js/jet.js), inlined by demo/build.py ----
 /*@@JET_JS@@*/
+// ---- the compiler to micro-jet bytecode (dist/js/bytecode.js), as JetBytecode ----
+/*@@BYTECODE_JS@@*/
 // ---- sandbox host functions (demo/functions.js) ----
 /*@@FUNCTIONS_JS@@*/
 // ---- examples (demo/examples/*.json), the language spec (spec/jet.spec.json) and demo/runtimes/ ----
