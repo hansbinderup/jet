@@ -3943,7 +3943,8 @@ microjet_status microjet_load_bytecode_with(microjet_program* program, const voi
         t->n_fields = (int)microjet__br_u(&r, 2);
         t->size = (int)microjet__br_u(&r, 2);
         t->height = (unsigned char)microjet__br_u(&r, 1);
-        if (r.bad || !t->name) break;
+        if (r.bad) break;
+        if (!t->name) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
         fields = (microjet__field*)microjet__alloc(&a, (size_t)(t->n_fields ? t->n_fields : 1) * sizeof *fields);
         flat = (int*)microjet__alloc(&a, (size_t)(t->size ? t->size : 1) * sizeof *flat);
         if (!fields || !flat) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
@@ -3953,7 +3954,8 @@ microjet_status microjet_load_bytecode_with(microjet_program* program, const voi
             fields[f].offset = (int)microjet__br_u(&r, 2);
             if (!fields[f].name && !r.bad) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
             bad = microjet__bc_type(fields[f].type, p->n_types);
-            if (!bad && fields[f].offset >= t->size) bad = -1;
+            /* inside the record; a field of an empty record may sit at its end (checked below) */
+            if (!bad && fields[f].offset > t->size) bad = -1;
         }
         for (f = 0; f < t->size && !r.bad && !bad; ++f) {
             flat[f] = (int)microjet__br_u(&r, 4);
@@ -3961,6 +3963,15 @@ microjet_status microjet_load_bytecode_with(microjet_program* program, const voi
         }
         t->fields = fields;
         t->flat = flat;
+    }
+    /* every field's cells inside its record: one cell, or a record field's whole record inline */
+    for (k = MICROJET__FIRST_RECORD; k < p->n_types && !r.bad && !bad; ++k) {
+        const microjet__type* t = &types[k];
+        for (f = 0; f < t->n_fields && t->fields && !bad; ++f) {
+            const int ft = t->fields[f].type;
+            const int cells = MICROJET__DEPTH(ft) == 0 && ft >= MICROJET__FIRST_RECORD ? types[ft].size : 1;
+            if (t->fields[f].offset + cells > t->size) bad = -1;
+        }
     }
     for (k = 0; k < p->n_inputs && !r.bad && !bad; ++k) {
         ins[k].name = microjet__br_str(&r, &a);
