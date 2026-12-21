@@ -46,7 +46,7 @@ language it already uses. Each compiler sits in a module of its own, so an app
 that only evaluates rules never loads it, and all of them write the same
 bytes. Host functions and the target are optional in every runtime:
 
-```js
+```js tab
 import { toBytecode, Target } from "@jet-lang/runtime/bytecode";
 
 const bytes = toBytecode(rulesJson);                                   // a Uint8Array
@@ -54,7 +54,10 @@ const small = toBytecode(rulesJson, { target: Target.numeric });
 const calls = toBytecode(rulesJson, { functions, target: Target.numeric });
 ```
 
-```python
+<details>
+<summary>Python, C++, C# and Rust</summary>
+
+```python tab
 from jet_runtime.bytecode import to_bytecode, Target
 
 data = to_bytecode(rules_json)                                         # bytes
@@ -62,7 +65,7 @@ small = to_bytecode(rules_json, target=Target.NUMERIC)
 calls = to_bytecode(rules_json, functions, target=Target.NUMERIC)
 ```
 
-```cpp
+```cpp tab
 #include <jet/bytecode.hpp>
 
 std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text);
@@ -70,7 +73,7 @@ auto small = jet::to_bytecode(rules_text, jet::Target::numeric);
 auto calls = jet::to_bytecode(rules_text, functions, jet::Target::numeric);
 ```
 
-```csharp
+```csharp tab
 using Jet;
 
 byte[] bytes = JetBytecode.ToBytecode(rulesJson);
@@ -78,7 +81,7 @@ byte[] small = JetBytecode.ToBytecode(rulesJson, target: JetTarget.Numeric);
 byte[] calls = JetBytecode.ToBytecode(rulesJson, functions, JetTarget.Numeric);
 ```
 
-```rust
+```rust tab
 // Cargo.toml: jet-lang-runtime = { version = "...", features = ["bytecode"] }
 use jet_lang_runtime::{to_bytecode, to_bytecode_with, BytecodeOptions, Target};
 
@@ -86,6 +89,8 @@ let bytes = to_bytecode(&rules_json)?;                                 // Vec<u8
 let small = to_bytecode_with(&rules_json, &BytecodeOptions { target: Target::NUMERIC, ..Default::default() })?;
 let calls = to_bytecode_with(&rules_json, &BytecodeOptions { functions: Some(&functions), target: Target::NUMERIC })?;
 ```
+
+</details>
 
 | | JavaScript | Python | C++ | C# | Rust |
 |---|---|---|---|---|---|
@@ -118,7 +123,7 @@ compile with micro-jet itself: `microjet_compile` / `microjet::compile`.
 
 ## Load on the device
 
-```c
+```c tab
 static unsigned char buf[4096];
 microjet_program prog;
 microjet_problem problem;
@@ -127,7 +132,7 @@ if (microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem) != MICR
 }
 ```
 
-```cpp
+```cpp tab
 auto prog = microjet::from_bytecode(bytes, len, buf);
 ```
 
