@@ -185,7 +185,7 @@ functions and the C++ layer.
 
 ### Flash
 
-A device can load rules as JSON, as [bytecode](docs/languages/micro.md#bytecode)
+A device can load rules as JSON, as [bytecode](docs/languages/bytecode.md)
 compiled ahead of time with `jet-cli`, or both. Its own code at `-Os`,
 measured in CI by [`scripts/micro-size.sh`](scripts/micro-size.sh). It has no
 static data: all the RAM it uses is the buffers you pass in.
@@ -234,7 +234,7 @@ evaluates and writes the outputs.
 
 Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-21.
 
-**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type; [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type check it, or load the same rule as [bytecode](docs/languages/micro.md#bytecode) compiled ahead of time. **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes. micro-jet makes no allocations.
+**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type; [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type check it, or load the same rule as [bytecode](docs/languages/bytecode.md) compiled ahead of time. **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes. micro-jet makes no allocations.
 
 | Case | Evaluate | JSON round | Load from JSON | Load from bytecode | Arena per run | Load buffer | Bytecode load buffer |
 |---|---:|---:|---:|---:|---:|---:|---:|

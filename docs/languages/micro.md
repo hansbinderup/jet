@@ -407,109 +407,22 @@ method on its first argument: `'cpu_temp'.reading()`.
 
 ## Bytecode
 
-A device can load rules that were checked ahead of time, as bytecode, instead
-of JSON. It skips the parser and the type checker, so it loads 50 to 150
-times faster in less than half the memory, and a build that loads only
-bytecode (`MICROJET_LOAD_JSON=0`) takes less than half the flash (see
-[Size](#size)). Evaluation is the same either way, and so are the inputs and
-outputs: JSON, or the typed setters and getters.
-
-The JSON rule stays the source. Compile it on your server or in your build
-with the `jet-cli` command line tool, which checks it with the Rust runtime
-and writes the bytecode ([format](../../SPEC.md#10-bytecode-optional)). It
-needs Rust and Python 3 to build:
+A device can load rules compiled ahead of time, as bytecode, instead of JSON.
+It skips the parser and the type checker, so it loads 50 to 150 times faster
+in less than half the memory, and a build that loads only bytecode takes less
+than half the flash (see [Size](#size)). Compile with `jet-cli` or with
+`to_bytecode` in any runtime, and load with `microjet_load_bytecode`:
 
 ```sh
-cargo install --path tools/jet-cli                 # or: cargo install --git https://github.com/hansbinderup/jet jet-cli
-jet-cli compile shipping.jet.json                  # writes shipping.jetb
+jet-cli compile shipping.jet.json        # writes shipping.jetb
 ```
-
-or with Nix, without cloning anything:
-
-```sh
-nix run github:hansbinderup/jet -- compile shipping.jet.json
-nix profile install github:hansbinderup/jet      # puts jet-cli on your PATH
-```
-
-or from C or C++ with `microjet_compile` / `microjet::compile`, or from a
-server in any Jet runtime:
-[Rust](rust.md#compiling-rules-for-micro-jet),
-[JavaScript](javascript.md#compiling-rules-for-micro-jet),
-[Python](python.md#compiling-rules-for-micro-jet),
-[C++](cpp.md#compiling-rules-for-micro-jet) or
-[C#](csharp.md#compiling-rules-for-micro-jet), which all write the same bytes. Then load
-the bytes on the device:
 
 ```c
-static unsigned char buf[4096];
-microjet_program prog;
-microjet_problem problem;
-if (microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem) != MICROJET_OK) { ... }
+microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem);
 ```
 
-(`microjet::from_bytecode(bytes, len, buf)` in C++.) `microjet_is_bytecode`
-tells bytecode from JSON text, and `microjet_load_any` loads whichever it is
-given. On Zephyr, `CONFIG_JET_MICRO_LOAD_JSON=n` makes a build that loads only
-bytecode. Bytes 12 to 19 hold
-`microjet_source_hash` of the rule's JSON text, so you can always find the
-rule a file came from.
-
-Bytecode is tied to a micro-jet release: one from another release, or one
-that needs a feature this build leaves out, fails to load with the code
-`unsupported`, so recompile rules when you update micro-jet.
-
-Every file ends with a CRC-32 of the rest, so bytecode damaged on the way (a
-broken download, a bad flash page) fails to load with `invalid_bytecode`.
-Loading also checks that every index, slot and jump stays inside the program,
-but not the code itself, and a checksum doesn't stop bytes made on purpose or
-by a broken compiler. So load bytecode only from a source you trust, as you
-would firmware: over TLS from your own server, or signed. A device that takes
-bytecode from anywhere else can build with `MICROJET_VERIFY=1`
-(`CONFIG_JET_MICRO_VERIFY=y` on Zephyr, `"verify": true` in a target file):
-the loader then also checks the type of every value on the stack, every jump
-and every loop, so any bytes that load are safe to evaluate, like a JSON rule.
-It costs about 5 KB of flash, and loading takes about three times as long.
-
-A rule that calls host functions compiles with their names and signatures
-(`jet-cli compile rule.jet.json -f 'matches=string, string -> bool'`, or the
-functions passed to `microjet_compile_with`). The device passes its own to
-`microjet_load_bytecode_with`, and loading fails with `invalid_function` if
-one the rule calls is missing or has another signature.
-
-### A target file
-
-Describe the device once, in `jet.target.json` next to your rules: its
-preset and features, the host functions it registers, and the rules to build
-for it ([schema](../../tools/jet-cli/target.schema.json)):
-
-```json
-{
-  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
-  "preset": "numeric",
-  "features": { "error_strings": false },
-  "functions": { "read_sensor": "int -> double" },
-  "rules": ["rules/*.jet.json"],
-  "out": "build/rules"
-}
-```
-
-Then, in that folder:
-
-```sh
-jet-cli validate        # every rule: problems, and whether this device can run it
-jet-cli build           # every rule to build/rules/<name>.jetb
-jet-cli config-header > jet_config.h        # the device's MICROJET_* flags
-jet-cli config-header --kconfig >> prj.conf # or as Zephyr Kconfig
-```
-
-A rule that needs a feature the device leaves out fails in `validate` and
-`build`, naming the feature, so the device never gets bytecode it would
-refuse. Build micro-jet with `-DMICROJET_CONFIG_HEADER='"jet_config.h"'` (or
-put the defines before `#include "microjet.h"`), and the firmware and the
-compiler can't disagree. `features` lists only what differs from the preset;
-every target file's device loads bytecode, so `bytecode` is on unless you
-turn it off. `jet-cli compile rule.jet.json --target jet.target.json`
-compiles a single rule for the device.
+[Bytecode](bytecode.md) covers it all: compiling from each language and the
+command line, target files, loading, and the checksum and verifier.
 
 ## Features
 

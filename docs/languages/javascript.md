@@ -106,7 +106,7 @@ hand it to the rules as a `json` input.
 ## Compiling rules for micro-jet
 
 `toBytecode`, in a module of its own, compiles a program to
-[micro-jet](micro.md#bytecode) bytecode, so a server in JavaScript can send
+[micro-jet](bytecode.md) bytecode, so a server in JavaScript can send
 devices rules they load without parsing or type checking (format in
 [SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
 rules never imports it, so it doesn't carry it.

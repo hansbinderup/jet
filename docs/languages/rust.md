@@ -136,7 +136,7 @@ hand it to the rules as a `json` input.
 ## Compiling rules for micro-jet
 
 With the crate's `bytecode` feature, `to_bytecode` compiles a program to
-[micro-jet](micro.md#bytecode) bytecode, so a server in Rust can send devices
+[micro-jet](bytecode.md) bytecode, so a server in Rust can send devices
 rules they load without parsing or type checking (format in
 [SPEC.md](../../SPEC.md#10-bytecode-optional)):
 
