@@ -415,13 +415,13 @@ bytecode (`MICROJET_LOAD_JSON=0`) takes less than half the flash (see
 outputs: JSON, or the typed setters and getters.
 
 The JSON rule stays the source. Compile it on your server or in your build
-with the `jet-cli` command line tool, whose `compile` runs micro-jet itself
-built with every feature:
+with the `jet-cli` command line tool, which checks it with the Rust runtime
+and writes the bytecode ([format](../../SPEC.md#10-bytecode-optional)). It
+needs Rust and Python 3 to build:
 
 ```sh
-python3 generator/generate.py c-micro
-cmake -S tools/jet-cli -B build/jet-cli && cmake --build build/jet-cli
-build/jet-cli/jet-cli compile shipping.jet.json     # writes shipping.jetb
+cargo install --path tools/jet-cli                 # or: cargo install --git https://github.com/hansbinderup/jet jet-cli
+jet-cli compile shipping.jet.json                  # writes shipping.jetb
 ```
 
 or with Nix, without cloning anything:

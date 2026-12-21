@@ -434,7 +434,8 @@ instructions for micro-jet's stack machine, so a device can load it without
 parsing or type checking anything. The JSON program stays the source; there
 is no way back from bytecode to JSON. Compiling is optional: a runtime that
 offers it does so behind an option (`to_bytecode` in Rust, with the crate's
-`bytecode` feature; `jet-cli compile`, which uses micro-jet itself).
+`bytecode` feature, and `jet-cli compile`, built on it; micro-jet's own
+`microjet_compile`).
 
 A compiler must produce bytecode that micro-jet loads and that gives the same
 outputs as the JSON program, for every conformance case. It need not produce

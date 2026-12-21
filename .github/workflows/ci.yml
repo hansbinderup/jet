@@ -99,11 +99,6 @@ jobs:
       - run: ctest --test-dir build/c-micro --output-on-failure
       - name: Build without error strings
         run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
-      - name: Compile a rule to bytecode with the jet-cli CLI
-        run: |
-          cmake -S tools/jet-cli -B build/jet-cli
-          cmake --build build/jet-cli
-          build/jet-cli/jet-cli compile examples/shipping.jet.json -o build/shipping.jetb
       - name: Code size on microcontrollers
         if: matrix.cc == 'clang' && matrix.sanitize == 'OFF'
         run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
@@ -227,6 +222,11 @@ jobs:
       - name: Run the sandbox's runtime examples (Rust)
         if: matrix.toolchain == 'stable'
         run: node demo/check-runtimes.mjs rust
+      - name: The jet-cli CLI
+        if: matrix.toolchain == 'stable'
+        run: |
+          cargo clippy --quiet --manifest-path tools/jet-cli/Cargo.toml -- -D warnings
+          cargo run --quiet --manifest-path tools/jet-cli/Cargo.toml -- compile examples/shipping.jet.json -o build/shipping.jetb
       - name: Bytecode from Rust, run by micro-jet
         if: matrix.toolchain == 'stable'
         run: |
