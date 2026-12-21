@@ -3,6 +3,7 @@
   "template": "Jet.cs.in",
   "ops": "Ops.cs",
   "output": "csharp/Jet.cs",
+  "extra_outputs": { "csharp/JetBytecode.cs": "JetBytecode.cs.in" },
   "comment": "//",
   "line_directive": "#line {line} \"../../{file}\"",
   "formats": {
@@ -18,7 +19,8 @@
     "arg_lazy": "Ev(n.Args[{i}], env, lc)",
     "arg_lambda": "Lambda(n.Args[{i}], env, lc)",
     "call": "{id}({args})",
-    "thunk": "() => {expr}"
+    "thunk": "() => {expr}",
+    "micro_op": "        [Op.{id}] = ({micro}, {sig}, {join}, {features}),"
   },
   "extract": {
     "bool": "(bool){v}!",

@@ -1,6 +1,10 @@
 // Runs the conformance suite against the generated C# runtime.
 //
-//     dotnet run --project conformance/csharp [-- filter]
+//     dotnet run --project conformance/csharp [-- filter] [--write-bytecode DIR] [--target PRESET]
+//
+// --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
+// DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+// --target full|numeric|minimal compiles for that micro-jet preset.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -34,8 +38,27 @@ var testFunctions = new Dictionary<string, JetFunction>
     }),
 };
 
+var argv = args.ToList();
+string? Flag(string name)
+{
+    int i = argv.IndexOf(name);
+    if (i < 0 || i + 1 >= argv.Count) return null;
+    string value = argv[i + 1];
+    argv.RemoveRange(i, 2);
+    return value;
+}
+string? writeDir = Flag("--write-bytecode");
+JetTarget target = (Flag("--target") ?? "full") switch
+{
+    "full" => JetTarget.Full,
+    "numeric" => JetTarget.Numeric,
+    "minimal" => JetTarget.Minimal,
+    var other => throw new ArgumentException($"--target: expected full, numeric or minimal, got {other}"),
+};
+if (writeDir != null) Directory.CreateDirectory(writeDir);
+int compiled = 0, notCompiled = 0;
 string root = FindRoot();
-string? filter = args.Length > 0 ? args[0] : null;
+string? filter = argv.Count > 0 ? argv[0] : null;
 int passed = 0;
 var failures = new List<string>();
 
@@ -79,6 +102,21 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
         failures.Add($"{file}: expected load error containing '{compileError}'");
         continue;
     }
+    if (writeDir != null)
+    {
+        // The program's text with nothing escaped that needn't be, as the other runtimes' runners write it.
+        string text = suite["program"]!.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        try
+        {
+            File.WriteAllBytes(Path.Combine(writeDir, Path.ChangeExtension(file, ".jetb")), JetBytecode.ToBytecode(text, functions, target));
+            compiled++;
+        }
+        catch (JetException e)
+        {
+            if (e.Code == "unsupported") notCompiled++;
+            else failures.Add($"{file}: ToBytecode: {e.Code}: {e.Message}");
+        }
+    }
     foreach (var c in suite["cases"]!.AsArray())
     {
         string where = $"{file} [{(string)c!["name"]!}]";
@@ -107,6 +145,7 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
 
 foreach (var f in failures) Console.WriteLine($"FAIL {f}");
 Console.WriteLine($"csharp: {passed} passed, {failures.Count} failed");
+if (writeDir != null) Console.WriteLine($"bytecode: {compiled} programs compiled to {writeDir}, {notCompiled} not supported by micro-jet");
 return failures.Count > 0 ? 1 : 0;
 
 static string FindRoot()
