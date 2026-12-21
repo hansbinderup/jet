@@ -85,7 +85,7 @@ const FLAGS: [(&str, &str, [bool; 3]); 10] = [
     ("load_json", "LOAD_JSON", [true, true, true]),
     ("bytecode", "BYTECODE", [true, true, true]),
     ("error_strings", "ERROR_STRINGS", [true, true, true]),
-    ("verify", "VERIFY", [true, true, true]),
+    ("verify", "VERIFY", [false, false, false]),
 ];
 const PRESETS: [&str; 3] = ["full", "numeric", "minimal"];
 

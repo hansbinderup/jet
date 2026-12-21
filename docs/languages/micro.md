@@ -408,10 +408,9 @@ method on its first argument: `'cpu_temp'.reading()`.
 ## Bytecode
 
 A device can load rules that were checked ahead of time, as bytecode, instead
-of JSON. It skips the parser and the type checker, so it loads 20 to 30
-times faster (50 to 150 with `MICROJET_VERIFY=0`) in about 60% of
-the memory, and a build that loads only bytecode (`MICROJET_LOAD_JSON=0`)
-takes about half the flash (see
+of JSON. It skips the parser and the type checker, so it loads 50 to 150
+times faster in less than half the memory, and a build that loads only
+bytecode (`MICROJET_LOAD_JSON=0`) takes less than half the flash (see
 [Size](#size)). Evaluation is the same either way, and so are the inputs and
 outputs: JSON, or the typed setters and getters.
 
@@ -453,14 +452,19 @@ rule a file came from.
 
 Bytecode is tied to a micro-jet release: one from another release, or one
 that needs a feature this build leaves out, fails to load with the code
-`unsupported`, so recompile rules when you update micro-jet. Loading checks
-that every index, slot and jump stays inside the program, and verifies the
-code itself: the type of every value on the stack, every jump and every loop.
-So any bytes that load are safe to evaluate, like a JSON rule, even if they
-were damaged on the way or written by hand. The verifier costs about 5 KB of
-flash; a device whose rules all arrive signed or otherwise trusted can turn it
-off with `MICROJET_VERIFY=0` (`CONFIG_JET_MICRO_VERIFY=n` on Zephyr) and then
-has to trust the bytes as it trusts its firmware.
+`unsupported`, so recompile rules when you update micro-jet.
+
+Every file ends with a CRC-32 of the rest, so bytecode damaged on the way (a
+broken download, a bad flash page) fails to load with `invalid_bytecode`.
+Loading also checks that every index, slot and jump stays inside the program,
+but not the code itself, and a checksum doesn't stop bytes made on purpose or
+by a broken compiler. So load bytecode only from a source you trust, as you
+would firmware: over TLS from your own server, or signed. A device that takes
+bytecode from anywhere else can build with `MICROJET_VERIFY=1`
+(`CONFIG_JET_MICRO_VERIFY=y` on Zephyr, `"verify": true` in a target file):
+the loader then also checks the type of every value on the stack, every jump
+and every loop, so any bytes that load are safe to evaluate, like a JSON rule.
+It costs about 5 KB of flash, and loading takes about three times as long.
 
 A rule that calls host functions compiles with their names and signatures
 (`jet-cli compile rule.jet.json -f 'matches=string, string -> bool'`, or the
@@ -526,7 +530,7 @@ features on or off on top of it (on Zephyr with Kconfig, `CONFIG_JET_MICRO_DATES
 | `MICROJET_ERROR_STRINGS` | error messages (codes and positions stay) |
 | `MICROJET_LOAD_JSON` | rules as JSON text: the parser and type checker. Set it to 0 on a device that loads only [bytecode](#bytecode). |
 | `MICROJET_BYTECODE` | [bytecode](#bytecode). On in the full preset, and whenever `MICROJET_LOAD_JSON` is 0; set it to 1 to add it to another preset. |
-| `MICROJET_VERIFY` | checking bytecode's types, jumps and loops as it loads, so damaged bytecode can't crash the device. On whenever `MICROJET_BYTECODE` is; set it to 0 only if every rule reaches the device trusted (about 5 KB). |
+| `MICROJET_VERIFY` | off in every preset. Set it to 1 to [verify bytecode](#bytecode) as it loads, on a device that takes bytecode from a source it doesn't trust (about 5 KB). |
 
 A rule that needs a feature this build leaves out fails to load with the code
 `unsupported`. Since the overloads that need it are left out too, a call that
@@ -552,20 +556,17 @@ step.
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
 **Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
-stay on the server, so the build is much smaller, and rules load 20 to 30
-times faster in about 60% of the memory. Rules are checked when
-`jet-cli` compiles them, for the release the device runs, and the device
-verifies the bytecode as it loads.
+stay on the server, so the build is about half the size, and rules load 50 to
+150 times faster in less than half the memory. Rules are checked when
+`jet-cli` compiles them, for the release the device runs.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
-| Cortex-M0+ | 39 KB | 30 KB | 24 KB | 22 KB |
-| Cortex-M4F | 40 KB | 31 KB | 24 KB | 22 KB |
-| RISC-V rv32imc (ESP32-C3) | 44 KB | 34 KB | 26 KB | 23 KB |
+| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
+| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
+| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
 
-Without the verifier (`MICROJET_VERIFY=0`) each is about 5 KB smaller.
-
-**Loads both** costs about 12 KB more than JSON alone: 80, 69, 51 and 46 KB on
+**Loads both** costs about 7 KB more than JSON alone: 75, 64, 45 and 40 KB on
 a Cortex-M0+. That's the full preset's default; the other presets load JSON
 only unless you set `MICROJET_BYTECODE=1`.
 
@@ -578,9 +579,9 @@ adds up from the compiler's frame sizes. With the full preset:
 
 | Target | Load JSON | Load bytecode | Set inputs as JSON | Evaluate | Get outputs as JSON |
 |---|---:|---:|---:|---:|---:|
-| Cortex-M0+ | 1.3 KB | 0.6 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| Cortex-M4F | 1.1 KB | 0.5 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.5 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M0+ | 1.3 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M4F | 1.1 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 
 Add what your C library's `snprintf` and `strtod` take; loading calls
 `vsnprintf` only to write a problem's message. Evaluating is deepest when a

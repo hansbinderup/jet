@@ -26,7 +26,7 @@
         "load_json": { "type": "boolean", "description": "MICROJET_LOAD_JSON: load rules as JSON text too" },
         "bytecode": { "type": "boolean", "description": "MICROJET_BYTECODE: load bytecode (on in every preset here)" },
         "error_strings": { "type": "boolean", "description": "MICROJET_ERROR_STRINGS: error messages" },
-        "verify": { "type": "boolean", "description": "MICROJET_VERIFY: check bytecode's types and jumps as it loads, so damaged bytecode can't crash the device" }
+        "verify": { "type": "boolean", "description": "MICROJET_VERIFY: check bytecode's types and jumps as it loads, so bytes made on purpose can't crash the device (off in every preset; about 5 KB)" }
       }
     },
     "functions": {

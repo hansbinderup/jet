@@ -86,6 +86,16 @@ function sourceHash(text) {
   return h;
 }
 
+/** CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file. */
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (~c) >>> 0;
+}
+
 const depthOf = (t) => Math.floor(t / BC.LIST1);
 const baseOf = (t) => t % BC.LIST1;
 const widens = (from, to) => from !== BC.NO_TYPE && to !== BC.NO_TYPE && baseOf(from) === BC.T_INT && baseOf(to) === BC.T_DOUBLE;
@@ -445,5 +455,6 @@ function writeBytecode(program, functions, target, hash) {
     u(h.ret, 4);
   }
   out.push(...g.code);
+  u(crc32(out), 4);
   return Uint8Array.from(out);
 }

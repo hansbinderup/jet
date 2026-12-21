@@ -68,9 +68,10 @@ extern "C" {
  *                            on a device that only loads bytecode: the parser and type checker
  *                            are most of micro-jet's flash.
  *   MICROJET_VERIFY          check bytecode's types and control flow as it loads, so that any
- *                            bytes that load are safe to evaluate, like JSON rules (on with
- *                            MICROJET_BYTECODE). Set it to 0 only if every rule reaches the
- *                            device signed or otherwise trusted: it saves about 5 KB of flash.
+ *                            bytes that load are safe to evaluate, like JSON rules. Off: the
+ *                            checksum catches bytecode damaged on the way, but not bytes made on
+ *                            purpose. Set it to 1 on a device that takes bytecode from a source
+ *                            it doesn't trust: it costs about 5 KB of flash.
  *
  * The flags can also come from a header: build with -DMICROJET_CONFIG_HEADER='"jet_config.h"'
  * (`jet-cli config-header` writes one from a target file).
@@ -111,7 +112,7 @@ extern "C" {
 #define MICROJET_BYTECODE (MICROJET_PRESET >= MICROJET_PRESET_FULL || !MICROJET_LOAD_JSON)
 #endif
 #ifndef MICROJET_VERIFY
-#define MICROJET_VERIFY MICROJET_BYTECODE
+#define MICROJET_VERIFY 0
 #endif
 #if !MICROJET_LOAD_JSON && !MICROJET_BYTECODE
 #error "micro-jet needs MICROJET_LOAD_JSON or MICROJET_BYTECODE to load rules"
@@ -275,10 +276,12 @@ void microjet_program_free(microjet_program* program);
  * that needs a feature this build leaves out. Bytes 12 to 19 hold microjet_source_hash of the
  * rule's JSON text, to find the rule it came from.
  *
- * Loading checks that every table index, slot and jump stays inside the program and, with
- * MICROJET_VERIFY (on by default), the types on the stack, the jumps and the loops too: any
- * bytes that load are then safe to evaluate, however they were made or damaged on the way.
- * Without it, load bytecode only from a source you trust, like firmware.
+ * The last 4 bytes are a CRC-32 of the rest, so bytecode damaged on the way (a broken download,
+ * a bad flash page) fails to load with "invalid_bytecode". Loading also checks that every table
+ * index, slot and jump stays inside the program, but not the code itself: a checksum doesn't stop
+ * bytes made on purpose or by a broken compiler. Load bytecode only from a source you trust, like
+ * firmware, or build with MICROJET_VERIFY, which checks the types, jumps and loops too, so that
+ * any bytes that load are safe to evaluate.
  */
 #define MICROJET_BYTECODE_FORMAT 1
 
@@ -3652,7 +3655,19 @@ microjet_status microjet_bytecode_hash(const void* bytes, size_t len, uint64_t* 
  *   each output: str name, u32 type, u16 slot;
  *   u16 host functions, each: str name, str signature, u8 parameters, u32 type for each, u32 return
  *     type (0xFFFFFFFF: one micro-jet doesn't have);
- *   the code. */
+ *   the code;
+ *   u32 CRC-32 (IEEE, as zlib's crc32) of every byte before it. */
+
+/* CRC-32, bit by bit: a few dozen bytes of code and no table. */
+static uint32_t microjet__crc32(const unsigned char* p, size_t n) {
+    uint32_t c = 0xFFFFFFFFu;
+    int k;
+    while (n--) {
+        c ^= *p++;
+        for (k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
 
 /* How many operand bytes follow each instruction; CONST_S says where the next one starts. */
 static const unsigned char microjet__operands[] = {0, 0, 0, 8, 8, 2, 2, 2, 2, 2, 2, 3, 3, 0, 2, 2, 2, 1, 4, 3, 2, 4, 3, 2, 3};
@@ -3765,6 +3780,7 @@ microjet_status microjet_compile_with(const char* json, size_t json_len, const m
         microjet__bw_u(&w, (uint32_t)h->ret, 4);
     }
     microjet__bw_put(&w, p->code, p->code_len);
+    microjet__bw_u(&w, w.len <= w.size ? microjet__crc32(w.p, w.len) : 0, 4);
     if (out_len) *out_len = w.len;
     if (w.len > w.size) return microjet__bc_fail(problem, "no_memory", "the output is too small for this bytecode");
     return MICROJET_OK;
@@ -4376,7 +4392,10 @@ microjet_status microjet_load_bytecode_with(microjet_program* program, const voi
     r.n = bytecode ? len : 0;
     r.i = 0;
     r.bad = 0;
-    if (r.n < 21 || memcmp(r.p, "JETB", 4) != 0) return microjet__bc_fail(problem, "invalid_bytecode", "not micro-jet bytecode");
+    if (r.n < 25 || memcmp(r.p, "JETB", 4) != 0) return microjet__bc_fail(problem, "invalid_bytecode", "not micro-jet bytecode");
+    r.n -= 4;
+    if (microjet__crc32(r.p, r.n) != ((uint32_t)r.p[r.n] | (uint32_t)r.p[r.n + 1] << 8 | (uint32_t)r.p[r.n + 2] << 16 | (uint32_t)r.p[r.n + 3] << 24))
+        return microjet__bc_fail(problem, "invalid_bytecode", "the bytecode's checksum doesn't match: it was damaged on the way");
     r.i = 4;
     if (microjet__br_u(&r, 1) != MICROJET_BYTECODE_FORMAT)
         return microjet__bc_fail(problem, "unsupported", "this bytecode has another format version than this micro-jet reads");

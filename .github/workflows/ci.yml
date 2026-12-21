@@ -124,7 +124,7 @@ jobs:
           - -DMICROJET_HOST_FUNCTIONS=0
           - -DMICROJET_ALLOCATOR=0
           - -DMICROJET_BYTECODE=0
-          - -DMICROJET_VERIFY=0
+          - -DMICROJET_VERIFY=1
           - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
           - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
     runs-on: ubuntu-latest
@@ -250,6 +250,10 @@ jobs:
           cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
           cmake --build build/c-micro --target run-c-micro
           build/c-micro/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
+          # and with the verifier, which must accept everything the compiler writes
+          cmake -S conformance/c-micro -B build/c-micro-verify -DJET_SANITIZE=ON -DCMAKE_C_FLAGS=-DMICROJET_VERIFY=1 -DCMAKE_CXX_FLAGS=-DMICROJET_VERIFY=1
+          cmake --build build/c-micro-verify --target run-c-micro
+          build/c-micro-verify/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
 
   packages:
     runs-on: ubuntu-latest
