@@ -5,7 +5,7 @@
 # include/microjet/microjet.h and microjet.hpp. Use it with FetchContent, add_subdirectory
 # (ESP-IDF and other CMake-based SDKs included), or install it and use find_package(microjet).
 cmake_minimum_required(VERSION 3.14)
-project(microjet VERSION 0.5.1 LANGUAGES C) # x-release-please-version
+project(microjet VERSION 0.6.0 LANGUAGES C) # x-release-please-version
 
 include(GNUInstallDirs)
 
