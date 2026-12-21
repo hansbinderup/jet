@@ -11,12 +11,15 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Jet;
 
 /// <summary>
 /// The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or overrides.
-/// <see cref="JetBytecode.ToBytecode"/> refuses a rule that needs a feature the target leaves out, so the
+/// <c>JetBytecode.ToBytecode</c> refuses a rule that needs a feature the target leaves out, so the
 /// device never gets bytecode it would refuse.
 /// </summary>
 /// <param name="Doubles">MICROJET_DOUBLES: double values.</param>
@@ -60,6 +63,16 @@ public static class JetBytecode
             throw new JetException(e.Message, null, "unsupported");
         }
     }
+
+    /// <summary>
+    /// <see cref="ToBytecode(string, IReadOnlyDictionary{string, JetFunction}?, JetTarget?)"/> for a parsed JSON node,
+    /// like <see cref="JetProgram(JsonNode?, IReadOnlyDictionary{string, JetFunction}?)"/>. The bytecode records the hash of
+    /// the node as compact JSON text; pass the text you store instead to record its hash.
+    /// </summary>
+    public static byte[] ToBytecode(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null, JetTarget? target = null) =>
+        ToBytecode(source?.ToJsonString(CompactText) ?? "null", functions, target);
+
+    static readonly JsonSerializerOptions CompactText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     sealed class UnsupportedException : Exception
     {

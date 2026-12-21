@@ -117,9 +117,9 @@ int main(int argc, char** argv) {
     };
     const std::string write_dir = flag("--write-bytecode");
     const std::string target_name = flag("--target");
-    jet::Target target = jet::targets::full;
-    if (target_name == "numeric") target = jet::targets::numeric;
-    else if (target_name == "minimal") target = jet::targets::minimal;
+    jet::Target target = jet::Target::full;
+    if (target_name == "numeric") target = jet::Target::numeric;
+    else if (target_name == "minimal") target = jet::Target::minimal;
     else if (!target_name.empty() && target_name != "full") {
         std::cerr << "--target: expected full, numeric or minimal, got " << target_name << "\n";
         return 2;

@@ -5,7 +5,7 @@
 // evaluate rules don't compile it.
 //
 //   #include <jet/bytecode.hpp>
-//   std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text, {}, jet::targets::numeric);
+//   std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text, jet::Target::numeric);
 #pragma once
 
 #include <cstring>
@@ -27,16 +27,18 @@ struct Target {
     bool lists = true;
     bool dates = true;
     bool host_functions = true;
+
+    /** MICROJET_PRESET_FULL: everything. */
+    static const Target full;
+    /** MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions. */
+    static const Target numeric;
+    /** MICROJET_PRESET_MINIMAL: bool, int and records. */
+    static const Target minimal;
 };
 
-namespace targets {
-/** MICROJET_PRESET_FULL: everything. */
-inline constexpr Target full{true, true, true, true, true};
-/** MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions. */
-inline constexpr Target numeric{true, false, true, false, true};
-/** MICROJET_PRESET_MINIMAL: bool, int and records. */
-inline constexpr Target minimal{false, false, false, false, false};
-}  // namespace targets
+inline constexpr Target Target::full{true, true, true, true, true};
+inline constexpr Target Target::numeric{true, false, true, false, true};
+inline constexpr Target Target::minimal{false, false, false, false, false};
 
 namespace detail {
 
@@ -624,9 +626,10 @@ private:
  *
  * `text` is the program's JSON text: its hash goes into the bytecode, and its declaration order
  * numbers the records and inputs. `functions` registers the host functions the devices give,
- * with the same signatures; they are never called.
+ * with the same signatures; they are never called. `target` is the device's micro-jet build
+ * (default Target::full). Both are optional, and either can be passed without the other.
  */
-inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Functions& functions = {}, const Target& target = targets::full) {
+inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Functions& functions = {}, const Target& target = Target::full) {
     const Program program = Program::parse(text, functions);
     const auto ordered = nlohmann::ordered_json::parse(text);
     try {
@@ -634,6 +637,11 @@ inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Func
     } catch (const detail::bc::Unsupported& e) {
         throw Error(e.what(), -1, "unsupported");
     }
+}
+
+/** to_bytecode for a target, with no host functions. */
+inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Target& target) {
+    return to_bytecode(text, Functions{}, target);
 }
 
 }  // namespace jet

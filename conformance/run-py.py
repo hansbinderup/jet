@@ -40,7 +40,7 @@ if write_dir:
     spec = importlib.util.spec_from_file_location("jet_bytecode", runtime.parent / "jet_bytecode.py")
     jet_bytecode = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(jet_bytecode)
-    if target_name not in jet_bytecode.TARGETS:
+    if target_name not in ("full", "numeric", "minimal"):
         sys.exit(f"--target: expected full, numeric or minimal, got {target_name}")
     Path(write_dir).mkdir(parents=True, exist_ok=True)
 compiled, not_compiled = 0, []
@@ -145,7 +145,7 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
         continue
     if write_dir:
         try:
-            data = jet_bytecode.to_bytecode(source, functions, jet_bytecode.TARGETS[target_name])
+            data = jet_bytecode.to_bytecode(source, functions, getattr(jet_bytecode.Target, target_name.upper()))
             (Path(write_dir) / file.replace(".json", ".jetb")).write_bytes(data)
             compiled += 1
         except jet.JetError as e:

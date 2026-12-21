@@ -5,7 +5,7 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
-use jet_lang_runtime::{to_bytecode_for, validate, Target, Functions, HostResult, JetError, Problem, Program};
+use jet_lang_runtime::{to_bytecode_with, validate, BytecodeOptions, Target, Functions, HostResult, JetError, Problem, Program};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -191,7 +191,7 @@ fn main() {
             continue;
         }
         if let Some(d) = &write_dir {
-            match to_bytecode_for(&source, &functions, &target) {
+            match to_bytecode_with(&source, &BytecodeOptions { functions: Some(&functions), target }) {
                 Ok(bytes) => {
                     std::fs::write(d.join(path.with_extension("jetb").file_name().unwrap()), bytes).unwrap();
                     compiled += 1;

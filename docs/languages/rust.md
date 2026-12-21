@@ -150,15 +150,25 @@ use jet_lang_runtime::to_bytecode;
 let bytes = to_bytecode(&source)?; // load on the device with microjet_load_bytecode
 ```
 
-A rule that calls host functions needs them registered as the devices do,
-with the same signatures: `to_bytecode_with_functions(&source, &functions)`.
+`to_bytecode_with` takes options, each of them optional: host functions, as
+the devices register them with the same signatures (they are never called),
+and the device's micro-jet build.
+
+```rust
+use jet_lang_runtime::{to_bytecode_with, BytecodeOptions, Target};
+
+let bytes = to_bytecode_with(&source, &BytecodeOptions {
+    functions: Some(&functions),
+    target: Target::NUMERIC,
+})?;
+let bytes = to_bytecode_with(&source, &BytecodeOptions { target: Target::MINIMAL, ..Default::default() })?;
+```
 
 It fails like loading for a program with problems, and with the code
 `unsupported` for one micro-jet can't run, such as one with a `json` value.
-`to_bytecode_for(&source, &functions, &Target::NUMERIC)` compiles for a
-micro-jet built with fewer features (a preset, or a `Target` with each
-feature set), and fails with `unsupported`, naming the feature, for a rule
-that needs one the device leaves out.
+The target is a preset (`Target::FULL`, the default, `Target::NUMERIC` or
+`Target::MINIMAL`) or a `Target` with each feature set, and a rule that needs
+a feature the device leaves out fails with `unsupported`, naming it.
 Compile for the micro-jet release your devices run: they refuse bytecode from
 another release.
 

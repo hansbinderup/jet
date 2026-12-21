@@ -4,9 +4,10 @@
 # that sends rules to devices running micro-jet. A module of its own, so that apps which only
 # evaluate rules don't load it.
 #
-#   from jet_runtime.bytecode import to_bytecode, TARGETS
-#   data = to_bytecode(rules_json, target=TARGETS["numeric"])   # bytes
+#   from jet_runtime.bytecode import to_bytecode, Target
+#   data = to_bytecode(rules_json, target=Target.NUMERIC)   # bytes
 
+import dataclasses
 import json
 import struct
 from typing import Any, Mapping, Optional, Union
@@ -23,21 +24,30 @@ _MICRO_OPS = {op: (i, sig, joins, features) for op, i, sig, joins, features in [
 ]}
 _MICRO_OPS_HASH = @@MICRO_OPS_HASH@@
 
-# The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
-# overrides. to_bytecode refuses a rule that needs a feature the target leaves out, so the device
-# never gets bytecode it would refuse.
-TARGETS = {
-    # MICROJET_PRESET_FULL: everything.
-    "full": {"doubles": True, "strings": True, "lists": True, "dates": True, "host_functions": True},
-    # MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions.
-    "numeric": {"doubles": True, "strings": False, "lists": True, "dates": False, "host_functions": True},
-    # MICROJET_PRESET_MINIMAL: bool, int and records.
-    "minimal": {"doubles": False, "strings": False, "lists": False, "dates": False, "host_functions": False},
-}
+@dataclasses.dataclass(frozen=True)
+class Target:
+    """The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
+    overrides. to_bytecode refuses a rule that needs a feature the target leaves out, so the device
+    never gets bytecode it would refuse. Target.FULL, Target.NUMERIC and Target.MINIMAL are
+    micro-jet's presets; Target(strings=False) is the full build without strings."""
+
+    doubles: bool = True
+    strings: bool = True
+    lists: bool = True
+    dates: bool = True
+    host_functions: bool = True
+
+
+# MICROJET_PRESET_FULL: everything.
+Target.FULL = Target()  # type: ignore[attr-defined]
+# MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions.
+Target.NUMERIC = Target(strings=False, dates=False)  # type: ignore[attr-defined]
+# MICROJET_PRESET_MINIMAL: bool, int and records.
+Target.MINIMAL = Target(False, False, False, False, False)  # type: ignore[attr-defined]
 
 
 def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Mapping[str, Any]] = None,
-                target: Optional[Mapping[str, bool]] = None) -> bytes:
+                target: Optional[Target] = None) -> bytes:
     """Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as
     instructions for micro-jet's stack machine. A device running micro-jet loads the result with
     microjet_load_bytecode without parsing or type checking anything.
@@ -48,8 +58,8 @@ def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optiona
 
     `source` is the program's JSON text (its hash goes into the bytecode) or a parsed dict.
     `functions` registers host functions as for Program: the ones the devices give, with the same
-    signatures; their functions are never called. `target` is the device's features, such as
-    TARGETS["numeric"] (default TARGETS["full"]).
+    signatures; their functions are never called. `target` is the device's micro-jet build, such as
+    Target.NUMERIC (default Target.FULL).
     """
     if isinstance(source, bytes):
         text = source.decode("utf-8")
@@ -58,7 +68,7 @@ def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optiona
     else:
         text = json.dumps(source, separators=(",", ":"), ensure_ascii=False)
     program = Program(text, functions)
-    tg = {**TARGETS["full"], **(target or {})}
+    tg = dataclasses.asdict(target or Target.FULL)
     try:
         return _write(program, functions or {}, tg, _source_hash(text))
     except _Unsupported as e:

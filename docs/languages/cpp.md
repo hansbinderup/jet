@@ -178,7 +178,7 @@ needs them passed as the devices register them, with the same signatures:
 
 It throws `jet::Error` like loading for a program with problems, and with the
 code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `jet::to_bytecode(rules_text, functions, jet::targets::numeric)`
+value. `jet::to_bytecode(rules_text, jet::Target::numeric)`
 compiles for a micro-jet built with fewer features (a preset, or a
 `jet::Target` with `doubles`, `strings`, `lists`, `dates` and
 `host_functions`), and throws `unsupported`, naming the feature, for a rule
