@@ -15,6 +15,7 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/jet-micro-<v>.tar.gz     micro-jet (C99, C++ wrapper): CMake package
     dist/release/microjet.h, microjet.hpp  micro-jet: the header and wrapper, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
+    dist/release/bytecode.js           JavaScript: the optional compiler to micro-jet bytecode (next to jet.js)
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
     dist/packages/python/              the PyPI package source
     dist/release/jet_runtime.py        Python: the single module, for copying by hand
@@ -96,8 +97,10 @@ def main() -> int:
     js = packages / "js"
     copy_tree(ROOT / "packages" / "js", js, skip={"example"})
     shutil.copy2(DIST / "js" / "jet.js", js / "jet.js")
+    shutil.copy2(DIST / "js" / "bytecode.js", js / "bytecode.js")
     add_license(js)
     shutil.copy2(DIST / "js" / "jet.js", release / "jet.js")
+    shutil.copy2(DIST / "js" / "bytecode.js", release / "bytecode.js")
     subprocess.run(["npm", "pack", "--silent", "--pack-destination", str(release)], cwd=js, check=True,
                    stdout=subprocess.DEVNULL)
 

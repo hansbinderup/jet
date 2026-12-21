@@ -945,3 +945,6 @@ export class Program {
     return out;
   }
 }
+
+/** For bytecode.js, the optional compiler to micro-jet bytecode: not part of the API. */
+export const __bytecode = Object.freeze({ Op, parseCustomSig, MAX_DEPTH });

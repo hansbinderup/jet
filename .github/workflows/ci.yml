@@ -31,6 +31,13 @@ jobs:
         with:
           node-version: "22"
       - run: npm run test:js
+      - name: Bytecode from JavaScript, run by micro-jet
+        run: |
+          node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/js-bytecode
       - name: Run the sandbox's runtime examples (JavaScript and Python)
         run: npm run test:runtime-examples
       - run: npm run demo

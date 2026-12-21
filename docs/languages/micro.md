@@ -431,8 +431,9 @@ nix run github:hansbinderup/jet -- compile shipping.jet.json
 nix profile install github:hansbinderup/jet      # puts jet-cli on your PATH
 ```
 
-or from C or C++ with `microjet_compile` / `microjet::compile`, or from Rust
-with [`to_bytecode`](rust.md#compiling-rules-for-micro-jet). Then load
+or from C or C++ with `microjet_compile` / `microjet::compile`, from Rust
+with [`to_bytecode`](rust.md#compiling-rules-for-micro-jet), or from
+JavaScript with [`toBytecode`](javascript.md#compiling-rules-for-micro-jet). Then load
 the bytes on the device:
 
 ```c
