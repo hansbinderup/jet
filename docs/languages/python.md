@@ -113,7 +113,7 @@ rules they load without parsing or type checking (format in
 rules never imports it.
 
 ```python
-from jet_runtime.bytecode import to_bytecode, TARGETS
+from jet_runtime.bytecode import to_bytecode, Target
 
 data = to_bytecode(rules_json)  # bytes: load them on the device with microjet_load_bytecode
 ```
@@ -125,9 +125,9 @@ called).
 
 It raises `JetError` like loading for a program with problems, and with the
 code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `to_bytecode(rules_json, target=TARGETS["numeric"])` compiles for a
-micro-jet built with fewer features (a preset, or a dict with `doubles`,
-`strings`, `lists`, `dates` and `host_functions`), and raises `unsupported`,
+value. `to_bytecode(rules_json, target=Target.NUMERIC)` compiles for a
+micro-jet built with fewer features (a preset, or a `Target` such as
+`Target(strings=False)`), and raises `unsupported`,
 naming the feature, for a rule that needs one the device leaves out. Compile
 for the micro-jet release your devices run: they refuse bytecode from another
 release. The output is the same, byte for byte, as the other runtimes'.

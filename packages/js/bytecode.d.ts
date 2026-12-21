@@ -12,10 +12,10 @@ export interface Target {
 }
 
 /** micro-jet's presets: MICROJET_PRESET_FULL, _NUMERIC and _MINIMAL. */
-export const TARGETS: { readonly full: Readonly<Target>; readonly numeric: Readonly<Target>; readonly minimal: Readonly<Target> };
+export const Target: { readonly full: Readonly<Target>; readonly numeric: Readonly<Target>; readonly minimal: Readonly<Target> };
 
 export interface BytecodeOptions extends Options {
-  /** The device's features; leave out the ones it has to start from TARGETS.full. */
+  /** The device's features; leave out the ones it has to start from Target.full. */
   target?: Partial<Target>;
 }
 

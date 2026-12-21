@@ -2,24 +2,40 @@
 /// checked steps as instructions for micro-jet's stack machine. A device running micro-jet loads
 /// the result with `microjet_load_bytecode` without parsing or type checking anything.
 ///
-/// Fails like `Program::with_functions` for a program that doesn't load, and with the code
-/// `unsupported` for one micro-jet can't run: a `json` value, an operator or method micro-jet
-/// leaves out, or a rule too large for 16-bit code offsets. The functions are matched on the
-/// device by name and signature, so register them with the same signatures there.
+/// Fails like `Program::new` for a program that doesn't load, and with the code `unsupported`
+/// for one micro-jet can't run: a `json` value, an operator or method micro-jet leaves out, or a
+/// rule too large for 16-bit code offsets. For host functions or a smaller micro-jet build, use
+/// `to_bytecode_with`.
 #[cfg(feature = "bytecode")]
 pub fn to_bytecode(source: &str) -> Result<Vec<u8>, JetError> {
-    to_bytecode_with_functions(source, &Functions::new())
+    to_bytecode_with(source, &BytecodeOptions::default())
 }
 
-/// `to_bytecode` for a program that calls host functions: register the ones the devices give,
-/// with the same signatures.
+/// What `to_bytecode_with` compiles for. Both fields are optional:
+///
+/// ```ignore
+/// to_bytecode_with(&source, &BytecodeOptions { target: Target::NUMERIC, ..Default::default() })?;
+/// ```
 #[cfg(feature = "bytecode")]
-pub fn to_bytecode_with_functions(source: &str, functions: &Functions) -> Result<Vec<u8>, JetError> {
-    to_bytecode_for(source, functions, &Target::FULL)
+#[derive(Clone, Copy, Debug)]
+pub struct BytecodeOptions<'a> {
+    /// Host functions, as for `Program::with_functions`: register the ones the devices give,
+    /// with the same signatures. They are matched on the device by name and signature and never
+    /// called here. Default: none.
+    pub functions: Option<&'a Functions>,
+    /// The device's micro-jet build. Default: `Target::FULL`.
+    pub target: Target,
+}
+
+#[cfg(feature = "bytecode")]
+impl Default for BytecodeOptions<'_> {
+    fn default() -> Self {
+        BytecodeOptions { functions: None, target: Target::FULL }
+    }
 }
 
 /// The features a micro-jet build has: its `MICROJET_*` flags, as its preset sets them or
-/// overrides. `to_bytecode_for` refuses a rule that needs one the target leaves out, so the
+/// overrides. `to_bytecode_with` refuses a rule that needs one the target leaves out, so the
 /// device never sees bytecode it would refuse.
 #[cfg(feature = "bytecode")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,10 +61,13 @@ impl Target {
     }
 }
 
-/// `to_bytecode_with_functions` for a micro-jet built with fewer features: a rule that needs one
-/// the target leaves out fails with `unsupported`, naming the feature.
+/// `to_bytecode` with options: host functions, and the micro-jet build to compile for. A rule
+/// that needs a feature the target leaves out fails with `unsupported`, naming the feature.
 #[cfg(feature = "bytecode")]
-pub fn to_bytecode_for(source: &str, functions: &Functions, target: &Target) -> Result<Vec<u8>, JetError> {
+pub fn to_bytecode_with(source: &str, options: &BytecodeOptions) -> Result<Vec<u8>, JetError> {
+    let none = Functions::new();
+    let functions = options.functions.unwrap_or(&none);
+    let target = &options.target;
     let program = Program::with_functions(source, functions)?;
     // Records are numbered in declaration order; the checked program keeps them by name.
     let value: Value = serde_json::from_str(source).map_err(|e| first_error(vec![json_problem(&e)]))?;

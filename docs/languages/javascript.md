@@ -112,7 +112,7 @@ devices rules they load without parsing or type checking (format in
 rules never imports it, so it doesn't carry it.
 
 ```js
-import { toBytecode, TARGETS } from "@jet-lang/runtime/bytecode";
+import { toBytecode, Target } from "@jet-lang/runtime/bytecode";
 
 const bytes = toBytecode(rulesJson); // a Uint8Array: load it on the device with microjet_load_bytecode
 ```
@@ -124,7 +124,7 @@ called).
 
 It throws `JetError` like loading for a program with problems, and with the
 code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `toBytecode(rulesJson, { target: TARGETS.numeric })` compiles for a
+value. `toBytecode(rulesJson, { target: Target.numeric })` compiles for a
 micro-jet built with fewer features (a preset, or an object with `doubles`,
 `strings`, `lists`, `dates` and `hostFunctions`), and throws `unsupported`,
 naming the feature, for a rule that needs one the device leaves out.

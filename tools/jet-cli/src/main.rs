@@ -264,7 +264,7 @@ fn bytecode_path(rule: &Path, dir: Option<&Path>) -> PathBuf {
 
 fn compile_one(rule: &Path, out: &Path, t: &TargetFile, functions: &jet::Functions) -> Result<(), String> {
     let text = std::fs::read_to_string(rule).map_err(|e| format!("{}: cannot read: {e}", rule.display()))?;
-    let bytes = jet::to_bytecode_for(&text, functions, &t.target()).map_err(|e| format!("{}: {e}", rule.display()))?;
+    let bytes = jet::to_bytecode_with(&text, &jet::BytecodeOptions { functions: Some(functions), target: t.target() }).map_err(|e| format!("{}: {e}", rule.display()))?;
     if let Some(dir) = out.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: cannot create: {e}", dir.display()))?;
     }
@@ -328,7 +328,7 @@ fn validate(rules: Vec<PathBuf>, target: Option<PathBuf>) -> Result<(), String> 
         }
         if problems.is_empty() {
             // Loads everywhere; can the target's micro-jet run it?
-            if let Err(e) = jet::to_bytecode_for(&text, &functions, &t.target()) {
+            if let Err(e) = jet::to_bytecode_with(&text, &jet::BytecodeOptions { functions: Some(&functions), target: t.target() }) {
                 println!("{}: {}: {}", rule.display(), e.code, e.message);
                 bad += 1;
             }

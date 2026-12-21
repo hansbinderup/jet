@@ -4,8 +4,8 @@
 // that sends rules to devices running micro-jet. A module of its own, so that apps which only
 // evaluate rules don't carry it.
 //
-//   import { toBytecode, TARGETS } from "./bytecode.js";
-//   const bytes = toBytecode(rulesJson, { target: TARGETS.numeric });   // a Uint8Array
+//   import { toBytecode, Target } from "./bytecode.js";
+//   const bytes = toBytecode(rulesJson, { target: Target.numeric });   // a Uint8Array
 
 import { JetError, Program, VERSION, __bytecode } from "./jet.js";
 
@@ -23,7 +23,7 @@ const MICRO_OPS_HASH = @@MICRO_OPS_HASH@@;
  * overrides. toBytecode refuses a rule that needs a feature the target leaves out, so the device
  * never gets bytecode it would refuse.
  */
-export const TARGETS = Object.freeze({
+export const Target = Object.freeze({
   /** MICROJET_PRESET_FULL: everything. */
   full: Object.freeze({ doubles: true, strings: true, lists: true, dates: true, hostFunctions: true }),
   /** MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions. */
@@ -44,12 +44,12 @@ export const TARGETS = Object.freeze({
  * @param source the program's JSON text (its hash goes into the bytecode) or a parsed object.
  * @param options.functions host functions, as for `new Program`: register the ones the devices
  *   give, with the same signatures. `fn` is never called.
- * @param options.target the device's features, such as TARGETS.numeric (default TARGETS.full).
+ * @param options.target the device's features, such as Target.numeric (default Target.full).
  */
 export function toBytecode(source, options = {}) {
   const text = typeof source === "string" ? source : JSON.stringify(source);
   const program = new Program(text, { functions: options.functions });
-  const target = { ...TARGETS.full, ...(options.target ?? {}) };
+  const target = { ...Target.full, ...(options.target ?? {}) };
   try {
     return writeBytecode(program, options.functions ?? {}, target, sourceHash(text));
   } catch (e) {
