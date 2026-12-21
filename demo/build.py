@@ -84,6 +84,10 @@ def load_micro() -> dict:
             s["code"][lang["id"]] = path.read_text(encoding="utf-8")
         s["rules"] = [{"name": name, "text": (DEMO / "runtimes" / name).read_text(encoding="utf-8")} for name in s["rules"]]
     data["rules"] = {r["name"]: r["text"] for s in data["scenarios"] for r in s["rules"]}
+    # The "two ways onto the device" diagram the Bytecode guide shows too. Its ids get their own
+    # prefix here, since the docs view inlines the same file into the same page.
+    svg = (ROOT / "docs" / "assets" / "micro-bytecode.svg").read_text(encoding="utf-8")
+    data["diagram"] = re.sub(r'(id="|#)mb-', r"\1mbv-", svg)
     return data
 
 

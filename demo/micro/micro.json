@@ -25,9 +25,7 @@
       "target_link_libraries(app PRIVATE microjet::microjet)"
     ],
     "jetcli": [
-      "cargo install --git https://github.com/hansbinderup/jet jet-cli   # or: nix run github:hansbinderup/jet --",
-      "jet-cli compile shipping.jet.json                              # writes shipping.jetb",
-      "jet-cli build                                                  # every rule in jet.target.json"
+      "cargo install --git https://github.com/hansbinderup/jet jet-cli   # or: nix run github:hansbinderup/jet --"
     ],
     "espidf": [
       "# components/microjet/: microjet.h and microjet.hpp from the release, and microjet.c:",
@@ -49,10 +47,10 @@
   "presets": {
     "targets": ["Cortex-M0+", "Cortex-M4F", "RISC-V rv32imc (ESP32-C3)"],
     "rows": [
-      { "name": "FULL", "has": "Everything except the json type. The default.", "kb": [68, 70, 76] },
-      { "name": "NUMERIC", "has": "bool, int, double, records, lists and lambdas, host functions, memory pools. No strings or dates.", "kb": [56, 58, 63] },
-      { "name": "MINIMAL", "has": "bool, int and records, in a fixed buffer.", "kb": [37, 39, 43] },
-      { "name": "MINIMAL, no error strings", "has": "As MINIMAL, with problem codes and positions but no messages.", "kb": [34, 35, 39] }
+      { "name": "FULL", "has": "Everything except the json type. The default.", "kb": { "json": [68, 71, 78], "bytecode": [34, 35, 39] } },
+      { "name": "NUMERIC", "has": "bool, int, double, records, lists and lambdas, host functions, memory pools. No strings or dates.", "kb": { "json": [57, 60, 65], "bytecode": [25, 26, 29] } },
+      { "name": "MINIMAL", "has": "bool, int and records, in a fixed buffer.", "kb": { "json": [38, 40, 44], "bytecode": [18, 19, 20] } },
+      { "name": "MINIMAL, no error strings", "has": "As MINIMAL, with problem codes and positions but no messages.", "kb": { "json": [34, 36, 39], "bytecode": [16, 17, 18] } }
     ],
     "flags": [
       ["MICROJET_DOUBLES", "the double type"],
@@ -61,7 +59,10 @@
       ["MICROJET_DATES", "time(), date(), datetime() and the date methods"],
       ["MICROJET_HOST_FUNCTIONS", "functions the app provides"],
       ["MICROJET_ALLOCATOR", "memory from a heap or pool"],
-      ["MICROJET_ERROR_STRINGS", "error messages (codes and positions stay)"]
+      ["MICROJET_ERROR_STRINGS", "error messages (codes and positions stay)"],
+      ["MICROJET_LOAD_JSON", "rules as JSON text: the parser and type checker. 0 on a device that loads only bytecode"],
+      ["MICROJET_BYTECODE", "rules as bytecode. On in the full preset, and whenever MICROJET_LOAD_JSON is 0"],
+      ["MICROJET_VERIFY", "check bytecode's types and jumps as it loads, for bytecode from a source you don't trust (off in every preset; about 5 KB)"]
     ]
   },
   "scenarios": [
