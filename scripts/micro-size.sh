@@ -7,6 +7,10 @@
 # functions micro-jet calls, so no cross C library is needed. Nothing is linked, so the C
 # library's own code (snprintf, strtod, pow, ...) is not counted; most firmware links those
 # already. micro-jet has no static data, so the RAM it uses is the buffers the app passes in.
+#
+# Then the worst-case call stack of the main calls on each target (the full preset): micro-jet
+# doesn't recurse, so scripts/micro-stack.py adds up the deepest chain of frames from
+# -fstack-usage. The C library functions it calls (snprintf, strtod) are not counted.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -50,4 +54,20 @@ for entry in "${targets[@]}"; do
     ram=$((data + bss > ram ? data + bss : ram))
   done
   echo "$row $ram bytes |"
+done
+
+echo
+echo "| Worst-case stack (full preset) | load | set inputs (JSON) | evaluate | get outputs (JSON) |"
+echo "|---|---|---|---|---|"
+for entry in "${targets[@]}"; do
+  name=${entry%%|*}
+  # shellcheck disable=SC2206
+  flags=(${entry#*|})
+  "$cc" "${flags[@]}" -Os -ffunction-sections -fdata-sections -ffreestanding -nostdlibinc -fstack-usage \
+    -isystem scripts/micro-size -isystem "$("$cc" -print-resource-dir)/include" -std=c99 \
+    -Wall -Werror -DMICROJET_IMPLEMENTATION -x c -c dist/c-micro/microjet.h -o "$tmp/stack.o"
+  row="| $name |"
+  while IFS=$'\t' read -r _ bytes _; do row="$row $bytes bytes |"; done < <(python3 scripts/micro-stack.py "$tmp/stack.o" "$tmp/stack.su" \
+    microjet_load_json microjet_set_inputs_json microjet_eval microjet_get_outputs_json)
+  echo "$row"
 done
