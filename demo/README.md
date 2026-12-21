@@ -61,12 +61,15 @@ The page has six views, each with a link of its own:
   validate, compile for micro-jet) with a JavaScript / Python / C++ / C# / Rust picker. Every language does the
   same thing; the choice is remembered.
 * **micro-jet** (`#micro`, `#micro/<lang>`, `#micro/<lang>/<section>`): Jet on
-  microcontrollers. Install, choosing between a fixed buffer and a memory pool,
-  programs in C++ and C (from `demo/micro/`, built and run by CI, using the same
-  rules as Use in your app), **Compile to bytecode** (`#micro/bytecode`: pick or
-  edit a rule and a preset, and the page compiles it with `dist/js/bytecode.js`,
-  inlined as `JetBytecode`, and shows the bytes, a download and a C array), and
-  the presets with their flash sizes.
+  microcontrollers. An overview with the "two ways onto the device" diagram
+  (`docs/assets/micro-bytecode.svg`, which the Bytecode guide shows too), install,
+  choosing between a fixed buffer and a memory pool, programs in C++ and C (from
+  `demo/micro/`, built and run by CI, using the same rules as Use in your app),
+  **Compile to bytecode** (`#micro/bytecode`: pick or edit a rule and a preset,
+  and the page compiles it with `dist/js/bytecode.js`, inlined as `JetBytecode`,
+  and shows the bytes, their tables, a download, a C array, and the `jet-cli`
+  command and `jet.target.json` that write the same bytes), and the presets with
+  their flash sizes, for a device that loads JSON or only bytecode.
 * **Reference** (`#reference`, `#reference/<function>`): every operator and
   function from `spec/jet.spec.json`, so a new spec entry shows up without
   touching the page.
