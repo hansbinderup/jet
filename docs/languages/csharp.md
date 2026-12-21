@@ -125,7 +125,7 @@ parameter even when the rule passed an int such as `3`.
 ## Compiling rules for micro-jet
 
 `JetBytecode.ToBytecode`, in a file of its own (`JetBytecode.cs`, part of the
-NuGet package), compiles a program to [micro-jet](micro.md#bytecode)
+NuGet package), compiles a program to [micro-jet](bytecode.md)
 bytecode, so a server in .NET can send devices rules they load without parsing
 or type checking (format in [SPEC.md](../../SPEC.md#10-bytecode-optional)).
 If you copy `Jet.cs` by hand, leave `JetBytecode.cs` out of an app that only

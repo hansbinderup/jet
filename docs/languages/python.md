@@ -107,7 +107,7 @@ function can't replace a built-in. An exception raised by a function becomes a
 ## Compiling rules for micro-jet
 
 `to_bytecode`, in a module of its own, compiles a program to
-[micro-jet](micro.md#bytecode) bytecode, so a server in Python can send devices
+[micro-jet](bytecode.md) bytecode, so a server in Python can send devices
 rules they load without parsing or type checking (format in
 [SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
 rules never imports it.

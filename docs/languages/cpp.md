@@ -160,7 +160,7 @@ fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A
 ## Compiling rules for micro-jet
 
 `jet::to_bytecode`, in a header of its own, compiles a program to
-[micro-jet](micro.md#bytecode) bytecode, so a server in C++ can send devices
+[micro-jet](bytecode.md) bytecode, so a server in C++ can send devices
 rules they load without parsing or type checking (format in
 [SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
 rules never includes it.
