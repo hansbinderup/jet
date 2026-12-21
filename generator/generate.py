@@ -41,6 +41,13 @@ class Row:
     op: dict
 
 
+
+def fnv1a32(text: str) -> int:
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
 def rows(spec: dict) -> list[Row]:
     """Flatten the spec into one row per overload, in a fixed order shared by every runtime."""
     out: list[Row] = []
@@ -285,6 +292,9 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
             for r in all_rows if op_features(r)}),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
+        # FNV-1a over the overload ids in table order. Bytecode records it, so a runtime whose ops
+        # are numbered differently (another release or spec) refuses that bytecode.
+        "OPS_HASH": "0x%08Xu" % fnv1a32(",".join(r.op["id"] for r in all_rows)),
         "OP_SIGS": fmt.get("op_sig_sep", ",\n").join(fill(fmt["op_sig"], id=r.op["id"], sig=string_literal(r.op["sig"]))
                                                      for r in all_rows) if "op_sig" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
