@@ -27,6 +27,9 @@ path = "errors.rs"
 name = "validate"
 path = "validate.rs"
 
+[features]
+bytecode = []
+
 [dependencies]
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

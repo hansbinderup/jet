@@ -274,6 +274,19 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         # Only compiled when the features the overload needs are built in.
         cases.append(guarded(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call), r))
 
+    # micro-jet's overloads as its bytecode numbers them (spec/micro.json's ops in spec order), for
+    # runtimes that compile rules to micro-jet bytecode ("micro_op"; see SPEC.md, Bytecode).
+    micro_ops, micro_hash = "", ""
+    if "micro_op" in fmt:
+        micro = json.loads((ROOT / "spec/micro.json").read_text(encoding="utf-8"))
+        full = rows(spec)
+        keep = [r for r in full if r.op["id"] in set(micro["ops"])]
+        joins = {full[e.op].op["id"] for e in resolve.build(full) if e.rule == "join$0$1"}
+        micro_ops = fmt.get("micro_op_sep", "\n").join(
+            fill(fmt["micro_op"], id=r.op["id"], micro=i, sig=string_literal(r.op["sig"]), join=r.op["id"] in joins)
+            for i, r in enumerate(keep))
+        micro_hash = "0x%08X" % fnv1a32(",".join(r.op["id"] for r in keep))
+
     c = pack["comment"]
     directive = pack.get("line_directive") if line_directives else None
     slots = {
@@ -292,6 +305,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
             for r in all_rows if op_features(r)}),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
+        "MICRO_OPS": micro_ops,
+        "MICRO_OPS_HASH": micro_hash,
         # FNV-1a over the overload ids in table order. Bytecode records it, so a runtime whose ops
         # are numbered differently (another release or spec) refuses that bytecode.
         "OPS_HASH": "0x%08Xu" % fnv1a32(",".join(r.op["id"] for r in all_rows)),

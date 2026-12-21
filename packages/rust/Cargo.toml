@@ -15,5 +15,9 @@ categories = ["parser-implementations"]
 include = ["src/lib.rs", "README.md", "LICENSE"]
 
 # src/lib.rs is the generated jet.rs; generator/package.py puts it there.
+[features]
+# to_bytecode(): compile rules to micro-jet bytecode for devices.
+bytecode = []
+
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }

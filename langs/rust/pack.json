@@ -10,6 +10,7 @@
     "method": "{name}",
     "op_enum": "    {id} = {index},",
     "op_ref": "Op::{id}",
+    "micro_op": "    (Op::{id}, {micro}, {sig}, {join}),",
     "resolve": "    ({key}, {op}, {rule}, {fnret}),",
     "eval_case": "        {op} => {{ {bind} {result}.ret() }}",
     "arg_bind": "let a{i} = ev(&args[{i}], env, lc)?;",
