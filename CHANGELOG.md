@@ -1,5 +1,50 @@
 # Changelog
 
+## [0.6.0](https://github.com/hansbinderup/jet/compare/v0.5.1...v0.6.0) (2026-12-21)
+
+
+### Features
+
+* **bench:** benchmark micro-jet next to the other runtimes ([355225c](https://github.com/hansbinderup/jet/commit/355225c70c87d52d8092198e3971737dc9afeac5))
+* **editor:** code completion for Jet rules that any editor can use ([42d2c12](https://github.com/hansbinderup/jet/commit/42d2c1241cb1bee49195361254bcf3a6674f5d29))
+* **micro:** a Zephyr module, configured with Kconfig ([72774a5](https://github.com/hansbinderup/jet/commit/72774a5add2fd5af61e9f9fa3375a9fa8b3c8387))
+* **micro:** C++ wrapper and CMake package ([d459730](https://github.com/hansbinderup/jet/commit/d4597302559b26ccabc84892b1f9843f71048615))
+* **micro:** compile-time features and presets ([aa4cbb4](https://github.com/hansbinderup/jet/commit/aa4cbb49717e384299a70b8a49994d49d8a8bc4e))
+* **micro:** load and run in one buffer, for as long as you like ([f9c0756](https://github.com/hansbinderup/jet/commit/f9c07567a54f7344d4d1042bf8782b9cb2e04a3d))
+* **micro:** micro-jet, a C runtime for microcontrollers ([969dcd0](https://github.com/hansbinderup/jet/commit/969dcd0bff632a99ed4bf662b4abf02ceefff0b6))
+* **micro:** take memory from an allocator, for apps with many rules ([1d728f7](https://github.com/hansbinderup/jet/commit/1d728f7346a02a63bea7020ca094d1f9d086786f))
+* **sandbox:** completion popup in the rules editor and the builder ([96afc53](https://github.com/hansbinderup/jet/commit/96afc53ff38e0716bd2d69176ac178dc7da8e07e))
+* **sandbox:** one Sandbox page with Form and JSON modes on the same rule ([5530e7c](https://github.com/hansbinderup/jet/commit/5530e7cc76c214409fb748442265f9a7e2f101f7))
+
+
+### Bug fixes
+
+* **sandbox:** steady caret and completion on phones ([0243a3f](https://github.com/hansbinderup/jet/commit/0243a3f8e5206f0d66d22091cb51b87b41dfb211))
+
+
+### Performance
+
+* **micro:** load and evaluate in less memory, on a smaller stack ([3d9381d](https://github.com/hansbinderup/jet/commit/3d9381de147ded9fbc64c4cc89835c6eaaf044c6))
+* **rust:** find input record fields by scanning, not hashing ([d6966d2](https://github.com/hansbinderup/jet/commit/d6966d22086ec3707c52802279fa51d2d76f5380))
+* **rust:** pass lambda elements by reference ([7090a08](https://github.com/hansbinderup/jet/commit/7090a0887aa00312eaa6cee587b972e716abb800))
+* **rust:** store records as one Arc slice ([77a93b0](https://github.com/hansbinderup/jet/commit/77a93b0767068607256a4736a772ec3d598f7e50))
+
+
+### Documentation
+
+* add "How Jet runs" and "Use cases" guides ([eebab55](https://github.com/hansbinderup/jet/commit/eebab5520d2952a29c68407ea0d80932405b5adb))
+* **bench:** refresh README benchmark numbers after Rust speedups ([f6e8bb4](https://github.com/hansbinderup/jet/commit/f6e8bb425b99b29d9654241eb00e2f6b19fbe6d8))
+* **demo:** inline SVG diagrams, code tabs and card grids on the docs site ([18a7679](https://github.com/hansbinderup/jet/commit/18a7679847ac004b009df5813048cc625680e45d))
+* explain that the rule stays and the inputs change ([bf063c8](https://github.com/hansbinderup/jet/commit/bf063c8dd646453c421c0ee129ee6dffbf3095a4))
+* keep examples short and explain errors in one place ([4f3ff34](https://github.com/hansbinderup/jet/commit/4f3ff347bfb73e4ec954d0ae6760e03c460a0c35))
+* **micro:** a micro-jet view on the site, and memory pools in the guide ([98d2787](https://github.com/hansbinderup/jet/commit/98d278779a826d7ffdb82dc861d81926f04f7a82))
+* **micro:** add the micro-jet guide ([3a678e0](https://github.com/hansbinderup/jet/commit/3a678e0272d07b9e9f446cf091782fb7fa88224e))
+* **micro:** the site's micro-jet programs are Zephyr apps ([ffd361f](https://github.com/hansbinderup/jet/commit/ffd361f3a0f54fdb5d437810d869207a368d8a9d))
+* pseudo code for the rule cache, and catch errors in every example ([69e916b](https://github.com/hansbinderup/jet/commit/69e916b53b3c2c85e029e8b3bae2c127d5f85801))
+* say loading is fast, just more work than evaluating ([63a299a](https://github.com/hansbinderup/jet/commit/63a299a2fb5d7f71e50b438c359f2de787d8b14d))
+* say that Jet runs everywhere, micro-jet included ([e39f028](https://github.com/hansbinderup/jet/commit/e39f02838e1342a31f5e70cfe5270a139b6cb80d))
+* **spec:** add a checked example to every operator and method ([e968f1b](https://github.com/hansbinderup/jet/commit/e968f1b4e60cd6ecb71d6abe482aefb576683dfe))
+
 ## [0.5.1](https://github.com/hansbinderup/jet/compare/v0.5.0...v0.5.1) (2026-12-18)
 
 
