@@ -75,7 +75,7 @@ enum Command {
 /// micro-jet's feature flags as the target file names them: (key, MICROJET_* and
 /// CONFIG_JET_MICRO_* name, which presets have it: full, numeric, minimal). A device a target
 /// file describes loads bytecode in every preset: that's what the file is for.
-const FLAGS: [(&str, &str, [bool; 3]); 9] = [
+const FLAGS: [(&str, &str, [bool; 3]); 10] = [
     ("doubles", "DOUBLES", [true, true, false]),
     ("strings", "STRINGS", [true, false, false]),
     ("lists", "LISTS", [true, true, false]),
@@ -85,6 +85,7 @@ const FLAGS: [(&str, &str, [bool; 3]); 9] = [
     ("load_json", "LOAD_JSON", [true, true, true]),
     ("bytecode", "BYTECODE", [true, true, true]),
     ("error_strings", "ERROR_STRINGS", [true, true, true]),
+    ("verify", "VERIFY", [true, true, true]),
 ];
 const PRESETS: [&str; 3] = ["full", "numeric", "minimal"];
 

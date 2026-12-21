@@ -85,6 +85,15 @@ config JET_MICRO_BYTECODE
 	  `jet-cli compile`, loaded without parsing or type checking them. Bytecode is tied to the
 	  micro-jet release that compiled it.
 
+config JET_MICRO_VERIFY
+	bool "Verify bytecode as it loads"
+	default y
+	depends on JET_MICRO_BYTECODE
+	help
+	  Check bytecode's types, jumps and loops as it loads, so that any bytes that load are
+	  safe to evaluate, like JSON rules. Turn off only if every rule reaches the device signed
+	  or otherwise trusted: that saves about 5 KB of flash.
+
 config JET_MICRO_ERROR_STRINGS
 	bool "Error messages"
 	default y

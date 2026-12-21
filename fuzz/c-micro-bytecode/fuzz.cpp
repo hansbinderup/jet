@@ -5,17 +5,23 @@
 //      UBSan). A failed load names a problem code.
 //   2. Loading into a smaller buffer gives the same result or MICROJET_ERR_NO_MEMORY.
 //   3. microjet_bytecode_hash reads any bytecode header.
+//   4. Bytecode that loads is checked (MICROJET_VERIFY), so evaluating it with any inputs returns
+//      a status and never touches memory it shouldn't, nor runs forever (libFuzzer's -timeout).
+//      Such an input is 0xBC, the bytecode's length (2 bytes, little-endian), the bytecode, then
+//      the inputs JSON.
 // Any other input is a rule in the shared format (rule text, then NUL and inputs JSON; see
 // fuzz/README.md), and checks the compiler:
-//   4. A rule that loads from JSON compiles, its bytecode loads, and evaluating it gives exactly
+//   5. A rule that loads from JSON compiles, its bytecode loads, and evaluating it gives exactly
 //      the same status and outputs as the rule loaded from JSON.
-//   5. Compiling into a buffer that is too small fails with MICROJET_ERR_NO_MEMORY and reports
+//   6. Compiling into a buffer that is too small fails with MICROJET_ERR_NO_MEMORY and reports
 //      the size it needs.
-// Loading does not check the types on the stack (microjet.h), so mutated bytecode is loaded,
-// never evaluated.
 #define MICROJET_IMPLEMENTATION
 #include <microjet.h>
+#if !MICROJET_VERIFY
+#error "the harness evaluates damaged bytecode, which is safe only with MICROJET_VERIFY"
+#endif
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -60,10 +66,11 @@ void check_problem(microjet_status s, const microjet_problem& problem) {
     if (s == MICROJET_ERR_LOAD && !problem.code[0]) bug("a failed load names no problem code", "");
 }
 
-void fuzz_bytecode(const std::uint8_t* data, std::size_t size) {
+// Loads the bytecode, and evaluates it with the inputs if it loads.
+void fuzz_bytecode(const std::uint8_t* data, std::size_t size, const char* inputs, std::size_t inputs_len) {
     microjet_program prog;
     microjet_problem problem{};
-    const microjet_status s = microjet_load_bytecode_with(&prog, data, size, functions, n_functions, buf, sizeof buf, &problem);
+    microjet_status s = microjet_load_bytecode_with(&prog, data, size, functions, n_functions, buf, sizeof buf, &problem);
     if (!loaded_ok(s)) bug("load returned an unexpected status", microjet_status_name(s));
     check_problem(s, problem);
 
@@ -78,8 +85,21 @@ void fuzz_bytecode(const std::uint8_t* data, std::size_t size) {
     check_problem(t, problem);
 
     std::uint64_t hash = 0;
-    if (microjet_bytecode_hash(exact, size, &hash) != MICROJET_OK && size >= 20) bug("bytecode_hash refused a header", "");
+    if (microjet_is_bytecode(exact, size) && size >= 20 && microjet_bytecode_hash(exact, size, &hash) != MICROJET_OK)
+        bug("bytecode_hash refused a header", "");
     std::free(exact);
+
+    if (s != MICROJET_OK || !inputs) return;
+    // Load again into the big buffer: the small one above may have been too small.
+    s = microjet_load_bytecode_with(&prog, data, size, functions, n_functions, buf, sizeof buf, &problem);
+    if (s != MICROJET_OK) bug("bytecode loaded once but not twice", microjet_status_name(s));
+    const microjet_status got = microjet_evaluate_json(&prog, inputs, inputs_len, out_json, sizeof out_json);
+    // Again in an arena of some smaller size: it must fail cleanly or give the same result.
+    microjet_run run;
+    microjet_status tight = microjet_begin_in(&run, &prog, scratch, (size * 37) % 4096);
+    if (tight == MICROJET_OK) tight = microjet_set_inputs_json(&run, inputs, inputs_len);
+    if (tight == MICROJET_OK) tight = microjet_eval(&run);
+    if (tight != got && tight != MICROJET_ERR_NO_MEMORY) bug("a small arena changed the result", microjet_status_name(tight));
 }
 
 void fuzz_rule(const std::uint8_t* data, std::size_t size) {
@@ -120,7 +140,13 @@ void fuzz_rule(const std::uint8_t* data, std::size_t size) {
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
-    if (microjet_is_bytecode(data, size)) fuzz_bytecode(data, size);
-    else fuzz_rule(data, size);
+    if (size >= 3 && data[0] == 0xBC) {
+        const std::size_t n = std::min<std::size_t>(data[1] | data[2] << 8, size - 3);
+        fuzz_bytecode(data + 3, n, reinterpret_cast<const char*>(data + 3 + n), size - 3 - n);
+    } else if (microjet_is_bytecode(data, size)) {
+        fuzz_bytecode(data, size, nullptr, 0);
+    } else {
+        fuzz_rule(data, size);
+    }
     return 0;
 }
