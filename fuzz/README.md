@@ -33,6 +33,12 @@ micro-jet loads must load there too, a rule micro-jet rejects must be
 rejected there too (unless micro-jet's reason is `unsupported` or a buffer
 that is too small), and when both evaluate the outputs must match. It also evaluates each rule again in a small arena, which must
 fail cleanly or give the same result.
+micro-jet's bytecode has a harness of its own, `c-micro-bytecode`: bytes that
+start with `JETB` must load or be refused cleanly, from any buffer size, and any
+other input is a rule that must compile, load back from bytecode and evaluate
+exactly as it does from JSON. Its seeds are the shared ones plus each compiled
+to bytecode. The loader does not check the types on the stack, so the harness
+loads damaged bytecode but does not evaluate it.
 Every harness registers the same host functions (`limit`, `count_keys`,
 `bad_result`, `boom`), so rules that call them load everywhere.
 
@@ -66,6 +72,7 @@ regression before it starts mutating.
 |---|---|---|---|
 | C++ | `cpp/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
 | micro-jet | `c-micro/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
+| micro-jet bytecode | `c-micro-bytecode/fuzz.cpp` | libFuzzer, ASan, UBSan | clang |
 | JavaScript | `js/fuzz.js` | [Jazzer.js](https://github.com/CodeIntelligenceTesting/jazzer.js) | Node.js 20+ (installed by the script) |
 | Python | `python/fuzz.py` | [Atheris](https://github.com/google/atheris) | `pip install atheris` |
 | C# | `csharp/Program.cs` | [SharpFuzz](https://github.com/Metalnem/sharpfuzz) and libfuzzer-dotnet | .NET 8 SDK, clang (the script installs SharpFuzz and builds libfuzzer-dotnet) |
