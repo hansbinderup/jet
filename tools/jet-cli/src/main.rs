@@ -220,6 +220,11 @@ impl TargetFile {
     }
 }
 
+/// "1 rule", "3 rules".
+fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 /// `*` matches any run of characters; everything else matches itself.
 fn wildcard(pattern: &str, name: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
@@ -306,7 +311,7 @@ fn build(target: Option<PathBuf>) -> Result<(), String> {
         }
     }
     if failed > 0 {
-        return Err(format!("{failed} of {} rules failed", rules.len()));
+        return Err(format!("{failed} of {} failed", count(rules.len(), "rule")));
     }
     Ok(())
 }
@@ -336,7 +341,7 @@ fn validate(rules: Vec<PathBuf>, target: Option<PathBuf>) -> Result<(), String> 
             bad += 1;
         }
     }
-    println!("{} rules, {} with problems", rules.len(), bad);
+    println!("{}, {bad} with problems", count(rules.len(), "rule"));
     if bad > 0 {
         return Err(String::new());
     }
