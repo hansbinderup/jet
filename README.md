@@ -201,17 +201,19 @@ needs compiling, and any Jet version the build supports loads.
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
 **Loads bytecode.** The parser and type checker stay on the server, so the
-build is half the size, a rule loads 50 to 150 times faster, and loading needs
-less than half the memory. The rule is checked when it's compiled, and has to
-be compiled for the micro-jet release the device runs.
+build is much smaller, a rule loads 20 to 30 times faster, and loading needs
+about 60% of the memory. The rule is checked when it's compiled, and has to
+be compiled for the micro-jet release the device runs. The device verifies the
+bytecode as it loads, so damaged bytes can't crash it; a device whose rules
+arrive signed can turn that off and save about 5 KB.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
-| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
-| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
-| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
+| Cortex-M0+ | 39 KB | 30 KB | 24 KB | 22 KB |
+| Cortex-M4F | 40 KB | 31 KB | 24 KB | 22 KB |
+| RISC-V rv32imc (ESP32-C3) | 44 KB | 34 KB | 26 KB | 23 KB |
 
-A build that loads both costs about 7 KB more than JSON alone. The full preset
+A build that loads both costs about 12 KB more than JSON alone. The full preset
 loads both by default; the others load JSON.
 
 ### micro-jet performance

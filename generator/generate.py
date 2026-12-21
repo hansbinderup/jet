@@ -320,6 +320,10 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "OPS_HASH": "0x%08Xu" % fnv1a32(",".join(r.op["id"] for r in all_rows)),
         "OP_SIGS": fmt.get("op_sig_sep", ",\n").join(fill(fmt["op_sig"], id=r.op["id"], sig=string_literal(r.op["sig"]))
                                                      for r in all_rows) if "op_sig" in fmt else "",
+        # Each overload's parameter and result types, packed for micro-jet's bytecode verifier.
+        "OP_TYPES": fmt.get("op_type_sep", ",\n").join(
+            fill(fmt["op_type"], id=r.op["id"], **op_type_codes(r.op["sig"]))
+            for r in all_rows) if "op_type" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
         "OP_FEATURES": fmt.get("op_feature_sep", ",\n").join(
             fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(f["bit"] for f in op_features(r)) or "0")
@@ -354,6 +358,41 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     if directive:
         out.insert(1, fill(directive, line=2, file=template_name))
     return "\n".join(out)
+
+
+def op_type_codes(sig: str) -> dict:
+    """A signature such as "list<T>, int -> T" packed one byte per type, for micro-jet's bytecode
+    verifier: the base in the low 3 bits (bool 1, int 2, double 3, string 4, the type variable
+    T 5) and the list depth above them (times 8); 0 for no parameter. An overload that takes a
+    lambda is only ever compiled to a loop, never called: all zero."""
+    bases = {"bool": 1, "int": 2, "double": 3, "string": 4, "T": 5}
+
+    def code(t: str) -> int:
+        t = t.strip()
+        depth = 0
+        while t.startswith("list<") and t.endswith(">"):
+            t, depth = t[5:-1].strip(), depth + 1
+        if t not in bases or depth > 3:
+            raise GenError(f"signature '{sig}': micro-jet's verifier can't describe '{t}'")
+        return bases[t] + 8 * depth
+
+    params, ret = sig.rsplit("->", 1)
+    parts, depth, cur = [], 0, ""
+    for c in params:
+        depth += c == "<"
+        depth -= c == ">"
+        if c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+    parts.append(cur)
+    if "fn<" in params:
+        return {"p0": 0, "p1": 0, "p2": 0, "ret": 0}
+    if len(parts) > 3:
+        raise GenError(f"signature '{sig}': micro-jet's verifier takes at most 3 parameters")
+    codes = [code(x) for x in parts] + [0] * (3 - len(parts))
+    return {"p0": codes[0], "p1": codes[1], "p2": codes[2], "ret": code(ret)}
 
 
 TAG = re.compile(r"jet:op\s+([A-Za-z_][A-Za-z0-9_]*)")

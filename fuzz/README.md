@@ -36,9 +36,11 @@ fail cleanly or give the same result.
 micro-jet's bytecode has a harness of its own, `c-micro-bytecode`: bytes that
 start with `JETB` must load or be refused cleanly, from any buffer size, and any
 other input is a rule that must compile, load back from bytecode and evaluate
-exactly as it does from JSON. Its seeds are the shared ones plus each compiled
-to bytecode. The loader does not check the types on the stack, so the harness
-loads damaged bytecode but does not evaluate it.
+exactly as it does from JSON. A third kind, `0xBC`, a 16-bit length, bytecode
+and inputs, is bytecode the harness also evaluates when it loads: the loader
+verifies the code (`MICROJET_VERIFY`), so damaged bytecode that loads must run
+without a crash, a hang or a read outside its buffers. Its seeds are the shared
+ones plus each compiled to bytecode with its inputs.
 Every harness registers the same host functions (`limit`, `count_keys`,
 `bad_result`, `boom`), so rules that call them load everywhere.
 
