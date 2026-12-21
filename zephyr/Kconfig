@@ -87,12 +87,12 @@ config JET_MICRO_BYTECODE
 
 config JET_MICRO_VERIFY
 	bool "Verify bytecode as it loads"
-	default y
 	depends on JET_MICRO_BYTECODE
 	help
 	  Check bytecode's types, jumps and loops as it loads, so that any bytes that load are
-	  safe to evaluate, like JSON rules. Turn off only if every rule reaches the device signed
-	  or otherwise trusted: that saves about 5 KB of flash.
+	  safe to evaluate, like JSON rules. Without it, the checksum still catches bytecode
+	  damaged on the way, but not bytes made on purpose. Turn on for a device that takes
+	  bytecode from a source it doesn't trust: it costs about 5 KB of flash.
 
 config JET_MICRO_ERROR_STRINGS
 	bool "Error messages"

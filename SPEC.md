@@ -465,13 +465,17 @@ of UTF-8. Type numbers are u32 (see [Types](#types)).
 | outputs | each: str name, u32 type, u16 slot |
 | hosts | u16 count; each: str name, str signature as registered, u8 parameter count, u32 × count parameter types, u32 result type |
 | code | the instructions |
+| u32 | CRC-32 (IEEE 802.3, as zlib's `crc32`) of every byte before it |
 
-A loader rejects bytecode whose format or ops hash differs from its own
-(`unsupported`), and matches host functions by name and signature text
-(`invalid_function` when one the code calls is missing or registered
-differently). It checks that every count, index, slot, jump and string stays
-inside the program, but not the types on the stack: bytecode must come from a
-trusted compiler.
+A loader rejects bytecode whose checksum doesn't match (`invalid_bytecode`),
+or whose format or ops hash differs from its own (`unsupported`), and matches
+host functions by name and signature text (`invalid_function` when one the
+code calls is missing or registered differently). It checks that every count,
+index, slot, jump and string stays inside the program. The checksum catches
+damage on the way, not bytes made on purpose, so bytecode must come from a
+trusted source, unless the loader also verifies the code: the type of every
+stack value against each instruction, jumps and loops that agree on every
+path, and record layouts. micro-jet does that with `MICROJET_VERIFY`.
 
 ### Types
 

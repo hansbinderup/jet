@@ -147,6 +147,18 @@ mod bc {
         h
     }
 
+    /// CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file.
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut c = 0xFFFF_FFFFu32;
+        for &b in bytes {
+            c ^= b as u32;
+            for _ in 0..8 {
+                c = (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1));
+            }
+        }
+        !c
+    }
+
     fn depth(t: u32) -> u32 {
         t >> 16
     }
@@ -666,6 +678,8 @@ mod bc {
             w.u(*ret as u64, 4);
         }
         w.0.extend_from_slice(&g.code);
+        let crc = crc32(&w.0);
+        w.u(crc as u64, 4);
         Ok(w.0)
     }
 }

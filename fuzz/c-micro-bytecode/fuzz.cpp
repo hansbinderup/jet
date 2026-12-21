@@ -8,7 +8,8 @@
 //   4. Bytecode that loads is checked (MICROJET_VERIFY), so evaluating it with any inputs returns
 //      a status and never touches memory it shouldn't, nor runs forever (libFuzzer's -timeout).
 //      Such an input is 0xBC, the bytecode's length (2 bytes, little-endian), the bytecode, then
-//      the inputs JSON.
+//      the inputs JSON. The harness rewrites the bytecode's checksum first, so damage gets past
+//      the CRC to the verifier, as bytes made on purpose would.
 // Any other input is a rule in the shared format (rule text, then NUL and inputs JSON; see
 // fuzz/README.md), and checks the compiler:
 //   5. A rule that loads from JSON compiles, its bytecode loads, and evaluating it gives exactly
@@ -16,6 +17,7 @@
 //   6. Compiling into a buffer that is too small fails with MICROJET_ERR_NO_MEMORY and reports
 //      the size it needs.
 #define MICROJET_IMPLEMENTATION
+#define MICROJET_VERIFY 1
 #include <microjet.h>
 #if !MICROJET_VERIFY
 #error "the harness evaluates damaged bytecode, which is safe only with MICROJET_VERIFY"
@@ -142,7 +144,12 @@ void fuzz_rule(const std::uint8_t* data, std::size_t size) {
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
     if (size >= 3 && data[0] == 0xBC) {
         const std::size_t n = std::min<std::size_t>(data[1] | data[2] << 8, size - 3);
-        fuzz_bytecode(data + 3, n, reinterpret_cast<const char*>(data + 3 + n), size - 3 - n);
+        std::string code(reinterpret_cast<const char*>(data + 3), n);
+        if (n >= 4) {
+            const std::uint32_t crc = microjet__crc32(reinterpret_cast<const unsigned char*>(code.data()), n - 4);
+            for (int i = 0; i < 4; ++i) code[n - 4 + i] = static_cast<char>(crc >> (8 * i));
+        }
+        fuzz_bytecode(reinterpret_cast<const std::uint8_t*>(code.data()), n, reinterpret_cast<const char*>(data + 3 + n), size - 3 - n);
     } else if (microjet_is_bytecode(data, size)) {
         fuzz_bytecode(data, size, nullptr, 0);
     } else {
