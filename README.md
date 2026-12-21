@@ -156,7 +156,7 @@ a server.
 | **Memory** | the language's own heap | no malloc: one buffer you own, or a pool you choose |
 | **Language** | all of Jet | all of Jet except the `json` type; leave out more to save flash |
 | **Inputs and outputs** | JSON | JSON, or typed setters and getters with no parsing at all |
-| **Fits in** | a package from your language's registry | 34 to 78 KB of flash, a Zephyr module configured with Kconfig |
+| **Fits in** | a package from your language's registry | 16 to 84 KB of flash, a Zephyr module configured with Kconfig |
 
 A rule that needs something a build leaves out fails to load with the code
 `unsupported`, so a device never runs a rule differently from the server.
@@ -185,15 +185,34 @@ functions and the C++ layer.
 
 ### Flash
 
-Its own code at `-Os`, measured in CI by
-[`scripts/micro-size.sh`](scripts/micro-size.sh). It has no static data: all
-the RAM it uses is the buffers you pass in.
+A device can load rules as JSON, as [bytecode](docs/languages/micro.md#bytecode)
+compiled ahead of time with `jet-cli`, or both. Its own code at `-Os`,
+measured in CI by [`scripts/micro-size.sh`](scripts/micro-size.sh). It has no
+static data: all the RAM it uses is the buffers you pass in.
+
+**Loads JSON.** The device takes the rule exactly as the server keeps it, and
+checks it itself: a bad rule fails with its path, line and column. Nothing
+needs compiling, and any Jet version the build supports loads.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
 | Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
 | Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
+
+**Loads bytecode.** The parser and type checker stay on the server, so the
+build is half the size, a rule loads 50 to 150 times faster, and loading needs
+less than half the memory. The rule is checked when it's compiled, and has to
+be compiled for the micro-jet release the device runs.
+
+| Target | Full | Numeric | Minimal | Minimal without error strings |
+|---|---:|---:|---:|---:|
+| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
+| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
+| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
+
+A build that loads both costs about 7 KB more than JSON alone. The full preset
+loads both by default; the others load JSON.
 
 ### micro-jet performance
 
