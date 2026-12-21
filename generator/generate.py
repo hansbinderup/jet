@@ -476,6 +476,11 @@ def main(argv: list[str]) -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(generate(spec, pack, pack_dir, lang, args.line_directives), encoding="utf-8")
             print(f"{lang}: wrote {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
+            # More files from the same pack and slots, such as an optional module.
+            for name, template in pack.get("extra_outputs", {}).items():
+                extra = args.out / name
+                extra.write_text(generate(spec, {**pack, "template": template}, pack_dir, lang, args.line_directives), encoding="utf-8")
+                print(f"{lang}: wrote {extra.relative_to(ROOT) if extra.is_relative_to(ROOT) else extra}")
     except GenError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

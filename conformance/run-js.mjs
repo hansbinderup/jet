@@ -1,13 +1,30 @@
 // Runs the conformance suite against the generated JavaScript runtime.
-// Usage: node conformance/run-js.mjs [path/to/jet.js] [filter]
-import { readdirSync, readFileSync } from "node:fs";
+// Usage: node conformance/run-js.mjs [path/to/jet.js] [filter] [--write-bytecode DIR] [--target PRESET]
+//
+// --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
+// DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+// --target full|numeric|minimal compiles for that micro-jet preset.
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "..");
-const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
-const filter = process.argv[3];
+const args = process.argv.slice(2);
+const flag = (name) => {
+  const i = args.indexOf(name);
+  return i < 0 ? undefined : args.splice(i, 2)[1];
+};
+const writeDir = flag("--write-bytecode");
+const targetName = flag("--target") ?? "full";
+const runtime = resolve(args[0] ?? join(root, "dist/js/jet.js"));
+const filter = args[1];
 const { Program, JetError, JetRuntimeError, validate } = await import(pathToFileURL(runtime).href);
+const { toBytecode, TARGETS } = await import(pathToFileURL(join(runtime, "../bytecode.js")).href);
+const target = TARGETS[targetName];
+if (!target) throw new Error(`--target: expected full, numeric or minimal, got ${targetName}`);
+if (writeDir) mkdirSync(writeDir, { recursive: true });
+let compiled = 0;
+const notCompiled = [];
 
 const FETCH_URL = "https://api.example/items";
 const FETCH_RESPONSE = {
@@ -95,6 +112,15 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
     failures.push(`${file}: expected load error containing '${suite.compile_error}'`);
     continue;
   }
+  if (writeDir) {
+    try {
+      writeFileSync(join(writeDir, file.replace(/\.json$/, ".jetb")), toBytecode(source, { functions, target }));
+      compiled++;
+    } catch (e) {
+      if (e instanceof JetError && e.code === "unsupported") notCompiled.push(`${file}: ${e.message}`);
+      else failures.push(`${file}: toBytecode: ${e.code ?? e.name}: ${e.message}`);
+    }
+  }
   for (const c of suite.cases) {
     const where = `${file} [${c.name}]`;
     let out;
@@ -112,4 +138,5 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
 }
 for (const f of failures) console.log(`FAIL ${f}`);
 console.log(`js: ${passed} passed, ${failures.length} failed`);
+if (writeDir) console.log(`bytecode: ${compiled} programs compiled to ${writeDir}, ${notCompiled.length} not supported by micro-jet`);
 process.exit(failures.length ? 1 : 0);

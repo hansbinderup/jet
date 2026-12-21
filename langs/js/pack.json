@@ -3,6 +3,7 @@
   "template": "jet.js.in",
   "ops": "ops.js",
   "output": "js/jet.js",
+  "extra_outputs": { "js/bytecode.js": "bytecode.js.in" },
   "comment": "//",
   "formats": {
     "binary": "  [{token}, {prec}, {nonassoc}],",
@@ -17,7 +18,8 @@
     "arg_lazy": "ev(n.args[{i}], env, locals)",
     "arg_lambda": "lambda(n.args[{i}], env, locals)",
     "call": "ops.{id}({args})",
-    "thunk": "() => {expr}"
+    "thunk": "() => {expr}",
+    "micro_op": "  [Op.{id}, {micro}, {sig}, {join}, {features}],"
   },
   "extract": {
     "bool": "{v}",
