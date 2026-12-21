@@ -157,6 +157,35 @@ Signatures are checked when the rules load, so a call with the wrong argument
 types is rejected before anything runs: that is a load error. A function that
 fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
 
+## Compiling rules for micro-jet
+
+`jet::to_bytecode`, in a header of its own, compiles a program to
+[micro-jet](micro.md#bytecode) bytecode, so a server in C++ can send devices
+rules they load without parsing or type checking (format in
+[SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
+rules never includes it.
+
+```cpp
+#include <jet/bytecode.hpp>
+
+std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text);  // load it on the device with microjet_load_bytecode
+```
+
+Pass the JSON text: the bytecode records its hash, and numbers records and
+inputs in the order the text declares them. A rule that calls host functions
+needs them passed as the devices register them, with the same signatures:
+`jet::to_bytecode(rules_text, functions)` (they are never called).
+
+It throws `jet::Error` like loading for a program with problems, and with the
+code `unsupported` for one micro-jet can't run, such as one with a `json`
+value. `jet::to_bytecode(rules_text, functions, jet::targets::numeric)`
+compiles for a micro-jet built with fewer features (a preset, or a
+`jet::Target` with `doubles`, `strings`, `lists`, `dates` and
+`host_functions`), and throws `unsupported`, naming the feature, for a rule
+that needs one the device leaves out. Compile for the micro-jet release your
+devices run: they refuse bytecode from another release. The output is the
+same, byte for byte, as the other runtimes'.
+
 ## Types at the boundary
 
 | Jet | JSON in | JSON out |

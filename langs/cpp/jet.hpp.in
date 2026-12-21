@@ -1090,6 +1090,10 @@ inline json to_json(const Ty& t, const Value& v, const Records& records) {
  * Arguments arrive as a JSON array converted from their declared types; the result must be
  * JSON of the declared result type. A function that throws makes evaluate() throw RuntimeError.
  */
+namespace detail {
+struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
+}
+
 class Functions {
 public:
     using Fn = std::function<json(const json& args)>;
@@ -1101,6 +1105,7 @@ public:
 
 private:
     friend class Program;
+    friend struct detail::BytecodeAccess;
     struct Entry {
         std::string name;
         std::string signature;
@@ -1206,6 +1211,7 @@ private:
     }
 
     friend std::vector<Problem> validate(const json& p, const Functions& functions);
+    friend struct detail::BytecodeAccess;
 
     Program() = default;  // for validate()
 

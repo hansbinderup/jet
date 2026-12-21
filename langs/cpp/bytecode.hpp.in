@@ -1,0 +1,639 @@
+@@NOTICE@@
+//
+// Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for a server
+// that sends rules to devices running micro-jet. A header of its own, so that apps which only
+// evaluate rules don't compile it.
+//
+//   #include <jet/bytecode.hpp>
+//   std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text, {}, jet::targets::numeric);
+#pragma once
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "jet.hpp"
+
+namespace jet {
+
+/**
+ * The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
+ * overrides. to_bytecode refuses a rule that needs a feature the target leaves out, so the device
+ * never gets bytecode it would refuse.
+ */
+struct Target {
+    bool doubles = true;
+    bool strings = true;
+    bool lists = true;
+    bool dates = true;
+    bool host_functions = true;
+};
+
+namespace targets {
+/** MICROJET_PRESET_FULL: everything. */
+inline constexpr Target full{true, true, true, true, true};
+/** MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions. */
+inline constexpr Target numeric{true, false, true, false, true};
+/** MICROJET_PRESET_MINIMAL: bool, int and records. */
+inline constexpr Target minimal{false, false, false, false, false};
+}  // namespace targets
+
+namespace detail {
+
+namespace bc {
+
+struct MicroOp {
+    std::size_t id;
+    const char* sig;
+    bool joins;  // the result type joins the arguments'
+    int features;
+};
+
+// micro-jet's overloads as its bytecode numbers them: op -> number, signature, whether the result
+// type joins the arguments', and the micro-jet features it needs.
+inline const std::map<Op, MicroOp>& micro_ops() {
+    static const std::map<Op, MicroOp> table = {
+@@MICRO_OPS@@
+    };
+    return table;
+}
+inline constexpr std::uint32_t MICRO_OPS_HASH = @@MICRO_OPS_HASH@@u;
+
+inline std::string op_name(Op op) {
+    static const std::string names = "@@OP_NAMES@@";
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(op) && at != std::string::npos; ++i) {
+        at = names.find(", ", at);
+        if (at != std::string::npos) at += 2;
+    }
+    if (at == std::string::npos) return "?";
+    return names.substr(at, names.find(", ", at) - at);
+}
+
+struct Unsupported : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+constexpr std::uint8_t FORMAT = 1;
+constexpr std::uint32_t LIST1 = 0x10000, NO_TYPE = 0xFFFFFFFFu, FIRST_RECORD = 5;
+constexpr std::uint32_t T_BOOL = 1, T_INT = 2, T_DOUBLE = 3, T_STRING = 4;
+// Instructions: one byte, then operands.
+enum : std::uint8_t {
+    RET, TRUE_, FALSE_, CONST_I, CONST_D, LOAD, STORE, JUMP, JUMP_IF_FALSE, AND_, OR_, TO_DOUBLE, CALL, NOP, FIELD, FIELD_REF,
+    LIST, ITER_BEGIN, ITER_NEXT, ITER_STEP, ITER_END, CONST_S, HOST, STORE_FREE, STORE_MOVE
+};
+constexpr std::uint8_t ORDER_DOUBLE = 0, ORDER_INT = 1, ORDER_STRING = 2, MOVE_STRING = 0, MOVE_LIST = 1;
+
+inline int iter_kind(Op op) {
+    switch (op) {
+    case Op::map: return 0;
+    case Op::filter: return 1;
+    case Op::all: return 2;
+    case Op::any: return 3;
+    case Op::count: return 4;
+    case Op::sort_by: return 5;
+    default: return -1;
+    }
+}
+
+/** FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash. */
+inline std::uint64_t source_hash(const std::string& text) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (char c : text) h = (h ^ static_cast<unsigned char>(c)) * 0x100000001b3ull;
+    return h;
+}
+
+/** CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file. */
+inline std::uint32_t crc32(const std::vector<std::uint8_t>& bytes) {
+    std::uint32_t c = 0xFFFFFFFFu;
+    for (std::uint8_t b : bytes) {
+        c ^= b;
+        for (int k = 0; k < 8; ++k) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+    }
+    return ~c;
+}
+
+inline std::uint32_t depth(std::uint32_t t) { return t / LIST1; }
+inline std::uint32_t base(std::uint32_t t) { return t % LIST1; }
+inline bool widens(std::uint32_t from, std::uint32_t to) {
+    return from != NO_TYPE && to != NO_TYPE && base(from) == T_INT && base(to) == T_DOUBLE;
+}
+
+/** The features a value of type `t` needs, as a mask. */
+inline int type_needs(std::uint32_t t) {
+    if (t == NO_TYPE) return 0;
+    return (base(t) == T_DOUBLE ? 1 : 0) | (base(t) == T_STRING ? 2 : 0) | (depth(t) > 0 ? 4 : 0);
+}
+
+/** Throws naming the first feature in `needs` the target leaves out. */
+inline void need(int have, int needs) {
+    static const char* const names[][2] = {{"doubles", "DOUBLES"}, {"strings", "STRINGS"}, {"lists", "LISTS"}, {"dates", "DATES"}};
+    for (int k = 0; k < 4; ++k)
+        if (needs & ~have & (1 << k))
+            throw Unsupported(std::string("the target has no ") + names[k][0] + " (MICROJET_" + names[k][1] + "), which this rule needs");
+}
+
+struct Rec {
+    std::vector<std::pair<std::string, std::uint32_t>> fields;
+    std::vector<std::uint32_t> offsets, flat;
+    std::uint32_t size = 0;
+    int height = 1;
+};
+
+struct Types {
+    std::vector<std::string> names;  // in declaration order
+    std::vector<Rec> recs;
+
+    /** A type's number: bool 1, int 2, double 3, string 4, records from 5 in declaration order,
+     * plus 0x10000 for each list around it; "?" (the item of an empty list) is 0. */
+    std::uint32_t of(const std::string& type) const {
+        std::string s = type;
+        std::uint32_t lists = 0;
+        while (s.rfind("list<", 0) == 0 && s.back() == '>') {
+            s = s.substr(5, s.size() - 6);
+            ++lists;
+        }
+        std::uint32_t b;
+        if (s == "?") b = 0;
+        else if (s == "bool") b = T_BOOL;
+        else if (s == "int") b = T_INT;
+        else if (s == "double") b = T_DOUBLE;
+        else if (s == "string") b = T_STRING;
+        else {
+            auto it = std::find(names.begin(), names.end(), s);
+            if (it == names.end()) throw Unsupported("micro-jet does not support the type '" + s + "'");
+            b = FIRST_RECORD + static_cast<std::uint32_t>(it - names.begin());
+        }
+        return b + lists * LIST1;
+    }
+    bool is_record(std::uint32_t t) const { return depth(t) == 0 && base(t) >= FIRST_RECORD; }
+    const Rec& rec(std::uint32_t t) const { return recs[base(t) - FIRST_RECORD]; }
+    int height(std::uint32_t t) const { return static_cast<int>(depth(t)) + (base(t) >= FIRST_RECORD ? rec(t).height : 0); }
+};
+
+/** Parameter `i` of a signature such as "list<T>, int -> T" as a type number; NO_TYPE for a
+ * type variable or a lambda. */
+inline std::uint32_t param_type(const Types& types, const std::string& sig, std::size_t i) {
+    const std::string params = sig.substr(0, sig.rfind("->"));
+    int d = 0;
+    std::size_t start = 0, k = 0;
+    for (std::size_t j = 0; j <= params.size(); ++j) {
+        const char c = j == params.size() ? ',' : params[j];
+        if (c == '<') ++d;
+        else if (c == '>') --d;
+        else if (c == ',' && d == 0) {
+            if (k == i) {
+                std::string p = params.substr(start, j - start);
+                p.erase(0, p.find_first_not_of(" \t"));
+                p.erase(p.find_last_not_of(" \t") + 1);
+                try {
+                    return types.of(p);
+                } catch (const Unsupported&) {
+                    return NO_TYPE;
+                }
+            }
+            ++k;
+            start = j + 1;
+        }
+    }
+    return NO_TYPE;
+}
+
+struct HostUse {
+    std::string name, sig;
+    std::vector<std::uint32_t> params;
+    std::uint32_t ret;
+};
+
+class Gen {
+public:
+    Gen(const Types& types, int have, const Target& target, const std::vector<HostFn>& hosts, const std::vector<std::string>& sigs,
+        const Records& records, std::vector<std::size_t> slot_map, std::size_t first_lambda)
+        : types_(types), have_(have), target_(target), hosts_(hosts), sigs_(sigs), records_(records), slot_map_(std::move(slot_map)),
+          first_lambda_(first_lambda) {}
+
+    std::vector<std::uint8_t> code;
+    std::size_t height = 0, max_height = 0, lambdas = 0;
+    std::vector<HostUse> used;
+
+    void put(std::initializer_list<std::size_t> bytes) {
+        for (std::size_t b : bytes) code.push_back(static_cast<std::uint8_t>(b & 0xFF));
+    }
+    void u16(std::uint8_t ins, std::size_t v) {
+        if (v > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        put({ins, v, v >> 8});
+    }
+    void patch(std::size_t at, std::size_t v) {
+        code[at] = static_cast<std::uint8_t>(v & 0xFF);
+        code[at + 1] = static_cast<std::uint8_t>((v >> 8) & 0xFF);
+    }
+    void raw(const void* p, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(p);
+        code.insert(code.end(), b, b + n);
+    }
+    void le64(std::uint64_t v) {
+        for (int i = 0; i < 8; ++i) code.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+    }
+    void grow(long by) {
+        height = static_cast<std::size_t>(static_cast<long>(height) + by);
+        max_height = std::max(max_height, height);
+    }
+    /** Converts the value `offset` places below the top of the stack from `from` to `to`. */
+    void widen(std::uint32_t from, std::uint32_t to, std::size_t offset) {
+        if (widens(from, to)) put({TO_DOUBLE, offset, offset >> 8, depth(from)});
+    }
+
+    /** A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it. */
+    void string(const std::string& s) {
+        const std::size_t blob = (code.size() + 5 + 7) & ~static_cast<std::size_t>(7);
+        const std::size_t next = blob + 8 + s.size() + 1;
+        if (next > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        put({CONST_S, blob, blob >> 8, next, next >> 8});
+        code.resize(blob, 0);
+        le64(s.size());
+        raw(s.data(), s.size());
+        code.push_back(0);
+    }
+
+    /** Writes the code of one checked expression; returns its type. */
+    std::uint32_t expr(const Node& n) {
+        const std::uint32_t t = types_.of(n.t);
+        need(have_, type_needs(t));
+        switch (n.k) {
+        case Node::Lit:
+            if (n.t == "bool") put({n.lit.as_bool() ? TRUE_ : FALSE_});
+            else if (n.t == "int") {
+                put({CONST_I});
+                le64(static_cast<std::uint64_t>(n.lit.as_int()));
+            } else if (n.t == "double") {
+                const double d = n.lit.as_double();
+                std::uint64_t bits;
+                std::memcpy(&bits, &d, 8);
+                put({CONST_D});
+                le64(bits);
+            } else if (n.t == "string") string(n.lit.as_string());
+            else throw Unsupported("micro-jet does not support this literal");
+            grow(1);
+            break;
+        case Node::ListLit: {
+            const std::uint32_t el = depth(t) > 0 ? t - LIST1 : 0;
+            std::vector<std::uint32_t> ts;
+            for (const auto& x : n.args) ts.push_back(expr(x));
+            for (std::size_t j = 0; j < ts.size(); ++j) widen(ts[j], el, ts.size() - 1 - j);
+            u16(LIST, ts.size());
+            grow(1 - static_cast<long>(ts.size()));
+            break;
+        }
+        case Node::Global:
+            u16(LOAD, slot_map_[n.index]);
+            grow(1);
+            break;
+        case Node::Local:
+            lambdas = std::max(lambdas, n.index + 1);
+            u16(LOAD, first_lambda_ + n.index);
+            grow(1);
+            break;
+        case Node::Field: {
+            const Node& obj = n.args[0];
+            const std::uint32_t rt = expr(obj);
+            const Rec& rec = types_.rec(rt);
+            const std::string& name = records_.at(obj.t)[n.index].name;
+            std::size_t i = 0;
+            while (rec.fields[i].first != name) ++i;
+            u16(types_.is_record(rec.fields[i].second) ? FIELD_REF : FIELD, rec.offsets[i]);
+            break;
+        }
+        case Node::Cond: {
+            expr(n.args[0]);
+            const std::size_t jf = code.size();
+            u16(JUMP_IF_FALSE, 0);
+            grow(-1);
+            const std::size_t h = height;
+            const std::uint32_t xt = expr(n.args[1]);
+            // room to convert the then-branch, if the else-branch says so
+            const std::size_t reserve = code.size();
+            put({NOP, NOP, NOP, NOP});
+            const std::size_t j = code.size();
+            u16(JUMP, 0);
+            patch(jf + 1, code.size());
+            height = h;
+            const std::uint32_t yt = expr(n.args[2]);
+            if (widens(xt, t)) {
+                code[reserve] = TO_DOUBLE;
+                code[reserve + 1] = 0;
+                code[reserve + 2] = 0;
+                code[reserve + 3] = static_cast<std::uint8_t>(depth(xt));
+            }
+            widen(yt, t, 0);
+            patch(j + 1, code.size());
+            break;
+        }
+        case Node::Op: op(static_cast<Op>(n.index), n.args, t); break;
+        case Node::Host: host(n); break;
+        default: throw Unsupported("micro-jet does not support this expression");
+        }
+        return t;
+    }
+
+private:
+    const Types& types_;
+    int have_;
+    const Target& target_;
+    const std::vector<HostFn>& hosts_;
+    const std::vector<std::string>& sigs_;
+    const Records& records_;
+    std::vector<std::size_t> slot_map_;  // the runtime's global slots -> bytecode slots
+    std::size_t first_lambda_;
+
+    void op(Op op, const std::vector<Node>& args, std::uint32_t t) {
+        if (op == Op::logical_and || op == Op::logical_or) {
+            // && and ||: skip the right side when the left decides
+            expr(args[0]);
+            const std::size_t at = code.size();
+            u16(op == Op::logical_and ? AND_ : OR_, 0);
+            grow(-1);
+            expr(args[1]);
+            patch(at + 1, code.size());
+            return;
+        }
+        auto it = micro_ops().find(op);
+        if (it == micro_ops().end()) throw Unsupported("micro-jet does not support '" + op_name(op) + "'");
+        const MicroOp& micro = it->second;
+        need(have_, micro.features);
+        if (args.size() > 1 && args[1].k == Node::Lambda) {
+            // A lambda call is a loop over the list (SPEC.md, Bytecode).
+            const Node& lambda = args[1];
+            const int kind = iter_kind(op);
+            if (kind < 0) throw Unsupported("micro-jet does not support '" + op_name(op) + "'");
+            const auto it_ = static_cast<std::size_t>(kind);
+            expr(args[0]);
+            put({ITER_BEGIN, it_});
+            grow(2);
+            lambdas = std::max(lambdas, lambda.index + 1);
+            const std::size_t top = code.size();
+            u16(ITER_NEXT, first_lambda_ + lambda.index);
+            put({0, 0});
+            const std::uint32_t bt = expr(lambda.args[0]);
+            put({ITER_STEP, it_, top, top >> 8});
+            grow(-1);
+            patch(top + 3, code.size());
+            const std::size_t order = base(bt) == T_INT ? ORDER_INT : base(bt) == T_STRING ? ORDER_STRING : ORDER_DOUBLE;
+            put({ITER_END, it_, order});
+            grow(-2);
+            return;
+        }
+        std::vector<std::uint32_t> ts;
+        for (const auto& a : args) ts.push_back(expr(a));
+        for (std::size_t k = 0; k < ts.size(); ++k)
+            widen(ts[k], micro.joins ? t : param_type(types_, micro.sig, k), ts.size() - 1 - k);
+        put({CALL, micro.id, micro.id >> 8, ts.size()});
+        grow(1 - static_cast<long>(ts.size()));
+    }
+
+    void host(const Node& n) {
+        const HostFn& h = hosts_[n.index];
+        if (!target_.host_functions)
+            throw Unsupported("the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '" + h.name + "'");
+        std::size_t index = 0;
+        while (index < used.size() && used[index].name != h.name) ++index;
+        if (index == used.size()) {
+            HostUse u{h.name, sigs_[n.index], {}, types_.of(h.ret)};
+            for (const auto& p : h.params) u.params.push_back(types_.of(p));
+            for (std::uint32_t x : u.params) need(have_, type_needs(x));
+            need(have_, type_needs(u.ret));
+            used.push_back(std::move(u));
+        }
+        std::vector<std::uint32_t> ts;
+        for (const auto& a : n.args) ts.push_back(expr(a));
+        for (std::size_t k = 0; k < ts.size(); ++k) widen(ts[k], used[index].params[k], ts.size() - 1 - k);
+        put({HOST, index, index >> 8, ts.size()});
+        grow(1 - static_cast<long>(ts.size()));
+    }
+};
+
+}  // namespace bc
+
+struct BytecodeAccess {
+    static std::vector<std::uint8_t> write(const Program& program, const nlohmann::ordered_json& source, const Functions& functions,
+                                           const Target& target, std::uint64_t hash) {
+        using namespace bc;
+        // The runtime keeps records, fields and inputs in name order; bytecode numbers them in
+        // declaration order, so take that from the source as written.
+        Types types;
+        const auto types_it = source.find("types");
+        if (types_it != source.end())
+            for (const auto& item : types_it->items()) types.names.push_back(item.key());
+        for (const auto& name : types.names) {
+            Rec r;
+            for (const auto& f : (*types_it)[name].items()) {
+                const auto& defs = program.records_.at(name);
+                const auto def = std::find_if(defs.begin(), defs.end(), [&](const FieldDef& d) { return d.name == f.key(); });
+                r.fields.emplace_back(f.key(), types.of(def->type));
+            }
+            types.recs.push_back(std::move(r));
+        }
+        layout(types);
+        const int have = (target.doubles ? 1 : 0) | (target.strings ? 2 : 0) | (target.lists ? 4 : 0) | (target.dates ? 8 : 0);
+        for (const auto& r : types.recs)
+            for (const auto& f : r.fields) need(have, type_needs(f.second));
+
+        // Inputs in declaration order; the runtime's input slots map onto them.
+        const std::size_t n_inputs = program.inputs_.size(), n_steps = program.steps_.size();
+        std::vector<std::size_t> order;  // declared position -> the runtime's input index
+        const auto ins_it = source.find("inputs");
+        if (ins_it != source.end())
+            for (const auto& item : ins_it->items())
+                for (std::size_t k = 0; k < n_inputs; ++k)
+                    if (program.inputs_[k].name == item.key()) order.push_back(k);
+        std::vector<std::size_t> slot_map(n_inputs + n_steps);
+        for (std::size_t d = 0; d < n_inputs; ++d) slot_map[order[d]] = d;
+        for (std::size_t j = 0; j < n_steps; ++j) slot_map[n_inputs + j] = n_inputs + j;
+
+        std::vector<std::string> sigs;
+        for (const auto& h : program.hosts_) {
+            for (const auto& e : functions.entries_)
+                if (e.name == h.name) sigs.push_back(e.signature);
+        }
+        Gen g(types, have, target, program.hosts_, sigs, program.records_, slot_map, n_inputs + n_steps);
+
+        // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+        struct In {
+            std::string name;
+            std::uint32_t t;
+            std::size_t slot;
+            std::uint32_t default_pc;
+        };
+        std::vector<In> inputs;
+        for (std::size_t d = 0; d < n_inputs; ++d) {
+            const auto& inp = program.inputs_[order[d]];
+            const std::uint32_t t = types.of(inp.type);
+            need(have, type_needs(t));
+            std::uint32_t default_pc = NO_TYPE;
+            if (inp.fallback) {
+                default_pc = static_cast<std::uint32_t>(g.code.size());
+                g.height = 0;
+                g.widen(g.expr(*inp.fallback), t, 0);
+                g.u16(STORE, d);
+                g.put({RET});
+            }
+            inputs.push_back(In{inp.name, t, d, default_pc});
+        }
+        const std::size_t main_pc = g.code.size();
+        g.height = 0;
+        std::vector<std::uint32_t> step_types;
+        for (std::size_t j = 0; j < n_steps; ++j) {
+            const std::uint32_t t = g.expr(program.steps_[j]);
+            if (depth(t) > 0 && base(t) == 0) throw Unsupported("cannot infer the element type of '[]' here");
+            // A step that ends in a bool, int or double holds no memory, so what it made on the
+            // way can go; one that ends in a string or a list of those is one block, moved down.
+            const std::uint32_t kind = depth(t) == 1 ? base(t - LIST1) : base(t);
+            const bool scalar = kind >= T_BOOL && kind <= T_DOUBLE && depth(t) <= 1;
+            const std::size_t slot = n_inputs + j;
+            if (depth(t) == 0 && scalar) g.u16(STORE_FREE, slot);
+            else if ((depth(t) == 0 && kind == T_STRING) || (depth(t) == 1 && scalar)) {
+                g.u16(STORE_MOVE, slot);
+                g.put({depth(t) > 0 ? MOVE_LIST : MOVE_STRING});
+            } else g.u16(STORE, slot);
+            g.height = 0;
+            step_types.push_back(t);
+        }
+        g.put({RET});
+        if (g.code.size() > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        const std::size_t n_slots = n_inputs + n_steps + g.lambdas;
+        if (n_slots > 0xFFFF || g.max_height > 0xFFFF || types.recs.size() > 0xFFFF || n_inputs > 0xFFFF || program.outputs_.size() > 0xFFFF)
+            throw Unsupported("this rule is too large for bytecode");
+
+        std::vector<std::uint8_t> out;
+        auto u = [&](std::uint64_t v, int n) {
+            for (int i = 0; i < n; ++i) out.push_back(static_cast<std::uint8_t>(v >> (8 * i)));
+        };
+        auto s = [&](const std::string& text) {
+            u(text.size(), 2);
+            out.insert(out.end(), text.begin(), text.end());
+        };
+        out.insert(out.end(), {'J', 'E', 'T', 'B'});
+        u(FORMAT, 1);
+        u(0, 1);  // the code's address mod 8 when compiled: string literals are aligned to it
+        u(0, 2);
+        u(MICRO_OPS_HASH, 4);
+        u(hash, 8);
+        const std::string version = VERSION;
+        u(version.size(), 1);
+        out.insert(out.end(), version.begin(), version.end());
+        u(types.recs.size(), 2);
+        u(n_inputs, 2);
+        u(program.outputs_.size(), 2);
+        u(n_slots, 2);
+        u(g.max_height, 2);
+        u(main_pc, 4);
+        u(g.code.size(), 4);
+        for (std::size_t k = 0; k < types.recs.size(); ++k) {
+            const Rec& r = types.recs[k];
+            s(types.names[k]);
+            u(r.fields.size(), 2);
+            u(r.size, 2);
+            u(static_cast<std::uint64_t>(r.height), 1);
+            for (std::size_t i = 0; i < r.fields.size(); ++i) {
+                s(r.fields[i].first);
+                u(r.fields[i].second, 4);
+                u(r.offsets[i], 2);
+            }
+            for (std::uint32_t t : r.flat) u(t, 4);
+        }
+        for (const auto& in : inputs) {
+            s(in.name);
+            u(in.t, 4);
+            u(in.slot, 2);
+            u(in.default_pc, 4);
+        }
+        for (const auto& o : program.outputs_) {
+            const std::size_t slot = slot_map[o.slot];
+            s(o.name);
+            u(slot < n_inputs ? inputs[slot].t : step_types[slot - n_inputs], 4);
+            u(slot, 2);
+        }
+        u(g.used.size(), 2);
+        for (const auto& h : g.used) {
+            s(h.name);
+            s(h.sig);
+            u(h.params.size(), 1);
+            for (std::uint32_t p : h.params) u(p, 4);
+            u(h.ret, 4);
+        }
+        out.insert(out.end(), g.code.begin(), g.code.end());
+        u(crc32(out), 4);
+        return out;
+    }
+
+private:
+    /** Lays the records out as micro-jet does: a record's fields in declaration order, one cell
+     * each, except that a record field takes the cells of that record inline. */
+    static void layout(bc::Types& types) {
+        using namespace bc;
+        // Sizes in dependency order: a record only holds records that don't hold it.
+        const std::size_t n = types.recs.size();
+        std::vector<bool> done(n, false);
+        while (std::find(done.begin(), done.end(), false) != done.end()) {
+            bool progress = false;
+            for (std::size_t k = 0; k < n; ++k) {
+                if (done[k]) continue;
+                Rec& r = types.recs[k];
+                bool ready = true;
+                for (const auto& f : r.fields) ready = ready && (!types.is_record(f.second) || done[base(f.second) - FIRST_RECORD]);
+                if (!ready) continue;
+                r.offsets.clear();
+                r.flat.clear();
+                for (const auto& f : r.fields) {
+                    r.offsets.push_back(static_cast<std::uint32_t>(r.flat.size()));
+                    if (types.is_record(f.second)) {
+                        const auto& inner = types.rec(f.second).flat;
+                        r.flat.insert(r.flat.end(), inner.begin(), inner.end());
+                    } else r.flat.push_back(f.second);
+                }
+                if (r.flat.size() > 0xFFFF) throw Unsupported("micro-jet does not support records this large");
+                r.size = static_cast<std::uint32_t>(r.flat.size());
+                done[k] = progress = true;
+            }
+            if (!progress) throw Unsupported("record cycle");
+        }
+        // How deep each record's data can nest, lists included, capped at the depth limit.
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (auto& r : types.recs)
+                for (const auto& f : r.fields) {
+                    const int h = std::min(1 + types.height(f.second), @@MAX_DEPTH@@);
+                    if (h > r.height) {
+                        r.height = h;
+                        changed = true;
+                    }
+                }
+        }
+    }
+};
+
+}  // namespace detail
+
+/**
+ * Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as
+ * instructions for micro-jet's stack machine. A device running micro-jet loads the result with
+ * microjet_load_bytecode without parsing or type checking anything.
+ *
+ * Throws jet::Error like loading for a program that doesn't load, and with the code "unsupported"
+ * for one the target can't run: a `json` value, an operator or method micro-jet leaves out, a
+ * feature the target leaves out, or a rule too large for 16-bit code offsets.
+ *
+ * `text` is the program's JSON text: its hash goes into the bytecode, and its declaration order
+ * numbers the records and inputs. `functions` registers the host functions the devices give,
+ * with the same signatures; they are never called.
+ */
+inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Functions& functions = {}, const Target& target = targets::full) {
+    const Program program = Program::parse(text, functions);
+    const auto ordered = nlohmann::ordered_json::parse(text);
+    try {
+        return detail::BytecodeAccess::write(program, ordered, functions, target, detail::bc::source_hash(text));
+    } catch (const detail::bc::Unsupported& e) {
+        throw Error(e.what(), -1, "unsupported");
+    }
+}
+
+}  // namespace jet

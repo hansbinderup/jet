@@ -3,6 +3,7 @@
   "template": "jet.hpp.in",
   "ops": "ops.hpp",
   "output": "cpp/include/jet/jet.hpp",
+  "extra_outputs": { "cpp/include/jet/bytecode.hpp": "bytecode.hpp.in" },
   "comment": "//",
   "line_directive": "#line {line} \"{file}\"",
   "string_escapes": {
@@ -21,7 +22,8 @@
     "arg_lazy": "eval(n.args[{i}], c)",
     "arg_lambda": "Fn{{n.args[{i}], c}}",
     "call": "ops::{id}({args})",
-    "thunk": "[&] {{ return {expr}; }}"
+    "thunk": "[&] {{ return {expr}; }}",
+    "micro_op": "        {{Op::{id}, {{{micro}, {sig}, {join}, {features}}}}},"
   },
   "extract": {
     "bool": "{v}.as_bool()",
