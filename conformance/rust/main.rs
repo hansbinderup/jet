@@ -4,7 +4,8 @@
 //
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
-use jet_lang_runtime::{to_bytecode_with_functions, validate, Functions, HostResult, JetError, Problem, Program};
+// --target full|numeric|minimal compiles for that micro-jet preset.
+use jet_lang_runtime::{to_bytecode_for, validate, Target, Functions, HostResult, JetError, Problem, Program};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -110,11 +111,18 @@ fn root() -> PathBuf {
 }
 
 fn main() {
-    let (mut filter, mut write_dir) = (None, None);
+    let (mut filter, mut write_dir, mut target) = (None, None, Target::FULL);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--write-bytecode" {
             write_dir = args.next().map(PathBuf::from);
+        } else if a == "--target" {
+            target = match args.next().as_deref() {
+                Some("full") => Target::FULL,
+                Some("numeric") => Target::NUMERIC,
+                Some("minimal") => Target::MINIMAL,
+                other => panic!("--target: expected full, numeric or minimal, got {other:?}"),
+            };
         } else {
             filter = Some(a);
         }
@@ -183,7 +191,7 @@ fn main() {
             continue;
         }
         if let Some(d) = &write_dir {
-            match to_bytecode_with_functions(&source, &functions) {
+            match to_bytecode_for(&source, &functions, &target) {
                 Ok(bytes) => {
                     std::fs::write(d.join(path.with_extension("jetb").file_name().unwrap()), bytes).unwrap();
                     compiled += 1;

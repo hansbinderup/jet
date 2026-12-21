@@ -1985,9 +1985,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
 // ------------------------------------------------------------------ bytecode (feature "bytecode")
 
 // micro-jet's overloads as its bytecode numbers them: (overload, number, signature, whether
-// both operands take the result's type).
+// both operands take the result's type, the features it needs as Target's bits).
 #[cfg(feature = "bytecode")]
-const MICRO_OPS: &[(Op, u16, &str, bool)] = &[
+const MICRO_OPS: &[(Op, u16, &str, bool, u8)] = &[
 @@MICRO_OPS@@
 ];
 
