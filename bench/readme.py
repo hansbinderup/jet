@@ -175,42 +175,63 @@ def svg(evaluate, info, subtitle):
 
 
 def micro_svg(rows, info, subtitle):
-    """micro-jet: a dark card with one panel per case, two panels to a row, each with four figures."""
+    """micro-jet: a dark card with one panel per case, two panels to a row. Each panel has a row
+    of three figures for a run (evaluate, JSON round, arena) and, when the run has bytecode, a
+    row of two for loading the rule (from JSON, and from bytecode)."""
     width, pad, gap = 960, 32, 16
     cols = 2
     panel_w = (width - 2 * pad - gap) // cols
     head_h, tile_h, tile_gap = 92, 64, 8
-    panel_h = head_h + tile_h + 20
+    phases = {p: by_case(rows, p, {MICRO: None}) for p in ("evaluate", "json", "load", "bytecode")}
+    two_rows = bool(phases["bytecode"])
+    panel_h = head_h + tile_h * (2 if two_rows else 1) + (tile_gap if two_rows else 0) + 20
     top = 104
-    phases = {p: by_case(rows, p, {MICRO: None}) for p in ("evaluate", "json", "load")}
     names = ordered(info, phases["evaluate"])
     rows_of_panels = (len(names) + cols - 1) // cols
     height = top + rows_of_panels * (panel_h + gap) - gap + 68
 
+    def get(phase, name):
+        return phases[phase].get(name, {}).get(MICRO)
+
+    def tile(tx, ty, tw, label, value, strong, note=None):
+        out.append(f'<rect x="{tx:.1f}" y="{ty}" width="{tw:.1f}" height="{tile_h}" rx="8" fill="{BG}" stroke="{BORDER}"/>')
+        out.append(f'<rect x="{tx:.1f}" y="{ty}" width="3" height="{tile_h}" rx="1.5" fill="{MICRO_COLOUR}" fill-opacity="{1 if strong else 0.6}"/>')
+        out.append(f'<text x="{tx + 13:.1f}" y="{ty + 22}" fill="{MUTED}" font-family="{SANS}" font-size="10.5" font-weight="600" letter-spacing="0.6">{label}</text>')
+        out.append(f'<text x="{tx + 13:.1f}" y="{ty + 47}" fill="{TEXT}" font-family="{MONO}" font-size="15.5" font-weight="{700 if strong else 400}">{escape(value)}</text>')
+        if note:
+            out.append(f'<text x="{tx + tw - 12:.1f}" y="{ty + 47}" fill="{ACCENT}" font-family="{SANS}" font-size="12" font-weight="600" text-anchor="end">{escape(note)}</text>')
+
     out = card(width, height, "micro-jet: time and memory per run", subtitle, "0 allocations", "micro-jet benchmarks: time and memory per case")
     summary = []
-    tile_w = (panel_w - 40 - 3 * tile_gap) / 4
+    inner = panel_w - 40
     for i, name in enumerate(names):
         x = pad + (i % cols) * (panel_w + gap)
         y = top + (i // cols) * (panel_h + gap)
         panel_head(out, x, y, panel_w, panel_h, name, info)
-        evaluate = phases["evaluate"][name][MICRO]
-        tiles = [("EVALUATE", fmt_time(evaluate["ns"]))]
-        for label, phase in (("JSON ROUND", "json"), ("LOAD", "load")):
-            r = phases[phase].get(name, {}).get(MICRO)
-            tiles.append((label, fmt_time(r["ns"]) if r else "–"))
-        tiles.append(("ARENA", fmt_bytes(evaluate["peak_bytes"]) if "peak_bytes" in evaluate else "–"))
-        for k, (label, value) in enumerate(tiles):
-            tx = x + 20 + k * (tile_w + tile_gap)
-            ty = y + head_h
-            out.append(f'<rect x="{tx:.1f}" y="{ty}" width="{tile_w:.1f}" height="{tile_h}" rx="8" fill="{BG}" stroke="{BORDER}"/>')
-            out.append(f'<rect x="{tx:.1f}" y="{ty}" width="3" height="{tile_h}" rx="1.5" fill="{MICRO_COLOUR}" fill-opacity="{1 if k == 0 else 0.6}"/>')
-            out.append(f'<text x="{tx + 13:.1f}" y="{ty + 22}" fill="{MUTED}" font-family="{SANS}" font-size="10.5" font-weight="600" letter-spacing="0.6">{label}</text>')
-            out.append(f'<text x="{tx + 13:.1f}" y="{ty + 47}" fill="{TEXT}" font-family="{MONO}" font-size="15.5" font-weight="{700 if k == 0 else 400}">{escape(value)}</text>')
-        summary.append(f"{name}: " + ", ".join(f"{label.lower()} {value}" for label, value in tiles) + ".")
+        evaluate = get("evaluate", name)
+        json_round, load_, bytecode = get("json", name), get("load", name), get("bytecode", name)
+        run_tiles = [
+            ("EVALUATE", fmt_time(evaluate["ns"])),
+            ("JSON ROUND", fmt_time(json_round["ns"]) if json_round else "–"),
+            ("ARENA", fmt_bytes(evaluate["peak_bytes"]) if "peak_bytes" in evaluate else "–"),
+        ]
+        tw = (inner - 2 * tile_gap) / 3
+        for k, (label, value) in enumerate(run_tiles):
+            tile(x + 20 + k * (tw + tile_gap), y + head_h, tw, label, value, k == 0)
+        parts = [f"{label.lower()} {value}" for label, value in run_tiles]
+        if two_rows:
+            tw = (inner - tile_gap) / 2
+            ty = y + head_h + tile_h + tile_gap
+            tile(x + 20, ty, tw, "LOAD FROM JSON", fmt_time(load_["ns"]) if load_ else "–", False)
+            faster = ratio(load_["ns"], bytecode["ns"]) + " faster" if load_ and bytecode else None
+            tile(x + 20 + tw + tile_gap, ty, tw, "LOAD FROM BYTECODE", fmt_time(bytecode["ns"]) if bytecode else "–", False, faster)
+            parts += [f"load from JSON {fmt_time(load_['ns']) if load_ else '–'}", f"load from bytecode {fmt_time(bytecode['ns']) if bytecode else '–'}"]
+        elif load_:
+            parts.append(f"load {fmt_time(load_['ns'])}")
+        summary.append(f"{name}: " + ", ".join(parts) + ".")
     notes = [
         "Evaluate: a run whose inputs are already set. JSON round: read the inputs from JSON text, evaluate, write the outputs.",
-        "Load: parse and type check the rule. Arena: the smallest buffer a run works in; micro-jet never calls malloc.",
+        "Arena: the smallest buffer a run works in; micro-jet never calls malloc. Load: parse and type check the rule, or load its bytecode.",
     ]
     for j, line in enumerate(notes):
         out.append(f'<text x="{pad}" y="{height - 40 + j * 18}" fill="{FAINT}" font-family="{SANS}" font-size="12">{escape(line)}</text>')
@@ -289,7 +310,8 @@ def section(rows, svg_path, subtitle):
 def micro_section(rows, svg_path, subtitle):
     """micro-jet: chart, then one table of its phases and buffers."""
     info = cases()
-    phases = {p: by_case(rows, p, {MICRO: None}) for p in ("evaluate", "json", "load")}
+    phases = {p: by_case(rows, p, {MICRO: None}) for p in ("evaluate", "json", "load", "bytecode")}
+    has_bytecode = bool(phases["bytecode"])
 
     def cell(phase, name, show):
         r = phases[phase].get(name, {}).get(MICRO)
@@ -298,20 +320,27 @@ def micro_section(rows, svg_path, subtitle):
     def peak(r):
         return fmt_bytes(r["peak_bytes"]) if "peak_bytes" in r else ""
 
-    lines = ["| Case | Evaluate | JSON round | Load | Arena per run | Load buffer |", "|---|---:|---:|---:|---:|---:|"]
+    head = ["Case", "Evaluate", "JSON round", "Load", "Arena per run", "Load buffer"]
+    if has_bytecode:
+        head = ["Case", "Evaluate", "JSON round", "Load from JSON", "Load from bytecode", "Arena per run", "Load buffer", "Bytecode load buffer"]
+    lines = ["| " + " | ".join(head) + " |", "|---|" + "---:|" * (len(head) - 1)]
     for name in ordered(info, phases["evaluate"]):
-        lines.append(f"| `{name}` | " + " | ".join([
+        cells = [
             cell("evaluate", name, lambda r: fmt_time(r["ns"])),
             cell("json", name, lambda r: fmt_time(r["ns"])),
             cell("load", name, lambda r: fmt_time(r["ns"])),
-            cell("evaluate", name, peak),
-            cell("load", name, peak),
-        ]) + " |")
+        ]
+        if has_bytecode:
+            cells.append(cell("bytecode", name, lambda r: fmt_time(r["ns"])))
+        cells += [cell("evaluate", name, peak), cell("load", name, peak)]
+        if has_bytecode:
+            cells.append(cell("bytecode", name, peak))
+        lines.append(f"| `{name}` | " + " | ".join(cells) + " |")
     return "\n".join([
         MICRO_START,
         "<!-- Generated by bench/readme.py from a benchmark run. Don't edit by hand. -->",
         "",
-        img(svg_path, "micro-jet's evaluate, JSON round and load time, and the arena a run needs, for each benchmark case. The numbers are in the table below."),
+        img(svg_path, "micro-jet's evaluate, JSON round and load time (from JSON and from bytecode), and the arena a run needs, for each benchmark case. The numbers are in the table below."),
         "",
         "<details>",
         "<summary><b>All numbers</b>: time and buffers</summary>",
@@ -321,7 +350,8 @@ def micro_section(rows, svg_path, subtitle):
         "**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type;"
         " [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs"
         " from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type"
-        " check it. **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes."
+        " check it" + (", or load the same rule as [bytecode](docs/languages/micro.md#bytecode) compiled ahead of time"
+                       if has_bytecode else "") + ". **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes."
         " micro-jet makes no allocations.",
         "",
         "\n".join(lines),

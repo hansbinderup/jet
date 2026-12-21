@@ -405,6 +405,62 @@ method on its first argument: `'cpu_temp'.reading()`.
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
 
+## Bytecode
+
+A device can load rules that were checked ahead of time, as bytecode, instead
+of JSON. It skips the parser and the type checker, so it loads 50 to 150
+times faster in less than half the memory, and a build that loads only
+bytecode (`MICROJET_LOAD_JSON=0`) takes less than half the flash (see
+[Size](#size)). Evaluation is the same either way, and so are the inputs and
+outputs: JSON, or the typed setters and getters.
+
+The JSON rule stays the source. Compile it on your server or in your build
+with the `jet-cli` command line tool, whose `compile` runs micro-jet itself
+built with every feature:
+
+```sh
+python3 generator/generate.py c-micro
+cmake -S tools/jet-cli -B build/jet-cli && cmake --build build/jet-cli
+build/jet-cli/jet-cli compile shipping.jet.json     # writes shipping.jetb
+```
+
+or with Nix, without cloning anything:
+
+```sh
+nix run github:hansbinderup/jet -- compile shipping.jet.json
+nix profile install github:hansbinderup/jet      # puts jet-cli on your PATH
+```
+
+or from C or C++ with `microjet_compile` / `microjet::compile`. Then load
+the bytes on the device:
+
+```c
+static unsigned char buf[4096];
+microjet_program prog;
+microjet_problem problem;
+if (microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem) != MICROJET_OK) { ... }
+```
+
+(`microjet::from_bytecode(bytes, len, buf)` in C++.) `microjet_is_bytecode`
+tells bytecode from JSON text, and `microjet_load_any` loads whichever it is
+given. On Zephyr, `CONFIG_JET_MICRO_LOAD_JSON=n` makes a build that loads only
+bytecode. Bytes 12 to 19 hold
+`microjet_source_hash` of the rule's JSON text, so you can always find the
+rule a file came from.
+
+Bytecode is tied to a micro-jet release: one from another release, or one
+that needs a feature this build leaves out, fails to load with the code
+`unsupported`, so recompile rules when you update micro-jet. Loading checks
+that every index, slot and jump stays inside the program, but not the types
+the code works on, so load bytecode only from your own compiler, as you would
+firmware.
+
+A rule that calls host functions compiles with their names and signatures
+(`jet-cli compile rule.jet.json -f 'matches=string, string -> bool'`, or the
+functions passed to `microjet_compile_with`). The device passes its own to
+`microjet_load_bytecode_with`, and loading fails with `invalid_function` if
+one the rule calls is missing or has another signature.
+
 ## Features
 
 Each feature can be left out to save flash. Pick a preset, then turn single
@@ -426,6 +482,8 @@ features on or off on top of it (on Zephyr with Kconfig, `CONFIG_JET_MICRO_DATES
 | `MICROJET_HOST_FUNCTIONS` | functions the app provides |
 | `MICROJET_ALLOCATOR` | memory from a heap or pool (`microjet_load_json_alloc`) |
 | `MICROJET_ERROR_STRINGS` | error messages (codes and positions stay) |
+| `MICROJET_LOAD_JSON` | rules as JSON text: the parser and type checker. Set it to 0 on a device that loads only [bytecode](#bytecode). |
+| `MICROJET_BYTECODE` | [bytecode](#bytecode). On in the full preset, and whenever `MICROJET_LOAD_JSON` is 0; set it to 1 to add it to another preset. |
 
 A rule that needs a feature this build leaves out fails to load with the code
 `unsupported`. Since the overloads that need it are left out too, a call that
@@ -440,11 +498,11 @@ CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
 flash its own code takes, and the stack below (`scripts/micro-size.sh`). At
 this release:
 
-| Target | Full | Numeric | Minimal | Minimal without error strings |
-|---|---|---|---|---|
-| Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
-| Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
-| RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
+| Target | Full | Numeric | Minimal | Minimal without error strings | Minimal, bytecode only | Minimal, bytecode only, without error strings |
+|---|---|---|---|---|---|---|
+| Cortex-M0+ | 73 KB | 57 KB | 38 KB | 34 KB | 17 KB | 15 KB |
+| Cortex-M4F | 76 KB | 60 KB | 40 KB | 36 KB | 17 KB | 16 KB |
+| RISC-V rv32imc (ESP32-C3) | 82 KB | 65 KB | 44 KB | 39 KB | 19 KB | 17 KB |
 
 Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
 which most firmware links already. It has no static data: all the RAM it uses
