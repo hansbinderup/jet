@@ -99,6 +99,11 @@ jobs:
       - run: ctest --test-dir build/c-micro --output-on-failure
       - name: Build without error strings
         run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+      - name: Compile a rule to bytecode with the jet-cli CLI
+        run: |
+          cmake -S tools/jet-cli -B build/jet-cli
+          cmake --build build/jet-cli
+          build/jet-cli/jet-cli compile examples/shipping.jet.json -o build/shipping.jetb
       - name: Code size on microcontrollers
         if: matrix.cc == 'clang' && matrix.sanitize == 'OFF'
         run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
@@ -116,6 +121,7 @@ jobs:
           - -DMICROJET_DATES=0
           - -DMICROJET_HOST_FUNCTIONS=0
           - -DMICROJET_ALLOCATOR=0
+          - -DMICROJET_BYTECODE=0
           - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
           - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
     runs-on: ubuntu-latest
