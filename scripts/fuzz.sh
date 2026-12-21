@@ -17,7 +17,8 @@ out=build/fuzz
 corpus=$out/corpus-$lang
 mkdir -p "$corpus" "$out/crashes"
 
-python3 generator/generate.py "$lang" >/dev/null
+# c-micro-bytecode fuzzes the c-micro runtime.
+python3 generator/generate.py "${lang%-bytecode}" >/dev/null
 python3 fuzz/make-seeds.py "$out"
 
 # Flags every libFuzzer-based driver understands.
