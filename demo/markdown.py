@@ -2,7 +2,8 @@
 
 It covers what the repository's Markdown uses: ATX headings, paragraphs, fenced
 code, pipe tables, nested bullet and numbered lists, block quotes, rules, code
-spans, links, images, bold and italics. Raw HTML is escaped, not passed through.
+spans, links, images, bold and italics. Raw HTML is escaped, not passed through,
+except the <details> and <summary> lines of a fold, which are dropped.
 
     render(text, link=fn, image=fn) -> Doc(html, headings, text)
 
@@ -126,6 +127,7 @@ def _split_row(line: str) -> list[str]:
 
 
 LIST_ITEM = re.compile(r"^( *)([*+-]|\d+[.)])\s+(.*)$")
+FOLD = re.compile(r"^\s*(<details>|</details>|<summary>[^<]*</summary>)\s*$")
 FENCE = re.compile(r"^( *)(```+|~~~+)\s*([\w+#.-]*)\s*(.*)$")
 
 
@@ -151,7 +153,9 @@ class _Blocks:
         i = 0
         while i < len(lines):
             line = lines[i]
-            if not line.strip():
+            if not line.strip() or FOLD.match(line):
+                # A <details> fold keeps a long run of examples short on GitHub. The site shows the
+                # code inside as it is (code blocks marked "tab" become tabs), so the fold goes.
                 i += 1
                 continue
             if m := FENCE.match(line):
