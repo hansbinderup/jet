@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.7.0](https://github.com/hansbinderup/jet/compare/v0.6.0...v0.7.0) (2026-12-21)
+
+
+### Features
+
+* **cli:** jet-cli compiles, validates and builds rules for a device described in jet.target.json ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+* compile rules to micro-jet bytecode in every runtime ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+* **demo:** a slicker micro-jet view and bytecode converter ([ad54867](https://github.com/hansbinderup/jet/commit/ad54867c250c51c988ee3a85a3b47bedbda1076a))
+* **demo:** compile rules to bytecode in the site ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+* **micro:** load rules as bytecode compiled ahead of time ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+
+
+### Bug fixes
+
+* **cli:** say "1 rule", not "1 rules" ([44d9031](https://github.com/hansbinderup/jet/commit/44d9031fd515b227ca192f9d7d1123b532d98837))
+* **micro:** count inputs' defaults in the evaluation stack ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+* **micro:** load bytecode with a field of an empty record ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+
+
+### Documentation
+
+* a Bytecode guide for micro-jet ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+* a jet-cli page, and a diagram of the two ways a rule reaches a device ([4a84299](https://github.com/hansbinderup/jet/commit/4a84299c99011ad661b4a18bacbf11fac88e0cf4))
+* give micro-jet its own README section and benchmark overview ([4e0c014](https://github.com/hansbinderup/jet/commit/4e0c0147eea52d4e88d386cd3262ea0124c1593c))
+* show the Bytecode guide's per-language examples as tabs ([214fc67](https://github.com/hansbinderup/jet/commit/214fc67d31e4164ee296f44436eb6b9f05a69629))
+* **spec:** describe the bytecode format ([01810ea](https://github.com/hansbinderup/jet/commit/01810eacbf25920cf41ce6743429767a1629ec45))
+
 ## [0.6.0](https://github.com/hansbinderup/jet/compare/v0.5.1...v0.6.0) (2026-12-21)
 
 
