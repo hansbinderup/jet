@@ -21,7 +21,7 @@ have() {
   return 1
 }
 
-for runtime in ${RUNTIMES:-cpp js python rust csharp}; do
+for runtime in ${RUNTIMES:-cpp js python rust csharp micro}; do
   echo "::group::$runtime"
   case $runtime in
     cpp)
@@ -54,6 +54,13 @@ for runtime in ${RUNTIMES:-cpp js python rust csharp}; do
         build=$root/build/bench-csharp-$tag
         dotnet build -c Release --nologo -v quiet "$root/bench/csharp" -p:JetRuntime="$dist/csharp/Jet.cs" -o "$build" >/dev/null
         dotnet "$build/Bench.dll" "$cases" --json "$out/csharp.json" $filter
+      fi ;;
+    micro)
+      if have cmake micro-jet; then
+        build=$root/build/bench-micro-$tag
+        cmake -S "$root/bench/micro" -B "$build" -DCMAKE_BUILD_TYPE=Release -DMICROJET_INCLUDE_DIR="$dist/c-micro" >/dev/null
+        cmake --build "$build" -j >/dev/null
+        "$build/bench-micro" "$cases" --json "$out/micro.json" $filter
       fi ;;
     *) echo "unknown runtime $runtime" >&2; exit 2 ;;
   esac

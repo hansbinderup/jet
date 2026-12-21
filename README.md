@@ -105,34 +105,34 @@ a rule that is already loaded.
 <details>
 <summary><b>All numbers</b>: evaluate, load and memory</summary>
 
-Median time per run on a 4-core cloud container, 2026-12-18. Fastest in **bold**.
+Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-21. Fastest in **bold**.
 
-**Evaluate**: run a loaded rule on parsed inputs (the hot path).
+**Evaluate**: run a loaded rule on parsed inputs (the hot path). micro-jet has no JSON document type, so its inputs are already set on a run ([what is measured](bench/README.md#what-is-measured)).
 
-| Case | C++ | Rust | C# | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|
-| `shipping` | **773 ns** | 1.13 µs | 2.13 µs | 885 ns | 4.72 µs |
-| `checkout` | **3.84 µs** | 5.84 µs | 10.8 µs | 4.26 µs | 19.1 µs |
-| `orders-10k` | **3.97 ms** | 6.58 ms | 14.4 ms | 6.45 ms | 20.1 ms |
-| `top-sellers-10k` | **2.76 ms** | 4.35 ms | 9.66 ms | 4.41 ms | 11.5 ms |
+| Case | C++ | Rust | C# | JavaScript | Python | micro-jet |
+|---|---:|---:|---:|---:|---:|---:|
+| `shipping` | 838 ns | 1.17 µs | 2.40 µs | 1.22 µs | 5.84 µs | **138 ns** |
+| `checkout` | 4.12 µs | 5.69 µs | 11.4 µs | 5.10 µs | 24.3 µs | **746 ns** |
+| `orders-10k` | 4.80 ms | 5.90 ms | 12.7 ms | 7.86 ms | 29.7 ms | **1.18 ms** |
+| `top-sellers-10k` | 3.59 ms | 3.71 ms | 8.80 ms | 5.72 ms | 15.0 ms | **584 µs** |
 
 **Load**: parse the rule's JSON text and type check it.
 
-| Case | C++ | Rust | C# | JavaScript | Python |
+| Case | C++ | Rust | C# | JavaScript | Python | micro-jet |
+|---|---:|---:|---:|---:|---:|---:|
+| `shipping` | 22.1 µs | 23.1 µs | 23.0 µs | 226 µs | 277 µs | **14.0 µs** |
+| `checkout` | 72.8 µs | 76.7 µs | 307 µs | 493 µs | 911 µs | **51.6 µs** |
+| `orders-10k` | 41.9 µs | 52.9 µs | 42.6 µs | 324 µs | 536 µs | **34.2 µs** |
+| `top-sellers-10k` | **31.9 µs** | 40.8 µs | 33.5 µs | 270 µs | 426 µs | 34.9 µs |
+
+**Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc; micro-jet never allocates, and its peak is the smallest arena that works).
+
+| Case | C++ | Rust | C# | Python | micro-jet |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | 22.5 µs | **22.1 µs** | 22.2 µs | 166 µs | 224 µs |
-| `checkout` | **85.9 µs** | 86.2 µs | 111 µs | 333 µs | 702 µs |
-| `orders-10k` | 46.2 µs | 52.7 µs | **41.2 µs** | 211 µs | 410 µs |
-| `top-sellers-10k` | **32.3 µs** | 42.5 µs | 32.8 µs | 210 µs | 325 µs |
-
-**Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
-
-| Case | C++ | Rust | C# | Python |
-|---|---:|---:|---:|---:|
-| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 1.86 KiB peak |
-| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 4.06 KiB peak |
-| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 2.45 MiB peak |
-| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 2.89 MiB peak |
+| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 2.15 KiB peak | 368 B peak · 0 allocs |
+| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 4.35 KiB peak | 1.25 KiB peak · 0 allocs |
+| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 2.45 MiB peak | 830 KiB peak · 0 allocs |
+| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 2.99 MiB peak | 977 KiB peak · 0 allocs |
 
 </details>
 
