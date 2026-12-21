@@ -57,9 +57,14 @@ extern "C" {
  *   MICROJET_HOST_FUNCTIONS  functions the app provides (microjet_load_json_with)
  *   MICROJET_ALLOCATOR       programs and runs that take memory from the app's allocator
  *                            (microjet_load_json_alloc), not only from one fixed buffer
+ *   MICROJET_BYTECODE        rules compiled ahead of time (microjet_compile, microjet_load_bytecode);
+ *                            on in the full preset and whenever MICROJET_LOAD_JSON is 0
+ *   MICROJET_LOAD_JSON       rules as JSON text (microjet_load_json and the others). Set it to 0
+ *                            on a device that only loads bytecode: the parser and type checker
+ *                            are most of micro-jet's flash.
  *
  * MICROJET_PRESET picks a starting point, and any feature set to 0 or 1 overrides it:
- *   MICROJET_PRESET_FULL     everything (the default)
+ *   MICROJET_PRESET_FULL     everything (the default), bytecode included
  *   MICROJET_PRESET_NUMERIC  bool, int, double, records, lists, host functions and allocators; no strings or dates
  *   MICROJET_PRESET_MINIMAL  bool, int and records only, in a fixed buffer
  */
@@ -86,6 +91,15 @@ extern "C" {
 #endif
 #ifndef MICROJET_ALLOCATOR
 #define MICROJET_ALLOCATOR (MICROJET_PRESET >= MICROJET_PRESET_NUMERIC)
+#endif
+#ifndef MICROJET_LOAD_JSON
+#define MICROJET_LOAD_JSON 1
+#endif
+#ifndef MICROJET_BYTECODE
+#define MICROJET_BYTECODE (MICROJET_PRESET >= MICROJET_PRESET_FULL || !MICROJET_LOAD_JSON)
+#endif
+#if !MICROJET_LOAD_JSON && !MICROJET_BYTECODE
+#error "micro-jet needs MICROJET_LOAD_JSON or MICROJET_BYTECODE to load rules"
 #endif
 
 typedef enum microjet_status {
@@ -236,6 +250,76 @@ microjet_status microjet_load_json_alloc(microjet_program* program, const char* 
  * memory is the app's. Its runs must be ended first. */
 void microjet_program_free(microjet_program* program);
 
+#if MICROJET_BYTECODE
+/**
+ * Bytecode: a rule loaded and checked ahead of time, on a server or at build time, so that a
+ * device loads it without parsing or type checking. The JSON rule stays the source; bytecode is
+ * only for shipping it. The format is micro-jet's own instructions, little-endian, and starts
+ * with "JETB", the format version, the hash of the operations it calls and the Jet version: a
+ * micro-jet from another release refuses it with the problem code "unsupported", like a rule
+ * that needs a feature this build leaves out. Bytes 12 to 19 hold microjet_source_hash of the
+ * rule's JSON text, to find the rule it came from.
+ *
+ * Loading checks that every table index, slot and jump stays inside the program, but not the
+ * types on the stack: load bytecode only from your own compiler, like firmware.
+ */
+#define MICROJET_BYTECODE_FORMAT 1
+
+/** FNV-1a 64 of the rule's JSON text, as compiled bytecode records it. */
+uint64_t microjet_source_hash(const char* json, size_t json_len);
+
+/** Nonzero if `bytes` are micro-jet bytecode: they start with "JETB", which JSON never does. */
+int microjet_is_bytecode(const void* bytes, size_t len);
+
+/** The source hash bytecode was compiled from (see microjet_source_hash), to tell whether a rule
+ * has changed without loading it. MICROJET_ERR_LOAD if `bytes` are not bytecode. */
+microjet_status microjet_bytecode_hash(const void* bytes, size_t len, uint64_t* hash);
+
+/**
+ * Load a rule given as bytecode or as JSON text, whichever `data` is: microjet_load_bytecode_with
+ * or microjet_load_json_with. In a build without MICROJET_LOAD_JSON, JSON fails to load with
+ * "unsupported".
+ */
+microjet_status microjet_load_any(microjet_program* program, const void* data, size_t len, const microjet_function* functions, int n_functions,
+                                  void* buf, size_t buf_size, microjet_problem* problem);
+
+/**
+ * Load a rule compiled by microjet_compile into `buf`, like microjet_load_json. The bytecode is
+ * only read during the call. On MICROJET_ERR_LOAD the problem code is "invalid_bytecode" for
+ * bytes that are not bytecode, or "unsupported".
+ */
+microjet_status microjet_load_bytecode(microjet_program* program, const void* bytecode, size_t len, void* buf, size_t buf_size,
+                                       microjet_problem* problem);
+
+/**
+ * microjet_load_bytecode, with the host functions the rule may call. Each function the rule
+ * calls must be here, under its name, with the signature it was compiled with; if not, loading
+ * fails with "invalid_function". `functions` must stay valid while the program is used.
+ */
+microjet_status microjet_load_bytecode_with(microjet_program* program, const void* bytecode, size_t len, const microjet_function* functions,
+                                            int n_functions, void* buf, size_t buf_size, microjet_problem* problem);
+
+#if MICROJET_LOAD_JSON
+/**
+ * Load and check a rule from its JSON text, and write its bytecode to `out`. `*out_len` gets the
+ * bytecode's size, also when it does not fit in `out_size` bytes (then MICROJET_ERR_NO_MEMORY).
+ * `scratch` is where the rule is loaded first, as in microjet_load_json. Compile with every
+ * feature built in (MICROJET_PRESET_FULL); the device refuses a rule that needs a feature it
+ * leaves out.
+ */
+microjet_status microjet_compile(const char* json, size_t json_len, void* out, size_t out_size, size_t* out_len, void* scratch,
+                                 size_t scratch_size, microjet_problem* problem);
+
+/**
+ * microjet_compile, for rules that call host functions. Only each function's name and signature
+ * are used (`fn` must still be set; it is never called), and the bytecode keeps them, so that
+ * the device can check its own functions against them.
+ */
+microjet_status microjet_compile_with(const char* json, size_t json_len, const microjet_function* functions, int n_functions, void* out,
+                                      size_t out_size, size_t* out_len, void* scratch, size_t scratch_size, microjet_problem* problem);
+#endif
+#endif
+
 /** Bytes at the start of the buffer that the loaded program keeps. */
 size_t microjet_program_size(const microjet_program* program);
 
@@ -370,21 +454,27 @@ typedef struct microjet__binop {
     int nonassoc;
 } microjet__binop;
 
+#if MICROJET_LOAD_JSON
 static const microjet__binop microjet__binary[] = {
 @@BINARY@@
 };
 static const char* const microjet__unary[] = {@@UNARY@@};
 static const char* const microjet__methods[] = {@@METHODS@@};
+#endif
+#if MICROJET_LOAD_JSON
 static const char* const microjet__keywords[] = {@@KEYWORDS@@};
+#endif
 
 enum microjet__op {
 @@OP_ENUM@@
 };
 
+#if MICROJET_LOAD_JSON
 /* Signature of each supported overload, for int to double promotion of its arguments. */
 static const char* const microjet__op_sigs[] = {
 @@OP_SIGS@@
 };
+#endif
 
 /* The optional features each overload needs (see MICROJET_DOUBLES and the others). */
 #define MICROJET__F_DOUBLES 1
@@ -398,6 +488,7 @@ static const unsigned char microjet__op_features[] = {
 @@OP_FEATURES@@
 };
 
+#if MICROJET_LOAD_JSON
 typedef struct microjet__resolved {
     const char* key;
     int op;
@@ -409,18 +500,22 @@ typedef struct microjet__resolved {
 static const microjet__resolved microjet__resolve_table[] = {
 @@RESOLVE@@
 };
+#endif
 
 #define MICROJET__COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 /* ------------------------------------------------------------------ small helpers */
 
-static int microjet__is_name_start(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
 static int microjet__is_digit(char c) { return c >= '0' && c <= '9'; }
+#if MICROJET_LOAD_JSON
+static int microjet__is_name_start(char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; }
 static int microjet__is_name_char(char c) { return microjet__is_name_start(c) || microjet__is_digit(c); }
+#endif
 static int microjet__is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 static int microjet__eq(const char* a, size_t alen, const char* b) { return strlen(b) == alen && memcmp(a, b, alen) == 0; }
 
+#if MICROJET_LOAD_JSON
 static int microjet__is_keyword(const char* s, size_t n) {
     size_t k;
     for (k = 0; k < MICROJET__COUNT(microjet__keywords); ++k)
@@ -435,6 +530,7 @@ static int microjet__valid_name(const char* s, size_t n) {
         if (!microjet__is_name_char(s[i])) return 0;
     return !microjet__is_keyword(s, n);
 }
+#endif
 
 /* Types are indexes into a table: 0 is "?" (the item type of an empty list literal), 1-4 are
  * bool, int, double and string, then the records. A record's fields are laid out flat, nested records
@@ -483,6 +579,7 @@ static const char* microjet__type_text(const microjet__type* types, int t, char*
     return buf;
 }
 
+#if MICROJET_LOAD_JSON
 static int microjet__type_of(const char* s, size_t n) {
     if (microjet__eq(s, n, "bool")) return MICROJET_TYPE_BOOL;
     if (microjet__eq(s, n, "int")) return MICROJET_TYPE_INT;
@@ -510,6 +607,7 @@ static int microjet__join(int a, int b) {
 static int microjet__widens(int from, int to) {
     return from >= 0 && to >= 0 && MICROJET__BASE(from) == MICROJET_TYPE_INT && MICROJET__BASE(to) == MICROJET_TYPE_DOUBLE;
 }
+#endif
 
 static void microjet__copy(char* dst, size_t size, const char* src, size_t n) {
     if (size == 0) return;
@@ -965,6 +1063,9 @@ typedef struct microjet__ld {
     int height;
     int max_height;
 } microjet__ld;
+
+/* Everything from here to microjet_program_free loads rules from JSON text. */
+#if MICROJET_LOAD_JSON
 
 /* ------------------------------------------------------------------ problems */
 
@@ -3482,12 +3583,485 @@ microjet_status microjet_load_json_alloc(microjet_program* program, const char* 
 }
 #endif
 
+#endif /* MICROJET_LOAD_JSON */
+
 void microjet_program_free(microjet_program* program) {
 #if MICROJET_ALLOCATOR
     if (program->block_) program->allocator_.free(program->allocator_.user, program->block_);
 #endif
     memset(program, 0, sizeof *program);
 }
+
+/* ------------------------------------------------------------------ bytecode */
+
+#if MICROJET_BYTECODE
+#define MICROJET__OPS_HASH @@OPS_HASH@@
+
+uint64_t microjet_source_hash(const char* json, size_t json_len) {
+    uint64_t h = 0xCBF29CE484222325ull;
+    size_t i;
+    for (i = 0; i < json_len; ++i) h = (h ^ (unsigned char)json[i]) * 0x100000001B3ull;
+    return h;
+}
+
+int microjet_is_bytecode(const void* bytes, size_t len) { return bytes && len >= 4 && memcmp(bytes, "JETB", 4) == 0; }
+
+microjet_status microjet_bytecode_hash(const void* bytes, size_t len, uint64_t* hash) {
+    const unsigned char* b = (const unsigned char*)bytes;
+    uint64_t h = 0;
+    int i;
+    if (!microjet_is_bytecode(bytes, len) || len < 20) return MICROJET_ERR_LOAD;
+    for (i = 7; i >= 0; --i) h = h << 8 | b[12 + i];
+    if (hash) *hash = h;
+    return MICROJET_OK;
+}
+
+/* The bytecode, v1. Little-endian; str is a u16 length and that many bytes; a type is a type id.
+ *   "JETB" u8 format, u8 the code's address mod 8, u16 0, u32 ops hash, u64 source hash,
+ *   u8 length and the Jet version,
+ *   u16 records, inputs, outputs, slots, stack height; u32 main pc, code length;
+ *   each record: str name, u16 fields, u16 size, u8 height, each field (str name, u32 type,
+ *     u16 offset), then u32 type for each of its `size` values;
+ *   each input: str name, u32 type, u16 slot, u32 default pc (0xFFFFFFFF: required);
+ *   each output: str name, u32 type, u16 slot;
+ *   u16 host functions, each: str name, str signature, u8 parameters, u32 type for each, u32 return
+ *     type (0xFFFFFFFF: one micro-jet doesn't have);
+ *   the code. */
+
+/* How many operand bytes follow each instruction; CONST_S says where the next one starts. */
+static const unsigned char microjet__operands[] = {0, 0, 0, 8, 8, 2, 2, 2, 2, 2, 2, 3, 3, 0, 2, 2, 2, 1, 4, 3, 2, 4, 3, 2, 3};
+
+static microjet_status microjet__bc_fail(microjet_problem* problem, const char* code, const char* message) {
+    if (problem) {
+        memset(problem, 0, sizeof *problem);
+        microjet__copy(problem->code, sizeof problem->code, code, strlen(code));
+        microjet__copy(problem->path, sizeof problem->path, "bytecode", 8);
+#if MICROJET_ERROR_STRINGS
+        microjet__copy(problem->message, sizeof problem->message, message, strlen(message));
+#else
+        (void)message;
+#endif
+    }
+    return strcmp(code, "no_memory") == 0 ? MICROJET_ERR_NO_MEMORY : MICROJET_ERR_LOAD;
+}
+
+#if MICROJET_LOAD_JSON
+typedef struct microjet__bw {
+    unsigned char* p;
+    size_t size;
+    size_t len;
+} microjet__bw;
+
+static void microjet__bw_put(microjet__bw* w, const void* s, size_t n) {
+    if (w->len <= w->size && n <= w->size - w->len) memcpy(w->p + w->len, s, n);
+    w->len += n;
+}
+
+static void microjet__bw_u(microjet__bw* w, uint64_t v, int bytes) {
+    unsigned char b[8];
+    int i;
+    for (i = 0; i < bytes; ++i) b[i] = (unsigned char)(v >> (8 * i));
+    microjet__bw_put(w, b, (size_t)bytes);
+}
+
+static void microjet__bw_str(microjet__bw* w, const char* s) {
+    size_t n = strlen(s);
+    microjet__bw_u(w, n, 2);
+    microjet__bw_put(w, s, n);
+}
+
+microjet_status microjet_compile(const char* json, size_t json_len, void* out, size_t out_size, size_t* out_len, void* scratch,
+                                 size_t scratch_size, microjet_problem* problem) {
+    return microjet_compile_with(json, json_len, NULL, 0, out, out_size, out_len, scratch, scratch_size, problem);
+}
+
+microjet_status microjet_compile_with(const char* json, size_t json_len, const microjet_function* functions, int n_functions, void* out,
+                                      size_t out_size, size_t* out_len, void* scratch, size_t scratch_size, microjet_problem* problem) {
+    microjet_program program;
+    const microjet__prog* p;
+    microjet__bw w;
+    microjet_status s = microjet_load_json_with(&program, json, json_len, functions, n_functions, scratch, scratch_size, problem);
+    int k, f;
+    if (out_len) *out_len = 0;
+    if (s != MICROJET_OK) return s;
+    p = (const microjet__prog*)program.impl_;
+    if (p->n_slots > 0xFFFF || p->max_stack > 0xFFFF || p->n_types > 0xFFFF || p->n_inputs > 0xFFFF || p->n_outputs > 0xFFFF || p->n_hosts > 0xFFFF)
+        return microjet__bc_fail(problem, "unsupported", "this rule is too large for bytecode");
+    w.p = (unsigned char*)out;
+    w.size = out ? out_size : 0;
+    w.len = 0;
+    microjet__bw_put(&w, "JETB", 4);
+    microjet__bw_u(&w, MICROJET_BYTECODE_FORMAT, 1);
+    microjet__bw_u(&w, (uintptr_t)p->code & 7u, 1);
+    microjet__bw_u(&w, 0, 2);
+    microjet__bw_u(&w, MICROJET__OPS_HASH, 4);
+    microjet__bw_u(&w, microjet_source_hash(json, json_len), 8);
+    microjet__bw_u(&w, strlen(MICROJET_VERSION), 1);
+    microjet__bw_put(&w, MICROJET_VERSION, strlen(MICROJET_VERSION));
+    microjet__bw_u(&w, (uint64_t)(p->n_types - MICROJET__FIRST_RECORD), 2);
+    microjet__bw_u(&w, (uint64_t)p->n_inputs, 2);
+    microjet__bw_u(&w, (uint64_t)p->n_outputs, 2);
+    microjet__bw_u(&w, (uint64_t)p->n_slots, 2);
+    microjet__bw_u(&w, (uint64_t)p->max_stack, 2);
+    microjet__bw_u(&w, p->main_pc, 4);
+    microjet__bw_u(&w, p->code_len, 4);
+    for (k = MICROJET__FIRST_RECORD; k < p->n_types; ++k) {
+        const microjet__type* t = &p->types[k];
+        microjet__bw_str(&w, t->name);
+        microjet__bw_u(&w, (uint64_t)t->n_fields, 2);
+        microjet__bw_u(&w, (uint64_t)t->size, 2);
+        microjet__bw_u(&w, t->height, 1);
+        for (f = 0; f < t->n_fields; ++f) {
+            microjet__bw_str(&w, t->fields[f].name);
+            microjet__bw_u(&w, (uint32_t)t->fields[f].type, 4);
+            microjet__bw_u(&w, (uint64_t)t->fields[f].offset, 2);
+        }
+        for (f = 0; f < t->size; ++f) microjet__bw_u(&w, (uint32_t)t->flat[f], 4);
+    }
+    for (k = 0; k < p->n_inputs; ++k) {
+        microjet__bw_str(&w, p->inputs[k].name);
+        microjet__bw_u(&w, (uint32_t)p->inputs[k].type, 4);
+        microjet__bw_u(&w, (uint64_t)p->inputs[k].slot, 2);
+        microjet__bw_u(&w, (uint32_t)p->inputs[k].default_pc, 4);
+    }
+    for (k = 0; k < p->n_outputs; ++k) {
+        microjet__bw_str(&w, p->outputs[k].name);
+        microjet__bw_u(&w, (uint32_t)p->outputs[k].type, 4);
+        microjet__bw_u(&w, (uint64_t)p->outputs[k].slot, 2);
+    }
+    microjet__bw_u(&w, (uint64_t)p->n_hosts, 2);
+    for (k = 0; k < p->n_hosts; ++k) {
+        const microjet__host* h = &p->hosts[k];
+        microjet__bw_str(&w, h->f->name);
+        microjet__bw_str(&w, h->f->signature);
+        microjet__bw_u(&w, (uint64_t)h->n_params, 1);
+        for (f = 0; f < h->n_params; ++f) microjet__bw_u(&w, (uint32_t)h->params[f], 4);
+        microjet__bw_u(&w, (uint32_t)h->ret, 4);
+    }
+    microjet__bw_put(&w, p->code, p->code_len);
+    if (out_len) *out_len = w.len;
+    if (w.len > w.size) return microjet__bc_fail(problem, "no_memory", "the output is too small for this bytecode");
+    return MICROJET_OK;
+}
+#endif
+
+typedef struct microjet__br {
+    const unsigned char* p;
+    size_t n;
+    size_t i;
+    int bad;
+} microjet__br;
+
+static uint32_t microjet__br_u(microjet__br* r, int bytes) {
+    uint32_t v = 0;
+    int i;
+    if (r->bad || (size_t)bytes > r->n - r->i) {
+        r->bad = 1;
+        return 0;
+    }
+    for (i = 0; i < bytes; ++i) v |= (uint32_t)r->p[r->i + (size_t)i] << (8 * i);
+    r->i += (size_t)bytes;
+    return v;
+}
+
+/* A string, copied into the program and NUL-terminated; NULL with r->bad (or a->size exceeded). */
+static const char* microjet__br_str(microjet__br* r, microjet__arena* a) {
+    size_t n = microjet__br_u(r, 2);
+    char* s;
+    if (r->bad || n > r->n - r->i) {
+        r->bad = 1;
+        return NULL;
+    }
+    s = (char*)microjet__alloc(a, n + 1);
+    if (!s) return NULL;
+    memcpy(s, r->p + r->i, n);
+    s[n] = '\0';
+    r->i += n;
+    return s;
+}
+
+/* 0: a type of this program; -1: none; -2: a type this build leaves out. */
+static int microjet__bc_type(int t, int n_types) {
+    int base = MICROJET__BASE(t);
+    if (t < 0 || base >= n_types || MICROJET__DEPTH(t) > MICROJET__MAX_DEPTH) return -1;
+    if ((!MICROJET_DOUBLES && base == MICROJET_TYPE_DOUBLE) || (!MICROJET_STRINGS && base == MICROJET_TYPE_STRING) ||
+        (!MICROJET_LISTS && MICROJET__DEPTH(t)))
+        return -2;
+    return 0;
+}
+
+/* Checks every instruction's operands: 0, -1 (invalid) or -2 (needs a feature this build leaves out). */
+static int microjet__bc_code(const unsigned char* code, uint32_t len, int n_slots, const microjet__host* hosts, int n_hosts) {
+    uint32_t pc = 0;
+#define MICROJET__AT(at) ((uint32_t)(code[at] | (code[(at) + 1] << 8)))
+    while (pc < len) {
+        unsigned ins = code[pc];
+        uint32_t next;
+        if (ins >= sizeof microjet__operands) return -1;
+        next = pc + 1 + microjet__operands[ins];
+        if (next > len) return -1;
+        switch (ins) {
+        case MICROJET__I_LOAD:
+        case MICROJET__I_STORE:
+        case MICROJET__I_STORE_FREE:
+        case MICROJET__I_STORE_MOVE:
+            if ((int)MICROJET__AT(pc + 1) >= n_slots) return -1;
+            if (ins == MICROJET__I_STORE_MOVE && code[pc + 3] > MICROJET__MOVE_LIST) return -1;
+            break;
+        case MICROJET__I_JUMP:
+        case MICROJET__I_JUMP_IF_FALSE:
+        case MICROJET__I_AND:
+        case MICROJET__I_OR:
+            if (MICROJET__AT(pc + 1) >= len) return -1;
+            break;
+        case MICROJET__I_TO_DOUBLE:
+            if (!MICROJET_DOUBLES) return -2;
+            break;
+        case MICROJET__I_CALL: {
+            unsigned op = MICROJET__AT(pc + 1);
+            if (op >= MICROJET__COUNT(microjet__op_features)) return -1;
+            if (microjet__op_features[op] & ~MICROJET__FEATURES) return -2;
+            break;
+        }
+        case MICROJET__I_HOST: {
+            unsigned hi = MICROJET__AT(pc + 1);
+            if (!MICROJET_HOST_FUNCTIONS) return -2;
+            if (hi >= (unsigned)n_hosts || code[pc + 3] != hosts[hi].n_params) return -1;
+            if (hosts[hi].ret < 0) return -2; /* its signature uses a type this build leaves out */
+            if (!hosts[hi].f) return -3 - (int)hi; /* the app didn't give this one */
+            break;
+        }
+        case MICROJET__I_CONST_S: {
+            uint32_t blob = MICROJET__AT(pc + 1);
+            if (!MICROJET_STRINGS) return -2;
+            next = MICROJET__AT(pc + 3);
+            if (blob < pc + 5 || blob + 9 > next || next > len) return -1;
+            break;
+        }
+        case MICROJET__I_LIST:
+        case MICROJET__I_ITER_BEGIN:
+        case MICROJET__I_ITER_NEXT:
+        case MICROJET__I_ITER_STEP:
+        case MICROJET__I_ITER_END:
+            if (!MICROJET_LISTS) return -2;
+            if (ins == MICROJET__I_ITER_NEXT && ((int)MICROJET__AT(pc + 1) >= n_slots || MICROJET__AT(pc + 3) >= len)) return -1;
+            if ((ins == MICROJET__I_ITER_BEGIN || ins == MICROJET__I_ITER_STEP || ins == MICROJET__I_ITER_END) && code[pc + 1] > MICROJET__IT_SORT_BY)
+                return -1;
+            if (ins == MICROJET__I_ITER_STEP && MICROJET__AT(pc + 2) >= len) return -1;
+            break;
+        default: break;
+        }
+        pc = next;
+    }
+#undef MICROJET__AT
+    return pc == len ? 0 : -1;
+}
+
+microjet_status microjet_load_bytecode(microjet_program* program, const void* bytecode, size_t len, void* buf, size_t buf_size,
+                                       microjet_problem* problem) {
+    return microjet_load_bytecode_with(program, bytecode, len, NULL, 0, buf, buf_size, problem);
+}
+
+microjet_status microjet_load_bytecode_with(microjet_program* program, const void* bytecode, size_t len, const microjet_function* functions,
+                                            int n_functions, void* buf, size_t buf_size, microjet_problem* problem) {
+    microjet__br r;
+    microjet__host* hosts;
+    const char** host_names;
+    int n_hosts;
+    microjet__arena a;
+    microjet__prog* p;
+    microjet__type* types;
+    microjet__in* ins;
+    microjet__out* outs;
+    unsigned char* code;
+    uint32_t align, ops, vlen;
+    int n_records, k, f, bad;
+    memset(program, 0, sizeof *program);
+    if (problem) memset(problem, 0, sizeof *problem);
+    memset(&a, 0, sizeof a);
+    a.base = (unsigned char*)buf;
+    a.size = buf ? buf_size : 0;
+    r.p = (const unsigned char*)bytecode;
+    r.n = bytecode ? len : 0;
+    r.i = 0;
+    r.bad = 0;
+    if (r.n < 21 || memcmp(r.p, "JETB", 4) != 0) return microjet__bc_fail(problem, "invalid_bytecode", "not micro-jet bytecode");
+    r.i = 4;
+    if (microjet__br_u(&r, 1) != MICROJET_BYTECODE_FORMAT)
+        return microjet__bc_fail(problem, "unsupported", "this bytecode has another format version than this micro-jet reads");
+    align = microjet__br_u(&r, 1) & 7u;
+    microjet__br_u(&r, 2);
+    ops = microjet__br_u(&r, 4);
+    microjet__br_u(&r, 4); /* the source hash */
+    microjet__br_u(&r, 4);
+    vlen = microjet__br_u(&r, 1);
+    if (r.bad || vlen > r.n - r.i) return microjet__bc_fail(problem, "invalid_bytecode", "the bytecode is cut short");
+    if (vlen != strlen(MICROJET_VERSION) || memcmp(r.p + r.i, MICROJET_VERSION, vlen) != 0 || ops != MICROJET__OPS_HASH)
+        return microjet__bc_fail(problem, "unsupported", "this bytecode was compiled by another release of micro-jet");
+    r.i += vlen;
+
+    n_records = (int)microjet__br_u(&r, 2);
+    p = (microjet__prog*)microjet__alloc(&a, sizeof *p);
+    if (!p) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+    memset(p, 0, sizeof *p);
+    p->n_types = MICROJET__FIRST_RECORD + n_records;
+    p->n_inputs = (int)microjet__br_u(&r, 2);
+    p->n_outputs = (int)microjet__br_u(&r, 2);
+    p->n_slots = (int)microjet__br_u(&r, 2);
+    p->max_stack = (int)microjet__br_u(&r, 2);
+    p->main_pc = microjet__br_u(&r, 4);
+    p->code_len = microjet__br_u(&r, 4);
+    if (r.bad) return microjet__bc_fail(problem, "invalid_bytecode", "the bytecode is cut short");
+
+    types = (microjet__type*)microjet__alloc(&a, (size_t)p->n_types * sizeof *types);
+    ins = (microjet__in*)microjet__alloc(&a, (size_t)(p->n_inputs ? p->n_inputs : 1) * sizeof *ins);
+    outs = (microjet__out*)microjet__alloc(&a, (size_t)(p->n_outputs ? p->n_outputs : 1) * sizeof *outs);
+    if (!types || !ins || !outs) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+    memset(types, 0, (size_t)p->n_types * sizeof *types);
+    for (k = 1; k < MICROJET__FIRST_RECORD; ++k) {
+        static const char* const names[] = {"?", "bool", "int", "double", "string"};
+        types[k].kind = (unsigned char)k;
+        types[k].name = names[k];
+        types[k].size = 1;
+    }
+    types[0].name = "?";
+    bad = 0;
+    for (k = MICROJET__FIRST_RECORD; k < p->n_types && !r.bad && !bad; ++k) {
+        microjet__type* t = &types[k];
+        microjet__field* fields;
+        int* flat;
+        t->kind = MICROJET_TYPE_RECORD;
+        t->name = microjet__br_str(&r, &a);
+        t->n_fields = (int)microjet__br_u(&r, 2);
+        t->size = (int)microjet__br_u(&r, 2);
+        t->height = (unsigned char)microjet__br_u(&r, 1);
+        if (r.bad || !t->name) break;
+        fields = (microjet__field*)microjet__alloc(&a, (size_t)(t->n_fields ? t->n_fields : 1) * sizeof *fields);
+        flat = (int*)microjet__alloc(&a, (size_t)(t->size ? t->size : 1) * sizeof *flat);
+        if (!fields || !flat) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+        for (f = 0; f < t->n_fields && !r.bad && !bad; ++f) {
+            fields[f].name = microjet__br_str(&r, &a);
+            fields[f].type = (int)microjet__br_u(&r, 4);
+            fields[f].offset = (int)microjet__br_u(&r, 2);
+            if (!fields[f].name && !r.bad) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+            bad = microjet__bc_type(fields[f].type, p->n_types);
+            if (!bad && fields[f].offset >= t->size) bad = -1;
+        }
+        for (f = 0; f < t->size && !r.bad && !bad; ++f) {
+            flat[f] = (int)microjet__br_u(&r, 4);
+            bad = microjet__bc_type(flat[f], p->n_types);
+        }
+        t->fields = fields;
+        t->flat = flat;
+    }
+    for (k = 0; k < p->n_inputs && !r.bad && !bad; ++k) {
+        ins[k].name = microjet__br_str(&r, &a);
+        ins[k].type = (int)microjet__br_u(&r, 4);
+        ins[k].slot = (int)microjet__br_u(&r, 2);
+        ins[k].default_pc = (int32_t)microjet__br_u(&r, 4);
+        if (!ins[k].name && !r.bad) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+        bad = microjet__bc_type(ins[k].type, p->n_types);
+        if (!bad && (ins[k].slot >= p->n_slots || (ins[k].default_pc != -1 && (ins[k].default_pc < 0 || (uint32_t)ins[k].default_pc >= p->code_len))))
+            bad = -1;
+    }
+    for (k = 0; k < p->n_outputs && !r.bad && !bad; ++k) {
+        outs[k].name = microjet__br_str(&r, &a);
+        outs[k].type = (int)microjet__br_u(&r, 4);
+        outs[k].slot = (int)microjet__br_u(&r, 2);
+        if (!outs[k].name && !r.bad) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+        bad = microjet__bc_type(outs[k].type, p->n_types);
+        if (!bad && outs[k].slot >= p->n_slots) bad = -1;
+    }
+    /* host functions: the app's own, matched by name, with the signature the rule was compiled with */
+    n_hosts = (int)microjet__br_u(&r, 2);
+    hosts = (microjet__host*)microjet__alloc(&a, (size_t)(n_hosts ? n_hosts : 1) * sizeof *hosts);
+    host_names = (const char**)microjet__alloc(&a, (size_t)(n_hosts ? n_hosts : 1) * sizeof *host_names);
+    if (!hosts || !host_names) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+    for (k = 0; k < n_hosts && !r.bad && !bad; ++k) {
+        microjet__host* h = &hosts[k];
+        const char* name = microjet__br_str(&r, &a);
+        const char* sig = microjet__br_str(&r, &a);
+        int* params;
+        if ((!name || !sig) && !r.bad) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+        h->n_params = (int)microjet__br_u(&r, 1);
+        params = (int*)microjet__alloc(&a, (size_t)(h->n_params ? h->n_params : 1) * sizeof *params);
+        if (!params) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+        for (f = 0; f < h->n_params && !r.bad && !bad; ++f) {
+            params[f] = (int)microjet__br_u(&r, 4);
+            bad = microjet__bc_type(params[f], p->n_types);
+        }
+        h->ret = (int)microjet__br_u(&r, 4);
+        if (!bad && h->ret != MICROJET__NO_TYPE) bad = microjet__bc_type(h->ret, p->n_types);
+        if (bad == -2) h->ret = MICROJET__NO_TYPE, bad = 0; /* a type this build leaves out: fine until a rule calls it */
+        h->params = params;
+        h->f = NULL;
+        host_names[k] = name;
+        for (f = 0; f < n_functions && name && sig && !r.bad; ++f) {
+            const microjet_function* fn = &functions[f];
+            if (!fn->name || strcmp(fn->name, name) != 0) continue;
+            if (!fn->fn || !fn->signature || strcmp(fn->signature, sig) != 0) {
+#if MICROJET_ERROR_STRINGS
+                char msg[sizeof problem->message];
+                snprintf(msg, sizeof msg, "function '%.32s' is \"%.32s\" here but was compiled as \"%.32s\"", name,
+                         fn->signature ? fn->signature : "", sig);
+                return microjet__bc_fail(problem, "invalid_function", msg);
+#else
+                return microjet__bc_fail(problem, "invalid_function", "");
+#endif
+            }
+            h->f = fn;
+        }
+    }
+    if (bad == -2) return microjet__bc_fail(problem, "unsupported", "this rule uses a type this micro-jet was built without");
+    if (r.bad || bad || p->code_len != r.n - r.i || p->main_pc >= p->code_len || p->code_len > 0xFFFF)
+        return microjet__bc_fail(problem, "invalid_bytecode", "the bytecode is damaged");
+    /* the code at the same address mod 8 as where it was compiled: string literals in it are aligned */
+    code = (unsigned char*)microjet__alloc(&a, p->code_len + 8);
+    if (!code) return microjet__bc_fail(problem, "no_memory", "the buffer is too small for this rule");
+    code += (align - ((uintptr_t)code & 7u)) & 7u;
+    memcpy(code, r.p + r.i, p->code_len);
+    bad = microjet__bc_code(code, p->code_len, p->n_slots, hosts, n_hosts);
+    if (bad == -2) return microjet__bc_fail(problem, "unsupported", "this rule needs a feature this micro-jet was built without");
+    if (bad <= -3) {
+#if MICROJET_ERROR_STRINGS
+        char msg[sizeof problem->message];
+        snprintf(msg, sizeof msg, "the rule calls the function '%.60s', which the app doesn't give", host_names[-3 - bad]);
+        return microjet__bc_fail(problem, "invalid_function", msg);
+#else
+        return microjet__bc_fail(problem, "invalid_function", "");
+#endif
+    }
+    if (bad || code[p->code_len - 1] != MICROJET__I_RET) return microjet__bc_fail(problem, "invalid_bytecode", "the bytecode is damaged");
+
+    p->types = types;
+    p->inputs = ins;
+    p->outputs = outs;
+    p->code = code;
+    p->hosts = hosts;
+    p->n_hosts = n_hosts;
+    p->size = a.used;
+    program->impl_ = p;
+    {
+        size_t at = a.used + (size_t)(-(intptr_t)(a.base + a.used) & 7);
+        if (at < a.size) {
+            program->spare_ = a.base + at;
+            program->spare_size_ = a.size - at;
+        }
+    }
+    return MICROJET_OK;
+}
+microjet_status microjet_load_any(microjet_program* program, const void* data, size_t len, const microjet_function* functions, int n_functions,
+                                  void* buf, size_t buf_size, microjet_problem* problem) {
+    if (microjet_is_bytecode(data, len))
+        return microjet_load_bytecode_with(program, data, len, functions, n_functions, buf, buf_size, problem);
+#if MICROJET_LOAD_JSON
+    return microjet_load_json_with(program, (const char*)data, len, functions, n_functions, buf, buf_size, problem);
+#else
+    memset(program, 0, sizeof *program);
+    return microjet__bc_fail(problem, "unsupported", "this micro-jet loads only bytecode (MICROJET_LOAD_JSON=0)");
+#endif
+}
+#endif
 
 /* ------------------------------------------------------------------ evaluator */
 

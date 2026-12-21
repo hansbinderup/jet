@@ -200,8 +200,76 @@ static void test_allocators() {
 }
 #endif
 
+#if MICROJET_BYTECODE
+static void test_bytecode() {
+    static unsigned char scratch[20480], code[4096], loaded[8192];
+    microjet::Problem problem{};
+    const auto len = microjet::compile(RULE, code, sizeof code, scratch, sizeof scratch, &problem);
+    CHECK(len.ok());
+    CHECK(std::memcmp(code, "JETB", 4) == 0);
+    std::uint64_t hash = 0;
+    for (int i = 7; i >= 0; --i) hash = hash << 8 | code[12 + i];
+    CHECK(hash == microjet_source_hash(RULE.data(), RULE.size()));
+    CHECK(microjet::is_bytecode(code, *len));
+    CHECK(!microjet::is_bytecode(RULE.data(), RULE.size()));
+    CHECK(microjet::bytecode_hash(code, *len).value_or(0) == hash);
+    CHECK(!microjet::bytecode_hash(RULE.data(), RULE.size()).ok());
+    {
+        // load_any takes either.
+        auto a = microjet::load_any(code, *len, loaded);
+        CHECK(a.ok() && a.input("limit") == 2);
+        auto b = microjet::load_any(RULE.data(), RULE.size(), loaded);
+        CHECK(b.ok() && b.input("limit") == 2);
+    }
+
+    auto rules = microjet::from_bytecode(code, *len, loaded);
+    CHECK(rules.ok());
+    CHECK(rules.input("limit") == 2);
+    microjet::Run run(rules);
+    CHECK(run.set("temp", 22.0) == MICROJET_OK);
+    CHECK(run.set("room", "kitchen") == MICROJET_OK);
+    CHECK(run.eval() == MICROJET_OK);
+    CHECK(run.get_int("level").value_or(-1) == 2);
+    CHECK(run.get_string("label").value_or("") == "KITCHEN 2");
+
+    // Too small an output says how much it needs; damaged bytecode doesn't load.
+    CHECK(microjet::compile(RULE, code, 8, scratch, sizeof scratch).status() == MICROJET_ERR_NO_MEMORY);
+    // Host functions: compiled by name and signature, then the device's own are checked against them.
+    static constexpr std::string_view CALLS = R"j({"jet": "0.1", "inputs": {"x": "int"}, "steps": {"y": "x.twice()"}, "outputs": ["y"]})j";
+    auto twice = [](void*, const char* args, std::size_t, char* out, std::size_t size) -> int {
+        long v = std::strtol(args + 1, nullptr, 10);
+        std::snprintf(out, size, "%ld", v * 2);
+        return 0;
+    };
+    const microjet::Function fns[] = {{"twice", "int -> int", twice, nullptr}};
+    const microjet::Function other[] = {{"twice", "int -> double", twice, nullptr}};
+    const auto host_len = microjet::compile(CALLS, code, sizeof code, scratch, sizeof scratch, &problem, fns, 1);
+    CHECK(host_len.ok());
+    {
+        auto calls = microjet::from_bytecode(code, *host_len, loaded, fns, 1);
+        CHECK(calls.ok());
+        microjet::Run r(calls);
+        CHECK(r.set("x", 21) == MICROJET_OK);
+        CHECK(r.eval() == MICROJET_OK);
+        CHECK(r.get_int("y").value_or(0) == 42);
+    }
+    auto missing = microjet::from_bytecode(code, *host_len, loaded);
+    CHECK(missing.status() == MICROJET_ERR_LOAD && std::strcmp(missing.problem().code, "invalid_function") == 0);
+    auto changed = microjet::from_bytecode(code, *host_len, loaded, other, 1);
+    CHECK(changed.status() == MICROJET_ERR_LOAD && std::strcmp(changed.problem().code, "invalid_function") == 0);
+
+    CHECK(microjet::compile(RULE, code, sizeof code, scratch, sizeof scratch).ok());
+    code[4] = 99;
+    CHECK(microjet::from_bytecode(code, *len, loaded).status() == MICROJET_ERR_LOAD);
+    CHECK(microjet::from_bytecode(code, 10, loaded).status() == MICROJET_ERR_LOAD);
+}
+#endif
+
 int main() {
     test_typed();
+#if MICROJET_BYTECODE
+    test_bytecode();
+#endif
     test_problems();
     test_functions_and_evaluate();
 #if MICROJET_ALLOCATOR

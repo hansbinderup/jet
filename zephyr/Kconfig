@@ -69,6 +69,22 @@ config JET_MICRO_ALLOCATOR
 	  Program<Alloc> in C++), as well as from a fixed buffer. For apps with many rules. The app
 	  writes the allocator: two functions over its k_heap.
 
+config JET_MICRO_LOAD_JSON
+	bool "Load rules as JSON text"
+	default y
+	help
+	  The parser and type checker, for microjet_load_json and the others. Turn off on a device
+	  that only loads bytecode compiled ahead of time with jet-cli: that saves most of
+	  micro-jet's flash.
+
+config JET_MICRO_BYTECODE
+	bool "Load rules as bytecode"
+	default y if JET_MICRO_PRESET_FULL || !JET_MICRO_LOAD_JSON
+	help
+	  microjet_load_bytecode and microjet_load_any: rules compiled ahead of time with
+	  `jet-cli compile`, loaded without parsing or type checking them. Bytecode is tied to the
+	  micro-jet release that compiled it.
+
 config JET_MICRO_ERROR_STRINGS
 	bool "Error messages"
 	default y

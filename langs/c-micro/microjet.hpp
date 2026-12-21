@@ -141,6 +141,7 @@ public:
     }
     ~Program() { microjet_program_free(&program_); }
 
+#if MICROJET_LOAD_JSON
     /**
      * Load rule text into `buf`, which must outlive the program: the program stays at its start,
      * and runs use the rest. `functions` (host functions, see microjet.h) must outlive the
@@ -168,6 +169,33 @@ public:
     template <class A = Alloc, std::enable_if_t<!std::is_same_v<A, Fixed>, int> = 0>
     static Program parse(std::string_view text, A& pool, const Function* functions = nullptr, int n_functions = 0, std::size_t max_bytes = 0) {
         return load(text, &pool, functions, n_functions, max_bytes);
+    }
+#endif
+#endif
+
+#if MICROJET_BYTECODE
+    /** Load bytecode from microjet::compile into `buf`, which must outlive the program, as must
+     * `functions` (the host functions the rule calls). The bytecode is only read during the call. */
+    template <class A = Alloc, std::enable_if_t<std::is_same_v<A, Fixed>, int> = 0>
+    static Program from_bytecode(const void* bytecode, std::size_t len, void* buf, std::size_t size, const Function* functions = nullptr,
+                                 int n_functions = 0) {
+        Program p;
+        p.status_ = microjet_load_bytecode_with(&p.program_, bytecode, len, functions, n_functions, buf, size, &p.problem_);
+        return p;
+    }
+    template <std::size_t N, class A = Alloc, std::enable_if_t<std::is_same_v<A, Fixed>, int> = 0>
+    static Program from_bytecode(const void* bytecode, std::size_t len, unsigned char (&buf)[N], const Function* functions = nullptr,
+                                 int n_functions = 0) {
+        return from_bytecode(bytecode, len, buf, N, functions, n_functions);
+    }
+
+    /** Load a rule given as bytecode or as JSON text, whichever `data` is (microjet_load_any). */
+    template <class A = Alloc, std::enable_if_t<std::is_same_v<A, Fixed>, int> = 0>
+    static Program load_any(const void* data, std::size_t len, void* buf, std::size_t size, const Function* functions = nullptr,
+                            int n_functions = 0) {
+        Program p;
+        p.status_ = microjet_load_any(&p.program_, data, len, functions, n_functions, buf, size, &p.problem_);
+        return p;
     }
 #endif
 
@@ -205,7 +233,7 @@ public:
     }
 
 private:
-#if MICROJET_ALLOCATOR
+#if MICROJET_ALLOCATOR && MICROJET_LOAD_JSON
     static Program load(std::string_view text, Alloc* pool, const Function* functions, int n_functions, std::size_t max_bytes) {
         Program p;
         const microjet_allocator allocator = detail::Thunks<Alloc>::make(pool, max_bytes);
@@ -256,6 +284,7 @@ private:
 };
 #endif
 
+#if MICROJET_LOAD_JSON
 /** Load rule text into `buf`, as Program<>::parse: one rule in a fixed buffer. */
 inline Program<> parse(std::string_view text, void* buf, std::size_t size, const Function* functions = nullptr, int n_functions = 0) {
     return Program<>::parse(text, buf, size, functions, n_functions);
@@ -264,6 +293,48 @@ template <std::size_t N>
 Program<> parse(std::string_view text, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
     return Program<>::parse(text, buf, N, functions, n_functions);
 }
+#endif
+
+#if MICROJET_BYTECODE
+/** Whether `data` is micro-jet bytecode rather than JSON text. */
+inline bool is_bytecode(const void* data, std::size_t len) { return microjet_is_bytecode(data, len) != 0; }
+
+/** The source hash bytecode was compiled from, to tell whether a rule changed without loading it. */
+inline Result<std::uint64_t> bytecode_hash(const void* bytecode, std::size_t len) {
+    std::uint64_t hash = 0;
+    const Status s = microjet_bytecode_hash(bytecode, len, &hash);
+    if (s != MICROJET_OK) return s;
+    return hash;
+}
+
+/** Load bytecode or JSON text into `buf`, as Program<>::load_any. */
+template <std::size_t N>
+Program<> load_any(const void* data, std::size_t len, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
+    return Program<>::load_any(data, len, buf, N, functions, n_functions);
+}
+
+/** Load bytecode into `buf`, as Program<>::from_bytecode. */
+template <std::size_t N>
+Program<> from_bytecode(const void* bytecode, std::size_t len, unsigned char (&buf)[N], const Function* functions = nullptr, int n_functions = 0) {
+    return Program<>::from_bytecode(bytecode, len, buf, N, functions, n_functions);
+}
+
+#if MICROJET_LOAD_JSON
+/**
+ * Compile rule text to bytecode in `out` (see microjet_compile): the bytecode's size, or
+ * MICROJET_ERR_LOAD (`problem` says why) or MICROJET_ERR_NO_MEMORY. `scratch` is where the rule
+ * is loaded first. `functions` are the host functions the rule may call: only their names and
+ * signatures go into the bytecode.
+ */
+inline Result<std::size_t> compile(std::string_view text, void* out, std::size_t out_size, void* scratch, std::size_t scratch_size,
+                                   Problem* problem = nullptr, const Function* functions = nullptr, int n_functions = 0) {
+    std::size_t len = 0;
+    const Status s = microjet_compile_with(text.data(), text.size(), functions, n_functions, out, out_size, &len, scratch, scratch_size, problem);
+    if (s != MICROJET_OK) return s;
+    return len;
+}
+#endif
+#endif
 
 /**
  * One evaluation: its inputs, its outputs and its last error. Lists and strings the rule makes

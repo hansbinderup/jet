@@ -32,10 +32,12 @@ configs=(
   "-DMICROJET_PRESET=MICROJET_PRESET_NUMERIC"
   "-DMICROJET_PRESET=MICROJET_PRESET_MINIMAL"
   "-DMICROJET_PRESET=MICROJET_PRESET_MINIMAL -DMICROJET_ERROR_STRINGS=0"
+  "-DMICROJET_PRESET=MICROJET_PRESET_MINIMAL -DMICROJET_LOAD_JSON=0 -DMICROJET_BYTECODE=1"
+  "-DMICROJET_PRESET=MICROJET_PRESET_MINIMAL -DMICROJET_LOAD_JSON=0 -DMICROJET_BYTECODE=1 -DMICROJET_ERROR_STRINGS=0"
 )
 
-echo "| Target | Full | Numeric | Minimal | Minimal without error strings | Static RAM |"
-echo "|---|---|---|---|---|---|"
+echo "| Target | Full | Numeric | Minimal | Minimal without error strings | Minimal, bytecode only | Minimal, bytecode only, without error strings | Static RAM |"
+echo "|---|---|---|---|---|---|---|---|"
 for entry in "${targets[@]}"; do
   name=${entry%%|*}
   # shellcheck disable=SC2206
