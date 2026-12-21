@@ -14,7 +14,7 @@ include path, C++17 and nlohmann/json with it.
 ```cmake
 include(FetchContent)
 FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
-set(JET_VERSION 0.6.0)  # x-release-please-version
+set(JET_VERSION 0.7.0)  # x-release-please-version
 FetchContent_Declare(jet URL https://github.com/hansbinderup/jet/releases/download/v${JET_VERSION}/jet-cpp-${JET_VERSION}.tar.gz)
 FetchContent_MakeAvailable(json jet)
 
