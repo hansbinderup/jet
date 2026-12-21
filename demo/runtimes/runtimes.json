@@ -185,6 +185,37 @@
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ]
       }
+    },
+    {
+      "id": "compile-for-micro",
+      "title": "Compile for micro-jet",
+      "summary": "Compile a rule to bytecode for devices running micro-jet, which load it without parsing or type checking. Pass the device's micro-jet build as the target, so a rule it can't run fails here and never reaches the device.",
+      "rules": [
+        "shipping.jet.json"
+      ],
+      "throws": "Compiling throws a load error for a broken rule, like loading, and the code unsupported for a rule the target can't run.",
+      "prints": {
+        "js": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "python": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "cpp": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "csharp": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "rust": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ]
+      }
     }
   ]
 }

@@ -24,6 +24,11 @@
       "",
       "target_link_libraries(app PRIVATE microjet::microjet)"
     ],
+    "jetcli": [
+      "cargo install --git https://github.com/hansbinderup/jet jet-cli   # or: nix run github:hansbinderup/jet --",
+      "jet-cli compile shipping.jet.json                              # writes shipping.jetb",
+      "jet-cli build                                                  # every rule in jet.target.json"
+    ],
     "espidf": [
       "# components/microjet/: microjet.h and microjet.hpp from the release, and microjet.c:",
       "#   #define MICROJET_IMPLEMENTATION",

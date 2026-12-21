@@ -55,6 +55,7 @@ if (wanted.includes("csharp")) {
   <ItemGroup>
     <Compile Include="${join(DIR, `${s.id}.cs`)}" />
     <Compile Include="${join(ROOT, "dist", "csharp", "Jet.cs")}" />
+    <Compile Include="${join(ROOT, "dist", "csharp", "JetBytecode.cs")}" />
   </ItemGroup>
 </Project>
 `);
@@ -71,12 +72,19 @@ if (wanted.includes("rust")) {
 const run = {
   js(source, cwd) {
     const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
-    writeFileSync(join(cwd, "main.mjs"), source.replaceAll('"@jet-lang/runtime"', JSON.stringify(jet)));
+    const bytecode = pathToFileURL(join(ROOT, "dist", "js", "bytecode.js")).href;
+    writeFileSync(join(cwd, "main.mjs"), source.replaceAll('"@jet-lang/runtime"', JSON.stringify(jet))
+      .replaceAll('"@jet-lang/runtime/bytecode"', JSON.stringify(bytecode)));
     return execFileSync(process.execPath, ["main.mjs"], { cwd, encoding: "utf8" });
   },
   python(source, cwd) {
     writeFileSync(join(cwd, "main.py"), source);
-    const env = { ...process.env, PYTHONPATH: join(ROOT, "dist", "python") };
+    // jet_runtime as the pip package lays it out: the runtime, and bytecode.py next to it.
+    const pkg = join(cwd, "site", "jet_runtime");
+    mkdirSync(pkg, { recursive: true });
+    copyFileSync(join(ROOT, "dist", "python", "jet_runtime.py"), join(pkg, "__init__.py"));
+    copyFileSync(join(ROOT, "dist", "python", "jet_bytecode.py"), join(pkg, "bytecode.py"));
+    const env = { ...process.env, PYTHONPATH: join(cwd, "site") };
     return execFileSync(python, ["main.py"], { cwd, env, encoding: "utf8" });
   },
   cpp(_source, cwd, id) {

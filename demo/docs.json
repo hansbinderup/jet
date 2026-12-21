@@ -36,7 +36,8 @@
     {
       "title": "micro-jet",
       "pages": [
-        { "id": "micro", "file": "docs/languages/micro.md", "label": "Guide" }
+        { "id": "micro", "file": "docs/languages/micro.md", "label": "Guide" },
+        { "id": "bytecode", "file": "docs/languages/bytecode.md", "label": "Bytecode" }
       ]
     },
     {
