@@ -35,6 +35,7 @@ RUNTIMES = {
     "csharp": ("C#", "#c084fc"),
     "js": ("JavaScript", "#facc15"),
     "python": ("Python", "#2dd4bf"),
+    "micro": ("micro-jet", "#f472b6"),
 }
 
 # Colours shared with docs/assets/banner.svg.
@@ -199,7 +200,9 @@ def section(rows, svg_path, subtitle):
         "",
         f"{subtitle}. Fastest in **bold**.",
         "",
-        "**Evaluate**: run a loaded rule on parsed inputs (the hot path).",
+        "**Evaluate**: run a loaded rule on parsed inputs (the hot path)."
+        + (" micro-jet has no JSON document type, so its inputs are already set on a run"
+           " ([what is measured](bench/README.md#what-is-measured))." if "micro" in {r["runtime"] for r in rows} else ""),
         "",
         table(evaluate, info, time_cell),
         "",
@@ -208,7 +211,8 @@ def section(rows, svg_path, subtitle):
         table(load_, info, time_cell),
     ]
     if memory:
-        parts += ["", "**Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).", "", table(memory, info, memory_cell)]
+        parts += ["", "**Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc;"
+                  " micro-jet never allocates, and its peak is the smallest arena that works).", "", table(memory, info, memory_cell)]
     parts += ["", "</details>", "", END]
     return "\n".join(parts)
 

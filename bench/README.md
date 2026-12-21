@@ -35,8 +35,9 @@ Commit the SVG and README together. Only the part between
 | Python | `timeit` and `tracemalloc` (`bench/python`) | Python 3.10+ |
 | Rust | a small timer and a counting allocator (`bench/rust`) | cargo |
 | C# | `Stopwatch` and `GC.GetAllocatedBytesForCurrentThread` (`bench/csharp`) | .NET 8 SDK |
+| micro-jet | a small timer, and the smallest buffer that works (`bench/micro`) | CMake and a C and C++ compiler; nlohmann/json from the system, or downloaded |
 
-Python, Rust and C# use small hand-written harnesses (median of 7 rounds of
+Python, Rust, C# and micro-jet use small hand-written harnesses (median of 7 rounds of
 at least 100 ms each) instead of pytest-benchmark, criterion or
 BenchmarkDotNet: they build in seconds, need no extra packages and write the
 shared result format directly.
@@ -59,6 +60,19 @@ And memory, per run of a phase:
 | `allocated` | bytes allocated in total | C++, Rust, C# (exact) |
 | `peak` | most bytes in use at once | C++, Rust (exact), Python (tracemalloc) |
 | `heap/op` | heap growth per iteration | JavaScript (depends on the garbage collector, so a rough guide) |
+
+micro-jet never allocates, so its `allocs` is always 0 and its `peak` is the
+smallest buffer that works, found by trying sizes: for load, the buffer
+`microjet_load_json` needs (the program and its scratch space while it loads),
+and for evaluate, the arena a run needs for its inputs, outputs and the lists
+and strings made on the way. Its load results also carry `program_bytes`, what
+the loaded program keeps.
+
+micro-jet has no JSON document type, so "inputs that are already parsed" means
+inputs already set on a run, which it can evaluate again and again; that is
+its `evaluate`. Its extra phase `json` is the whole round from text: start a
+run, read the inputs from JSON text, evaluate and write the outputs as JSON.
+`report.py show` lists it; the chart in the main README doesn't.
 
 Before timing, every harness checks that the program gives the case's
 `outputs`, so a benchmark never measures a broken run.

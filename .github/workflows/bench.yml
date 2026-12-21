@@ -14,7 +14,7 @@ on:
         default: main
       runtimes:
         description: Runtimes to run
-        default: cpp js python rust csharp
+        default: cpp js python rust csharp micro
       filter:
         description: Only cases whose file name contains this
         default: ""
@@ -46,10 +46,10 @@ jobs:
 
       - name: Generate the runtimes (this branch, and the one to compare with)
         run: |
-          python3 generator/generate.py cpp js python rust csharp
+          python3 generator/generate.py cpp js python rust csharp c-micro
           if [ -n "$BASE" ]; then
             git worktree add --detach build/base "origin/$BASE" 2>/dev/null || git worktree add --detach build/base "$BASE"
-            python3 build/base/generator/generate.py cpp js python rust csharp --out "$PWD/build/base-dist"
+            python3 build/base/generator/generate.py cpp js python rust csharp c-micro --out "$PWD/build/base-dist"
           fi
 
       # Fails if a case uses something the other branch doesn't have; then there is nothing to compare.
