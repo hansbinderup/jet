@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [cpp, c-micro, js, python, csharp, rust]
+        lang: [cpp, c-micro, c-micro-bytecode, js, python, csharp, rust]
     runs-on: ubuntu-latest
     # A manual run may fuzz for hours, so it gets the 6 hour maximum of a hosted runner. The fuzzer
     # stops itself after the given seconds; this only catches a job that hangs.

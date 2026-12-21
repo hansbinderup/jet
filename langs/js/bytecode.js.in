@@ -1,0 +1,460 @@
+@@NOTICE@@
+//
+// Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for a server
+// that sends rules to devices running micro-jet. A module of its own, so that apps which only
+// evaluate rules don't carry it.
+//
+//   import { toBytecode, Target } from "./bytecode.js";
+//   const bytes = toBytecode(rulesJson, { target: Target.numeric });   // a Uint8Array
+
+import { JetError, Program, VERSION, __bytecode } from "./jet.js";
+
+const { Op, parseCustomSig, MAX_DEPTH } = __bytecode;
+
+// micro-jet's overloads as its bytecode numbers them: op -> number, signature, whether the result
+// type joins the arguments', and the micro-jet features it needs.
+const MICRO_OPS = new Map([
+@@MICRO_OPS@@
+].map(([op, id, sig, joins, features]) => [op, { id, sig, joins, features }]));
+const MICRO_OPS_HASH = @@MICRO_OPS_HASH@@;
+
+/**
+ * The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
+ * overrides. toBytecode refuses a rule that needs a feature the target leaves out, so the device
+ * never gets bytecode it would refuse.
+ */
+export const Target = Object.freeze({
+  /** MICROJET_PRESET_FULL: everything. */
+  full: Object.freeze({ doubles: true, strings: true, lists: true, dates: true, hostFunctions: true }),
+  /** MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions. */
+  numeric: Object.freeze({ doubles: true, strings: false, lists: true, dates: false, hostFunctions: true }),
+  /** MICROJET_PRESET_MINIMAL: bool, int and records. */
+  minimal: Object.freeze({ doubles: false, strings: false, lists: false, dates: false, hostFunctions: false }),
+});
+
+/**
+ * Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as
+ * instructions for micro-jet's stack machine. A device running micro-jet loads the result with
+ * microjet_load_bytecode without parsing or type checking anything. Returns a Uint8Array.
+ *
+ * Throws JetError like `new Program` for a program that doesn't load, and with the code
+ * "unsupported" for one the target can't run: a `json` value, an operator or method micro-jet
+ * leaves out, a feature the target leaves out, or a rule too large for 16-bit code offsets.
+ *
+ * @param source the program's JSON text (its hash goes into the bytecode) or a parsed object.
+ * @param options.functions host functions, as for `new Program`: register the ones the devices
+ *   give, with the same signatures. `fn` is never called.
+ * @param options.target the device's features, such as Target.numeric (default Target.full).
+ */
+export function toBytecode(source, options = {}) {
+  const text = typeof source === "string" ? source : JSON.stringify(source);
+  const program = new Program(text, { functions: options.functions });
+  const target = { ...Target.full, ...(options.target ?? {}) };
+  try {
+    return writeBytecode(program, options.functions ?? {}, target, sourceHash(text));
+  } catch (e) {
+    if (e instanceof BytecodeError) throw new JetError(e.message, undefined, "unsupported");
+    throw e;
+  }
+}
+
+class BytecodeError extends Error {}
+const unsupported = (message) => new BytecodeError(message);
+
+const OP_NAMES = new Map(Object.entries(Op).map(([name, op]) => [op, name]));
+
+const BC = Object.freeze({
+  FORMAT: 1, LIST1: 0x10000, NO_TYPE: 0xffffffff, FIRST_RECORD: 5,
+  T_BOOL: 1, T_INT: 2, T_DOUBLE: 3, T_STRING: 4,
+  // Instructions: one byte, then operands.
+  RET: 0, TRUE: 1, FALSE: 2, CONST_I: 3, CONST_D: 4, LOAD: 5, STORE: 6, JUMP: 7, JUMP_IF_FALSE: 8,
+  AND: 9, OR: 10, TO_DOUBLE: 11, CALL: 12, NOP: 13, FIELD: 14, FIELD_REF: 15, LIST: 16,
+  ITER_BEGIN: 17, ITER_NEXT: 18, ITER_STEP: 19, ITER_END: 20, CONST_S: 21, HOST: 22,
+  STORE_FREE: 23, STORE_MOVE: 24,
+  // ITER_* kinds, sort orders and STORE_MOVE kinds.
+  ORDER_DOUBLE: 0, ORDER_INT: 1, ORDER_STRING: 2, MOVE_STRING: 0, MOVE_LIST: 1,
+});
+const ITER_KINDS = new Map([[Op.map, 0], [Op.filter, 1], [Op.all, 2], [Op.any, 3], [Op.count, 4], [Op.sort_by, 5]]);
+// The target's features, as MICRO_OPS' masks number them.
+const FEATURES = [["doubles", "DOUBLES"], ["strings", "STRINGS"], ["lists", "LISTS"], ["dates", "DATES"]];
+const utf8 = (s) => new TextEncoder().encode(s);
+
+/** FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash. */
+function sourceHash(text) {
+  let h = 0xcbf29ce484222325n;
+  for (const b of utf8(text)) h = BigInt.asUintN(64, (h ^ BigInt(b)) * 0x100000001b3n);
+  return h;
+}
+
+/** CRC-32 (IEEE, as zlib's crc32): the last four bytes of every bytecode file. */
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) {
+    c ^= b;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return (~c) >>> 0;
+}
+
+const depthOf = (t) => Math.floor(t / BC.LIST1);
+const baseOf = (t) => t % BC.LIST1;
+const widens = (from, to) => from !== BC.NO_TYPE && to !== BC.NO_TYPE && baseOf(from) === BC.T_INT && baseOf(to) === BC.T_DOUBLE;
+
+/** The features a value of type `t` needs, as a mask. */
+function typeNeeds(t) {
+  if (t === BC.NO_TYPE) return 0;
+  return (baseOf(t) === BC.T_DOUBLE ? 1 : 0) | (baseOf(t) === BC.T_STRING ? 2 : 0) | (depthOf(t) > 0 ? 4 : 0);
+}
+
+/** Throws naming the first feature in `needs` the target leaves out. */
+function need(have, needs) {
+  const k = FEATURES.findIndex((_, i) => needs & ~have & (1 << i));
+  if (k >= 0) throw unsupported(`the target has no ${FEATURES[k][0]} (MICROJET_${FEATURES[k][1]}), which this rule needs`);
+}
+
+class BytecodeTypes {
+  constructor(names) {
+    this.names = names;
+    this.recs = [];
+  }
+
+  /** A type's number: bool 1, int 2, double 3, string 4, records from 5 in declaration order,
+   * plus 0x10000 for each list around it; "?" (the item of an empty list) is 0. */
+  of(t) {
+    let s = t, lists = 0;
+    while (s.startsWith("list<") && s.endsWith(">")) { s = s.slice(5, -1); lists++; }
+    let b;
+    switch (s) {
+      case "?": b = 0; break;
+      case "bool": b = BC.T_BOOL; break;
+      case "int": b = BC.T_INT; break;
+      case "double": b = BC.T_DOUBLE; break;
+      case "string": b = BC.T_STRING; break;
+      default: {
+        const i = this.names.indexOf(s);
+        if (i < 0) throw unsupported(`micro-jet does not support the type '${s}'`);
+        b = BC.FIRST_RECORD + i;
+      }
+    }
+    return b + lists * BC.LIST1;
+  }
+
+  isRecord(t) { return depthOf(t) === 0 && baseOf(t) >= BC.FIRST_RECORD; }
+  rec(t) { return this.recs[baseOf(t) - BC.FIRST_RECORD]; }
+  height(t) { return depthOf(t) + (baseOf(t) >= BC.FIRST_RECORD ? this.rec(t).height : 0); }
+}
+
+/** Lays the records out as micro-jet does: a record's fields in declaration order, one cell
+ * each, except that a record field takes the cells of that record inline. */
+function layout(records) {
+  const types = new BytecodeTypes([...records.keys()]);
+  for (const fields of records.values()) {
+    types.recs.push({ fields: fields.map((f) => [f.name, types.of(f.type)]), offsets: [], size: 0, flat: [], height: 1 });
+  }
+  // Sizes in dependency order: a record only holds records that don't hold it.
+  const n = types.recs.length;
+  const done = new Array(n).fill(false);
+  while (done.includes(false)) {
+    let progress = false;
+    for (let k = 0; k < n; k++) {
+      if (done[k]) continue;
+      const r = types.recs[k];
+      if (!r.fields.every(([, t]) => !types.isRecord(t) || done[baseOf(t) - BC.FIRST_RECORD])) continue;
+      const offsets = [], flat = [];
+      for (const [, t] of r.fields) {
+        offsets.push(flat.length);
+        if (types.isRecord(t)) flat.push(...types.rec(t).flat);
+        else flat.push(t);
+      }
+      if (flat.length > 0xffff) throw unsupported("micro-jet does not support records this large");
+      Object.assign(r, { size: flat.length, offsets, flat });
+      done[k] = progress = true;
+    }
+    if (!progress) throw unsupported("record cycle");
+  }
+  // How deep each record's data can nest, lists included, capped at MAX_DEPTH.
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const r of types.recs) {
+      for (const [, t] of r.fields) {
+        const h = Math.min(1 + types.height(t), MAX_DEPTH);
+        if (h > r.height) { r.height = h; changed = true; }
+      }
+    }
+  }
+  return types;
+}
+
+/** Parameter `i` of a signature such as "list<T>, int -> T" as a type number; NO_TYPE for a
+ * type variable or a lambda. */
+function paramType(types, sig, i) {
+  const params = sig.slice(0, sig.lastIndexOf("->"));
+  let depth = 0, start = 0, k = 0;
+  for (let j = 0; j <= params.length; j++) {
+    const c = j === params.length ? "," : params[j];
+    if (c === "<") depth++;
+    else if (c === ">") depth--;
+    else if (c === "," && depth === 0) {
+      if (k === i) {
+        try { return types.of(params.slice(start, j).trim()); } catch { return BC.NO_TYPE; }
+      }
+      k++;
+      start = j + 1;
+    }
+  }
+  return BC.NO_TYPE;
+}
+
+class BytecodeGen {
+  constructor(types, have, target, functions, records, firstLambda) {
+    Object.assign(this, { types, have, target, functions, records, firstLambda });
+    this.code = [];
+    this.height = 0;
+    this.maxHeight = 0;
+    this.lambdas = 0;
+    this.hosts = [];  // { name, sig, params, ret }
+  }
+
+  grow(by) { this.height += by; this.maxHeight = Math.max(this.maxHeight, this.height); }
+  put(...bytes) { for (const b of bytes) this.code.push(b & 0xff); }
+  u16(ins, v) {
+    if (v > 0xffff) throw unsupported("micro-jet does not support rules this large");
+    this.put(ins, v, v >> 8);
+  }
+  patch(at, v) { this.code[at] = v & 0xff; this.code[at + 1] = (v >> 8) & 0xff; }
+  bytes(view) { for (let i = 0; i < view.byteLength; i++) this.code.push(view.getUint8(i)); }
+  /** Converts the value `offset` places below the top of the stack from `from` to `to`. */
+  widen(from, to, offset) { if (widens(from, to)) this.put(BC.TO_DOUBLE, offset, offset >> 8, depthOf(from)); }
+
+  /** A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it. */
+  string(s) {
+    const b = utf8(s);
+    const blob = (this.code.length + 5 + 7) & ~7;
+    const next = blob + 8 + b.length + 1;
+    if (next > 0xffff) throw unsupported("micro-jet does not support rules this large");
+    this.put(BC.CONST_S, blob, blob >> 8, next, next >> 8);
+    while (this.code.length < blob) this.code.push(0);
+    const len = new DataView(new ArrayBuffer(8));
+    len.setBigInt64(0, BigInt(b.length), true);
+    this.bytes(len);
+    this.put(...b, 0);
+  }
+
+  /** Writes the code of one checked expression; returns its type. */
+  expr(n) {
+    const t = this.types.of(n.t);
+    need(this.have, typeNeeds(t));
+    switch (n.k) {
+      case "lit": {
+        if (n.t === "bool") this.put(n.v ? BC.TRUE : BC.FALSE);
+        else if (n.t === "int" || n.t === "double") {
+          const v = new DataView(new ArrayBuffer(8));
+          if (n.t === "int") v.setBigInt64(0, BigInt(n.v), true);
+          else v.setFloat64(0, n.v, true);
+          this.put(n.t === "int" ? BC.CONST_I : BC.CONST_D);
+          this.bytes(v);
+        } else if (n.t === "string") this.string(n.v);
+        else throw unsupported("micro-jet does not support this literal");
+        this.grow(1);
+        break;
+      }
+      case "list": {
+        const el = depthOf(t) > 0 ? t - BC.LIST1 : 0;
+        const ts = n.items.map((x) => this.expr(x));
+        ts.forEach((it, j) => this.widen(it, el, ts.length - 1 - j));
+        this.u16(BC.LIST, ts.length);
+        this.grow(1 - ts.length);
+        break;
+      }
+      case "global":
+        this.u16(BC.LOAD, n.slot);
+        this.grow(1);
+        break;
+      case "local":
+        this.lambdas = Math.max(this.lambdas, n.slot + 1);
+        this.u16(BC.LOAD, this.firstLambda + n.slot);
+        this.grow(1);
+        break;
+      case "field": {
+        const rt = this.expr(n.obj);
+        const rec = this.types.rec(rt);
+        const i = rec.fields.findIndex(([name]) => name === n.name);
+        this.u16(this.types.isRecord(rec.fields[i][1]) ? BC.FIELD_REF : BC.FIELD, rec.offsets[i]);
+        break;
+      }
+      case "cond": {
+        this.expr(n.c);
+        const jf = this.code.length;
+        this.u16(BC.JUMP_IF_FALSE, 0);
+        this.grow(-1);
+        const h = this.height;
+        const xt = this.expr(n.a);
+        // room to convert the then-branch, if the else-branch says so
+        const reserve = this.code.length;
+        this.put(BC.NOP, BC.NOP, BC.NOP, BC.NOP);
+        const j = this.code.length;
+        this.u16(BC.JUMP, 0);
+        this.patch(jf + 1, this.code.length);
+        this.height = h;
+        const yt = this.expr(n.b);
+        if (widens(xt, t)) this.code.splice(reserve, 4, BC.TO_DOUBLE, 0, 0, depthOf(xt));
+        this.widen(yt, t, 0);
+        this.patch(j + 1, this.code.length);
+        break;
+      }
+      case "op": this.op(n.op, n.args, t); break;
+      case "custom": this.host(n); break;
+      default: throw unsupported(`micro-jet does not support this ${n.k}`);
+    }
+    return t;
+  }
+
+  op(op, args, t) {
+    if (op === Op.logical_and || op === Op.logical_or) {
+      // && and ||: skip the right side when the left decides
+      this.expr(args[0]);
+      const at = this.code.length;
+      this.u16(op === Op.logical_and ? BC.AND : BC.OR, 0);
+      this.grow(-1);
+      this.expr(args[1]);
+      this.patch(at + 1, this.code.length);
+      return;
+    }
+    const micro = MICRO_OPS.get(op);
+    if (!micro) throw unsupported(`micro-jet does not support '${OP_NAMES.get(op)}'`);
+    need(this.have, micro.features);
+    const lambda = args[1]?.k === "lambda" ? args[1] : undefined;
+    if (lambda) {
+      // A lambda call is a loop over the list (SPEC.md, Bytecode).
+      const it = ITER_KINDS.get(op);
+      if (it === undefined) throw unsupported(`micro-jet does not support '${OP_NAMES.get(op)}'`);
+      this.expr(args[0]);
+      this.put(BC.ITER_BEGIN, it);
+      this.grow(2);
+      this.lambdas = Math.max(this.lambdas, lambda.slot + 1);
+      const top = this.code.length;
+      this.u16(BC.ITER_NEXT, this.firstLambda + lambda.slot);
+      this.put(0, 0);
+      const bt = this.expr(lambda.body);
+      this.put(BC.ITER_STEP, it, top, top >> 8);
+      this.grow(-1);
+      this.patch(top + 3, this.code.length);
+      const order = baseOf(bt) === BC.T_INT ? BC.ORDER_INT : baseOf(bt) === BC.T_STRING ? BC.ORDER_STRING : BC.ORDER_DOUBLE;
+      this.put(BC.ITER_END, it, order);
+      this.grow(-2);
+      return;
+    }
+    const ts = args.map((a) => this.expr(a));
+    ts.forEach((at, k) => this.widen(at, micro.joins ? t : paramType(this.types, micro.sig, k), ts.length - 1 - k));
+    this.put(BC.CALL, micro.id, micro.id >> 8, ts.length);
+    this.grow(1 - ts.length);
+  }
+
+  host(n) {
+    if (!this.target.hostFunctions) {
+      throw unsupported(`the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '${n.name}'`);
+    }
+    let index = this.hosts.findIndex((h) => h.name === n.name);
+    if (index < 0) {
+      const sig = this.functions[n.name].sig;
+      const parsed = parseCustomSig(n.name, sig, new Set(this.records.keys()));
+      const params = parsed.params.map((p) => this.types.of(p));
+      const ret = this.types.of(parsed.ret);
+      for (const t of [...params, ret]) need(this.have, typeNeeds(t));
+      index = this.hosts.push({ name: n.name, sig, params, ret }) - 1;
+    }
+    const ts = n.args.map((a) => this.expr(a));
+    ts.forEach((at, k) => this.widen(at, this.hosts[index].params[k], ts.length - 1 - k));
+    this.put(BC.HOST, index, index >> 8, ts.length);
+    this.grow(1 - ts.length);
+  }
+}
+
+function writeBytecode(program, functions, target, hash) {
+  const types = layout(program.records);
+  const have = (target.doubles ? 1 : 0) | (target.strings ? 2 : 0) | (target.lists ? 4 : 0) | (target.dates ? 8 : 0);
+  for (const r of types.recs) for (const [, t] of r.fields) need(have, typeNeeds(t));
+  const nInputs = program.inputs.length, nSteps = program.steps.length;
+  const g = new BytecodeGen(types, have, target, functions, program.records, nInputs + nSteps);
+
+  // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+  const inputs = program.inputs.map((inp, slot) => {
+    const t = types.of(inp.type);
+    need(have, typeNeeds(t));
+    let defaultPc = BC.NO_TYPE;
+    if (inp.fallback) {
+      defaultPc = g.code.length;
+      g.height = 0;
+      g.widen(g.expr(inp.fallback), t, 0);
+      g.u16(BC.STORE, slot);
+      g.put(BC.RET);
+    }
+    return { name: inp.name, t, slot, defaultPc };
+  });
+  const mainPc = g.code.length;
+  g.height = 0;
+  const stepTypes = program.steps.map((s, j) => {
+    const t = g.expr(s);
+    if (depthOf(t) > 0 && baseOf(t) === 0) throw unsupported("cannot infer the element type of '[]' here");
+    // A step that ends in a bool, int or double holds no memory, so what it made on the way can
+    // go; one that ends in a string or a list of those is one block, moved down.
+    const kind = depthOf(t) === 1 ? baseOf(t - BC.LIST1) : baseOf(t);
+    const scalar = kind >= BC.T_BOOL && kind <= BC.T_DOUBLE && depthOf(t) <= 1;
+    const slot = nInputs + j;
+    if (depthOf(t) === 0 && scalar) g.u16(BC.STORE_FREE, slot);
+    else if ((depthOf(t) === 0 && kind === BC.T_STRING) || (depthOf(t) === 1 && scalar)) {
+      g.u16(BC.STORE_MOVE, slot);
+      g.put(depthOf(t) > 0 ? BC.MOVE_LIST : BC.MOVE_STRING);
+    } else g.u16(BC.STORE, slot);
+    g.height = 0;
+    return t;
+  });
+  g.put(BC.RET);
+  if (g.code.length > 0xffff) throw unsupported("micro-jet does not support rules this large");
+  const nSlots = nInputs + nSteps + g.lambdas;
+  const slotType = (slot) => (slot < nInputs ? inputs[slot].t : stepTypes[slot - nInputs]);
+  if (nSlots > 0xffff || g.maxHeight > 0xffff || types.recs.length > 0xffff || nInputs > 0xffff || program.outputs.length > 0xffff) {
+    throw unsupported("this rule is too large for bytecode");
+  }
+
+  const out = [];
+  const u = (v, n) => { for (let i = 0; i < n; i++) out.push(Number((BigInt(v) >> BigInt(8 * i)) & 0xffn)); };
+  const s = (str) => { const b = utf8(str); u(b.length, 2); out.push(...b); };
+  out.push(...utf8("JETB"));
+  u(BC.FORMAT, 1);
+  u(0, 1);  // the code's address mod 8 when compiled: string literals are aligned to it
+  u(0, 2);
+  u(MICRO_OPS_HASH, 4);
+  u(hash, 8);
+  const version = utf8(VERSION);
+  u(version.length, 1);
+  out.push(...version);
+  u(types.recs.length, 2);
+  u(nInputs, 2);
+  u(program.outputs.length, 2);
+  u(nSlots, 2);
+  u(g.maxHeight, 2);
+  u(mainPc, 4);
+  u(g.code.length, 4);
+  types.recs.forEach((r, k) => {
+    s(types.names[k]);
+    u(r.fields.length, 2);
+    u(r.size, 2);
+    u(r.height, 1);
+    r.fields.forEach(([f, t], i) => { s(f); u(t, 4); u(r.offsets[i], 2); });
+    for (const t of r.flat) u(t, 4);
+  });
+  for (const inp of inputs) { s(inp.name); u(inp.t, 4); u(inp.slot, 2); u(inp.defaultPc, 4); }
+  for (const o of program.outputs) { s(o.name); u(slotType(o.slot), 4); u(o.slot, 2); }
+  u(g.hosts.length, 2);
+  for (const h of g.hosts) {
+    s(h.name);
+    s(h.sig);
+    u(h.params.length, 1);
+    for (const p of h.params) u(p, 4);
+    u(h.ret, 4);
+  }
+  out.push(...g.code);
+  u(crc32(out), 4);
+  return Uint8Array.from(out);
+}

@@ -1981,3 +1981,18 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     }
     Ok(Ok(Program { records, inputs, steps, outputs, convs: convs.list }))
 }
+
+// ------------------------------------------------------------------ bytecode (feature "bytecode")
+
+// micro-jet's overloads as its bytecode numbers them: (overload, number, signature, whether
+// both operands take the result's type, the features it needs as Target's bits).
+#[cfg(feature = "bytecode")]
+const MICRO_OPS: &[(Op, u16, &str, bool, u8)] = &[
+@@MICRO_OPS@@
+];
+
+// FNV-1a 32 of those overloads' ids, in order: micro-jet refuses bytecode numbered otherwise.
+#[cfg(feature = "bytecode")]
+const MICRO_OPS_HASH: u32 = @@MICRO_OPS_HASH@@;
+
+@@INCLUDE:bytecode.rs@@

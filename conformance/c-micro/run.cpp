@@ -1,6 +1,11 @@
 // Runs the conformance suite against micro-jet (dist/c-micro/microjet.h).
 // Build: see conformance/c-micro/CMakeLists.txt.
-// Usage: run-c-micro <cases dir> [filter] [--verbose]
+// Usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir]
+//
+// --bytecode compiles every rule that loads (microjet_compile), loads the bytecode into another
+// buffer and runs the cases on that, so bytecode must give the same results as the JSON rule.
+// --write-bytecode DIR does the same and keeps each rule's bytecode in DIR, and --bytecode-dir DIR
+// runs the cases on those files only, the way a device that loads only bytecode would.
 //
 // micro-jet supports a subset of Jet (spec/micro.json). A case whose program needs more must fail
 // to load with the code "unsupported"; it is counted, not failed. Every other case must give the
@@ -19,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <regex>
 #include <string>
@@ -110,7 +116,7 @@ static json problem_json(const microjet_problem& p) {
 }
 
 /** Does micro-jet's one problem match what the suite expects? Returns a reason, or "" if it does. */
-static std::string check_problem(const json& suite, const microjet_problem* problem) {
+[[maybe_unused]] static std::string check_problem(const json& suite, const microjet_problem* problem) {
     const std::string show = problem ? problem_json(*problem).dump() : "no problem";
     if (suite.contains("problems") && !suite["problems"].empty()) {
         if (!problem) return "expected one of " + suite["problems"].dump() + ", got no problem";
@@ -174,16 +180,29 @@ static void counting_free(void* user, void* p) {
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc]\n";
+        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir]\n";
         return 2;
     }
     std::string filter;
-    bool verbose = false, use_alloc = false;
+    std::string write_dir, bytecode_dir;
+    bool verbose = false, use_alloc = false, use_bytecode = false;
     for (int i = 2; i < argc; ++i) {
-        if (std::string(argv[i]) == "--verbose") verbose = true;
-        else if (std::string(argv[i]) == "--alloc") use_alloc = true;
-        else filter = argv[i];
+        const std::string arg = argv[i];
+        if (arg == "--verbose") verbose = true;
+        else if (arg == "--alloc") use_alloc = true;
+        else if (arg == "--bytecode") use_bytecode = true;
+        else if (arg == "--write-bytecode" && i + 1 < argc) use_bytecode = true, write_dir = argv[++i];
+        else if (arg == "--bytecode-dir" && i + 1 < argc) bytecode_dir = argv[++i];
+        else filter = arg;
     }
+#if !MICROJET_LOAD_JSON
+    if (bytecode_dir.empty()) {
+        std::cerr << "this build loads only bytecode (MICROJET_LOAD_JSON=0): pass --bytecode-dir\n";
+        return 2;
+    }
+#endif
+    (void)use_bytecode;
+    if (!write_dir.empty()) fs::create_directories(write_dir);
 #if MICROJET_ALLOCATOR
     const microjet_allocator allocator{counting_alloc, counting_free, &counting, 0};
 #else
@@ -211,43 +230,93 @@ int main(int argc, char** argv) {
         for (const auto& name : suite.value("functions", json::array())) functions.push_back(test_functions().at(name.get<std::string>()));
         const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
 
-        microjet_program program;
-        microjet_problem problem;
-#if MICROJET_ALLOCATOR
-        const microjet_status loaded =
-            use_alloc ? microjet_load_json_alloc(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), &allocator,
-                                                 &problem)
-                      : microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), buf,
-                                                sizeof buf, &problem);
-#else
-        const microjet_status loaded = microjet_load_json_with(&program, text.data(), text.size(), functions.data(),
-                                                               static_cast<int>(functions.size()), buf, sizeof buf, &problem);
-#endif
+        microjet_program program{};
+        microjet_problem problem{};
         struct ProgramEnd {
             microjet_program* p;
             ~ProgramEnd() { microjet_program_free(p); }
         } program_end{&program};
-        if (loaded == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") {
-            unsupported.push_back(file + ": " + problem.path + ": " + problem.message);
-            continue;
+        if (!bytecode_dir.empty()) {
+#if MICROJET_BYTECODE
+            // As on a device: only the bytecode another build compiled, nothing parsed here.
+            if (!suite.contains("cases")) continue;
+            std::ifstream bin(fs::path(bytecode_dir) / (path.stem().string() + ".jetb"), std::ios::binary);
+            if (!bin) {
+                unsupported.push_back(file + ": not compiled");
+                continue;
+            }
+            const std::string code((std::istreambuf_iterator<char>(bin)), std::istreambuf_iterator<char>());
+            const microjet_status s = microjet_load_bytecode_with(&program, code.data(), code.size(), functions.data(),
+                                                                  static_cast<int>(functions.size()), buf, sizeof buf, &problem);
+            if (s == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") {
+                unsupported.push_back(file + ": bytecode: " + problem.message);
+                continue;
+            }
+            if (s != MICROJET_OK) {
+                failures.push_back(file + ": bytecode: " + microjet_status_name(s) + ": " + problem.code + ": " + problem.message);
+                continue;
+            }
+#else
+            std::cerr << "this build has no bytecode support (MICROJET_BYTECODE=0)\n";
+            return 2;
+#endif
+        } else {
+#if MICROJET_LOAD_JSON
+#if MICROJET_ALLOCATOR
+            const microjet_status loaded =
+                use_alloc ? microjet_load_json_alloc(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()),
+                                                     &allocator, &problem)
+                          : microjet_load_json_with(&program, text.data(), text.size(), functions.data(), static_cast<int>(functions.size()), buf,
+                                                    sizeof buf, &problem);
+#else
+            const microjet_status loaded = microjet_load_json_with(&program, text.data(), text.size(), functions.data(),
+                                                                   static_cast<int>(functions.size()), buf, sizeof buf, &problem);
+#endif
+            if (loaded == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") {
+                unsupported.push_back(file + ": " + problem.path + ": " + problem.message);
+                continue;
+            }
+            if (loaded != MICROJET_OK && loaded != MICROJET_ERR_LOAD) {
+                failures.push_back(file + ": load: " + microjet_status_name(loaded) + " (" + problem.path + ")");
+                continue;
+            }
+            if (std::string why = check_problem(suite, loaded == MICROJET_OK ? nullptr : &problem); !why.empty()) {
+                failures.push_back(file + ": load: " + why);
+                continue;
+            }
+            if (loaded != MICROJET_OK || !suite.contains("cases")) {
+                ++passed;
+                continue;
+            }
+#endif
         }
-        if (loaded != MICROJET_OK && loaded != MICROJET_ERR_LOAD) {
-            failures.push_back(file + ": load: " + microjet_status_name(loaded) + " (" + problem.path + ")");
-            continue;
+        const microjet_program* evaluated = &program;
+#if MICROJET_BYTECODE && MICROJET_LOAD_JSON
+        microjet_program from_bytecode;
+        if (use_bytecode) {
+            static unsigned char scratch[1 << 18], code[1 << 16], loaded_from[1 << 18];
+            const int n = static_cast<int>(functions.size());
+            std::size_t len = 0;
+            microjet_status s =
+                microjet_compile_with(text.data(), text.size(), functions.data(), n, code, sizeof code, &len, scratch, sizeof scratch, &problem);
+            if (s == MICROJET_OK)
+                s = microjet_load_bytecode_with(&from_bytecode, code, len, functions.data(), n, loaded_from, sizeof loaded_from, &problem);
+            if (s != MICROJET_OK) {
+                failures.push_back(file + ": bytecode: " + microjet_status_name(s) + ": " + problem.code + ": " + problem.message);
+                continue;
+            }
+            if (!write_dir.empty()) {
+                std::ofstream out(fs::path(write_dir) / (path.stem().string() + ".jetb"), std::ios::binary);
+                out.write(reinterpret_cast<const char*>(code), static_cast<std::streamsize>(len));
+            }
+            evaluated = &from_bytecode;
         }
-        if (std::string why = check_problem(suite, loaded == MICROJET_OK ? nullptr : &problem); !why.empty()) {
-            failures.push_back(file + ": load: " + why);
-            continue;
-        }
-        if (loaded != MICROJET_OK || !suite.contains("cases")) {
-            ++passed;
-            continue;
-        }
+#endif
         for (const auto& c : suite["cases"]) {
             const std::string where = file + " [" + c["name"].get<std::string>() + "]";
             const bool expect_error = c.value("error", false);
             microjet_run run;
-            microjet_status s = microjet_begin(&run, &program);
+            microjet_status s = microjet_begin(&run, evaluated);
             struct RunEnd {
                 microjet_run* r;
                 ~RunEnd() { microjet_end(r); }

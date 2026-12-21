@@ -103,6 +103,35 @@ fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A
 Functions are synchronous: fetch remote data before calling `evaluate` and
 hand it to the rules as a `json` input.
 
+## Compiling rules for micro-jet
+
+`toBytecode`, in a module of its own, compiles a program to
+[micro-jet](bytecode.md) bytecode, so a server in JavaScript can send
+devices rules they load without parsing or type checking (format in
+[SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
+rules never imports it, so it doesn't carry it.
+
+```js
+import { toBytecode, Target } from "@jet-lang/runtime/bytecode";
+
+const bytes = toBytecode(rulesJson); // a Uint8Array: load it on the device with microjet_load_bytecode
+```
+
+Pass the JSON text, so the bytecode records its hash. A rule that calls host
+functions needs them passed as the devices register them, with the same
+signatures: `toBytecode(rulesJson, { functions })` (their `fn` is never
+called).
+
+It throws `JetError` like loading for a program with problems, and with the
+code `unsupported` for one micro-jet can't run, such as one with a `json`
+value. `toBytecode(rulesJson, { target: Target.numeric })` compiles for a
+micro-jet built with fewer features (a preset, or an object with `doubles`,
+`strings`, `lists`, `dates` and `hostFunctions`), and throws `unsupported`,
+naming the feature, for a rule that needs one the device leaves out.
+Compile for the micro-jet release your devices run: they refuse bytecode from
+another release. The output is the same, byte for byte, as the other runtimes'
+`to_bytecode`.
+
 ## Types at the boundary
 
 | Jet | JS in | JS out |

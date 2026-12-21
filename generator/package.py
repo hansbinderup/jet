@@ -11,17 +11,21 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/packages/vcpkg/jet-lang/      the vcpkg port for that tarball (use with --overlay-ports)
     dist/release/jet-vcpkg-port-<v>.tar.gz  C++: the vcpkg port, as a release asset
     dist/release/jet.hpp               C++: the single header, for copying by hand
+    dist/release/bytecode.hpp          C++: the optional compiler to micro-jet bytecode (next to jet.hpp)
     dist/packages/c-micro/jet-micro-<v>/  the micro-jet CMake package, as it appears in the tarball
     dist/release/jet-micro-<v>.tar.gz     micro-jet (C99, C++ wrapper): CMake package
     dist/release/microjet.h, microjet.hpp  micro-jet: the header and wrapper, for copying by hand
     dist/release/jet.js                JavaScript: the single module, for copying by hand
+    dist/release/bytecode.js           JavaScript: the optional compiler to micro-jet bytecode (next to jet.js)
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
     dist/packages/python/              the PyPI package source
     dist/release/jet_runtime.py        Python: the single module, for copying by hand
+    dist/release/jet_bytecode.py       Python: the optional compiler to micro-jet bytecode (next to jet_runtime.py)
     dist/release/jet_lang_runtime-<v>-py3-none-any.whl, jet_lang_runtime-<v>.tar.gz
                                        Python: the PyPI package (wheel and sdist)
     dist/packages/csharp/              the NuGet package source
     dist/release/Jet.cs                .NET: the single C# file, for copying by hand
+    dist/release/JetBytecode.cs        .NET: the optional compiler to micro-jet bytecode (next to Jet.cs)
     dist/release/JetLang.Runtime.<v>.nupkg, JetLang.Runtime.<v>.snupkg
                                        .NET: the NuGet package and its symbols
     dist/packages/rust/                the crate source (publish with `cargo publish` from here)
@@ -96,8 +100,10 @@ def main() -> int:
     js = packages / "js"
     copy_tree(ROOT / "packages" / "js", js, skip={"example"})
     shutil.copy2(DIST / "js" / "jet.js", js / "jet.js")
+    shutil.copy2(DIST / "js" / "bytecode.js", js / "bytecode.js")
     add_license(js)
     shutil.copy2(DIST / "js" / "jet.js", release / "jet.js")
+    shutil.copy2(DIST / "js" / "bytecode.js", release / "bytecode.js")
     subprocess.run(["npm", "pack", "--silent", "--pack-destination", str(release)], cwd=js, check=True,
                    stdout=subprocess.DEVNULL)
 
@@ -105,10 +111,12 @@ def main() -> int:
     cpp = packages / "cpp" / f"jet-cpp-{version}"
     copy_tree(ROOT / "packages" / "cpp", cpp, skip={"example"})
     (cpp / "include" / "jet").mkdir(parents=True)
-    shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", cpp / "include" / "jet" / "jet.hpp")
+    for header in ("jet.hpp", "bytecode.hpp"):
+        shutil.copy2(DIST / "cpp" / "include" / "jet" / header, cpp / "include" / "jet" / header)
     add_license(cpp)
     tarball(cpp, release / f"jet-cpp-{version}.tar.gz")
     shutil.copy2(DIST / "cpp" / "include" / "jet" / "jet.hpp", release / "jet.hpp")
+    shutil.copy2(DIST / "cpp" / "include" / "jet" / "bytecode.hpp", release / "bytecode.hpp")
 
     # C++: vcpkg port, pinned to the tarball above by its SHA512
     port_src = ROOT / "packages" / "vcpkg" / "jet-lang"
@@ -142,8 +150,10 @@ def main() -> int:
         return 1
     copy_tree(ROOT / "packages" / "python", py, skip={"example"})
     shutil.copy2(DIST / "python" / "jet_runtime.py", py / "jet_runtime" / "__init__.py")
+    shutil.copy2(DIST / "python" / "jet_bytecode.py", py / "jet_runtime" / "bytecode.py")
     add_license(py)
     shutil.copy2(DIST / "python" / "jet_runtime.py", release / "jet_runtime.py")
+    shutil.copy2(DIST / "python" / "jet_bytecode.py", release / "jet_bytecode.py")
     try:
         import build  # noqa: F401
     except ImportError:
@@ -160,9 +170,11 @@ def main() -> int:
               "release-please keeps them in step", file=sys.stderr)
         return 1
     copy_tree(ROOT / "packages" / "csharp", cs, skip={"example", "bin", "obj"})
-    shutil.copy2(DIST / "csharp" / "Jet.cs", cs / "Jet.cs")
+    for source in ("Jet.cs", "JetBytecode.cs"):
+        shutil.copy2(DIST / "csharp" / source, cs / source)
     add_license(cs)
     shutil.copy2(DIST / "csharp" / "Jet.cs", release / "Jet.cs")
+    shutil.copy2(DIST / "csharp" / "JetBytecode.cs", release / "JetBytecode.cs")
     if shutil.which("dotnet") is None:
         print("error: building the NuGet package needs the .NET SDK (dotnet)", file=sys.stderr)
         return 1

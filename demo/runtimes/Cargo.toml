@@ -27,6 +27,14 @@ path = "errors.rs"
 name = "validate"
 path = "validate.rs"
 
+[[bin]]
+name = "compile-for-micro"
+path = "compile-for-micro.rs"
+
+[features]
+default = ["bytecode"]
+bytecode = []
+
 [dependencies]
 regex = "1"
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -58,12 +58,15 @@ The page has six views, each with a link of its own:
   in Form mode (both from before the two views were merged).
 * **Use in your app** (`#use`, `#use/<lang>`, `#use/<lang>/<section>`): install
   steps and a few programs (load and evaluate, your own functions, errors,
-  validate) with a JavaScript / Python / C++ / C# picker. Every language does the
+  validate, compile for micro-jet) with a JavaScript / Python / C++ / C# / Rust picker. Every language does the
   same thing; the choice is remembered.
 * **micro-jet** (`#micro`, `#micro/<lang>`, `#micro/<lang>/<section>`): Jet on
   microcontrollers. Install, choosing between a fixed buffer and a memory pool,
   programs in C++ and C (from `demo/micro/`, built and run by CI, using the same
-  rules as Use in your app), and the presets with their flash sizes.
+  rules as Use in your app), **Compile to bytecode** (`#micro/bytecode`: pick or
+  edit a rule and a preset, and the page compiles it with `dist/js/bytecode.js`,
+  inlined as `JetBytecode`, and shows the bytes, a download and a C array), and
+  the presets with their flash sizes.
 * **Reference** (`#reference`, `#reference/<function>`): every operator and
   function from `spec/jet.spec.json`, so a new spec entry shows up without
   touching the page.

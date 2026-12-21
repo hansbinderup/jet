@@ -31,6 +31,13 @@ jobs:
         with:
           node-version: "22"
       - run: npm run test:js
+      - name: Bytecode from JavaScript, run by micro-jet
+        run: |
+          node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/js-bytecode
       - name: Run the sandbox's runtime examples (JavaScript and Python)
         run: npm run test:runtime-examples
       - run: npm run demo
@@ -55,6 +62,16 @@ jobs:
         with:
           python-version: "3.x"
       - run: npm run test:cpp
+      - name: Bytecode from C++, the same as JavaScript's and run by micro-jet
+        if: matrix.cxx == 'g++'
+        run: |
+          build/cpp/run-cpp conformance/cases --write-bytecode build/cpp-bytecode
+          python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          diff -r build/cpp-bytecode build/js-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/cpp-bytecode
       - name: Run the sandbox's runtime examples (C++)
         run: node demo/check-runtimes.mjs cpp
 
@@ -116,6 +133,8 @@ jobs:
           - -DMICROJET_DATES=0
           - -DMICROJET_HOST_FUNCTIONS=0
           - -DMICROJET_ALLOCATOR=0
+          - -DMICROJET_BYTECODE=0
+          - -DMICROJET_VERIFY=1
           - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
           - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
     runs-on: ubuntu-latest
@@ -180,6 +199,16 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python generator/generate.py python && python conformance/run-py.py
+      - name: Bytecode from Python, the same as JavaScript's and run by micro-jet
+        if: matrix.python == '3.13'
+        run: |
+          python conformance/run-py.py --write-bytecode build/py-bytecode
+          python generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          diff -r build/py-bytecode build/js-bytecode
+          python generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/py-bytecode
 
   csharp:
     runs-on: ubuntu-latest
@@ -192,6 +221,17 @@ jobs:
         with:
           dotnet-version: "8.0.x"
       - run: npm run test:csharp
+      - name: Bytecode from C#, the same as JavaScript's and run by micro-jet
+        run: |
+          dotnet run --no-build --project conformance/csharp -- --write-bytecode build/cs-bytecode
+          python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          # the same but for the source hash (bytes 12 to 19) and the CRC after it: System.Text.Json
+          # escapes some characters the other runtimes' runners write as they are, so the text differs
+          python3 scripts/compare-bytecode.py build/cs-bytecode build/js-bytecode --ignore-source-hash
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/cs-bytecode
       - name: Run the sandbox's runtime examples (C#)
         run: node demo/check-runtimes.mjs csharp
 
@@ -221,6 +261,30 @@ jobs:
       - name: Run the sandbox's runtime examples (Rust)
         if: matrix.toolchain == 'stable'
         run: node demo/check-runtimes.mjs rust
+      - name: The jet-cli CLI
+        if: matrix.toolchain == 'stable'
+        run: |
+          cargo clippy --quiet --manifest-path tools/jet-cli/Cargo.toml -- -D warnings
+          cargo build --quiet --manifest-path tools/jet-cli/Cargo.toml
+          jet=$PWD/tools/jet-cli/target/debug/jet-cli
+          $jet compile examples/shipping.jet.json -o build/shipping.jetb
+          (cd examples && $jet validate && $jet build && $jet config-header > build/jet_config.h)
+          # the header configures micro-jet: a bytecode-only full build
+          python3 generator/generate.py c-micro
+          cc -std=c99 -Wall -Werror -I dist/c-micro -I examples/build -DMICROJET_CONFIG_HEADER='"jet_config.h"' -c conformance/c-micro/impl.c -o build/impl.o
+          grep -q "MICROJET_LOAD_JSON 0" examples/build/jet_config.h
+      - name: Bytecode from Rust, run by micro-jet
+        if: matrix.toolchain == 'stable'
+        run: |
+          cargo run --quiet --manifest-path conformance/rust/Cargo.toml -- --write-bytecode build/rust-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
+          # and with the verifier, which must accept everything the compiler writes
+          cmake -S conformance/c-micro -B build/c-micro-verify -DJET_SANITIZE=ON -DCMAKE_C_FLAGS=-DMICROJET_VERIFY=1 -DCMAKE_CXX_FLAGS=-DMICROJET_VERIFY=1
+          cmake --build build/c-micro-verify --target run-c-micro
+          build/c-micro-verify/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
 
   packages:
     runs-on: ubuntu-latest

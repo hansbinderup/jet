@@ -41,6 +41,13 @@ class Row:
     op: dict
 
 
+
+def fnv1a32(text: str) -> int:
+    h = 0x811C9DC5
+    for b in text.encode("utf-8"):
+        h = ((h ^ b) * 0x01000193) & 0xFFFFFFFF
+    return h
+
 def rows(spec: dict) -> list[Row]:
     """Flatten the spec into one row per overload, in a fixed order shared by every runtime."""
     out: list[Row] = []
@@ -267,6 +274,27 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         # Only compiled when the features the overload needs are built in.
         cases.append(guarded(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call), r))
 
+    # micro-jet's overloads as its bytecode numbers them (spec/micro.json's ops in spec order), for
+    # runtimes that compile rules to micro-jet bytecode ("micro_op"; see SPEC.md, Bytecode).
+    micro_ops, micro_hash = "", ""
+    if "micro_op" in fmt:
+        micro = json.loads((ROOT / "spec/micro.json").read_text(encoding="utf-8"))
+        full = rows(spec)
+        keep = [r for r in full if r.op["id"] in set(micro["ops"])]
+        joins = {full[e.op].op["id"] for e in resolve.build(full) if e.rule == "join$0$1"}
+        # The micro-jet features an overload needs, as a mask: bit k is langs/c-micro/pack.json's
+        # k-th feature (doubles 1, strings 2, lists 4, dates 8).
+        micro_features = json.loads((ROOT / "langs/c-micro/pack.json").read_text(encoding="utf-8"))["features"]
+
+        def micro_mask(r: Row) -> int:
+            words = set(re.findall(r"[a-z]+", r.op["sig"]))
+            return sum(1 << k for k, f in enumerate(micro_features) if words & set(f.get("sig", [])) or r.op["id"] in f.get("ops", []))
+
+        micro_ops = fmt.get("micro_op_sep", "\n").join(
+            fill(fmt["micro_op"], id=r.op["id"], micro=i, sig=string_literal(r.op["sig"]), join=r.op["id"] in joins, features=micro_mask(r))
+            for i, r in enumerate(keep))
+        micro_hash = "0x%08X" % fnv1a32(",".join(r.op["id"] for r in keep))
+
     c = pack["comment"]
     directive = pack.get("line_directive") if line_directives else None
     slots = {
@@ -285,8 +313,17 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
             for r in all_rows if op_features(r)}),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
+        "MICRO_OPS": micro_ops,
+        "MICRO_OPS_HASH": micro_hash,
+        # FNV-1a over the overload ids in table order. Bytecode records it, so a runtime whose ops
+        # are numbered differently (another release or spec) refuses that bytecode.
+        "OPS_HASH": "0x%08Xu" % fnv1a32(",".join(r.op["id"] for r in all_rows)),
         "OP_SIGS": fmt.get("op_sig_sep", ",\n").join(fill(fmt["op_sig"], id=r.op["id"], sig=string_literal(r.op["sig"]))
                                                      for r in all_rows) if "op_sig" in fmt else "",
+        # Each overload's parameter and result types, packed for micro-jet's bytecode verifier.
+        "OP_TYPES": fmt.get("op_type_sep", ",\n").join(
+            fill(fmt["op_type"], id=r.op["id"], **op_type_codes(r.op["sig"]))
+            for r in all_rows) if "op_type" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
         "OP_FEATURES": fmt.get("op_feature_sep", ",\n").join(
             fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(f["bit"] for f in op_features(r)) or "0")
@@ -321,6 +358,41 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     if directive:
         out.insert(1, fill(directive, line=2, file=template_name))
     return "\n".join(out)
+
+
+def op_type_codes(sig: str) -> dict:
+    """A signature such as "list<T>, int -> T" packed one byte per type, for micro-jet's bytecode
+    verifier: the base in the low 3 bits (bool 1, int 2, double 3, string 4, the type variable
+    T 5) and the list depth above them (times 8); 0 for no parameter. An overload that takes a
+    lambda is only ever compiled to a loop, never called: all zero."""
+    bases = {"bool": 1, "int": 2, "double": 3, "string": 4, "T": 5}
+
+    def code(t: str) -> int:
+        t = t.strip()
+        depth = 0
+        while t.startswith("list<") and t.endswith(">"):
+            t, depth = t[5:-1].strip(), depth + 1
+        if t not in bases or depth > 3:
+            raise GenError(f"signature '{sig}': micro-jet's verifier can't describe '{t}'")
+        return bases[t] + 8 * depth
+
+    params, ret = sig.rsplit("->", 1)
+    parts, depth, cur = [], 0, ""
+    for c in params:
+        depth += c == "<"
+        depth -= c == ">"
+        if c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+    parts.append(cur)
+    if "fn<" in params:
+        return {"p0": 0, "p1": 0, "p2": 0, "ret": 0}
+    if len(parts) > 3:
+        raise GenError(f"signature '{sig}': micro-jet's verifier takes at most 3 parameters")
+    codes = [code(x) for x in parts] + [0] * (3 - len(parts))
+    return {"p0": codes[0], "p1": codes[1], "p2": codes[2], "ret": code(ret)}
 
 
 TAG = re.compile(r"jet:op\s+([A-Za-z_][A-Za-z0-9_]*)")
@@ -443,6 +515,11 @@ def main(argv: list[str]) -> int:
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(generate(spec, pack, pack_dir, lang, args.line_directives), encoding="utf-8")
             print(f"{lang}: wrote {out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}")
+            # More files from the same pack and slots, such as an optional module.
+            for name, template in pack.get("extra_outputs", {}).items():
+                extra = args.out / name
+                extra.write_text(generate(spec, {**pack, "template": template}, pack_dir, lang, args.line_directives), encoding="utf-8")
+                print(f"{lang}: wrote {extra.relative_to(ROOT) if extra.is_relative_to(ROOT) else extra}")
     except GenError as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

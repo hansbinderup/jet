@@ -93,6 +93,7 @@ public sealed class JetProgram
     public const string Version = @@VERSION@@;
 
     private readonly Loaded _p;
+    internal Loaded Loaded => _p;  // for JetBytecode
     private readonly Conv[] _convs;  // one per input, made once at load time
 
     /// <summary>Load a Jet program from JSON text. Throws <see cref="JetException"/> if it is invalid.</summary>
@@ -1230,7 +1231,7 @@ internal static class Loader
     static readonly string[] TopKeys = { "jet", "description", "types", "inputs", "steps", "outputs" };
 
     /// <summary>Parse a host function signature such as "string, string -> bool".</summary>
-    static (List<string> Params, string Ret) ParseCustomSig(string name, string? sig, ICollection<string> records)
+    internal static (List<string> Params, string Ret) ParseCustomSig(string name, string? sig, ICollection<string> records)
     {
         string where = $"function '{name}'";
         if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"{where}: invalid name");

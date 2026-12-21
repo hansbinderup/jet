@@ -1,7 +1,10 @@
 // Runs the conformance suite against the generated C++ runtime.
 // Build: see conformance/cpp/CMakeLists.txt, or
 //   c++ -std=c++17 -I dist/cpp/include -I <nlohmann include dir> conformance/cpp/run.cpp -o run-cpp
-// Usage: run-cpp <cases dir> [filter]
+// Usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target full|numeric|minimal]
+// --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
+// DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+#include <jet/bytecode.hpp>
 #include <jet/jet.hpp>
 
 #include <algorithm>
@@ -104,13 +107,32 @@ static std::string check_problems(const json& suite, const std::vector<jet::Prob
 }
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::cerr << "usage: run-cpp <cases dir> [filter]\n";
+    std::vector<std::string> args(argv + 1, argv + argc);
+    auto flag = [&](const std::string& name) {
+        auto it = std::find(args.begin(), args.end(), name);
+        if (it == args.end() || it + 1 == args.end()) return std::string();
+        std::string value = *(it + 1);
+        args.erase(it, it + 2);
+        return value;
+    };
+    const std::string write_dir = flag("--write-bytecode");
+    const std::string target_name = flag("--target");
+    jet::Target target = jet::Target::full;
+    if (target_name == "numeric") target = jet::Target::numeric;
+    else if (target_name == "minimal") target = jet::Target::minimal;
+    else if (!target_name.empty() && target_name != "full") {
+        std::cerr << "--target: expected full, numeric or minimal, got " << target_name << "\n";
         return 2;
     }
-    const std::string filter = argc > 2 ? argv[2] : "";
+    if (args.empty()) {
+        std::cerr << "usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target PRESET]\n";
+        return 2;
+    }
+    if (!write_dir.empty()) fs::create_directories(write_dir);
+    int compiled = 0, not_compiled = 0;
+    const std::string filter = args.size() > 1 ? args[1] : "";
     std::vector<fs::path> files;
-    for (const auto& e : fs::directory_iterator(argv[1]))
+    for (const auto& e : fs::directory_iterator(args[0]))
         if (e.path().extension() == ".json" && e.path().filename().string().find(filter) != std::string::npos)
             files.push_back(e.path());
     std::sort(files.begin(), files.end());
@@ -151,6 +173,20 @@ int main(int argc, char** argv) {
             failures.push_back(file + ": expected load error containing '" + suite["compile_error"].get<std::string>() + "'");
             continue;
         }
+        if (!write_dir.empty()) {
+            // The program's text in declaration order, as the other runtimes' runners write it.
+            std::ifstream again(path);
+            const std::string text = nlohmann::ordered_json::parse(again)["program"].dump();
+            try {
+                const std::vector<std::uint8_t> bytes = jet::to_bytecode(text, functions, target);
+                std::ofstream(fs::path(write_dir) / (path.stem().string() + ".jetb"), std::ios::binary)
+                    .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+                ++compiled;
+            } catch (const jet::Error& e) {
+                if (e.problem.code == "unsupported") ++not_compiled;
+                else failures.push_back(file + ": to_bytecode: " + e.problem.code + ": " + e.what());
+            }
+        }
         for (const auto& c : suite["cases"]) {
             const std::string where = file + " [" + c["name"].get<std::string>() + "]";
             const bool expect_error = c.value("error", false);
@@ -172,5 +208,7 @@ int main(int argc, char** argv) {
     }
     for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
     std::cout << "cpp: " << passed << " passed, " << failures.size() << " failed\n";
+    if (!write_dir.empty())
+        std::cout << "bytecode: " << compiled << " programs compiled to " << write_dir << ", " << not_compiled << " not supported by micro-jet\n";
     return failures.empty() ? 0 : 1;
 }

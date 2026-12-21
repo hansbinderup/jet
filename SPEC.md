@@ -426,3 +426,132 @@ compare by value, so `3` equals `3.0`.
 `spec-examples.json` is generated from the `examples` that every operator and
 method carries in `spec/jet.spec.json` (by `generator/spec_examples.py`), so
 the examples in the Reference are checked by every runtime.
+
+## 10. Bytecode (optional)
+
+A runtime may also **compile** a program to bytecode: the checked program as
+instructions for micro-jet's stack machine, so a device can load it without
+parsing or type checking anything. The JSON program stays the source; there
+is no way back from bytecode to JSON. Compiling is optional: a runtime that
+offers it does so behind an option (`to_bytecode` in Rust, with the crate's
+`bytecode` feature, and `jet-cli compile`, built on it; `toBytecode` in
+JavaScript and `to_bytecode` in Python, each in its own module;
+`jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#,
+in its own file; micro-jet's own `microjet_compile`).
+
+A compiler must produce bytecode that micro-jet loads and that gives the same
+outputs as the JSON program, for every conformance case. It need not produce
+the same bytes as another compiler. A program micro-jet can't run (a `json`
+value, an overload `spec/micro.json` leaves out, a rule past the limits below)
+fails to compile with the code `unsupported`.
+
+### Layout
+
+All numbers are little-endian. A *str* is a u16 byte count and that many bytes
+of UTF-8. Type numbers are u32 (see [Types](#types)).
+
+| Bytes | Field |
+|---|---|
+| 4 | `JETB` |
+| u8 | format version, 1 |
+| u8 | the code's address mod 8 when it was compiled (0 when compiled to a buffer): a loader places the code at the same address mod 8, so the string literals in it stay 8-byte aligned |
+| u16 | 0 |
+| u32 | ops hash: FNV-1a 32 of the micro-jet overload ids, comma-separated, in their [numbering](#instructions) |
+| u64 | source hash: FNV-1a 64 of the program's JSON text, to find the rule it came from |
+| u8 + bytes | the Jet version, `"0.1"` |
+| u16 × 5 | records, inputs, outputs, slots, stack size (the most values the stack holds) |
+| u32 | main pc: where the steps' code starts |
+| u32 | code length in bytes |
+| records | each: str name, u16 field count, u16 size in cells, u8 height; each field: str name, u32 type, u16 cell offset; then u32 × size: the type of every cell |
+| inputs | each: str name, u32 type, u16 slot, u32 default pc (`0xFFFFFFFF`: required) |
+| outputs | each: str name, u32 type, u16 slot |
+| hosts | u16 count; each: str name, str signature as registered, u8 parameter count, u32 × count parameter types, u32 result type |
+| code | the instructions |
+| u32 | CRC-32 (IEEE 802.3, as zlib's `crc32`) of every byte before it |
+
+A loader rejects bytecode whose checksum doesn't match (`invalid_bytecode`),
+or whose format or ops hash differs from its own (`unsupported`), and matches
+host functions by name and signature text (`invalid_function` when one the
+code calls is missing or registered differently). It checks that every count,
+index, slot, jump and string stays inside the program. The checksum catches
+damage on the way, not bytes made on purpose, so bytecode must come from a
+trusted source, unless the loader also verifies the code: the type of every
+stack value against each instruction, jumps and loops that agree on every
+path, and record layouts. micro-jet does that with `MICROJET_VERIFY`.
+
+### Types
+
+`bool` 1, `int` 2, `double` 3, `string` 4, then the records from 5 in the
+order the program declares them. Each `list<…>` around a type adds `0x10000`,
+so `list<list<int>>` is `0x20002`. The item of an empty list literal is 0.
+
+A record is laid out flat: its fields in declaration order take one cell
+each, except a record field, which takes that record's cells in place. A
+record's height is 1 more than the highest of its fields', where a list adds 1
+to its item's height and a scalar is 0, capped at the depth limit (100).
+
+### Slots and code
+
+Slots hold the inputs (in declaration order), then the steps, then one per
+lambda parameter. The code starts with each input default: its expression, a
+`STORE` to the input's slot and `RET`. The steps follow from the main pc, each
+in an order where a step comes after the steps it names, ending in a store to
+its slot; the code ends with `RET`. Jumps and addresses are u16 offsets from
+the start of the code, so code is at most 65,535 bytes.
+
+### Instructions
+
+One byte, then its operands. The overload numbers in `CALL` count the
+overloads `spec/micro.json` lists, in the order of `spec/jet.spec.json`.
+
+| # | Instruction | Operands | Effect |
+|---:|---|---|---|
+| 0 | `RET` | | end of a default or of the program |
+| 1 | `TRUE` | | push `true` |
+| 2 | `FALSE` | | push `false` |
+| 3 | `CONST_I` | i64 | push an int |
+| 4 | `CONST_D` | f64 | push a double |
+| 5 | `LOAD` | u16 slot | push a slot |
+| 6 | `STORE` | u16 slot | pop into a slot |
+| 7 | `JUMP` | u16 pc | |
+| 8 | `JUMP_IF_FALSE` | u16 pc | pop a bool; jump if false |
+| 9 | `AND` | u16 pc | if the top is false, jump (keeping it); else pop it |
+| 10 | `OR` | u16 pc | if the top is true, jump (keeping it); else pop it |
+| 11 | `TO_DOUBLE` | u16 offset, u8 depth | convert the int (or list of ints, `depth` lists deep) `offset` places below the top to double |
+| 12 | `CALL` | u16 overload, u8 argc | pop argc values, push the overload's result |
+| 13 | `NOP` | | |
+| 14 | `FIELD` | u16 cell | record on top → the value in that cell |
+| 15 | `FIELD_REF` | u16 cell | record on top → the record that starts at that cell |
+| 16 | `LIST` | u16 n | pop n values, push a list of them |
+| 17 | `ITER_BEGIN` | u8 kind | list → list, index, accumulator |
+| 18 | `ITER_NEXT` | u16 slot, u16 pc | put the next item in the lambda's slot, or jump when done |
+| 19 | `ITER_STEP` | u8 kind, u16 pc | pop the lambda's result into the accumulator, jump back |
+| 20 | `ITER_END` | u8 kind, u8 order | list, index, accumulator → the call's result |
+| 21 | `CONST_S` | u16 at, u16 pc | push the string stored at `at` (8-byte aligned: i64 length, bytes, NUL), continue at pc |
+| 22 | `HOST` | u16 host, u8 argc | call a host function |
+| 23 | `STORE_FREE` | u16 slot | `STORE` a step's bool, int or double, and free what the step allocated |
+| 24 | `STORE_MOVE` | u16 slot, u8 kind | `STORE` a step's string (kind 0) or list of scalars (kind 1), moved down over what the step allocated |
+
+Overloads take their operands in order, and convert an int where the
+signature wants a double with `TO_DOUBLE` first; so do list literals (to
+their item type), the branches of `if` (to their joined type), host function
+arguments and input defaults. `&&` and `||` are `AND` and `OR` around the
+right operand, and `if c then a else b` is `c`, `JUMP_IF_FALSE` to `b`, `a`,
+`JUMP` past `b`.
+
+A method with a lambda (`map` 0, `filter` 1, `all` 2, `any` 3, `count` 4,
+`sort_by` 5 as `kind`) is a loop:
+
+```
+    <list>
+    ITER_BEGIN kind
+top:
+    ITER_NEXT slot, end
+    <lambda body>
+    ITER_STEP kind, top
+end:
+    ITER_END kind, order
+```
+
+`order` says how `sort_by` compares the keys: 0 as doubles, 1 as ints, 2 as
+strings.

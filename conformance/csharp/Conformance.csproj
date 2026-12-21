@@ -15,5 +15,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="$(JetRuntime)" Link="Jet.cs" />
+    <Compile Include="$([System.IO.Path]::GetDirectoryName($(JetRuntime)))/JetBytecode.cs" Link="JetBytecode.cs" />
   </ItemGroup>
 </Project>

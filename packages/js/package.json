@@ -25,13 +25,19 @@
     ".": {
       "types": "./jet.d.ts",
       "default": "./jet.js"
+    },
+    "./bytecode": {
+      "types": "./bytecode.d.ts",
+      "default": "./bytecode.js"
     }
   },
   "main": "./jet.js",
   "types": "./jet.d.ts",
   "files": [
     "jet.js",
-    "jet.d.ts"
+    "jet.d.ts",
+    "bytecode.js",
+    "bytecode.d.ts"
   ],
   "sideEffects": false,
   "publishConfig": {

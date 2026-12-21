@@ -1,7 +1,11 @@
 // Runs the conformance suite against the generated Rust runtime.
 //
-//     cargo run --manifest-path conformance/rust/Cargo.toml [-- filter]
-use jet_lang_runtime::{validate, Functions, HostResult, JetError, Problem, Program};
+//     cargo run --manifest-path conformance/rust/Cargo.toml [-- filter] [--write-bytecode DIR]
+//
+// --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
+// DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+// --target full|numeric|minimal compiles for that micro-jet preset.
+use jet_lang_runtime::{to_bytecode_with, validate, BytecodeOptions, Target, Functions, HostResult, JetError, Problem, Program};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -107,7 +111,27 @@ fn root() -> PathBuf {
 }
 
 fn main() {
-    let filter = std::env::args().nth(1);
+    let (mut filter, mut write_dir, mut target) = (None, None, Target::FULL);
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        if a == "--write-bytecode" {
+            write_dir = args.next().map(PathBuf::from);
+        } else if a == "--target" {
+            target = match args.next().as_deref() {
+                Some("full") => Target::FULL,
+                Some("numeric") => Target::NUMERIC,
+                Some("minimal") => Target::MINIMAL,
+                other => panic!("--target: expected full, numeric or minimal, got {other:?}"),
+            };
+        } else {
+            filter = Some(a);
+        }
+    }
+    if let Some(d) = &write_dir {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let mut compiled = 0;
+    let mut not_compiled = Vec::<String>::new();
     let mut paths: Vec<PathBuf> = std::fs::read_dir(root().join("conformance/cases"))
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -166,6 +190,16 @@ fn main() {
             failures.push(format!("{file}: expected load error containing '{c}'"));
             continue;
         }
+        if let Some(d) = &write_dir {
+            match to_bytecode_with(&source, &BytecodeOptions { functions: Some(&functions), target }) {
+                Ok(bytes) => {
+                    std::fs::write(d.join(path.with_extension("jetb").file_name().unwrap()), bytes).unwrap();
+                    compiled += 1;
+                }
+                Err(e) if e.code == "unsupported" => not_compiled.push(format!("{file}: {}", e.message)),
+                Err(e) => failures.push(format!("{file}: to_bytecode: {}: {}", e.code, e.message)),
+            }
+        }
         for case in suite["cases"].as_array().unwrap() {
             let at = format!("{file} [{}]", case["name"].as_str().unwrap());
             let want_error = case.get("error").and_then(Value::as_bool).unwrap_or(false);
@@ -193,6 +227,12 @@ fn main() {
 
     for f in &failures {
         println!("FAIL {f}");
+    }
+    if write_dir.is_some() {
+        for n in &not_compiled {
+            println!("not compiled {n}");
+        }
+        println!("rust: {compiled} programs compiled to bytecode, {} not supported by micro-jet", not_compiled.len());
     }
     println!("rust: {passed} passed, {} failed", failures.len());
     std::process::exit(if failures.is_empty() { 0 } else { 1 });

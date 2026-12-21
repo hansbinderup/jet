@@ -251,6 +251,10 @@ def main() -> int:
     args = ap.parse_args()
     subprocess.run([sys.executable, str(ROOT / "generator" / "generate.py"), "js"], check=True)
     runtime = (ROOT / "dist" / "js" / "jet.js").read_text(encoding="utf-8")
+    # dist/js/bytecode.js, the compiler to micro-jet bytecode, in its own scope as JetBytecode: its
+    # top-level names would clash with jet.js's in the page's one module scope.
+    bytecode = as_script((ROOT / "dist" / "js" / "bytecode.js").read_text(encoding="utf-8"))
+    bytecode = f"const JetBytecode = (() => {{\n{bytecode}\nreturn {{ toBytecode, Target }};\n}})();\n"
     functions = (DEMO / "functions.js").read_text(encoding="utf-8")
     spec = json.loads((ROOT / "spec" / "jet.spec.json").read_text(encoding="utf-8"))
     show_examples(spec)
@@ -276,6 +280,7 @@ def main() -> int:
     page = (DEMO / "sandbox.html").read_text(encoding="utf-8")
     fills = {
         "/*@@JET_JS@@*/": as_script(runtime),
+        "/*@@BYTECODE_JS@@*/": bytecode,
         "/*@@FUNCTIONS_JS@@*/": as_script(functions),
         "/*@@EXAMPLES@@*/[]": json.dumps(examples, ensure_ascii=False).replace("</", "<\\/"),
         "/*@@RUNTIMES@@*/{}": json.dumps(runtimes, ensure_ascii=False).replace("</", "<\\/"),

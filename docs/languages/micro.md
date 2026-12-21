@@ -405,6 +405,25 @@ method on its first argument: `'cpu_temp'.reading()`.
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
 
+## Bytecode
+
+A device can load rules compiled ahead of time, as bytecode, instead of JSON.
+It skips the parser and the type checker, so it loads 50 to 150 times faster
+in less than half the memory, and a build that loads only bytecode takes less
+than half the flash (see [Size](#size)). Compile with `jet-cli` or with
+`to_bytecode` in any runtime, and load with `microjet_load_bytecode`:
+
+```sh
+jet-cli compile shipping.jet.json        # writes shipping.jetb
+```
+
+```c
+microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem);
+```
+
+[Bytecode](bytecode.md) covers it all: compiling from each language and the
+command line, target files, loading, and the checksum and verifier.
+
 ## Features
 
 Each feature can be left out to save flash. Pick a preset, then turn single
@@ -426,6 +445,9 @@ features on or off on top of it (on Zephyr with Kconfig, `CONFIG_JET_MICRO_DATES
 | `MICROJET_HOST_FUNCTIONS` | functions the app provides |
 | `MICROJET_ALLOCATOR` | memory from a heap or pool (`microjet_load_json_alloc`) |
 | `MICROJET_ERROR_STRINGS` | error messages (codes and positions stay) |
+| `MICROJET_LOAD_JSON` | rules as JSON text: the parser and type checker. Set it to 0 on a device that loads only [bytecode](#bytecode). |
+| `MICROJET_BYTECODE` | [bytecode](#bytecode). On in the full preset, and whenever `MICROJET_LOAD_JSON` is 0; set it to 1 to add it to another preset. |
+| `MICROJET_VERIFY` | off in every preset. Set it to 1 to [verify bytecode](#bytecode) as it loads, on a device that takes bytecode from a source it doesn't trust (about 5 KB). |
 
 A rule that needs a feature this build leaves out fails to load with the code
 `unsupported`. Since the overloads that need it are left out too, a call that
@@ -437,14 +459,33 @@ them.
 ## Size
 
 CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
-flash its own code takes, and the stack below (`scripts/micro-size.sh`). At
-this release:
+flash its own code takes, and the stack below (`scripts/micro-size.sh`). The
+size depends most on how the device loads rules. At this release:
+
+**Loads JSON** (`MICROJET_BYTECODE=0`). The device checks each rule itself, so
+a bad one fails with its path, line and column, and rules need no compile
+step.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
-|---|---|---|---|---|
+|---|---:|---:|---:|---:|
 | Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
 | Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
+
+**Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
+stay on the server, so the build is about half the size, and rules load 50 to
+150 times faster in less than half the memory. Rules are checked when
+`jet-cli` compiles them, for the release the device runs.
+
+| Target | Full | Numeric | Minimal | Minimal without error strings |
+|---|---:|---:|---:|---:|
+| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
+| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
+| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
+
+**Loads both** costs about 7 KB more than JSON alone: 75, 64, 45 and 40 KB on
+a Cortex-M0+. That's the full preset's default; the other presets load JSON
+only unless you set `MICROJET_BYTECODE=1`.
 
 Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
 which most firmware links already. It has no static data: all the RAM it uses
@@ -453,11 +494,11 @@ is the buffers you pass in, or what it takes from your pool.
 Nothing in micro-jet recurses, so its stack has a fixed worst case, which CI
 adds up from the compiler's frame sizes. With the full preset:
 
-| Target | Load | Set inputs as JSON | Evaluate | Get outputs as JSON |
-|---|---:|---:|---:|---:|
-| Cortex-M0+ | 1.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| Cortex-M4F | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
-| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Target | Load JSON | Load bytecode | Set inputs as JSON | Evaluate | Get outputs as JSON |
+|---|---:|---:|---:|---:|---:|
+| Cortex-M0+ | 1.3 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M4F | 1.1 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 
 Add what your C library's `snprintf` and `strtod` take; loading calls
 `vsnprintf` only to write a problem's message. Evaluating is deepest when a

@@ -3,6 +3,7 @@
 //
 // Times, as the median of 7 rounds of at least 100 ms each like the Rust, Python and C# harnesses:
 //   load      parse and check the program's JSON text into a buffer;
+//   bytecode  load the same rule from bytecode compiled ahead of time (microjet_compile);
 //   evaluate  evaluate a run whose inputs are already set: micro-jet's form of "inputs that are
 //             already parsed", since a run keeps its inputs and evaluates again and again;
 //   json      the whole round from text: start a run, set the inputs from JSON text, evaluate and
@@ -192,12 +193,33 @@ int main(int argc, char** argv) {
         });
         const std::size_t program_bytes = microjet_program_size(&big.program);
 
+#if defined(MICROJET_BYTECODE) && MICROJET_BYTECODE // not in a micro-jet from before bytecode, to compare with
+#define BENCH_BYTECODE 1
+        std::vector<unsigned char> code(std::size_t{1} << 20), scratch(std::size_t{1} << 24);
+        std::size_t code_len = 0;
+        if (microjet_compile(text.data(), text.size(), code.data(), code.size(), &code_len, scratch.data(), scratch.size(), nullptr) != MICROJET_OK) {
+            std::cerr << name << ": does not compile to bytecode\n";
+            return 1;
+        }
+        const std::size_t bytecode_load_bytes = smallest([&](std::size_t n) {
+            std::vector<unsigned char> b(n ? n : 1);
+            microjet_program p;
+            return microjet_load_bytecode(&p, code.data(), code_len, b.data(), n, nullptr) == MICROJET_OK;
+        });
+#endif
+
         unsigned char* buf = big.buf.data();
         const std::size_t buf_size = big.buf.size();
         const double load_ns = time_ns([&] {
             microjet_program p;
             keep(microjet_load_json(&p, text.data(), text.size(), buf, buf_size, nullptr));
         });
+#ifdef BENCH_BYTECODE
+        const double bytecode_ns = time_ns([&] {
+            microjet_program p;
+            keep(microjet_load_bytecode(&p, code.data(), code_len, buf, buf_size, nullptr));
+        });
+#endif
         load(big, text, buf_size); // timing reused the buffer
         const double json_ns = time_ns([&] { keep(evaluate(big.program, arena.data(), arena.size(), inputs, out, run)); });
         // the run from the last round has its inputs set: evaluate it again and again
@@ -210,9 +232,16 @@ int main(int argc, char** argv) {
 
         std::printf("%-18s load     %12.1f µs  buffer %10.1f KiB  program %8.1f KiB\n", name.c_str(), load_ns / 1e3, load_bytes / 1024.0,
                     program_bytes / 1024.0);
+#ifdef BENCH_BYTECODE
+        std::printf("%-18s bytecode %12.1f µs  buffer %10.1f KiB  file    %8.1f KiB\n", name.c_str(), bytecode_ns / 1e3,
+                    bytecode_load_bytes / 1024.0, code_len / 1024.0);
+#endif
         std::printf("%-18s evaluate %12.1f µs  arena  %10.1f KiB\n", name.c_str(), eval_ns / 1e3, run_bytes / 1024.0);
         std::printf("%-18s json     %12.1f µs\n", name.c_str(), json_ns / 1e3);
         results.push_back({{"case", name}, {"phase", "load"}, {"ns", load_ns}, {"allocs", 0}, {"peak_bytes", load_bytes}, {"program_bytes", program_bytes}});
+#ifdef BENCH_BYTECODE
+        results.push_back({{"case", name}, {"phase", "bytecode"}, {"ns", bytecode_ns}, {"allocs", 0}, {"peak_bytes", bytecode_load_bytes}, {"bytecode_bytes", code_len}});
+#endif
         results.push_back({{"case", name}, {"phase", "evaluate"}, {"ns", eval_ns}, {"allocs", 0}, {"peak_bytes", run_bytes}});
         results.push_back({{"case", name}, {"phase", "json"}, {"ns", json_ns}, {"allocs", 0}, {"peak_bytes", run_bytes}});
     }
