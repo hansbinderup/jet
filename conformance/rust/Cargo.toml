@@ -16,6 +16,10 @@ path = "../../dist/rust/jet.rs"
 name = "conformance"
 path = "main.rs"
 
+[features]
+default = ["bytecode"]
+bytecode = []
+
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 regex = "1"

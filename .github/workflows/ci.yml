@@ -227,6 +227,14 @@ jobs:
       - name: Run the sandbox's runtime examples (Rust)
         if: matrix.toolchain == 'stable'
         run: node demo/check-runtimes.mjs rust
+      - name: Bytecode from Rust, run by micro-jet
+        if: matrix.toolchain == 'stable'
+        run: |
+          cargo run --quiet --manifest-path conformance/rust/Cargo.toml -- --write-bytecode build/rust-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
 
   packages:
     runs-on: ubuntu-latest

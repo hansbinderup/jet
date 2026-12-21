@@ -133,6 +133,29 @@ message. Closures must be `Send + Sync`, since the program they belong to is.
 Functions are synchronous: fetch remote data before calling `evaluate` and
 hand it to the rules as a `json` input.
 
+## Compiling rules for micro-jet
+
+With the crate's `bytecode` feature, `to_bytecode` compiles a program to
+[micro-jet](micro.md#bytecode) bytecode, so a server in Rust can send devices
+rules they load without parsing or type checking (format in
+[SPEC.md](../../SPEC.md#10-bytecode-optional)):
+
+```sh
+cargo add jet-lang-runtime --features bytecode
+```
+
+```rust
+use jet_lang_runtime::{to_bytecode, Functions};
+
+let functions = Functions::new(); // the host functions the devices register, same signatures
+let bytes = to_bytecode(&source, &functions)?; // load on the device with microjet_load_bytecode
+```
+
+It fails like loading for a program with problems, and with the code
+`unsupported` for one micro-jet can't run, such as one with a `json` value.
+Compile for the micro-jet release your devices run: they refuse bytecode from
+another release.
+
 ## Types at the boundary
 
 | Jet | JSON in | Rust out |

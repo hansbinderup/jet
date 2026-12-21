@@ -16,6 +16,9 @@ path = "../../build/bench-rust/jet.rs"
 name = "bench"
 path = "main.rs"
 
+[features]
+bytecode = []
+
 [dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
 
