@@ -109,6 +109,26 @@ def check_problems(suite, problems):
     return f"expected no problems, got {show}" if problems else None
 
 
+def check_error(e, problems):
+    """A JetError must carry the same problems as validate(), and be the first of them."""
+    want = problems[0]
+    for key in ("code", "path", "line", "column", "hint"):
+        if getattr(e, key) != want.get(key):
+            return f"expected the first problem, {json.dumps(want)}, got JetError with {key} {getattr(e, key)!r}: {e}"
+    if not e.message.endswith(want["message"]):
+        return f"expected the first problem, '{want['message']}', got '{e.message}'"
+    got = [(p.path, p.code) for p in e.problems]
+    wanted = [(p["path"], p["code"]) for p in problems]
+    return None if got == wanted else f"expected the problems {wanted}, got {got}"
+
+
+def check_names(program, rules):
+    """The names a program gives must be the ones it declares, in order."""
+    got = (program.input_names, program.output_names)
+    want = (list(rules.get("inputs", {})), rules["outputs"])
+    return None if got == want else f"expected the names {want}, got {got}"
+
+
 def show(v):
     return json.dumps(v, allow_nan=True)
 
@@ -124,25 +144,32 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
     source = suite["source"] if "source" in suite else suite["program"]  # "source": raw text, for invalid JSON
 
     # validate() must agree with loading: no problems for a good program, the listed ones otherwise.
-    vproblem = check_problems(suite, jet.validate(source, functions))
+    problems = jet.validate(source if isinstance(source, str) else json.dumps(source), functions)
+    vproblem = check_problems(suite, problems) or check_problems(suite, jet.validate(source, functions))
     if vproblem:
         failures.append(f"{file}: validate: {vproblem}")
         continue
-    if "problems" in suite:
-        passed += 1
-        continue
 
+    # Load from text and, unless the case is about the text, from the parsed program.
     try:
-        program = jet.Program(source, functions)
+        program = jet.Program(source if isinstance(source, str) else json.dumps(source), functions)
+        if not isinstance(source, str):
+            program = jet.Program(source, functions)
     except jet.JetError as e:
-        if "compile_error" in suite and suite["compile_error"] in e.message:
-            passed += 1
+        why = check_error(e, problems) if problems else f"JetError: {e}"
+        if why:
+            failures.append(f"{file}: load: {why}")
         else:
-            failures.append(f"{file}: load: JetError: {e}")
+            passed += 1
         continue
-    if "compile_error" in suite:
-        failures.append(f"{file}: expected load error containing '{suite['compile_error']}'")
+    if problems:
+        failures.append(f"{file}: expected a load error, {problems[0]['message']}")
         continue
+    names = check_names(program, suite["program"])
+    if names:
+        failures.append(f"{file}: {names}")
+    if jet.VERSION != suite["program"]["jet"]:
+        failures.append(f"{file}: VERSION is {jet.VERSION}, the program says {suite['program']['jet']}")
     if write_dir:
         try:
             data = jet_bytecode.to_bytecode(source, functions, getattr(jet_bytecode.Target, target_name.upper()))
@@ -153,10 +180,17 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
                 not_compiled.append(f"{file}: {e.message}")
             else:
                 failures.append(f"{file}: to_bytecode: {e.code}: {e.message}")
+    # Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+    runs = []
     for c in suite["cases"]:
-        where = f"{file} [{c['name']}]"
+        if "inputs_text" in c:
+            runs.append((c, "text", c["inputs_text"]))
+        else:
+            runs += [(c, "values", copy.deepcopy(c["inputs"])), (c, "text", json.dumps(c["inputs"]))]
+    for c, how, inputs in runs:
+        where = f"{file} [{c['name']}] ({how})"
         try:
-            out = program.evaluate(copy.deepcopy(c["inputs"]))
+            out = program.evaluate(inputs)
         except jet.JetRuntimeError as e:
             if c.get("error"):
                 passed += 1

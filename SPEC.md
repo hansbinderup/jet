@@ -415,7 +415,8 @@ number (`3` and `3.0` are both accepted); a `double` input accepts any number.
   "program": { ...Jet program... },
   "cases": [
     { "name": "...", "inputs": { ... }, "outputs": { ... } },
-    { "name": "...", "inputs": { ... }, "error": true }
+    { "name": "...", "inputs": { ... }, "error": true },
+    { "name": "...", "inputs_text": "{\"a\": 1", "error": true }
   ]
 }
 ```
@@ -556,3 +557,36 @@ end:
 
 `order` says how `sort_by` compares the keys: 0 as doubles, 1 as ints, 2 as
 strings.
+
+## 11. Runtime API
+
+Every runtime offers the same things, under names that fit its language. The
+conformance suite uses each of them, so a runtime that lacks one can't pass.
+
+| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift |
+|---|---|---|---|---|---|---|---|
+| Load JSON text | `new Program(text)` | `Program(text)` | `Program::parse(text)` | `new JetProgram(text)` | `Program::new(text)` | `JetProgram(text)` | `JetProgram(text)` |
+| Load parsed JSON | `new Program(object)` | `Program(dict)` | `Program(json)` | `new JetProgram(node)` | `Program::from_value` | `JetProgram(map)` | `JetProgram(object)` |
+| Validate JSON text | `validate(text)` | `validate(text)` | `validate_text(text)` | `JetProgram.Validate(text)` | `validate(text, …)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` |
+| Validate parsed JSON | `validate(object)` | `validate(dict)` | `validate(json)` | `JetProgram.Validate(node)` | `validate_value` | `JetProgram.validate(map)` | `JetProgram.validate(object)` |
+| Evaluate parsed inputs | `evaluate(object)` | `evaluate(dict)` | `evaluate(json)` | `Evaluate(node)` | `evaluate(&value)` | `evaluate(map)` | `evaluate(object)` |
+| Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_str(text)` | `evaluate(text)` | `evaluate(json: text)` |
+| Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` |
+| Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` |
+| Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` |
+| Load error | `JetError` | `JetError` | `Error` | `JetException` | `JetError` | `JetException` | `JetError` |
+| Runtime error | `JetRuntimeError` | `JetRuntimeError` | `RuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` | `JetRuntimeError` |
+| Language version | `VERSION` | `VERSION` | `VERSION` | `JetProgram.Version` | `VERSION` | `JetProgram.VERSION` | `JetProgram.version` |
+
+* Text and parsed JSON behave the same. Inputs that are not valid JSON, or not
+  an object, are a runtime error.
+* Input names come in the order the program declares them, output names in the
+  order `outputs` lists them. A parsed object that doesn't keep the order of its
+  keys, such as C++'s `nlohmann::json`, gives input names in alphabetical order.
+* A load error has the `code`, `path`, `line`, `column` and `hint` of the first
+  problem `validate` reports, and carries all of them (see
+  [Validation](#validation)). Its message starts with where the problem is.
+* A loaded program never changes.
+
+micro-jet has a C API of its own, described in its
+[guide](docs/languages/micro.md).

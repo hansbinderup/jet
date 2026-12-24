@@ -106,6 +106,27 @@ static std::string check_problems(const json& suite, const std::vector<jet::Prob
     return problems.empty() ? "" : "expected no problems, got " + show;
 }
 
+/** A jet::Error must carry the same problems as validate(), and be the first of them. */
+static std::string check_error(const jet::Error& e, const std::vector<jet::Problem>& problems) {
+    if (problems.empty()) return e.what();
+    json got = json::array(), want = json::array();
+    for (const auto& p : e.problems) got.push_back(p.to_json());
+    for (const auto& p : problems) want.push_back(p.to_json());
+    if (e.problem.to_json() != want[0]) return "expected the first problem, " + want[0].dump() + ", got " + e.problem.to_json().dump();
+    if (std::string(e.what()).find(problems[0].message) == std::string::npos) return "expected '" + problems[0].message + "', got '" + e.what() + "'";
+    return got == want ? "" : "expected the problems " + want.dump() + ", got " + got.dump();
+}
+
+/** The names a program gives must be the ones it declares, in order. */
+static std::string check_names(const jet::Program& program, const nlohmann::ordered_json& rules) {
+    std::vector<std::string> inputs;
+    if (rules.contains("inputs"))
+        for (const auto& item : rules["inputs"].items()) inputs.push_back(item.key());
+    if (program.input_names() != inputs) return "expected the input names " + json(inputs).dump() + ", got " + json(program.input_names()).dump();
+    const json outputs = rules["outputs"];
+    return json(program.output_names()) == outputs ? "" : "expected the output names " + outputs.dump() + ", got " + json(program.output_names()).dump();
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     auto flag = [&](const std::string& name) {
@@ -142,41 +163,40 @@ int main(int argc, char** argv) {
     for (const auto& path : files) {
         const std::string file = path.filename().string();
         std::ifstream in(path);
-        const json suite = json::parse(in);
+        const auto ordered = nlohmann::ordered_json::parse(in);
+        const json suite = ordered;
+        // "source": raw text, for invalid JSON; otherwise the program's text in declaration order.
+        const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : ordered["program"].dump();
         const jet::Functions functions = test_functions(suite.value("functions", json::array()));
 
         // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
-        std::vector<jet::Problem> problems = suite.contains("source")
-            ? jet::validate_text(suite["source"].get<std::string>(), functions)
-            : jet::validate(suite["program"], functions);
-        if (std::string why = check_problems(suite, problems); !why.empty()) {
+        const std::vector<jet::Problem> problems = jet::validate_text(text, functions);
+        std::string why = check_problems(suite, problems);
+        if (why.empty() && !suite.contains("source")) why = check_problems(suite, jet::validate(suite["program"], functions));
+        if (!why.empty()) {
             failures.push_back(file + ": validate: " + why);
             continue;
         }
-        if (suite.contains("problems")) {
-            ++passed;
-            continue;
-        }
 
+        // Load from text and, unless the case is about the text, from the parsed program.
         std::optional<jet::Program> program;
         try {
-            program.emplace(suite["program"], functions);
+            if (!suite.contains("source")) program.emplace(suite["program"], functions);
+            program.emplace(jet::Program::parse(text, functions));
         } catch (const jet::Error& e) {
-            const std::string msg = e.what();
-            if (suite.contains("compile_error") && msg.find(suite["compile_error"].get<std::string>()) != std::string::npos)
-                ++passed;
-            else
-                failures.push_back(file + ": load: " + msg);
+            why = check_error(e, problems);
+            if (why.empty()) ++passed;
+            else failures.push_back(file + ": load: " + why);
             continue;
         }
-        if (suite.contains("compile_error")) {
-            failures.push_back(file + ": expected load error containing '" + suite["compile_error"].get<std::string>() + "'");
+        if (!problems.empty()) {
+            failures.push_back(file + ": expected a load error, " + problems[0].message);
             continue;
         }
+        why = check_names(*program, ordered["program"]);
+        if (!why.empty()) failures.push_back(file + ": " + why);
+        if (suite["program"]["jet"] != jet::VERSION) failures.push_back(file + ": VERSION is " + jet::VERSION);
         if (!write_dir.empty()) {
-            // The program's text in declaration order, as the other runtimes' runners write it.
-            std::ifstream again(path);
-            const std::string text = nlohmann::ordered_json::parse(again)["program"].dump();
             try {
                 const std::vector<std::uint8_t> bytes = jet::to_bytecode(text, functions, target);
                 std::ofstream(fs::path(write_dir) / (path.stem().string() + ".jetb"), std::ios::binary)
@@ -187,12 +207,20 @@ int main(int argc, char** argv) {
                 else failures.push_back(file + ": to_bytecode: " + e.problem.code + ": " + e.what());
             }
         }
+        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+        std::vector<std::pair<const json*, bool>> runs;
         for (const auto& c : suite["cases"]) {
-            const std::string where = file + " [" + c["name"].get<std::string>() + "]";
+            if (!c.contains("inputs_text")) runs.emplace_back(&c, false);
+            runs.emplace_back(&c, true);
+        }
+        for (const auto& [case_, as_text] : runs) {
+            const json& c = *case_;
+            const std::string where = file + " [" + c["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + ")";
             const bool expect_error = c.value("error", false);
             json out;
             try {
-                out = program->evaluate(c["inputs"]);
+                if (!as_text) out = program->evaluate(c["inputs"]);
+                else out = program->evaluate_text(c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump());
             } catch (const jet::RuntimeError& e) {
                 if (expect_error) ++passed;
                 else failures.push_back(where + ": threw: " + e.what());
