@@ -68,6 +68,18 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift; the number is seconds
 ```
 
+`scripts/coverage.py` measures how much of each generated runtime the tests
+run. CI puts the table in the job summary of every pull request.
+
+```sh
+pip install coverage gcovr && rustup component add llvm-tools
+scripts/coverage.py          # or name runtimes: scripts/coverage.py cpp js
+```
+
+Every build of the docs site publishes that and the total amount of fuzzing
+(`scripts/fuzz-totals.py`, which adds up the Fuzz workflow's logs) under
+`stats/`, where the README's badges read them.
+
 ## Add an operator or method
 
 Say you want `xs.max()` for lists of numbers.
@@ -163,7 +175,8 @@ Copy the JavaScript pack (the smallest) and translate it:
    does this to keep its ops private).
 4. **A conformance runner** under `conformance/` that loads every case and
    compares outputs (numbers by value). Add it to CI.
-5. **A fuzz harness** under `fuzz/<lang>/` that checks the shared contract
+5. **An entry in `scripts/coverage.py`** that measures the runner's coverage.
+6. **A fuzz harness** under `fuzz/<lang>/` that checks the shared contract
    (see [fuzz/README.md](fuzz/README.md)), and a case for it in
    `scripts/fuzz.sh` and `.github/workflows/fuzz.yml`.
 

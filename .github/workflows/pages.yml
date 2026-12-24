@@ -4,6 +4,10 @@
 # site, latest/ is the newest release, and the root sends visitors there. The version
 # picker on the page reads versions.json. See demo/build_site.py.
 #
+# stats/ has the coverage and fuzzing numbers behind the README's badges, brought up to date on
+# every build: scripts/coverage.py measures main, and scripts/fuzz-totals.py adds the Fuzz runs
+# since the last build to the totals already on the site.
+#
 # It runs after the Release workflow (which runs on every push to main), so a new release
 # tag already exists when the site is built.
 name: Pages
@@ -17,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: read   # the logs of the Fuzz workflow
   pages: write
   id-token: write
 
@@ -26,7 +31,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  coverage:
+    uses: ./.github/workflows/coverage.yml
+    with:
+      ref: main
+
   build:
+    needs: coverage
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,6 +54,17 @@ jobs:
         run: |
           npm run test:js
           python3 demo/build_site.py --out _site
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage
+          path: _site/stats
+      - name: Add up the fuzzing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          python3 scripts/fuzz-totals.py --previous https://hansbinderup.github.io/jet/stats/fuzz.json \
+            --out _site/stats/fuzz.json --badge _site/stats/fuzz-badge.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
