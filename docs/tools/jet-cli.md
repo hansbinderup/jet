@@ -1,11 +1,14 @@
 # jet-cli: the command line tool
 
-`jet-cli` checks Jet rules and compiles them to [bytecode](../languages/bytecode.md)
-for devices running [micro-jet](../languages/micro.md). It checks with the
-Rust runtime, so a rule fails here with the same problem, path, line and
-column as in every other runtime, and before it ever reaches a device.
+`jet-cli` runs and tests Jet rules, whichever language your app is in, and
+compiles them to [bytecode](../languages/bytecode.md) for devices running
+[micro-jet](../languages/micro.md). It uses the Rust runtime, so a rule fails
+here with the same problem, path, line and column as in every other runtime,
+and before it ever reaches an app or a device.
 
 ```sh
+jet-cli run shipping.jet.json in.json  # one rule: prints its outputs
+jet-cli test                           # every rule, against its saved examples
 jet-cli compile shipping.jet.json      # one rule: writes shipping.jetb
 jet-cli validate                       # every rule in jet.target.json, for that device
 jet-cli build                          # every rule in jet.target.json, to bytecode
@@ -14,6 +17,8 @@ jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
 
 | Command | Does | Reads a target file |
 |---|---|---|
+| [`run <rule> [inputs]`](#run-a-rule) | Evaluates one rule and prints its outputs | Yes, if there is one |
+| [`test [tests...]`](#test-rules) | Checks rules against saved inputs and expected outputs | Yes, if there is one |
 | [`compile <rule>`](#compile-one-rule) | Checks one rule and writes its bytecode | With `--target` |
 | [`validate [rules...]`](#check-rules) | Checks rules, and that the device can run them | Yes, if there is one |
 | [`build`](#build-every-rule) | Compiles every rule the target file lists | Yes |
@@ -40,6 +45,94 @@ nix profile install github:hansbinderup/jet                     # put jet-cli on
 
 `jet-cli --version` prints the Jet version it compiles for. Bytecode is tied to
 a micro-jet release, so use the `jet-cli` from the release your devices run.
+
+## Run a rule
+
+```sh
+$ jet-cli run shipping.jet.json shipping.inputs.json
+{
+  "fee": 39,
+  "total": 271.0
+}
+```
+
+The inputs are a JSON file, or `-` to read them from stdin. The outputs go to
+stdout and problems to stderr, so you can pipe the result to another program.
+
+### Rules that call your functions
+
+Your app's [host functions](../../SPEC.md#5a-host-functions) don't exist on the
+command line, so you give their signature, and what they return. The signature
+comes from the `functions` in a [target file](#a-target-file) or from `-f`. The
+answers come from a JSON file:
+
+```json
+{
+  "matches": [
+    { "args": ["ada@example.com", "@"], "returns": true },
+    { "returns": false }
+  ]
+}
+```
+
+```sh
+jet-cli run signup.jet.json in.json -f 'matches=string, string -> bool' --answers answers.json
+```
+
+The first entry whose `args` equal the call's answers it, and one without
+`args` answers any call. `"error": "message"` in place of `returns` makes the
+function fail. A call that nothing answers stops the run and prints the call.
+
+## Test rules
+
+Save examples of inputs and the outputs you expect next to the rule, in a file
+with the rule's name and `.jet.test.json`. These are some of the tests of
+`shipping.jet.json`, in `shipping.jet.test.json`:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/test.schema.json",
+  "tests": [
+    {
+      "name": "free from 500",
+      "inputs": { "orders": [{ "price": 250, "qty": 2 }], "country": "DE" },
+      "outputs": { "fee": 0 }
+    },
+    {
+      "name": "the country is required",
+      "inputs": { "orders": [] },
+      "error": "missing input 'country'"
+    }
+  ]
+}
+```
+
+`jet-cli test` runs every test file next to the rules in `jet.target.json`, or
+in the current folder when there is no target file. You can also name test
+files or folders. If someone changes the limit in the rule to 600, the test
+says so and the command exits with 1:
+
+```sh
+$ jet-cli test
+./shipping.jet.test.json: free from 500: fee: expected 0, got 99
+2 tests, 1 failed
+```
+
+| Key in a test | Means |
+|---|---|
+| `name` | What the test shows, printed when it fails |
+| `inputs` | The rule's inputs. An input the rule doesn't have fails the test, since it's likely a typo |
+| `outputs` | The outputs you expect. Outputs you leave out aren't compared, so a new output doesn't break old tests |
+| `error` | In place of `outputs`: the evaluation must fail. `true`, or a part of the message |
+| `functions` | What your functions return in this test, written as in [the answers file](#rules-that-call-your-functions) |
+
+Numbers compare by value, so `39` equals `39.0`. A fraction may be off by a
+billionth, so rounding in `0.1 + 0.2` doesn't fail a test that expects `0.3`.
+
+At the top of the file, `functions` gives answers for all its tests; a test's
+own answers go first. `rule` is the path of the rule, for a test file that has
+another name or is in another folder. Rules without tests are listed when a
+target file names the rules, but don't fail the command.
 
 ## Compile one rule
 
@@ -73,9 +166,12 @@ signup.jet.json: steps.email_ok, column 22: unknown method 'matches'
 
 Describe the device once, in `jet.target.json` next to your rules: the
 micro-jet preset it's built with, the features that differ from the preset,
-the host functions it registers, and the rules to build for it. `validate`,
-`build` and `config-header` read it from the current folder, or from
-`--target`.
+the host functions it registers, and the rules to build for it. `run`, `test`,
+`validate`, `build` and `config-header` read it from the current folder, or
+from `--target`.
+
+Without devices, `rules` and `functions` are all you need: `run` and `test` use
+nothing else from it.
 
 ```json
 {
@@ -155,11 +251,11 @@ on with the same preset and features.
 
 ## In CI
 
-Check the rules on every change, and build the bytecode for the firmware or
+Check and test the rules on every change, and build the bytecode for the firmware or
 for your server to send. Pin `jet-cli` to the release your devices run, with
 `--tag` and that release's tag:
 
 ```yaml
 - run: cargo install --git https://github.com/hansbinderup/jet jet-cli
-- run: jet-cli validate && jet-cli build
+- run: jet-cli validate && jet-cli test && jet-cli build
 ```

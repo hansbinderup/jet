@@ -36,6 +36,8 @@ operator and function, generated from `spec/jet.spec.json`, and
    sandbox's `matches` and `fetch`, or `--functions sigs.json` (an object such
    as `{ "lookup": "string -> json" }`) for the app's own host functions. Run
    it on a few inputs, including the edge cases from step 1.
+   To keep those examples as tests, save them in `rule.jet.test.json` for
+   `jet-cli test` (format in [jet-cli.md](../../../docs/tools/jet-cli.md#test-rules)).
 4. **Hand it over** with the rule, the outputs for the sample inputs, and the
    sandbox link.
 

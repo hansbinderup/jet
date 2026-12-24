@@ -1,0 +1,30 @@
+{
+  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/test.schema.json",
+  "tests": [
+    {
+      "name": "nordic orders pay the domestic fee",
+      "inputs": { "orders": [{ "price": 120.5, "qty": 2 }, { "price": 30, "qty": 1 }], "country": "SE" },
+      "outputs": { "fee": 39, "total": 271 }
+    },
+    {
+      "name": "other countries pay more",
+      "inputs": { "orders": [{ "price": 20, "qty": 1 }], "country": "DE" },
+      "outputs": { "fee": 99 }
+    },
+    {
+      "name": "free from 500",
+      "inputs": { "orders": [{ "price": 250, "qty": 2 }], "country": "DE" },
+      "outputs": { "fee": 0 }
+    },
+    {
+      "name": "members never pay",
+      "inputs": { "orders": [], "country": "DE", "is_member": true },
+      "outputs": { "fee": 0 }
+    },
+    {
+      "name": "the country is required",
+      "inputs": { "orders": [] },
+      "error": "missing input 'country'"
+    }
+  ]
+}
