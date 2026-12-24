@@ -222,10 +222,12 @@ them to bytecode for micro-jet. Describe a device once in
 every rule against that device, builds them all, and writes the device's
 configuration, so the firmware and the compiler can't disagree.
 
-[Download it](docs/tools/jet-cli.md#install) for Linux, macOS or Windows from the
-latest release, with the same version as the runtimes. Then:
+It has the same version as the runtimes. Install the latest release on Linux or macOS (for
+Windows, see [Install](docs/tools/jet-cli.md#install)):
 
 ```sh
+curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh
+
 jet-cli run shipping.jet.json in.json  # one rule: prints its outputs
 jet-cli test                           # every rule, against its saved examples
 jet-cli compile shipping.jet.json      # one rule: writes shipping.jetb

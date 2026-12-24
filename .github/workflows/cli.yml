@@ -70,6 +70,31 @@ jobs:
           jet=$PWD/unpacked/jet-cli
           test "$("$jet" --version | tr -d '\r')" = "jet-cli $(tr -d '\r' < version.txt)"
           cd examples && "$jet" validate && "$jet" test && "$jet" build
+      - name: A copy of the GitHub releases for the install scripts
+        run: |
+          mkdir -p releases/latest/download "releases/download/v$(tr -d '\r' < version.txt)"
+          for dir in releases/latest/download releases/download/v*; do cp dist/release/* "$dir"; done
+      - name: Install it with install.sh
+        if: runner.os != 'Windows' && matrix.name != 'macos-x64'   # on this runner it picks macos-arm64
+        run: |
+          export JET_CLI_RELEASES=file://$PWD/releases JET_CLI_DIR=$PWD/installed
+          sh < tools/jet-cli/install.sh
+          sh -s "$(cat version.txt)" < tools/jet-cli/install.sh   # over the first
+          if sh -s 0.0.1 < tools/jet-cli/install.sh; then exit 1; fi
+          installed/jet-cli --version
+      - name: Install it with install.ps1 (Windows PowerShell)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:JET_CLI_RELEASES = "file:///$($PWD.Path -replace '\\', '/')/releases"
+          Get-Content -Raw tools/jet-cli/install.ps1 | iex
+          & ([scriptblock]::Create((Get-Content -Raw tools/jet-cli/install.ps1))) (Get-Content version.txt)   # over the first
+          $failed = $false
+          try { & ([scriptblock]::Create((Get-Content -Raw tools/jet-cli/install.ps1))) 0.0.1 } catch { $failed = $true }
+          if (-not $failed) { throw 'installed a release that does not exist' }
+          $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
+          if (@($path -eq "$env:LOCALAPPDATA\Programs\jet-cli").Count -ne 1) { throw "not on the PATH once: $path" }
+          & "$env:LOCALAPPDATA\Programs\jet-cli\jet-cli.exe" --version
       - uses: actions/upload-artifact@v4
         with:
           name: jet-cli-${{ matrix.name }}
