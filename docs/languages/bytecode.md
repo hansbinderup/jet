@@ -55,7 +55,7 @@ const calls = toBytecode(rulesJson, { functions, target: Target.numeric });
 ```
 
 <details>
-<summary>Python, C++, C#, Rust and Kotlin</summary>
+<summary>Python, C++, C#, Rust, Kotlin and Swift</summary>
 
 ```python tab
 from jet_runtime.bytecode import to_bytecode, Target
@@ -99,13 +99,21 @@ val small = JetBytecode.toBytecode(rulesJson, target = JetTarget.NUMERIC)
 val calls = JetBytecode.toBytecode(rulesJson, functions, JetTarget.NUMERIC)
 ```
 
+```swift tab
+import Jet
+
+let bytes = try JetBytecode.compile(rulesJSON)                         // [UInt8]
+let small = try JetBytecode.compile(rulesJSON, target: .numeric)
+let calls = try JetBytecode.compile(rulesJSON, functions: functions, target: .numeric)
+```
+
 </details>
 
-| | JavaScript | Python | C++ | C# | Rust | Kotlin |
-|---|---|---|---|---|---|---|
-| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` |
-| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... |
-| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` |
+| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift |
+|---|---|---|---|---|---|---|---|
+| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` | `JetBytecode.compile` |
+| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... | `.full`, ... |
+| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` | `JetBytecode.swift` |
 
 Pass the rule's JSON text where you can: the bytecode records its hash, and
 numbers records and inputs in the order the text declares them. A target is a
@@ -127,8 +135,9 @@ The runtime guides have the details:
 [Python](python.md#compiling-rules-for-micro-jet),
 [C++](cpp.md#compiling-rules-for-micro-jet),
 [C#](csharp.md#compiling-rules-for-micro-jet),
-[Rust](rust.md#compiling-rules-for-micro-jet) and
-[Kotlin](kotlin.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
+[Rust](rust.md#compiling-rules-for-micro-jet),
+[Kotlin](kotlin.md#compiling-rules-for-micro-jet) and
+[Swift](swift.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
 compile with micro-jet itself: `microjet_compile` / `microjet::compile`.
 
 ## Load on the device

@@ -3,9 +3,9 @@
 // such as "0.5.0"; the list of published versions is read from ../versions.json on GitHub Pages.
 
 const CODE_LANGS = { js: "js", javascript: "js", mjs: "js", ts: "js", typescript: "js", python: "python", py: "python",
-  cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", rust: "rust", rs: "rust", kotlin: "kotlin", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
+  cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", rust: "rust", rs: "rust", kotlin: "kotlin", swift: "swift", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
 const LANG_LABELS = { json: "JSON", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", python: "Python", py: "Python",
-  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", kotlin: "Kotlin", java: "Java", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML", pseudo: "Pseudo code" };
+  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", kotlin: "Kotlin", swift: "Swift", java: "Java", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML", pseudo: "Pseudo code" };
 
 /** Shell and similar: comments only. */
 function highlightShell(src) {
@@ -144,7 +144,7 @@ const docs = {
       <div class="hero">
         <p class="eyebrow">Jet ${esc(SITE.version === "dev" ? "dev" : `v${SITE.version}`)} · language ${esc(SPEC.version)}</p>
         <h1>Readable logic in JSON</h1>
-        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: in the browser, on servers in JavaScript, Python, C++, .NET, Rust, Kotlin and Java, in Android apps, and on microcontrollers with micro-jet. Every one gives the same answer.</p>
+        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: in the browser, on servers in JavaScript, Python, C++, .NET, Rust, Kotlin, Java and Swift, in Android and iOS apps, and on microcontrollers with micro-jet. Every one gives the same answer.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#docs/first-rule">${icon("book-open")}Your first rule</a>
           <a class="btn" href="#sandbox">${icon("flask")}Open the sandbox</a>
