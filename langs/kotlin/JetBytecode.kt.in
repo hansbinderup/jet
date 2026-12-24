@@ -1,0 +1,530 @@
+@@NOTICE@@
+//
+// Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for an app or
+// server that sends rules to devices running micro-jet. A file of its own next to Jet.kt: leave it
+// out of an app that only evaluates rules.
+//
+//   val bytes = JetBytecode.toBytecode(rulesJson, target = JetTarget.NUMERIC)
+package io.github.hansbinderup.jet
+
+import java.util.EnumMap
+import java.util.zip.CRC32
+
+/**
+ * The micro-jet build a rule is compiled for: its `MICROJET_*` flags, as its preset sets them or overrides.
+ * [JetBytecode.toBytecode] refuses a rule that needs a feature the target leaves out, so the device never
+ * gets bytecode it would refuse.
+ */
+public data class JetTarget @JvmOverloads constructor(
+    /** `MICROJET_DOUBLES`: double values. */
+    val doubles: Boolean = true,
+    /** `MICROJET_STRINGS`: string values. */
+    val strings: Boolean = true,
+    /** `MICROJET_LISTS`: list values. */
+    val lists: Boolean = true,
+    /** `MICROJET_DATES`: the date methods. */
+    val dates: Boolean = true,
+    /** `MICROJET_HOST_FUNCTIONS`: functions the device registers. */
+    val hostFunctions: Boolean = true,
+) {
+    public companion object {
+        /** `MICROJET_PRESET_FULL`: everything. */
+        @JvmField
+        public val FULL: JetTarget = JetTarget()
+
+        /** `MICROJET_PRESET_NUMERIC`: bool, int, double, records, lists and host functions. */
+        @JvmField
+        public val NUMERIC: JetTarget = JetTarget(strings = false, dates = false)
+
+        /** `MICROJET_PRESET_MINIMAL`: bool, int and records. */
+        @JvmField
+        public val MINIMAL: JetTarget = JetTarget(doubles = false, strings = false, lists = false, dates = false, hostFunctions = false)
+    }
+}
+
+/** Compiles Jet programs to micro-jet bytecode. */
+public object JetBytecode {
+    /**
+     * Compiles a Jet program to micro-jet bytecode: loads it, then writes its checked steps as instructions for
+     * micro-jet's stack machine. A device running micro-jet loads the result with `microjet_load_bytecode`
+     * without parsing or type checking anything.
+     *
+     * @param source the program's JSON text: its hash goes into the bytecode
+     * @param functions the host functions the devices register, with the same signatures; never called
+     * @param target the device's features, such as [JetTarget.NUMERIC]
+     * @throws JetException if the program doesn't load, or (code `unsupported`) the target can't run it: a `json`
+     *   value, an operator or method micro-jet leaves out, a feature the target leaves out, or a rule too large
+     *   for 16-bit code offsets
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun toBytecode(source: String, functions: Map<String, JetFunction> = emptyMap(), target: JetTarget = JetTarget.FULL): ByteArray =
+        BytecodeWriter(JetProgram(source, functions).loaded, target).write(sourceHash(source))
+
+    /** FNV-1a 64 of the rule's JSON text, as micro-jet's `microjet_source_hash`. */
+    private fun sourceHash(text: String): Long {
+        var h = -0x340d631b7bdddcdbL  // 0xcbf29ce484222325
+        for (b in text.toByteArray()) h = (h xor (b.toLong() and 0xFF)) * 0x100000001b3L
+        return h
+    }
+}
+
+private fun unsupported(message: String): Nothing = throw JetException(message, code = "unsupported")
+private fun tooLarge(): Nothing = unsupported("micro-jet does not support rules this large")
+
+/** One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs. */
+private class MicroOp(val id: Int, val signature: String, val joins: Boolean, val features: Int)
+
+private val microOps: Map<Op, MicroOp> = EnumMap<Op, MicroOp>(Op::class.java).apply {
+@@MICRO_OPS@@
+}
+private const val MICRO_OPS_HASH = @@MICRO_OPS_HASH@@L
+
+private const val FORMAT = 1
+
+// Types: bool 1, int 2, double 3, string 4, records from 5 in declaration order, plus LIST_OF for each
+// list around it. NO_TYPE is a type variable, a lambda, or no default.
+private const val LIST_OF = 0x10000
+private const val NO_TYPE = -1
+private const val T_BOOL = 1
+private const val T_INT = 2
+private const val T_DOUBLE = 3
+private const val T_STRING = 4
+private const val FIRST_RECORD = 5
+
+// Instructions: one byte, then operands.
+private object Ins {
+    const val RET = 0
+    const val TRUE = 1
+    const val FALSE = 2
+    const val CONST_I = 3
+    const val CONST_D = 4
+    const val LOAD = 5
+    const val STORE = 6
+    const val JUMP = 7
+    const val JUMP_IF_FALSE = 8
+    const val AND = 9
+    const val OR = 10
+    const val TO_DOUBLE = 11
+    const val CALL = 12
+    const val NOP = 13
+    const val FIELD = 14
+    const val FIELD_REF = 15
+    const val LIST = 16
+    const val ITER_BEGIN = 17
+    const val ITER_NEXT = 18
+    const val ITER_STEP = 19
+    const val ITER_END = 20
+    const val CONST_S = 21
+    const val HOST = 22
+    const val STORE_FREE = 23
+    const val STORE_MOVE = 24
+}
+
+private val iterKinds = listOf(Op.map, Op.filter, Op.all, Op.any, Op.count, Op.sort_by)
+
+// The target's features, as the masks in microOps number them.
+private val features = listOf("doubles", "strings", "lists", "dates")
+
+private fun depth(t: Int): Int = t / LIST_OF
+private fun base(t: Int): Int = t % LIST_OF
+private fun widens(from: Int, to: Int): Boolean = from != NO_TYPE && to != NO_TYPE && base(from) == T_INT && base(to) == T_DOUBLE
+
+/** Bytes, little-endian. */
+private class Bytes {
+    private var data = ByteArray(256)
+    var size = 0
+        private set
+
+    operator fun set(at: Int, v: Int) {
+        data[at] = v.toByte()
+    }
+
+    fun put(v: Long, bytes: Int) {
+        if (size + bytes > data.size) data = data.copyOf(data.size * 2)
+        repeat(bytes) { data[size++] = (v shr (8 * it)).toByte() }
+    }
+
+    fun put(v: Int, bytes: Int) = put(v.toLong(), bytes)
+    fun put(bytes: ByteArray) = bytes.forEach { put(it.toLong(), 1) }
+
+    /** A u16 byte count and the text as UTF-8. */
+    fun text(s: String) {
+        val b = s.toByteArray()
+        put(b.size, 2)
+        put(b)
+    }
+
+    fun toArray(): ByteArray = data.copyOf(size)
+}
+
+/** A record laid out as micro-jet does: its fields in declaration order, one cell each, except that a record field takes the cells of that record inline. */
+private class Layout(val fields: List<Pair<String, Int>>) {
+    val offsets = ArrayList<Int>()
+    val cells = ArrayList<Int>()
+    /** How deep the record's data can nest, lists included, capped at the depth limit. */
+    var height = 1
+}
+
+private class BytecodeWriter(private val program: Loaded, private val target: JetTarget) {
+    private val recordNames = program.records.keys.toList()
+    private val layouts: List<Layout> = program.records.values.map { fs -> Layout(fs.map { it.name to typeOf(it.type) }) }
+
+    private class Host(val name: String, val signature: String, val params: List<Int>, val ret: Int)
+
+    private val hosts = ArrayList<Host>()
+    private val code = Bytes()
+    private val firstLambda = program.inputs.size + program.steps.size
+    private var height = 0
+    private var maxHeight = 0
+    private var lambdas = 0
+
+    // ---------------------------------------------------------------- types and features
+
+    /** A type's number; "?" (the item of an empty list) is 0. */
+    private fun typeOf(type: String): Int {
+        var t = type
+        var lists = 0
+        while (Lang.isList(t)) {
+            t = Lang.element(t)
+            lists++
+        }
+        return lists * LIST_OF + when (t) {
+            "?" -> 0
+            "bool" -> T_BOOL
+            "int" -> T_INT
+            "double" -> T_DOUBLE
+            "string" -> T_STRING
+            else -> {
+                val i = recordNames.indexOf(t)
+                if (i < 0) unsupported("micro-jet does not support the type '$t'")
+                FIRST_RECORD + i
+            }
+        }
+    }
+
+    private fun isRecord(t: Int): Boolean = depth(t) == 0 && t >= FIRST_RECORD
+    private fun layoutOf(t: Int): Layout = layouts[base(t) - FIRST_RECORD]
+
+    private fun has(feature: String): Boolean = when (feature) {
+        "doubles" -> target.doubles
+        "strings" -> target.strings
+        "lists" -> target.lists
+        else -> target.dates
+    }
+
+    /** Refuses the rule if the target leaves out a feature in the mask [needs]. */
+    private fun need(needs: Int) {
+        features.forEachIndexed { k, f ->
+            if (needs and (1 shl k) != 0 && !has(f)) unsupported("the target has no $f (MICROJET_${f.map { it - 32 }.joinToString("")}), which this rule needs")
+        }
+    }
+
+    private fun needType(t: Int) =
+        need((if (base(t) == T_DOUBLE) 1 else 0) or (if (base(t) == T_STRING) 2 else 0) or (if (depth(t) > 0) 4 else 0))
+
+    /** Parameter [i] of a signature such as "list<T>, int -> T"; NO_TYPE for a type variable or a lambda. */
+    private fun paramType(signature: String, i: Int): Int {
+        val params = signature.substringBeforeLast("->")
+        var nested = 0
+        // A lambda's own commas don't separate parameters: "list<T>, fn<T, U>".
+        val split = params.map { c ->
+            if (c == '<') nested++
+            if (c == '>') nested--
+            if (c == ',' && nested == 0) ';' else c
+        }.joinToString("").split(';')
+        val type = split.getOrNull(i)?.trim() ?: return NO_TYPE
+        val item = type.replace("list<", "").replace(">", "")
+        return if (item in Lang.primitives) typeOf(type) else NO_TYPE
+    }
+
+    private fun layOut() {
+        // Sizes in dependency order: a record only holds records that don't hold it.
+        val done = HashSet<Layout>()
+        fun size(r: Layout) {
+            if (!done.add(r)) return
+            for ((_, t) in r.fields) {
+                r.offsets.add(r.cells.size)
+                if (isRecord(t)) {
+                    size(layoutOf(t))
+                    r.cells.addAll(layoutOf(t).cells)
+                } else r.cells.add(t)
+                if (r.cells.size > 0xFFFF) unsupported("micro-jet does not support records this large")
+            }
+        }
+        layouts.forEach { size(it) }
+        do {
+            var changed = false
+            for (r in layouts) for ((_, t) in r.fields) {
+                val h = minOf(1 + depth(t) + (if (base(t) >= FIRST_RECORD) layoutOf(t).height else 0), Lang.MAX_DEPTH)
+                if (h > r.height) {
+                    r.height = h
+                    changed = true
+                }
+            }
+        } while (changed)
+    }
+
+    // ---------------------------------------------------------------- code
+
+    private fun grow(by: Int) {
+        height += by
+        maxHeight = maxOf(maxHeight, height)
+    }
+
+    /** An instruction with one-byte operands. */
+    private fun put(ins: Int, vararg operands: Int) {
+        code.put(ins, 1)
+        for (b in operands) code.put(b, 1)
+    }
+
+    /** An instruction with a two-byte operand and then one-byte operands; returns where the two bytes are. */
+    private fun put16(ins: Int, v: Int, vararg operands: Int): Int {
+        if (v > 0xFFFF) tooLarge()
+        code.put(ins, 1)
+        code.put(v, 2)
+        for (b in operands) code.put(b, 1)
+        return code.size - operands.size - 2
+    }
+
+    /** Points the two-byte operand at [at] here. */
+    private fun patch(at: Int) {
+        code[at] = code.size
+        code[at + 1] = code.size shr 8
+    }
+
+    /** Converts the value [offset] places below the top of the stack, if an int has to become a double. */
+    private fun widen(from: Int, to: Int, offset: Int) {
+        if (widens(from, to)) put16(Ins.TO_DOUBLE, offset, depth(from))
+    }
+
+    /** The code of the arguments, each converted to what [wanted] says. */
+    private fun args(nodes: List<Node>, wanted: (Int) -> Int) {
+        val types = nodes.map { expr(it) }
+        types.forEachIndexed { k, t -> widen(t, wanted(k), types.size - 1 - k) }
+    }
+
+    /** A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it. */
+    private fun string(s: String) {
+        val b = s.toByteArray()
+        val at = (code.size + 5 + 7) and 7.inv()
+        val next = at + 8 + b.size + 1
+        if (next > 0xFFFF) tooLarge()
+        put16(Ins.CONST_S, at)
+        code.put(next, 2)
+        while (code.size < at) code.put(0, 1)
+        code.put(b.size, 8)
+        code.put(b)
+        code.put(0, 1)
+    }
+
+    /** Writes the code of one checked expression; returns its type. */
+    private fun expr(n: Node): Int {
+        val t = typeOf(n.type)
+        needType(t)
+        when (n) {
+            is LitNode -> {
+                when (val v = n.value) {
+                    is Boolean -> put(if (v) Ins.TRUE else Ins.FALSE)
+                    is Long -> {
+                        put(Ins.CONST_I)
+                        code.put(v, 8)
+                    }
+                    is Double -> {
+                        put(Ins.CONST_D)
+                        code.put(v.toRawBits(), 8)
+                    }
+                    else -> string(v as String)
+                }
+                grow(1)
+            }
+            is ListNode -> {
+                val item = if (depth(t) > 0) t - LIST_OF else 0
+                args(n.items) { item }
+                put16(Ins.LIST, n.items.size)
+                grow(1 - n.items.size)
+            }
+            is GlobalNode -> {
+                put16(Ins.LOAD, n.slot)
+                grow(1)
+            }
+            is LocalNode -> {
+                put16(Ins.LOAD, firstLambda + n.slot)
+                grow(1)
+            }
+            is FieldNode -> {
+                val record = layoutOf(expr(n.obj))
+                put16(if (isRecord(record.fields[n.index].second)) Ins.FIELD_REF else Ins.FIELD, record.offsets[n.index])
+            }
+            is CondNode -> cond(n, t)
+            is OpNode -> op(n, t)
+            is HostNode -> host(n)
+            else -> unsupported("micro-jet does not support this expression")
+        }
+        return t
+    }
+
+    private fun cond(n: CondNode, t: Int) {
+        expr(n.c)
+        val toElse = put16(Ins.JUMP_IF_FALSE, 0)
+        grow(-1)
+        val h = height
+        val a = expr(n.a)
+        // Room to convert the then-branch, in case the result is a double and it is an int.
+        if (widens(a, t)) widen(a, t, 0) else repeat(4) { put(Ins.NOP) }
+        val toEnd = put16(Ins.JUMP, 0)
+        patch(toElse)
+        height = h
+        widen(expr(n.b), t, 0)
+        patch(toEnd)
+    }
+
+    private fun op(n: OpNode, t: Int) {
+        if (n.op == Op.logical_and || n.op == Op.logical_or) {
+            // && and ||: skip the right side when the left decides
+            expr(n.args[0])
+            val toEnd = put16(if (n.op == Op.logical_and) Ins.AND else Ins.OR, 0)
+            grow(-1)
+            expr(n.args[1])
+            patch(toEnd)
+            return
+        }
+        val micro = microOps[n.op] ?: unsupported("micro-jet does not support '${n.op}'")
+        need(micro.features)
+        val lambda = n.args.getOrNull(1) as? LambdaNode
+        if (lambda != null) return loop(n, lambda)
+        args(n.args.asList()) { if (micro.joins) t else paramType(micro.signature, it) }
+        put16(Ins.CALL, micro.id, n.args.size)
+        grow(1 - n.args.size)
+    }
+
+    /** A lambda call is a loop over the list (SPEC.md, Bytecode). */
+    private fun loop(n: OpNode, lambda: LambdaNode) {
+        val kind = iterKinds.indexOf(n.op)
+        if (kind < 0) unsupported("micro-jet does not support '${n.op}'")
+        expr(n.args[0])
+        put(Ins.ITER_BEGIN, kind)
+        grow(2)
+        lambdas = maxOf(lambdas, lambda.slot + 1)
+        val top = code.size
+        put16(Ins.ITER_NEXT, firstLambda + lambda.slot)
+        val toEnd = code.size
+        code.put(0, 2)
+        val body = expr(lambda.body)
+        put(Ins.ITER_STEP, kind, top, top shr 8)
+        grow(-1)
+        patch(toEnd)
+        put(Ins.ITER_END, kind, when (base(body)) {
+            T_INT -> 1
+            T_STRING -> 2
+            else -> 0
+        })
+        grow(-2)
+    }
+
+    private fun host(n: HostNode) {
+        if (!target.hostFunctions)
+            unsupported("the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '${n.name}'")
+        var index = hosts.indexOfFirst { it.name == n.name }
+        if (index < 0) {
+            val (params, ret) = Loader.parseSignature(n.name, n.fn.signature, recordNames)
+            val host = Host(n.name, n.fn.signature, params.map { typeOf(it) }, typeOf(ret))
+            (host.params + host.ret).forEach { needType(it) }
+            hosts.add(host)
+            index = hosts.size - 1
+        }
+        args(n.args) { hosts[index].params[it] }
+        put16(Ins.HOST, index, n.args.size)
+        grow(1 - n.args.size)
+    }
+
+    /**
+     * Stores a step's value. One that is a bool, int or double holds no memory, so what the step made on the
+     * way can go; a string or a list of those is one block, moved down.
+     */
+    private fun store(t: Int, slot: Int) {
+        val scalar = depth(t) <= 1 && base(t) in T_BOOL..T_DOUBLE
+        when {
+            depth(t) == 0 && scalar -> put16(Ins.STORE_FREE, slot)
+            t == T_STRING -> put16(Ins.STORE_MOVE, slot, 0)
+            scalar -> put16(Ins.STORE_MOVE, slot, 1)
+            else -> put16(Ins.STORE, slot)
+        }
+    }
+
+    // ---------------------------------------------------------------- the file
+
+    fun write(sourceHash: Long): ByteArray {
+        layOut()
+        for (r in layouts) for ((_, t) in r.fields) needType(t)
+
+        // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+        val inputTypes = program.inputs.map { typeOf(it.type).also { t -> needType(t) } }
+        val defaults = program.inputs.mapIndexed { slot, input ->
+            if (input.fallback == null) return@mapIndexed NO_TYPE
+            val pc = code.size
+            height = 0
+            widen(expr(input.fallback), inputTypes[slot], 0)
+            put16(Ins.STORE, slot)
+            put(Ins.RET)
+            pc
+        }
+        val mainPc = code.size
+        val stepTypes = program.steps.mapIndexed { j, step ->
+            height = 0
+            expr(step).also { store(it, program.inputs.size + j) }
+        }
+        put(Ins.RET)
+        if (code.size > 0xFFFF) tooLarge()
+        val slots = firstLambda + lambdas
+        val counts = listOf(layouts.size, program.inputs.size, program.outputs.size, slots, maxHeight)
+        if (counts.any { it > 0xFFFF }) unsupported("this rule is too large for bytecode")
+
+        val out = Bytes()
+        out.put("JETB".toByteArray())
+        out.put(FORMAT, 1)
+        out.put(0, 1)  // the code's address mod 8 when compiled: string literals are aligned to it
+        out.put(0, 2)
+        out.put(MICRO_OPS_HASH, 4)
+        out.put(sourceHash, 8)
+        out.put(JetProgram.VERSION.length, 1)
+        out.put(JetProgram.VERSION.toByteArray())
+        for (n in counts) out.put(n, 2)
+        out.put(mainPc, 4)
+        out.put(code.size, 4)
+        layouts.forEachIndexed { k, r ->
+            out.text(recordNames[k])
+            out.put(r.fields.size, 2)
+            out.put(r.cells.size, 2)
+            out.put(r.height, 1)
+            r.fields.forEachIndexed { i, (name, t) ->
+                out.text(name)
+                out.put(t, 4)
+                out.put(r.offsets[i], 2)
+            }
+            for (t in r.cells) out.put(t, 4)
+        }
+        program.inputs.forEachIndexed { slot, input ->
+            out.text(input.name)
+            out.put(inputTypes[slot], 4)
+            out.put(slot, 2)
+            out.put(defaults[slot], 4)
+        }
+        for (o in program.outputs) {
+            out.text(o.name)
+            out.put((inputTypes + stepTypes)[o.slot], 4)
+            out.put(o.slot, 2)
+        }
+        out.put(hosts.size, 2)
+        for (h in hosts) {
+            out.text(h.name)
+            out.text(h.signature)
+            out.put(h.params.size, 1)
+            for (p in h.params) out.put(p, 4)
+            out.put(h.ret, 4)
+        }
+        out.put(code.toArray())
+        out.put(CRC32().apply { update(out.toArray()) }.value, 4)
+        return out.toArray()
+    }
+}

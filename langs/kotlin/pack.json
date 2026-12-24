@@ -1,0 +1,35 @@
+{
+  "$comment": "Kotlin language pack (Android 5+ and JVM 8+, no dependencies). Operators live in Ops.kt as ordinary tagged functions; Support.kt and Jet.kt.in hold the rest.",
+  "template": "Jet.kt.in",
+  "ops": "Ops.kt",
+  "output": "kotlin/Jet.kt",
+  "extra_outputs": { "kotlin/JetBytecode.kt": "JetBytecode.kt.in" },
+  "comment": "//",
+  "string_escapes": { "$": "\\$" },
+  "formats": {
+    "binary": "        {token} to BinaryOp({prec}, {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "method_sep": ", ",
+    "op_enum": "    {id},",
+    "op_ref": "Op.{id}",
+    "resolve": "        put({key}, Overload({op}, {rule}, {fnret}))",
+    "eval_case": "        {op} -> {result}",
+    "arg_bind": "",
+    "arg_ref": "n.arg({i}, f)",
+    "arg_lazy": "n.arg({i}, f)",
+    "arg_lambda": "n.lambda({i}, f)",
+    "call": "{id}({args})",
+    "thunk": "{{ {expr} }}",
+    "micro_op": "        put(Op.{id}, MicroOp({micro}, {sig}, {join}, {features}))"
+  },
+  "extract": {
+    "bool": "{v} as Boolean",
+    "int": "{v} as Long",
+    "double": "num({v})",
+    "string": "{v} as String",
+    "list": "list({v})",
+    "any": "{v}",
+    "json": "{v}"
+  }
+}
