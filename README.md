@@ -4,6 +4,8 @@
 
 [![CI](https://github.com/hansbinderup/jet/actions/workflows/ci.yml/badge.svg)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver&color=22c55e)](https://github.com/hansbinderup/jet/releases)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fhansbinderup.github.io%2Fjet%2Fstats%2Fcoverage-badge.json)](#tested-the-same-everywhere)
+[![Fuzzed](https://img.shields.io/endpoint?url=https%3A%2F%2Fhansbinderup.github.io%2Fjet%2Fstats%2Ffuzz-badge.json)](#tested-the-same-everywhere)
 [![Sandbox](https://img.shields.io/badge/sandbox-live-22c55e)](https://hansbinderup.github.io/jet/)
 
 <a href="https://hansbinderup.github.io/jet/"><img src="https://img.shields.io/badge/Try%20Jet%20in%20your%20browser-%E2%86%92-22c55e?style=for-the-badge&labelColor=0b1120" alt="Try Jet in your browser" height="36"></a>
@@ -69,6 +71,13 @@ about 4 ms in C++, and in about 20 ms even in Python.
 | ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
 | ![Command line](https://img.shields.io/badge/Command%20line-334155?logo=gnubash&logoColor=white) | [jet-cli](tools/jet-cli) | checks rules and compiles them for micro-jet: `cargo install --git https://github.com/hansbinderup/jet jet-cli`, or `nix run github:hansbinderup/jet` | [jet-cli guide](docs/tools/jet-cli.md) |
 
+Downloads:
+[![npm](https://img.shields.io/npm/d18m/@jet-lang/runtime?label=npm&color=334155)](https://www.npmjs.com/package/@jet-lang/runtime)
+[![PyPI](https://img.shields.io/pepy/dt/jet-lang-runtime?label=PyPI&color=334155)](https://pypi.org/project/jet-lang-runtime/)
+[![NuGet](https://img.shields.io/nuget/dt/JetLang.Runtime?label=NuGet&color=334155)](https://www.nuget.org/packages/JetLang.Runtime)
+[![crates.io](https://img.shields.io/crates/d/jet-lang-runtime?label=crates.io&color=334155)](https://crates.io/crates/jet-lang-runtime)
+[![GitHub releases](https://img.shields.io/github/downloads/hansbinderup/jet/total?label=GitHub%20releases&color=334155)](https://github.com/hansbinderup/jet/releases)
+
 ## Using it in your app
 
 Load a rule once, then evaluate it as often as you like. The
@@ -95,6 +104,16 @@ your own functions and how types map to JSON.
 
 Every function works both ways: `max(a, b)` or `a.max(b)`. Steps can refer to
 each other in any order. The [language reference](SPEC.md) has the details.
+
+## Tested the same everywhere
+
+Every runtime has to pass the same [conformance cases](conformance/cases), and
+the coverage badge at the top is how much of the runtimes' code those tests run.
+Each runtime is also [fuzzed](fuzz/README.md) with random rules and inputs on
+every pull request, and for hours at a time in longer runs; the badge adds up
+every input so far. The numbers per runtime:
+[coverage](https://hansbinderup.github.io/jet/stats/coverage.json),
+[fuzzing](https://hansbinderup.github.io/jet/stats/fuzz.json).
 
 ## Performance
 
