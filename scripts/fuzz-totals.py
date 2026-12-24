@@ -86,9 +86,13 @@ def count(run):
     out = []
     for job in json.loads(gh(f"runs/{run}/jobs?per_page=100"))["jobs"]:
         name = re.fullmatch(r"fuzz \((.+)\)", job["name"])
-        done = name and re.search(r"Done (\d+) runs in (\d+) second", gh(f"jobs/{job['id']}/logs") or "")
-        if done:
-            out.append((name[1], int(done[1]), int(done[2])))
+        if not name:
+            continue
+        log = gh(f"jobs/{job['id']}/logs") or ""
+        # A job fuzzes several runtimes and scripts/fuzz.sh puts the name in front of each line. Runs
+        # from before that had one runtime per job, named after it.
+        for runtime, inputs, seconds in re.findall(r"(?:\[([\w-]+)\] )?Done (\d+) runs in (\d+) second", log):
+            out.append((runtime or name[1], int(inputs), int(seconds)))
     return out
 
 

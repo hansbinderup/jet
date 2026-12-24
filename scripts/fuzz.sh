@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift> [seconds, default 60]
+#        several at the same time: scripts/fuzz.sh "cpp c-micro" 60
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
 # harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
@@ -15,11 +16,33 @@ lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
-mkdir -p "$corpus" "$out/crashes"
 
-# c-micro-bytecode fuzzes the c-micro runtime.
-python3 generator/generate.py "${lang%-bytecode}" >/dev/null
-python3 fuzz/make-seeds.py "$out"
+# JET_FUZZ_PREPARED is set by the loop below: these files are shared, so they are only written once.
+if [ -z "${JET_FUZZ_PREPARED:-}" ]; then
+  runtimes=()
+  for l in $lang; do
+    case "$l" in
+      c-micro) runtimes+=(c-micro cpp) ;;  # checked against the C++ runtime
+      c-micro-bytecode) runtimes+=(c-micro) ;;
+      *) runtimes+=("$l") ;;
+    esac
+  done
+  python3 generator/generate.py "${runtimes[@]}" >/dev/null
+  python3 fuzz/make-seeds.py "$out"
+fi
+
+# Several runtimes: one fuzzer each, with its name in front of every line it prints
+# (scripts/fuzz-totals.py reads them).
+if [[ $lang == *" "* ]]; then
+  pids=() failed=0
+  for l in $lang; do
+    JET_FUZZ_PREPARED=1 scripts/fuzz.sh "$l" "$seconds" 2>&1 | sed -u "s/^/[$l] /" &
+    pids+=($!)
+  done
+  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  exit "$failed"
+fi
+mkdir -p "$corpus" "$out/crashes"
 
 # Flags every libFuzzer-based driver understands.
 flags=(-dict="$out/jet.dict" -max_total_time="$seconds" -max_len=4096 -timeout=10
@@ -32,8 +55,6 @@ case "$lang" in
     build/fuzz-cpp/fuzz-cpp "${flags[@]}" "$corpus" "$out/seeds"
     ;;
   c-micro)
-    # Checked against the C++ runtime, so generate that too.
-    python3 generator/generate.py cpp >/dev/null
     CC=${CC:-clang} CXX=${CXX:-clang++} cmake -S fuzz/c-micro -B build/fuzz-c-micro >/dev/null
     cmake --build build/fuzz-c-micro
     build/fuzz-c-micro/fuzz-c-micro "${flags[@]}" "$corpus" "$out/seeds"

@@ -7,6 +7,7 @@ built from real rules and mutated by [libFuzzer](https://llvm.org/docs/LibFuzzer
 
 ```sh
 scripts/fuzz.sh cpp 60   # runtime, seconds
+scripts/fuzz.sh "cpp c-micro" 60   # several at the same time
 ```
 
 CI runs every fuzzer for a minute on each pull request (`.github/workflows/fuzz.yml`).
@@ -61,7 +62,7 @@ spec, which libFuzzer splices into inputs.
 ## When a fuzzer finds a bug
 
 The input is saved as `build/fuzz/crashes/<lang>-crash-<sha1>` (in CI, as the
-`fuzz-crash-<lang>` artifact). Replay it by passing the file instead of the
+`fuzz-crash-...` artifact of the job). Replay it by passing the file instead of the
 corpus directories, for example
 `build/fuzz-cpp/fuzz-cpp build/fuzz/crashes/cpp-crash-...`.
 
