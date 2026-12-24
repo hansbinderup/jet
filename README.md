@@ -1,35 +1,24 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="Jet: readable logic in JSON. Write it by hand, evaluate it anywhere." width="100%">
+<a href="https://hansbinderup.github.io/jet/"><img src="docs/assets/banner.svg" alt="Jet: readable logic in JSON. Write it by hand, evaluate it anywhere." width="100%"></a>
 
-[![CI](https://github.com/hansbinderup/jet/actions/workflows/ci.yml/badge.svg)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver&color=22c55e)](https://github.com/hansbinderup/jet/releases)
-[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fhansbinderup.github.io%2Fjet%2Fstats%2Fcoverage-badge.json)](#tested-the-same-everywhere)
-[![Fuzzed](https://img.shields.io/endpoint?url=https%3A%2F%2Fhansbinderup.github.io%2Fjet%2Fstats%2Ffuzz-badge.json)](#tested-the-same-everywhere)
-[![Sandbox](https://img.shields.io/badge/sandbox-live-22c55e)](https://hansbinderup.github.io/jet/)
-
-<a href="https://hansbinderup.github.io/jet/"><img src="https://img.shields.io/badge/Try%20Jet%20in%20your%20browser-%E2%86%92-22c55e?style=for-the-badge&labelColor=0b1120" alt="Try Jet in your browser" height="36"></a>
-
+**[Try it in your browser](https://hansbinderup.github.io/jet/)** ·
 [Install](#install) ·
-[Using it in your app](#using-it-in-your-app) ·
-[Performance](#performance) ·
-[micro-jet](#micro-jet-jet-on-microcontrollers) ·
-[jet-cli](#command-line-jet-cli) ·
+[Docs](https://hansbinderup.github.io/jet/#docs/introduction) ·
 [Language reference](SPEC.md) ·
-[Contributing](CONTRIBUTING.md)
+[Performance](#performance) ·
+[micro-jet](#micro-jet-jet-on-microcontrollers)
+
+[![CI](https://img.shields.io/github/actions/workflow/status/hansbinderup/jet/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver&style=flat-square&label=release&color=334155)](https://github.com/hansbinderup/jet/releases)
+[![License: MIT](https://img.shields.io/github/license/hansbinderup/jet?style=flat-square&label=license&color=334155)](LICENSE)
 
 </div>
 
----
-
-Jet (JSON Expression Transpiler) is a small, typed expression language that
-lives inside JSON. Rules stay readable for the people who write them, and
-every runtime loads the JSON directly: no compile step, no build server.
-Jet runs everywhere: in the browser, on servers in JavaScript, Python, C++,
-.NET, Rust, Kotlin, Java and Swift, in Android and iOS apps, and on microcontrollers with [micro-jet](#micro-jet-jet-on-microcontrollers),
-which needs no malloc. The same rule gives the same answer in all of them.
-And it's [blazingly fast](#performance): a rule over 10,000 orders runs in
-about 4 ms in C++, and in about 20 ms even in Python.
+Jet is a small, typed expression language that lives inside JSON. Write a rule
+once, send it to any app, and get the same answer in the browser, on a server,
+on a phone and on a microcontroller. There is no compile step, and it's
+[blazingly fast](#performance).
 
 ```json
 {
@@ -46,46 +35,45 @@ about 4 ms in C++, and in about 20 ms even in Python.
 }
 ```
 
+Two items at 120 and one at 45.5, sent to Denmark, give `{ "fee": 39, "total": 285.5 }`.
+[Change the rule and see what happens](https://hansbinderup.github.io/jet/).
+
+<a href="#tested-the-same-everywhere">
+  <picture>
+    <source media="(max-width: 600px)" srcset="https://hansbinderup.github.io/jet/stats/card-narrow.svg">
+    <img src="https://hansbinderup.github.io/jet/stats/card.svg" alt="Jet in numbers: runtimes, conformance tests, line coverage and inputs fuzzed" width="100%">
+  </picture>
+</a>
+
 ## Why Jet
 
-- **Reads like code, not like a syntax tree.** `total >= 500` instead of `{">=": [{"var": "total"}, 500]}`.
-- **Caught at upload, not in the field.** Rules are type-checked when they load, so a typo fails right away with `steps.total, column 12: unknown name 'qty'`.
-- **Runs everywhere.** From the browser and the cloud down to an ESP32 or a Cortex-M with [micro-jet](#micro-jet-jet-on-microcontrollers).
-- **The same answer everywhere.** Every runtime passes one shared conformance suite.
-- **One file per language.** No dependencies, apart from nlohmann/json for C++ and serde_json for Rust.
-- **Editor friendly.** `validate()` returns every problem at once, with line, column and a "did you mean" hint.
-- **Extensible.** Register your own functions (regex, lookups, HTTP data) with a typed signature.
-- **Load once, evaluate many.** Load a rule when it arrives and evaluate it in microseconds on every call. See [how Jet runs](docs/guide/how-jet-runs.md) and the [use cases](docs/guide/use-cases.md).
+- **Reads like code.** `total >= 500` means what it says, and named steps keep long rules easy to follow.
+- **Mistakes are caught at upload, not in the field.** Rules are type-checked when they load: `steps.total, column 12: unknown name 'qty'`.
+- **Made for editors.** `validate()` returns every problem at once, with its line, column and a "did you mean" hint.
+- **Yours to extend.** Register your own functions, such as lookups or HTTP data, with a typed signature.
+- **Small to add.** One file per language, with no dependencies apart from nlohmann/json for C++ and serde_json for Rust.
 
 ## Install
 
-| Language | Package | Install | Guide |
-|---|---|---|---|
-| ![C++](https://img.shields.io/badge/C%2B%2B17-00599C?logo=cplusplus&logoColor=white) | [jet-cpp](https://github.com/hansbinderup/jet/releases/latest) | CMake package `jet::jet` (FetchContent, `find_package`, vcpkg) | [C++ guide](docs/languages/cpp.md) |
-| ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?logo=javascript&logoColor=black) | [@jet-lang/runtime](https://www.npmjs.com/package/@jet-lang/runtime) | `npm install @jet-lang/runtime` | [JavaScript guide](docs/languages/javascript.md) |
-| ![Python](https://img.shields.io/badge/Python%203.10%2B-3776AB?logo=python&logoColor=white) | [jet-lang-runtime](https://pypi.org/project/jet-lang-runtime/) | `pip install jet-lang-runtime` | [Python guide](docs/languages/python.md) |
-| ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
-| ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
-| ![Kotlin](https://img.shields.io/badge/Kotlin%20%7C%20Android%205%2B-7F52FF?logo=kotlin&logoColor=white) | [jet-lang-runtime](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime) | `implementation("io.github.hansbinderup:jet-lang-runtime:<version>")` | [Kotlin guide](docs/languages/kotlin.md) |
-| ![Swift](https://img.shields.io/badge/Swift%20%7C%20iOS%2013%2B-F05138?logo=swift&logoColor=white) | [Jet](Package.swift) | `.package(url: "https://github.com/hansbinderup/jet", from: "<version>")` | [Swift guide](docs/languages/swift.md) |
-| ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
-| ![Command line](https://img.shields.io/badge/Command%20line-334155?logo=gnubash&logoColor=white) | [jet-cli](tools/jet-cli) | checks rules and compiles them for micro-jet: `cargo install --git https://github.com/hansbinderup/jet jet-cli`, or `nix run github:hansbinderup/jet` | [jet-cli guide](docs/tools/jet-cli.md) |
+| Language | Install | Package | Downloads |
+|---|---|---|---:|
+| [JavaScript](docs/languages/javascript.md) | `npm install @jet-lang/runtime` | [npm](https://www.npmjs.com/package/@jet-lang/runtime) | [![npm downloads](https://img.shields.io/npm/d18m/@jet-lang/runtime?label=&style=flat-square&color=334155)](https://www.npmjs.com/package/@jet-lang/runtime) |
+| [Python](docs/languages/python.md) 3.10+ | `pip install jet-lang-runtime` | [PyPI](https://pypi.org/project/jet-lang-runtime/) | [![PyPI downloads](https://img.shields.io/pepy/dt/jet-lang-runtime?label=&style=flat-square&color=334155)](https://pypi.org/project/jet-lang-runtime/) |
+| [.NET](docs/languages/csharp.md) 8+ | `dotnet add package JetLang.Runtime` | [NuGet](https://www.nuget.org/packages/JetLang.Runtime) | [![NuGet downloads](https://img.shields.io/nuget/dt/JetLang.Runtime?label=&style=flat-square&color=334155)](https://www.nuget.org/packages/JetLang.Runtime) |
+| [Rust](docs/languages/rust.md) 1.70+ | `cargo add jet-lang-runtime` | [crates.io](https://crates.io/crates/jet-lang-runtime) | [![crates.io downloads](https://img.shields.io/crates/d/jet-lang-runtime?label=&style=flat-square&color=334155)](https://crates.io/crates/jet-lang-runtime) |
+| [Kotlin and Java](docs/languages/kotlin.md), Android 5+ | `io.github.hansbinderup:jet-lang-runtime` | [Maven Central](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime) | |
+| [Swift](docs/languages/swift.md), iOS 13+ | `https://github.com/hansbinderup/jet` | [Swift package](Package.swift) | |
+| [C++17](docs/languages/cpp.md) | CMake `jet::jet`, or vcpkg | [Release](https://github.com/hansbinderup/jet/releases/latest) | |
+| [C99](docs/languages/micro.md), microcontrollers | Zephyr module, CMake `microjet::microjet`, or one header | [Release](https://github.com/hansbinderup/jet/releases/latest) | |
 
-Downloads:
-[![npm](https://img.shields.io/npm/d18m/@jet-lang/runtime?label=npm&color=334155)](https://www.npmjs.com/package/@jet-lang/runtime)
-[![PyPI](https://img.shields.io/pepy/dt/jet-lang-runtime?label=PyPI&color=334155)](https://pypi.org/project/jet-lang-runtime/)
-[![NuGet](https://img.shields.io/nuget/dt/JetLang.Runtime?label=NuGet&color=334155)](https://www.nuget.org/packages/JetLang.Runtime)
-[![crates.io](https://img.shields.io/crates/d/jet-lang-runtime?label=crates.io&color=334155)](https://crates.io/crates/jet-lang-runtime)
-[![GitHub releases](https://img.shields.io/github/downloads/hansbinderup/jet/total?label=GitHub%20releases&color=334155)](https://github.com/hansbinderup/jet/releases)
+Files from the GitHub releases, C++ and C included, have been downloaded
+[![GitHub release downloads](https://img.shields.io/github/downloads/hansbinderup/jet/total?label=&style=flat-square&color=334155)](https://github.com/hansbinderup/jet/releases) times.
+Maven Central and Swift packages have no public count.
 
-## Using it in your app
-
-Load a rule once, then evaluate it as often as you like. The
-[docs](https://hansbinderup.github.io/jet/#docs/how-jet-runs) explain how an
-app loads, caches and evaluates rules, and
-[Use in your app](https://hansbinderup.github.io/jet/#use) has complete
-programs for every language. Each language guide covers errors, validation,
-your own functions and how types map to JSON.
+Then load a rule once, and evaluate it as often as you like.
+[Use in your app](https://hansbinderup.github.io/jet/#use) has complete programs for every language,
+[How Jet runs](docs/guide/how-jet-runs.md) covers loading and caching, and
+[Use cases](docs/guide/use-cases.md) shows where Jet fits.
 
 ## What's in the language
 
@@ -104,16 +92,6 @@ your own functions and how types map to JSON.
 
 Every function works both ways: `max(a, b)` or `a.max(b)`. Steps can refer to
 each other in any order. The [language reference](SPEC.md) has the details.
-
-## Tested the same everywhere
-
-Every runtime has to pass the same [conformance cases](conformance/cases), and
-the coverage badge at the top is how much of the runtimes' code those tests run.
-Each runtime is also [fuzzed](fuzz/README.md) with random rules and inputs on
-every pull request, and for hours at a time in longer runs; the badge adds up
-every input so far. The numbers per runtime:
-[coverage](https://hansbinderup.github.io/jet/stats/coverage.json),
-[fuzzing](https://hansbinderup.github.io/jet/stats/fuzz.json).
 
 ## Performance
 
@@ -166,12 +144,20 @@ Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24. Fast
 To measure on your own machine, or to compare two commits, see
 [bench/README.md](bench/README.md).
 
+## Tested the same everywhere
+
+Every runtime has to pass the same [conformance cases](conformance/cases), and
+is [fuzzed](fuzz/README.md) with random rules and inputs on every pull request
+and for hours at a time in longer runs. The numbers at the top are updated with
+every change to main; here they are per runtime:
+[coverage](https://hansbinderup.github.io/jet/stats/coverage.json) and
+[fuzzing](https://hansbinderup.github.io/jet/stats/fuzz.json).
+
 ## micro-jet: Jet on microcontrollers
 
 micro-jet runs the same `.jet.json` rules on devices such as the ESP32 and
-Cortex-M chips, and gives the same answers: it passes the shared conformance
-suite. It is a separate runtime because firmware needs different things from
-a server.
+Cortex-M chips, and gives the same answers. It is a separate runtime because
+firmware needs different things from a server.
 
 | | Jet runtimes | micro-jet |
 |---|---|---|
@@ -185,68 +171,16 @@ a server.
 A rule that needs something a build leaves out fails to load with the code
 `unsupported`, so a device never runs a rule differently from the server.
 
-```c
-#include <microjet/microjet.h>
-
-static unsigned char buf[4096];   // the program, and room to load and run it
-microjet_program prog;
-microjet_problem problem;
-if (microjet_load_json(&prog, text, len, buf, sizeof buf, &problem) != MICROJET_OK) { /* keep the old rule */ }
-
-microjet_run run;
-microjet_begin(&run, &prog);
-microjet_set_double(&run, microjet_input_index(&prog, "temp"), 21.5);
-if (microjet_eval(&run) == MICROJET_OK) {
-    int64_t fan;
-    microjet_get_int(&run, microjet_output_index(&prog, "fan"), &fan);
-}
-```
-
-A rule reaches the device in one of two ways. The device can take the JSON as
-it is and check it itself, or the rule can be compiled ahead of time to
-[bytecode](docs/languages/bytecode.md), with [`jet-cli`](#command-line-jet-cli),
-`to_bytecode` in any runtime or [in your browser](https://hansbinderup.github.io/jet/#micro/bytecode).
+A device can load the JSON as it is, or [bytecode](docs/languages/bytecode.md)
+compiled ahead of time with [`jet-cli`](#command-line-jet-cli), `to_bytecode` in
+any runtime or [in your browser](https://hansbinderup.github.io/jet/#micro/bytecode).
 Bytecode loads 4 to 10 times faster, in a build that needs half the flash.
 
 <img src="docs/assets/micro-bytecode.svg" alt="Two ways onto the device: send the rule's JSON as it is, and micro-jet parses and type checks it on the device; or compile it ahead of time with jet-cli, to_bytecode or in the browser, and the device only loads and evaluates it, in half the flash." width="100%">
 
-Install it as a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), as the CMake
-package `microjet::microjet`, or copy `microjet.h`. The
-[micro-jet guide](docs/languages/micro.md) covers memory, features, host
-functions and the C++ layer.
-
-### Flash
-
-A device can load rules as JSON, as [bytecode](docs/languages/bytecode.md)
-compiled ahead of time with `jet-cli`, or both. Its own code at `-Os`,
-measured in CI by [`scripts/micro-size.sh`](scripts/micro-size.sh). It has no
-static data: all the RAM it uses is the buffers you pass in.
-
-**Loads JSON.** The device takes the rule exactly as the server keeps it, and
-checks it itself: a bad rule fails with its path, line and column. Nothing
-needs compiling, and any Jet version the build supports loads.
-
-| Target | Full | Numeric | Minimal | Minimal without error strings |
-|---|---:|---:|---:|---:|
-| Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
-| Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
-| RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
-
-**Loads bytecode.** The parser and type checker stay on the server, so the
-build is half the size, a rule loads 4 to 10 times faster, and loading needs
-less than half the memory. The rule is checked when it's compiled, and has to
-be compiled for the micro-jet release the device runs. A checksum catches
-bytecode damaged on the way; a device that takes bytecode from a source it
-doesn't trust can also verify it as it loads, for about 5 KB more.
-
-| Target | Full | Numeric | Minimal | Minimal without error strings |
-|---|---:|---:|---:|---:|
-| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
-| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
-| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
-
-A build that loads both costs about 7 KB more than JSON alone. The full preset
-loads both by default; the others load JSON.
+The [micro-jet guide](docs/languages/micro.md) covers installing, memory and
+host functions, and has the [flash size](docs/languages/micro.md#size) of every
+preset on each target.
 
 ### micro-jet performance
 
@@ -298,12 +232,6 @@ jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
 
 The [jet-cli guide](docs/tools/jet-cli.md) has every command, the target file
 and a CI step.
-
-## Try it in your browser
-
-The **[Jet sandbox](https://hansbinderup.github.io/jet/)** runs Jet in your
-browser. Pick an example, edit the rule or its inputs, and the outputs update
-as you type.
 
 ## Writing rules with AI
 
