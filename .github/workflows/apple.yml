@@ -1,0 +1,47 @@
+name: Apple
+
+# The Swift runtime on macOS and in an iOS simulator. Mac runners are few and slow to get, and
+# the swift job in ci.yml runs the same suite on Linux for every pull request, so this only runs
+# when the Swift code changes. A change to the spec, the generator or langs/swift changes the
+# generated files in packages/swift too. version.txt is there for the release pull request, so
+# every release is tested.
+on:
+  pull_request:
+    paths:
+      - packages/swift/**
+      - conformance/swift/**
+      - Package.swift
+      - version.txt
+      - .github/workflows/apple.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The suite on macOS
+        run: swift run --package-path conformance/swift
+      - name: The suite in an iOS simulator
+        run: |
+          swift build --package-path conformance/swift --scratch-path build/swift-ios \
+            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" --triple arm64-apple-ios16.0-simulator
+          device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[]][0].udid')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device"
+          xcrun simctl spawn "$device" "$PWD/build/swift-ios/arm64-apple-ios-simulator/debug/run-swift" --root "$PWD"
+      - name: Compile for the oldest version of every platform
+        run: |
+          check() { echo "$2" && xcrun --sdk "$1" swiftc -target "$2" -typecheck -warnings-as-errors packages/swift/Sources/Jet/*.swift; }
+          check iphoneos arm64-apple-ios13.0
+          check macosx x86_64-apple-macos10.15
+          check appletvos arm64-apple-tvos13.0
+          check watchos arm64_32-apple-watchos6.0
+          check xros arm64-apple-xros1.0
