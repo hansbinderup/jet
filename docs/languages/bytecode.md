@@ -2,7 +2,7 @@
 
 A device running [micro-jet](micro.md) can load a rule as **bytecode**: the
 rule already checked and compiled on a server or in your build, so the device
-skips the parser and the type checker. It loads 50 to 150 times faster in
+skips the parser and the type checker. It loads 4 to 10 times faster in
 less than half the memory, and a build that loads only bytecode
 (`MICROJET_LOAD_JSON=0`) takes less than half the flash (see
 [Size](micro.md#size)). Evaluating is the same either way, and so are the
