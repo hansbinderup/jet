@@ -65,7 +65,7 @@ const micro = {
           a CMake package with one target, <code>microjet::microjet</code>, or, as in ESP-IDF, <code>microjet.h</code>
           (and <code>microjet.hpp</code> for C++) copied into a component.</p>
         <div class="use-stack">
-          ${[["zephyr", "Zephyr: west.yml and prj.conf"], ["cmake", "CMakeLists.txt"], ["espidf", "ESP-IDF: components/microjet/CMakeLists.txt"]].map(([k, file]) => `
+          ${[["zephyr", "Zephyr: west.yml and prj.conf"], ["cmake", "CMakeLists.txt"], ["espidf", "ESP-IDF: components/microjet/CMakeLists.txt"], ["jetcli", "jet-cli: compile rules to bytecode on your computer"]].map(([k, file]) => `
           <div class="snippet">
             <div class="snippet-head"><span class="file">${esc(file)}</span>
               <button type="button" class="btn btn-ghost btn-xs" data-copy-install="${k}">${icon("copy")}Copy</button></div>

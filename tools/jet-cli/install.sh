@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs jet-cli on Linux or macOS from a Jet release:
 #
-#   curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh -s 0.8.0
+#   curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh
+#   curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 0.8.0
 #
 # The argument is the release to install [default: the latest].
 #

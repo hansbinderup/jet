@@ -33,24 +33,24 @@ build script as it is.
 On Linux and macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh
+curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1 | iex
+irm https://hansbinderup.github.io/jet/install.ps1 | iex
 ```
 
 That installs the latest release; run it again to update. For another release,
 add its version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh -s 0.8.0
+curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 0.8.0
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1))) 0.8.0
+& ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 0.8.0
 ```
 
 `jet-cli` goes to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\jet-cli` on

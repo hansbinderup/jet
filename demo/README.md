@@ -111,7 +111,8 @@ newest release to `latest/`. The root page forwards to `latest/` (or `dev/`
 before the first such release) and keeps the `#hash`, so older links such as
 `https://hansbinderup.github.io/jet/#shipping-fee` still work. The version
 picker reads `versions.json` and opens the same page in another version; older
-versions and `dev` show a banner that points to the latest release.
+versions and `dev` show a banner that points to the latest release. The root
+also has `jet-cli`'s install scripts, `install.sh` and `install.ps1`, from `main`.
 
 To try it locally: `python3 demo/build_site.py --out /tmp/site/jet`, then
 `python3 -m http.server -d /tmp/site` and open http://localhost:8000/jet/.

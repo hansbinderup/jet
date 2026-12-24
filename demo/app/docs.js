@@ -5,7 +5,7 @@
 const CODE_LANGS = { js: "js", javascript: "js", mjs: "js", ts: "js", typescript: "js", python: "python", py: "python",
   cpp: "cpp", "c++": "cpp", cmake: "sh", csharp: "csharp", cs: "csharp", rust: "rust", rs: "rust", kotlin: "kotlin", swift: "swift", sh: "sh", bash: "sh", shell: "sh", console: "sh" };
 const LANG_LABELS = { json: "JSON", js: "JavaScript", javascript: "JavaScript", ts: "TypeScript", python: "Python", py: "Python",
-  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", kotlin: "Kotlin", swift: "Swift", java: "Java", sh: "Shell", bash: "Shell", shell: "Shell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML", pseudo: "Pseudo code" };
+  cpp: "C++", csharp: "C#", cs: "C#", rust: "Rust", rs: "Rust", kotlin: "Kotlin", swift: "Swift", java: "Java", sh: "Shell", bash: "Shell", shell: "Shell", powershell: "PowerShell", cmake: "CMake", ebnf: "Grammar", xml: "XML", toml: "TOML", yaml: "YAML", pseudo: "Pseudo code" };
 
 /** Shell and similar: comments only. */
 function highlightShell(src) {
@@ -150,6 +150,7 @@ const docs = {
           <a class="btn" href="#sandbox">${icon("flask")}Open the sandbox</a>
           <a class="btn" href="#use">${icon("code")}Use in your app</a>
           <a class="btn" href="#micro">${icon("chip")}On a microcontroller</a>
+          <a class="btn" href="#docs/jet-cli">${icon("terminal")}On the command line</a>
         </div>
       </div>` : `
       <p class="crumbs">${esc(page.section)}</p>

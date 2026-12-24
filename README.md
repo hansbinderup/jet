@@ -226,7 +226,7 @@ It has the same version as the runtimes. Install the latest release on Linux or 
 Windows, see [Install](docs/tools/jet-cli.md#install)):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh
+curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh
 
 jet-cli run shipping.jet.json in.json  # one rule: prints its outputs
 jet-cli test                           # every rule, against its saved examples

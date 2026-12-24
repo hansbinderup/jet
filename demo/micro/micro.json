@@ -25,7 +25,8 @@
       "target_link_libraries(app PRIVATE microjet::microjet)"
     ],
     "jetcli": [
-      "# jet-cli for Linux, macOS and Windows: https://github.com/hansbinderup/jet/releases/latest"
+      "curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh   # Linux and macOS",
+      "irm https://hansbinderup.github.io/jet/install.ps1 | iex         # Windows, in PowerShell"
     ],
     "espidf": [
       "# components/microjet/: microjet.h and microjet.hpp from the release, and microjet.c:",
