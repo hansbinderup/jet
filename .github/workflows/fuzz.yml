@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lang: [cpp, c-micro, c-micro-bytecode, js, python, csharp, rust]
+        lang: [cpp, c-micro, c-micro-bytecode, js, python, csharp, rust, kotlin]
     runs-on: ubuntu-latest
     # A manual run may fuzz for hours, so it gets the 6 hour maximum of a hosted runner. The fuzzer
     # stops itself after the given seconds; this only catches a job that hangs.
@@ -48,6 +48,16 @@ jobs:
         run: |
           rustup toolchain install nightly --profile minimal
           cargo install cargo-fuzz --locked
+
+      - if: matrix.lang == 'kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - if: matrix.lang == 'kotlin'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
 
       # Each run starts from the corpus the last run grew, so coverage builds up over time. The
       # corpus is saved even when the run finds a crash or is cancelled, so a long run isn't lost.

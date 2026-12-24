@@ -14,7 +14,7 @@ on:
         default: main
       runtimes:
         description: Runtimes to run
-        default: cpp js python rust csharp micro
+        default: cpp js python rust csharp kotlin micro
       filter:
         description: Only cases whose file name contains this
         default: ""
@@ -42,14 +42,21 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
       # Rust (stable), CMake and a C++ compiler come with the runner.
 
       - name: Generate the runtimes (this branch, and the one to compare with)
         run: |
-          python3 generator/generate.py cpp js python rust csharp c-micro
+          python3 generator/generate.py cpp js python rust csharp kotlin c-micro
           if [ -n "$BASE" ]; then
             git worktree add --detach build/base "origin/$BASE" 2>/dev/null || git worktree add --detach build/base "$BASE"
-            python3 build/base/generator/generate.py cpp js python rust csharp c-micro --out "$PWD/build/base-dist"
+            python3 build/base/generator/generate.py cpp js python rust csharp kotlin c-micro --out "$PWD/build/base-dist"
           fi
 
       # Fails if a case uses something the other branch doesn't have; then there is nothing to compare.
