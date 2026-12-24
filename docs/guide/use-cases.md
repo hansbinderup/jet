@@ -95,8 +95,8 @@ See also the [tiered discount](https://hansbinderup.github.io/jet/#tiered-discou
 A shop shows the shipping fee while the customer fills the cart, and the
 server charges it at checkout. A form shows which fields are wrong before it
 is sent, and the server checks them again. With Jet both sides run the same
-rule: JavaScript in the browser for the preview, and C++, .NET, Python or Rust
-on the server for the answer that counts.
+rule: JavaScript in the browser or Kotlin in the Android app for the preview,
+and C++, .NET, Python, Rust or Kotlin on the server for the answer that counts.
 
 **Flow:** one rule → the browser evaluates it as the user types → the server
 evaluates it again on submit.
