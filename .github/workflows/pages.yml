@@ -4,9 +4,9 @@
 # site, latest/ is the newest release, and the root sends visitors there. The version
 # picker on the page reads versions.json. See demo/build_site.py.
 #
-# stats/ has the coverage and fuzzing numbers behind the README's badges, brought up to date on
+# stats/ has the coverage and fuzzing numbers and the README's statistics card, brought up to date on
 # every build: scripts/coverage.py measures main, and scripts/fuzz-totals.py adds the Fuzz runs
-# since the last build to the totals already on the site.
+# since the last build to the totals already on the site, and scripts/stats-card.py draws the card.
 #
 # It runs after the Release workflow (which runs on every push to main), so a new release
 # tag already exists when the site is built.
@@ -64,7 +64,9 @@ jobs:
         run: |
           set -o pipefail
           python3 scripts/fuzz-totals.py --previous https://hansbinderup.github.io/jet/stats/fuzz.json \
-            --out _site/stats/fuzz.json --badge _site/stats/fuzz-badge.json | tee -a "$GITHUB_STEP_SUMMARY"
+            --out _site/stats/fuzz.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Draw the README's statistics card
+        run: python3 scripts/stats-card.py --coverage _site/stats/coverage.json --fuzz _site/stats/fuzz.json --out _site/stats
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

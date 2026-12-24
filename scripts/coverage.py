@@ -3,9 +3,7 @@
 
     python3 scripts/coverage.py                      # every runtime
     python3 scripts/coverage.py cpp js               # only these
-    python3 scripts/coverage.py --out coverage.json --badge badge.json
-
---out writes the numbers as JSON, --badge writes the total for https://shields.io/badges/endpoint-badge.
+    python3 scripts/coverage.py --out coverage.json  # and write the numbers as JSON
 
 Each runtime is generated, built with its language's own coverage tool and run through
 conformance/cases, including compiling the rules to bytecode. micro-jet runs all of its tests
@@ -170,7 +168,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("runtimes", nargs="*", metavar="runtime", help=f"any of {', '.join(RUNTIMES)} (default: all)")
     ap.add_argument("--out", type=Path, help="write the numbers here as JSON")
-    ap.add_argument("--badge", type=Path, help="write a shields.io endpoint badge here")
     a = ap.parse_args()
     langs = a.runtimes or list(RUNTIMES)
     if unknown := set(langs) - set(RUNTIMES):
@@ -185,11 +182,9 @@ def main():
     for lang, r in results.items():
         print(f"| {RUNTIMES[lang][0]} | {r['covered']:,} | {r['lines']:,} | {percent(r)} |")
     print(f"| **All** | {total['covered']:,} | {total['lines']:,} | **{percent(total)}** |")
-    badge = {"schemaVersion": 1, "label": "coverage", "message": percent(total), "color": "22c55e"}
-    for path, data in ((a.out, {"total": total, "runtimes": results}), (a.badge, badge)):
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2) + "\n")
+    if a.out:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps({"total": total, "runtimes": results}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

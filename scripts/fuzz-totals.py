@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Adds up how much CI has fuzzed the runtimes: inputs run and time spent, per runtime.
 
-    python3 scripts/fuzz-totals.py --previous fuzz.json --out fuzz.json --badge badge.json
+    python3 scripts/fuzz-totals.py --previous fuzz.json --out fuzz.json
 
---badge writes the total for https://shields.io/badges/endpoint-badge. Reads libFuzzer's closing lines from the logs of every run of the Fuzz workflow, with the gh CLI
+Reads libFuzzer's closing lines from the logs of every run of the Fuzz workflow, with the gh CLI
 (GH_TOKEN with actions: read). GitHub deletes logs after 90 days, so the totals carry on from the
 previous ones: --previous is a file or URL written by an earlier call, and only newer runs are
 added. If it doesn't exist yet, counting starts from the oldest run that still has logs.
@@ -92,18 +92,10 @@ def count(run):
     return out
 
 
-def short(n):
-    for unit, size in (("B", 10**9), ("M", 10**6), ("k", 10**3)):
-        if n >= size:
-            return f"{n / size:.1f}{unit}" if n < 10 * size else f"{n // size}{unit}"
-    return str(n)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--previous", help="file or https URL with the totals so far")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--badge", type=Path, help="write a shields.io endpoint badge here")
     a = ap.parse_args()
 
     totals = previous_totals(a.previous)
@@ -123,11 +115,8 @@ def main():
     print("| Runtime | Inputs | Hours |\n|---|---:|---:|")
     for runtime, t in [*totals["runtimes"].items(), ("**All**", totals["total"])]:
         print(f"| {runtime} | {t['inputs']:,} | {t['seconds'] / 3600:,.1f} |")
-    badge = {"schemaVersion": 1, "label": "fuzzed", "message": f"{short(totals['total']['inputs'])} inputs", "color": "22c55e"}
-    for path, data in ((a.out, totals), (a.badge, badge)):
-        if path:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, indent=2) + "\n")
+    a.out.parent.mkdir(parents=True, exist_ok=True)
+    a.out.write_text(json.dumps(totals, indent=2) + "\n")
 
 
 if __name__ == "__main__":

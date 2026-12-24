@@ -2,7 +2,7 @@ name: Coverage
 
 # Line coverage of every runtime under its own test suite; see scripts/coverage.py. On pull
 # requests the table is in the job summary. The Pages workflow calls this for main and publishes
-# the numbers, which the README's coverage badge shows.
+# the numbers, which the README's statistics card shows.
 on:
   pull_request:
   workflow_call:
@@ -41,7 +41,7 @@ jobs:
       - name: Measure every runtime
         run: |
           set -o pipefail
-          python3 scripts/coverage.py --out stats/coverage.json --badge stats/coverage-badge.json | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 scripts/coverage.py --out stats/coverage.json | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: coverage
