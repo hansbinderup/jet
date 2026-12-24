@@ -6,6 +6,16 @@
   "extra_outputs": { "swift/JetBytecode.swift": "JetBytecode.swift.in" },
   "comment": "//",
   "formats": {
+    "bytecode": {
+      "header": "private let {camel} = {value}",
+      "types": "static let {camel} = MicroType({value})",
+      "layout": "static let {camel} = {value}",
+      "instructions": "case `{camel}` = {value}",
+      "loops": ".{id}: {value},",
+      "orders": "static let {camel} = {value}",
+      "moves": "static let {camel} = {value}",
+      "features": "static let {camel} = {value}"
+    },
     "binary": "        {token}: BinaryOp(prec: {prec}, nonassoc: {nonassoc}),",
     "unary": "{token}",
     "method": "{name}",

@@ -12,6 +12,16 @@
     "?": "\\?"
   },
   "formats": {
+    "bytecode": {
+      "header": "#define MICROJET_BYTECODE_{ID} {value}",
+      "types": "MICROJET_TYPE_{ID} = {value},",
+      "layout": "#define MICROJET__{ID} {value}",
+      "instructions": "MICROJET__I_{ID} = {value},",
+      "loops": "MICROJET__IT_{ID} = {value},",
+      "orders": "MICROJET__ORDER_{ID} = {value},",
+      "moves": "MICROJET__MOVE_{ID} = {value},",
+      "features": "#define MICROJET__F_{ID} {value}"
+    },
     "binary": "    {{{token}, {prec}, {nonassoc}}},",
     "unary": "{token}",
     "method": "{name}",
@@ -28,17 +38,11 @@
     "thunk": "{expr}",
     "op_feature": "    {mask}",
     "op_type": "    {{{p0}, {p1}, {p2}, {ret}}}",
+    "feature_macro": "MICROJET_{ID}",
+    "feature_bit": "MICROJET__F_{ID}",
     "feature_if": "#if {cond}",
     "feature_endif": "#endif"
   },
-  "features": [
-    {"macro": "MICROJET_DOUBLES", "bit": "MICROJET__F_DOUBLES", "sig": ["double"]},
-    {"macro": "MICROJET_STRINGS", "bit": "MICROJET__F_STRINGS", "sig": ["string"]},
-    {"macro": "MICROJET_LISTS", "bit": "MICROJET__F_LISTS", "sig": ["list", "fn"]},
-    {"macro": "MICROJET_DATES", "bit": "MICROJET__F_DATES",
-     "ops": ["year", "month", "day", "hour", "minute", "second", "weekday", "add_days", "add_months", "days_between",
-             "time_of_string", "date_of_time", "datetime_of_time"]}
-  ],
   "extract": {
     "bool": "{v}.b",
     "int": "{v}.i",

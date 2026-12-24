@@ -87,20 +87,28 @@ public static class JetBytecode
     };
     const uint MicroOpsHash = @@MICRO_OPS_HASH@@;
 
-    const byte Format = 1;
-    const uint List1 = 0x10000, NoType = 0xFFFFFFFF, FirstRecord = 5;
-    const uint TBool = 1, TInt = 2, TDouble = 3, TString = 4;
+    // The numbers in bytecode, from spec/bytecode.json.
+    @@BYTECODE:header@@
+    // Types: these, the records from FirstRecord, and List1 more for each list around one.
+    @@BYTECODE:types@@
+    @@BYTECODE:layout@@
+    @@BYTECODE:no_type@@
     // Instructions: one byte, then operands.
-    const byte RET = 0, TRUE = 1, FALSE = 2, CONST_I = 3, CONST_D = 4, LOAD = 5, STORE = 6, JUMP = 7, JUMP_IF_FALSE = 8,
-        AND = 9, OR = 10, TO_DOUBLE = 11, CALL = 12, NOP = 13, FIELD = 14, FIELD_REF = 15, LIST = 16, ITER_BEGIN = 17,
-        ITER_NEXT = 18, ITER_STEP = 19, ITER_END = 20, CONST_S = 21, HOST = 22, STORE_FREE = 23, STORE_MOVE = 24;
-    const byte OrderDouble = 0, OrderInt = 1, OrderString = 2, MoveString = 0, MoveList = 1;
+    @@BYTECODE:instructions@@
+    // Sort orders and STORE_MOVE kinds.
+    @@BYTECODE:orders@@
+    @@BYTECODE:moves@@
+    // ITER_* kinds.
     static readonly Dictionary<Op, int> IterKinds = new()
     {
-        [Op.map] = 0, [Op.filter] = 1, [Op.all] = 2, [Op.any] = 3, [Op.count] = 4, [Op.sort_by] = 5,
+        @@BYTECODE:loops@@
     };
-    // The target's features, as MicroOps' masks number them.
-    static readonly (string Name, string Flag)[] Features = { ("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES") };
+    // The target's features, as bits in MicroOps' masks.
+    @@BYTECODE:features@@
+    static readonly (string Name, int Bit)[] Features =
+    {
+        @@BYTECODE:features.table@@
+    };
 
     /// <summary>FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash.</summary>
     static ulong SourceHash(string text)
@@ -128,14 +136,14 @@ public static class JetBytecode
 
     /// <summary>The features a value of type <paramref name="t"/> needs, as a mask.</summary>
     static int TypeNeeds(uint t) =>
-        t == NoType ? 0 : (Base(t) == TDouble ? 1 : 0) | (Base(t) == TString ? 2 : 0) | (Depth(t) > 0 ? 4 : 0);
+        t == NoType ? 0 : (Base(t) == TDouble ? FDoubles : 0) | (Base(t) == TString ? FStrings : 0) | (Depth(t) > 0 ? FLists : 0);
 
     /// <summary>Throws naming the first feature in <paramref name="needs"/> the target leaves out.</summary>
     static void Need(int have, int needs)
     {
-        for (int k = 0; k < Features.Length; k++)
-            if ((needs & ~have & (1 << k)) != 0)
-                throw new UnsupportedException($"the target has no {Features[k].Name} (MICROJET_{Features[k].Flag}), which this rule needs");
+        foreach (var (name, bit) in Features)
+            if ((needs & ~have & bit) != 0)
+                throw new UnsupportedException($"the target has no {name} (MICROJET_{name.ToUpperInvariant()}), which this rule needs");
     }
 
     sealed class Rec
@@ -448,7 +456,7 @@ public static class JetBytecode
     static byte[] Write(Loaded program, IReadOnlyDictionary<string, JetFunction> functions, JetTarget target, ulong hash)
     {
         var types = Layout(program.Records);
-        int have = (target.Doubles ? 1 : 0) | (target.Strings ? 2 : 0) | (target.Lists ? 4 : 0) | (target.Dates ? 8 : 0);
+        int have = (target.Doubles ? FDoubles : 0) | (target.Strings ? FStrings : 0) | (target.Lists ? FLists : 0) | (target.Dates ? FDates : 0);
         foreach (var r in types.Recs)
             foreach (var (_, t) in r.Fields) Need(have, TypeNeeds(t));
         int nInputs = program.Inputs.Count, nSteps = program.Steps.Count;

@@ -1,0 +1,70 @@
+{
+  "$comment": "The numbers in micro-jet bytecode (SPEC.md, Bytecode). micro-jet and every compiler get their constants from here (@@BYTECODE:group@@ in a template), so they can't disagree. A changed or reused number breaks the bytecode already out there: add new ones at the end, and raise \"format\" when old bytecode must be refused. The generator checks that the instruction table in SPEC.md says the same.",
+  "header": {
+    "format": 1
+  },
+  "types": {
+    "bool": 1,
+    "int": 2,
+    "double": 3,
+    "string": 4
+  },
+  "layout": {
+    "first_record": 5,
+    "list1": "0x10000"
+  },
+  "no_type": {
+    "no_type": "0xFFFFFFFF"
+  },
+  "instructions": {
+    "ret": 0,
+    "true": 1,
+    "false": 2,
+    "const_i": 3,
+    "const_d": 4,
+    "load": 5,
+    "store": 6,
+    "jump": 7,
+    "jump_if_false": 8,
+    "and": 9,
+    "or": 10,
+    "to_double": 11,
+    "call": 12,
+    "nop": 13,
+    "field": 14,
+    "field_ref": 15,
+    "list": 16,
+    "iter_begin": 17,
+    "iter_next": 18,
+    "iter_step": 19,
+    "iter_end": 20,
+    "const_s": 21,
+    "host": 22,
+    "store_free": 23,
+    "store_move": 24
+  },
+  "loops": {
+    "map": 0,
+    "filter": 1,
+    "all": 2,
+    "any": 3,
+    "count": 4,
+    "sort_by": 5
+  },
+  "orders": {
+    "double": 0,
+    "int": 1,
+    "string": 2
+  },
+  "moves": {
+    "string": 0,
+    "list": 1
+  },
+  "features": {
+    "doubles": {"bit": 1, "types": ["double"]},
+    "strings": {"bit": 2, "types": ["string"]},
+    "lists": {"bit": 4, "types": ["list", "fn"]},
+    "dates": {"bit": 8, "ops": ["year", "month", "day", "hour", "minute", "second", "weekday", "add_days", "add_months",
+                                "days_between", "time_of_string", "date_of_time", "datetime_of_time"]}
+  }
+}

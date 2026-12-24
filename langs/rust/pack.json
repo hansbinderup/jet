@@ -5,6 +5,18 @@
   "output": "rust/jet.rs",
   "comment": "//",
   "formats": {
+    "bytecode": {
+      "header": "pub const {ID}: u8 = {value};",
+      "types": "const T_{ID}: u32 = {value};",
+      "layout": "const {ID}: u32 = {value};",
+      "no_type": "const {ID}: u32 = {value};",
+      "instructions": "const I_{ID}: u8 = {value};",
+      "loops": "Op::{id} => {value},",
+      "orders": "const ORDER_{ID}: u8 = {value};",
+      "moves": "const MOVE_{ID}: u8 = {value};",
+      "features": "const F_{ID}: u8 = {value};",
+      "features.table": "(\"{id}\", F_{ID}),"
+    },
     "binary": "    ({token}, {prec}, {nonassoc}),",
     "unary": "{token}",
     "method": "{name}",

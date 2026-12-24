@@ -63,20 +63,28 @@ const unsupported = (message) => new BytecodeError(message);
 
 const OP_NAMES = new Map(Object.entries(Op).map(([name, op]) => [op, name]));
 
+// The numbers in bytecode, from spec/bytecode.json.
 const BC = Object.freeze({
-  FORMAT: 1, LIST1: 0x10000, NO_TYPE: 0xffffffff, FIRST_RECORD: 5,
-  T_BOOL: 1, T_INT: 2, T_DOUBLE: 3, T_STRING: 4,
+  @@BYTECODE:header@@
+  // Types: these, the records from FIRST_RECORD, and LIST1 more for each list around one.
+  @@BYTECODE:types@@
+  @@BYTECODE:layout@@
+  @@BYTECODE:no_type@@
   // Instructions: one byte, then operands.
-  RET: 0, TRUE: 1, FALSE: 2, CONST_I: 3, CONST_D: 4, LOAD: 5, STORE: 6, JUMP: 7, JUMP_IF_FALSE: 8,
-  AND: 9, OR: 10, TO_DOUBLE: 11, CALL: 12, NOP: 13, FIELD: 14, FIELD_REF: 15, LIST: 16,
-  ITER_BEGIN: 17, ITER_NEXT: 18, ITER_STEP: 19, ITER_END: 20, CONST_S: 21, HOST: 22,
-  STORE_FREE: 23, STORE_MOVE: 24,
-  // ITER_* kinds, sort orders and STORE_MOVE kinds.
-  ORDER_DOUBLE: 0, ORDER_INT: 1, ORDER_STRING: 2, MOVE_STRING: 0, MOVE_LIST: 1,
+  @@BYTECODE:instructions@@
+  // Sort orders and STORE_MOVE kinds.
+  @@BYTECODE:orders@@
+  @@BYTECODE:moves@@
+  // The target's features, as bits in MICRO_OPS' masks.
+  @@BYTECODE:features@@
 });
-const ITER_KINDS = new Map([[Op.map, 0], [Op.filter, 1], [Op.all, 2], [Op.any, 3], [Op.count, 4], [Op.sort_by, 5]]);
-// The target's features, as MICRO_OPS' masks number them.
-const FEATURES = [["doubles", "DOUBLES"], ["strings", "STRINGS"], ["lists", "LISTS"], ["dates", "DATES"]];
+// ITER_* kinds.
+const ITER_KINDS = new Map([
+  @@BYTECODE:loops@@
+]);
+const FEATURES = [
+  @@BYTECODE:features.table@@
+];
 const utf8 = (s) => new TextEncoder().encode(s);
 
 /** FNV-1a 64 of the rule's JSON text, as micro-jet's microjet_source_hash. */
@@ -103,13 +111,13 @@ const widens = (from, to) => from !== BC.NO_TYPE && to !== BC.NO_TYPE && baseOf(
 /** The features a value of type `t` needs, as a mask. */
 function typeNeeds(t) {
   if (t === BC.NO_TYPE) return 0;
-  return (baseOf(t) === BC.T_DOUBLE ? 1 : 0) | (baseOf(t) === BC.T_STRING ? 2 : 0) | (depthOf(t) > 0 ? 4 : 0);
+  return (baseOf(t) === BC.T_DOUBLE ? BC.F_DOUBLES : 0) | (baseOf(t) === BC.T_STRING ? BC.F_STRINGS : 0) | (depthOf(t) > 0 ? BC.F_LISTS : 0);
 }
 
 /** Throws naming the first feature in `needs` the target leaves out. */
 function need(have, needs) {
-  const k = FEATURES.findIndex((_, i) => needs & ~have & (1 << i));
-  if (k >= 0) throw unsupported(`the target has no ${FEATURES[k][0]} (MICROJET_${FEATURES[k][1]}), which this rule needs`);
+  const missing = FEATURES.find(([, bit]) => needs & ~have & bit);
+  if (missing) throw unsupported(`the target has no ${missing[0]} (MICROJET_${missing[0].toUpperCase()}), which this rule needs`);
 }
 
 class BytecodeTypes {
@@ -372,7 +380,7 @@ class BytecodeGen {
 
 function writeBytecode(program, functions, target, hash) {
   const types = layout(program.records);
-  const have = (target.doubles ? 1 : 0) | (target.strings ? 2 : 0) | (target.lists ? 4 : 0) | (target.dates ? 8 : 0);
+  const have = FEATURES.reduce((mask, [name, bit]) => (target[name] ? mask | bit : mask), 0);
   for (const r of types.recs) for (const [, t] of r.fields) need(have, typeNeeds(t));
   const nInputs = program.inputs.length, nSteps = program.steps.length;
   const g = new BytecodeGen(types, have, target, functions, program.records, nInputs + nSteps);
