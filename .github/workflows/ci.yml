@@ -286,6 +286,33 @@ jobs:
           cmake --build build/c-micro-verify --target run-c-micro
           build/c-micro-verify/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
 
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+      - run: npm run test:kotlin
+      - name: Bytecode from Kotlin, the same as JavaScript's and run by micro-jet
+        run: |
+          gradle --quiet --project-dir conformance/kotlin run "--args=--write-bytecode build/kt-bytecode"
+          python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          diff -r build/kt-bytecode build/js-bytecode
+          python3 generator/generate.py c-micro
+          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
+          cmake --build build/c-micro --target run-c-micro
+          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/kt-bytecode
+      - name: Run the sandbox's runtime examples (Kotlin)
+        run: node demo/check-runtimes.mjs kotlin
+
   packages:
     runs-on: ubuntu-latest
     steps:
@@ -299,6 +326,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
       - run: pip install build
       - name: Build the packages and use them from small apps
         run: npm run test:packages
