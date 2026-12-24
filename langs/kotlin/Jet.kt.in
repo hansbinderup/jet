@@ -1,0 +1,1463 @@
+@@NOTICE@@
+//
+// Jet runtime for Kotlin and Java: Android 5+ (API 21) and JVM 8+. Loads a Jet program (the
+// hand-written JSON), checks it once, and evaluates it against inputs. No dependencies.
+//
+//   val program = JetProgram(rulesJson)        // throws JetException if the rules are invalid
+//   val outputs = program.evaluate(inputs)     // throws JetRuntimeException
+@file:Suppress("FunctionName", "EnumEntryName", "MemberVisibilityCanBePrivate")
+
+package io.github.hansbinderup.jet
+
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.pow
+import kotlin.math.sqrt
+import kotlin.math.truncate
+
+/**
+ * The program is invalid (syntax, unknown name, type mismatch, ...). Loading throws the first problem;
+ * [problems] lists all of them.
+ *
+ * [message] starts with the location: `steps.total, column 7: unknown name 'x'`.
+ */
+public class JetException internal constructor(
+    private var text: String,
+    /** 0-based offset in the expression, or -1. */
+    internal var pos: Int = -1,
+    code: String = "invalid_program",
+    /** A suggestion such as `did you mean 'total'?`, or null. */
+    public val hint: String? = null,
+) : RuntimeException(text) {
+    /** Stable category, such as `syntax`, `unknown_name` or `type_mismatch` (see SPEC.md, "Validation"). */
+    public var code: String = code
+        internal set
+
+    /** Where in the program: `program`, `types.Item.qty`, `inputs.total`, `steps.fee`, `outputs[0]`. */
+    public var path: String = "program"
+        private set
+
+    /** 1-based line in the expression, or null if the problem isn't in one. */
+    public var line: Int? = null
+        private set
+
+    /** 1-based column in the expression, or null if the problem isn't in one. */
+    public var column: Int? = null
+        private set
+
+    /** Every problem found while loading, this one first. */
+    public var problems: List<JetProblem> = emptyList()
+        internal set
+
+    override val message: String get() = text
+
+    /** The message without the location. */
+    private var bare: String = text
+
+    internal fun toProblem(): JetProblem = JetProblem(code, bare, path, line, column, hint)
+
+    internal fun prefix(where: String): JetException = apply {
+        text = "$where: $text"
+        bare = text
+    }
+
+    /** Sets where the problem is; [source] is the expression that [pos] points into. */
+    internal fun locate(where: String, source: String) {
+        path = where
+        var at = ""
+        if (pos >= 0) {
+            val before = source.take(pos)
+            val l = before.count { it == '\n' } + 1
+            val c = pos - (before.lastIndexOf('\n') + 1) + 1
+            line = l
+            column = c
+            at = (if (l > 1) ", line $l" else "") + ", column $c"
+        }
+        bare = text
+        text = "$where$at: $text"
+    }
+}
+
+/** One problem found by [JetProgram.validate]. */
+public data class JetProblem(
+    /** Stable category, as [JetException.code]. */
+    val code: String,
+    /** What is wrong, without the location. */
+    val message: String,
+    /** Where in the program, as [JetException.path]. */
+    val path: String,
+    /** 1-based line in the expression, or null if the problem isn't in one. */
+    val line: Int?,
+    /** 1-based column in the expression, or null if the problem isn't in one. */
+    val column: Int?,
+    /** A suggestion such as `did you mean 'total'?`, or null. */
+    val hint: String?,
+)
+
+/**
+ * A host function callable from the rules as a method:
+ *
+ * ```
+ * JetFunction("string, string -> bool") { args -> Regex(args[1] as String).containsMatchIn(args[0] as String) }
+ * ```
+ *
+ * @property signature parameter types and result; the first parameter is the value the method is called on
+ * @property body the implementation: the arguments in, a value of the result type out (see [JetProgram.evaluate]
+ * for how types map). An exception it throws becomes a [JetRuntimeException].
+ */
+public class JetFunction(public val signature: String, public val body: (List<Any?>) -> Any?)
+
+/** A loaded, checked Jet program. Load once, evaluate many times; one instance can evaluate on many threads at once. */
+public class JetProgram private constructor(result: LoadResult) {
+    internal val loaded: Loaded = result.program ?: throw result.problems.first().also { first ->
+        first.problems = result.problems.map { it.toProblem() }
+    }
+
+    /**
+     * Loads a program from its JSON text.
+     *
+     * @param functions host functions the rules can call, by name
+     * @throws JetException if the program is invalid
+     */
+    @JvmOverloads
+    public constructor(source: String, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+
+    /**
+     * Loads a program from JSON that is already parsed into maps, lists and plain values.
+     *
+     * @param functions host functions the rules can call, by name
+     * @throws JetException if the program is invalid
+     */
+    @JvmOverloads
+    public constructor(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+
+    /** Names of the declared inputs, in declaration order. */
+    public val inputNames: List<String> get() = loaded.inputs.map { it.name }
+
+    /** Names of the outputs, in the order the program lists them. */
+    public val outputNames: List<String> get() = loaded.outputs.map { it.name }
+
+    /**
+     * Evaluates the program. Returns the outputs by name, in the order the program lists them.
+     *
+     * | Jet | in | out |
+     * |---|---|---|
+     * | `bool` | `Boolean` | `Boolean` |
+     * | `int` | any whole number (`Int`, `Long`, `3.0`, ...) | `Long` |
+     * | `double` | any number | `Double` |
+     * | `string` | `String` | `String` |
+     * | `list<T>` | `List` | `List` |
+     * | record | `Map` with the fields by name | `Map` |
+     * | `json` | any of these, or null | the same, with whole numbers as `Long` |
+     *
+     * @throws JetRuntimeException if an input is missing or has the wrong type, or a step fails
+     */
+    public fun evaluate(inputs: Map<String, Any?>): Map<String, Any?> {
+        val frame = Frame(arrayOfNulls(loaded.inputs.size + loaded.steps.size), arrayOfNulls(loaded.locals))
+        loaded.inputs.forEachIndexed { slot, input ->
+            val v = inputs[input.name]
+            frame.globals[slot] = when {
+                v != null || inputs.containsKey(input.name) -> input.conv.read(v, input.name)
+                input.fallback != null -> input.fallback.ev(frame)
+                else -> fail("missing input '${input.name}'")
+            }
+        }
+        loaded.steps.forEachIndexed { i, step -> frame.globals[loaded.inputs.size + i] = step.ev(frame) }
+        val out = LinkedHashMap<String, Any?>()
+        for (o in loaded.outputs) out[o.name] = o.conv.write(frame.globals[o.slot])
+        return out
+    }
+
+    /**
+     * Evaluates the program with its inputs as JSON text. Use [JetJson.stringify] to turn the outputs into JSON.
+     *
+     * @throws JetRuntimeException if the text is not a JSON object, an input is missing or has the wrong type, or a step fails
+     */
+    public fun evaluate(inputsJson: String): Map<String, Any?> {
+        val inputs = try {
+            JsonReader(inputsJson).read()
+        } catch (e: BadJson) {
+            fail("inputs: not valid JSON: ${e.message}")
+        }
+        @Suppress("UNCHECKED_CAST")
+        return evaluate(inputs as? Map<String, Any?> ?: fail("inputs must be an object"))
+    }
+
+    public companion object {
+        /** The language version this runtime reads: every program must say `"jet": VERSION`. */
+        public const val VERSION: String = @@VERSION@@
+
+        /**
+         * Checks a program and returns every problem, sorted by path and position, instead of stopping at the
+         * first. An empty list means the program loads. Never throws for problems in the program itself.
+         *
+         * @throws JetException only if a function in [functions] has a bad name or signature
+         */
+        @JvmStatic
+        @JvmOverloads
+        public fun validate(source: String, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
+            sorted(load(source, functions).problems)
+
+        /** [validate] for JSON that is already parsed into maps, lists and plain values. */
+        @JvmStatic
+        @JvmOverloads
+        public fun validate(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
+            sorted(load(source, functions).problems)
+
+        private fun load(source: String, functions: Map<String, JetFunction>): LoadResult {
+            val json = try {
+                JsonReader(source).read()
+            } catch (e: BadJson) {
+                return invalidJson(e)
+            }
+            return Loader(functions).load(json)
+        }
+
+        private fun load(source: Map<String, Any?>, functions: Map<String, JetFunction>): LoadResult {
+            val json = try {
+                plain(source, 1)
+            } catch (e: BadValue) {
+                return invalidJson(e)
+            }
+            return Loader(functions).load(json)
+        }
+
+        private fun invalidJson(e: Exception): LoadResult {
+            val problem = JetException("not valid JSON: ${e.message}", code = "invalid_json")
+            problem.locate("program", "")
+            return LoadResult(null, listOf(problem))
+        }
+
+        // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
+        private val sections = listOf("program", "types", "inputs", "steps", "outputs")
+
+        private fun sorted(problems: List<JetException>): List<JetProblem> = problems.map { it.toProblem() }.sortedWith(
+            compareBy<JetProblem> { sections.indexOf(it.path.split('.', '[')[0]) }
+                .thenBy { it.path }.thenBy { it.line ?: 0 }.thenBy { it.column ?: 0 })
+    }
+}
+
+/** JSON text to and from the plain values Jet takes and returns, for apps without a JSON library at hand. */
+public object JetJson {
+    /**
+     * Parses JSON text into maps, lists, strings, booleans, null, and numbers: a [Long] for a whole number
+     * without a fraction or exponent that fits, a [Double] otherwise.
+     *
+     * @throws IllegalArgumentException if the text is not valid JSON
+     */
+    @JvmStatic
+    public fun parse(text: String): Any? = try {
+        JsonReader(text).read()
+    } catch (e: BadJson) {
+        throw IllegalArgumentException("not valid JSON: ${e.message}")
+    }
+
+    /**
+     * Writes maps, lists, strings, booleans, numbers and null as compact JSON text. NaN and infinities, which
+     * JSON cannot hold, become null.
+     *
+     * @throws IllegalArgumentException for any other kind of value
+     */
+    @JvmStatic
+    public fun stringify(value: Any?): String = StringBuilder().also { write(it, value) }.toString()
+
+    private fun write(out: StringBuilder, v: Any?) {
+        when (v) {
+            null -> out.append("null")
+            is Double -> if (isFinite(v)) out.append(v) else out.append("null")
+            is Float -> write(out, v.toDouble())
+            is Boolean, is Number -> out.append(v)
+            is String -> quote(out, v)
+            is Map<*, *> -> {
+                out.append('{')
+                var first = true
+                for ((k, x) in v) {
+                    if (!first) out.append(',')
+                    first = false
+                    quote(out, k as? String ?: throw IllegalArgumentException("not a JSON object key: $k"))
+                    out.append(':')
+                    write(out, x)
+                }
+                out.append('}')
+            }
+            is List<*> -> {
+                out.append('[')
+                v.forEachIndexed { i, x ->
+                    if (i > 0) out.append(',')
+                    write(out, x)
+                }
+                out.append(']')
+            }
+            else -> throw IllegalArgumentException("not a JSON value: ${v.javaClass.name}")
+        }
+    }
+
+    private fun quote(out: StringBuilder, s: String) {
+        out.append('"')
+        for (c in s) when {
+            c == '"' || c == '\\' -> out.append('\\').append(c)
+            c == '\n' -> out.append("\\n")
+            c == '\r' -> out.append("\\r")
+            c == '\t' -> out.append("\\t")
+            c == '\b' -> out.append("\\b")
+            c == '\u000C' -> out.append("\\f")
+            c < ' ' -> out.append("\\u").append(c.code.toString(16).padStart(4, '0'))
+            else -> out.append(c)
+        }
+        out.append('"')
+    }
+}
+
+@@INCLUDE:Support.kt@@
+
+// ------------------------------------------------------------------ internal representation
+
+internal class Field(val name: String, val type: String)
+internal class Input(val name: String, val type: String, val conv: Conv, val fallback: Node?)
+internal class Output(val name: String, val slot: Int, val type: String, val conv: Conv)
+internal class Loaded(val records: Map<String, List<Field>>, val inputs: List<Input>, val steps: List<Node>,
+                      val outputs: List<Output>, val locals: Int)
+internal class LoadResult(val program: Loaded?, val problems: List<JetException>)
+
+/** One evaluation's values: the inputs and steps, and the lambda parameters. */
+internal class Frame(@JvmField val globals: Array<Any?>, @JvmField val locals: Array<Any?>)
+
+/** A record value: its fields in declaration order. */
+internal class Rec(@JvmField val values: Array<Any?>)
+
+/** One name per operator overload, used by the overload table and the evaluator. */
+internal enum class Op {
+@@OP_ENUM@@
+}
+
+/** A checked, typed expression: what the evaluator runs. Values are as listed at the top of langs/kotlin/Ops.kt. */
+internal abstract class Node(@JvmField val type: String) {
+    abstract fun ev(f: Frame): Any?
+}
+
+internal class LitNode(val value: Any?, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = value
+}
+
+internal class ListNode(val items: List<Node>, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = items.map { it.ev(f) }
+}
+
+internal class GlobalNode(@JvmField val slot: Int, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = f.globals[slot]
+}
+
+internal class LocalNode(@JvmField val slot: Int, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = f.locals[slot]
+}
+
+internal class FieldNode(@JvmField val obj: Node, @JvmField val index: Int, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = (obj.ev(f) as Rec).values[index]
+}
+
+internal class CondNode(val c: Node, val a: Node, val b: Node, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? = if (c.ev(f) as Boolean) a.ev(f) else b.ev(f)
+}
+
+/** `x => body`: only ever an argument of an [OpNode], which calls it through [Fn]. */
+internal class LambdaNode(@JvmField val slot: Int, @JvmField val body: Node) : Node("fn") {
+    override fun ev(f: Frame): Any? = Fn(this, f)
+}
+
+/** A lambda that the operators in Ops.kt can call. */
+internal class Fn(private val lambda: LambdaNode, private val f: Frame) {
+    operator fun invoke(x: Any?): Any? {
+        f.locals[lambda.slot] = x
+        return lambda.body.ev(f)
+    }
+}
+
+internal class OpNode(@JvmField val op: Op, @JvmField val args: Array<Node>, type: String) : Node(type) {
+    fun arg(i: Int, f: Frame): Any? = args[i].ev(f)
+    fun lambda(i: Int, f: Frame): Fn = Fn(args[i] as LambdaNode, f)
+    override fun ev(f: Frame): Any? = Ops.run(this, f)
+}
+
+internal class HostNode(val name: String, val fn: JetFunction, val args: List<Node>, private val params: List<Conv>,
+                        private val ret: Conv, type: String) : Node(type) {
+    override fun ev(f: Frame): Any? {
+        val given = args.mapIndexed { i, a -> params[i].write(a.ev(f)) }
+        val result = try {
+            fn.body(given)
+        } catch (e: JetRuntimeException) {
+            throw e
+        } catch (e: Exception) {
+            throw JetRuntimeException("$name() failed: ${e.message ?: e.javaClass.simpleName}", e)
+        }
+        return ret.read(result, "$name() result")
+    }
+}
+
+// ------------------------------------------------------------------ operators and evaluator
+
+/** Operator implementations from langs/kotlin/Ops.kt, and the evaluator that calls them. */
+internal object Ops {
+    @@OPS@@
+
+    fun run(n: OpNode, f: Frame): Any? = when (n.op) {
+@@EVAL_CASES@@
+    }
+}
+
+// ------------------------------------------------------------------ values in and out
+
+/** A value from the app that doesn't fit; the path to it is put together on the way out. */
+internal class BadValue(private val problem: String) : Exception() {
+    private var path = ""
+    fun inside(step: String): BadValue = apply { path = step + path }
+    fun at(root: String): JetRuntimeException = JetRuntimeException("$root$path: $problem")
+    override val message: String get() = if (path.isEmpty()) problem else "$path: $problem"
+}
+
+/** JSON nests at most this deep: text, json inputs and what host functions return. */
+private const val MAX_JSON_DEPTH = 512
+
+private fun number(v: Number): Number = when (v) {
+    is Long, is Double -> v
+    is Int, is Short, is Byte -> v.toLong()
+    else -> v.toDouble()
+}
+
+/** A json value from the app, copied, with numbers as Long and Double. */
+internal fun plain(v: Any?, depth: Int): Any? {
+    if (v == null || v is String || v is Boolean) return v
+    if (v is Number) return number(v)
+    if (depth > MAX_JSON_DEPTH) throw BadValue("nested too deeply (more than $MAX_JSON_DEPTH levels)")
+    if (v is List<*>) return v.mapIndexed { i, x -> within({ "[$i]" }) { plain(x, depth + 1) } }
+    if (v is Map<*, *>) {
+        val out = LinkedHashMap<String, Any?>()
+        for ((k, x) in v) {
+            val key = k as? String ?: throw BadValue("expected string keys, got $k")
+            out[key] = within({ ".$key" }) { plain(x, depth + 1) }
+        }
+        return out
+    }
+    throw BadValue("expected a JSON value, got ${v.javaClass.name}")
+}
+
+private inline fun <T> within(step: () -> String, f: () -> T): T = try {
+    f()
+} catch (e: BadValue) {
+    throw e.inside(step())
+}
+
+/**
+ * Turns values of one type from the app into the evaluator's values and back, worked out once at load time.
+ * Converters refer to each other, so a record can contain a list of itself.
+ */
+internal class Conv private constructor(private val type: String) {
+    private enum class Kind { Bool, Int, Double, Str, Json, List, Record }
+
+    private var kind = Kind.Json
+    private var element: Conv? = null
+    private var names: Array<String> = emptyArray()
+    private var fields: Array<Conv> = emptyArray()
+    /** Whether [write] can hand the value out as it is. */
+    private val writesAsIs get() = kind != Kind.Double && kind != Kind.List && kind != Kind.Record
+
+    /** The value as the evaluator wants it; [root] names it in error messages. */
+    fun read(v: Any?, root: String): Any? = try {
+        read(v, 1)
+    } catch (e: BadValue) {
+        throw e.at(root)
+    }
+
+    private fun read(v: Any?, depth: Int): Any? {
+        when (kind) {
+            Kind.Bool -> if (v is Boolean) return v
+            Kind.Str -> if (v is String) return v
+            Kind.Double -> if (v is Number) return v as? Double ?: v.toDouble()
+            Kind.Int -> if (v is Number) {
+                val n = number(v)
+                if (n is Long) return n
+                if (isWholeInt(n as Double)) return n.toLong()
+            }
+            Kind.Json -> return plain(v, 1)
+            Kind.List -> {
+                limit(depth)
+                if (v !is List<*>) throw BadValue("expected list")
+                val el = element!!
+                val out = ArrayList<Any?>(v.size)
+                for (x in v) out.add(within({ "[${out.size}]" }) { el.read(x, depth + 1) })
+                return out
+            }
+            Kind.Record -> {
+                limit(depth)
+                if (v is Map<*, *>) {
+                    return Rec(Array(names.size) { i ->
+                        val x = v[names[i]]
+                        if (x == null && !v.containsKey(names[i])) throw BadValue("missing field '${names[i]}'")
+                        within({ ".${names[i]}" }) { fields[i].read(x, depth + 1) }
+                    })
+                }
+            }
+        }
+        throw BadValue("expected $type")
+    }
+
+    // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+    private fun limit(depth: Int) {
+        if (depth > Lang.MAX_DEPTH) throw BadValue("nested too deeply (more than ${Lang.MAX_DEPTH} levels)")
+    }
+
+    /** The value as the app gets it: records as maps, and ints in double places as doubles. */
+    fun write(v: Any?): Any? = when (kind) {
+        Kind.Double -> Ops.num(v)
+        Kind.List -> element!!.let { el -> if (el.writesAsIs) v else Ops.list(v).map { el.write(it) } }
+        Kind.Record -> {
+            val out = LinkedHashMap<String, Any?>()
+            (v as Rec).values.forEachIndexed { i, x -> out[names[i]] = fields[i].write(x) }
+            out
+        }
+        else -> v
+    }
+
+    /** Makes the converters of one program. */
+    class Factory(private val records: Map<String, List<Field>>) {
+        private val cache = HashMap<String, Conv>()
+
+        fun of(t: String): Conv = cache[t] ?: Conv(t).also { c ->
+            cache[t] = c  // before filling it in, so a record that contains itself finds itself
+            when {
+                t == "bool" -> c.kind = Kind.Bool
+                t == "int" -> c.kind = Kind.Int
+                t == "double" -> c.kind = Kind.Double
+                t == "string" -> c.kind = Kind.Str
+                t == "json" || t == "?" -> c.kind = Kind.Json
+                Lang.isList(t) -> {
+                    c.kind = Kind.List
+                    c.element = of(Lang.element(t))
+                }
+                else -> {
+                    c.kind = Kind.Record
+                    val fs = records.getValue(t)
+                    c.names = Array(fs.size) { fs[it].name }
+                    c.fields = Array(fs.size) { of(fs[it].type) }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ JSON text
+
+internal class BadJson(message: String) : Exception(message)
+
+/** A strict JSON parser (RFC 8259). A repeated key keeps the last value, as in JavaScript. */
+internal class JsonReader(private val s: String) {
+    private var i = 0
+
+    fun read(): Any? {
+        val v = value(1)
+        space()
+        if (i < s.length) bad("unexpected ${here()} after the end")
+        return v
+    }
+
+    private fun here(): String = if (i < s.length) "'${s[i]}'" else "end of text"
+    private fun bad(message: String): Nothing = throw BadJson("$message at offset $i")
+    private fun peek(): Char = if (i < s.length) s[i] else '\u0000'
+
+    private fun space() {
+        while (i < s.length && (s[i] == ' ' || s[i] == '\n' || s[i] == '\r' || s[i] == '\t')) i++
+    }
+
+    private fun value(depth: Int): Any? {
+        space()
+        return when (val c = peek()) {
+            '{' -> obj(depth)
+            '[' -> array(depth)
+            '"' -> string()
+            't' -> word("true", true)
+            'f' -> word("false", false)
+            'n' -> word("null", null)
+            else -> if (c == '-' || c in '0'..'9') number() else bad("unexpected ${here()}")
+        }
+    }
+
+    private fun word(text: String, v: Any?): Any? {
+        if (!s.startsWith(text, i)) bad("unexpected ${here()}")
+        i += text.length
+        return v
+    }
+
+    private fun open(depth: Int) {
+        if (depth > MAX_JSON_DEPTH) bad("nested too deeply (more than $MAX_JSON_DEPTH levels)")
+        i++
+        space()
+    }
+
+    /** After an item: true if a comma follows, false at [close]. */
+    private fun more(close: Char): Boolean {
+        space()
+        val c = peek()
+        if (c != ',' && c != close) bad("expected ',' or '$close' but found ${here()}")
+        i++
+        return c == ','
+    }
+
+    private fun obj(depth: Int): Any {
+        val out = LinkedHashMap<String, Any?>()
+        open(depth)
+        if (peek() == '}') {
+            i++
+            return out
+        }
+        do {
+            space()
+            if (peek() != '"') bad("expected a string key but found ${here()}")
+            val key = string()
+            space()
+            if (peek() != ':') bad("expected ':' but found ${here()}")
+            i++
+            out[key] = value(depth + 1)
+        } while (more('}'))
+        return out
+    }
+
+    private fun array(depth: Int): Any {
+        val out = ArrayList<Any?>()
+        open(depth)
+        if (peek() == ']') {
+            i++
+            return out
+        }
+        do out.add(value(depth + 1)) while (more(']'))
+        return out
+    }
+
+    private fun digits() {
+        if (peek() !in '0'..'9') bad("expected a digit but found ${here()}")
+        while (peek() in '0'..'9') i++
+    }
+
+    private fun number(): Any {
+        val start = i
+        if (peek() == '-') i++
+        if (peek() == '0') i++ else digits()
+        var whole = true
+        if (peek() == '.') {
+            whole = false
+            i++
+            digits()
+        }
+        if (peek() == 'e' || peek() == 'E') {
+            whole = false
+            i++
+            if (peek() == '+' || peek() == '-') i++
+            digits()
+        }
+        val text = s.substring(start, i)
+        return (if (whole) text.toLongOrNull() else null) ?: text.toDouble()
+    }
+
+    private fun string(): String {
+        val start = ++i
+        while (i < s.length && s[i] != '"' && s[i] != '\\' && s[i] >= ' ') i++
+        if (peek() == '"') return s.substring(start, i++)  // no escapes: the common case
+        val out = StringBuilder(s.substring(start, i))
+        while (true) {
+            val c = peek()
+            when {
+                i >= s.length -> bad("unterminated string")
+                c == '"' -> {
+                    i++
+                    return out.toString()
+                }
+                c == '\\' -> escape(out)
+                c < ' ' -> bad("control character in a string")
+                else -> {
+                    out.append(c)
+                    i++
+                }
+            }
+        }
+    }
+
+    private fun escape(out: StringBuilder) {
+        i++
+        when (val e = peek()) {
+            '"', '\\', '/' -> out.append(e)
+            'b' -> out.append('\b')
+            'f' -> out.append('\u000C')
+            'n' -> out.append('\n')
+            'r' -> out.append('\r')
+            't' -> out.append('\t')
+            'u' -> {
+                val c = unit()
+                out.append(c)
+                // Half a surrogate pair is not a character; the C++, Rust and .NET runtimes reject it too.
+                if (c.isLowSurrogate()) bad("invalid \\u escape")
+                if (c.isHighSurrogate()) {
+                    if (!s.startsWith("\\u", i + 1)) bad("invalid \\u escape")
+                    i += 2
+                    val low = unit()
+                    if (!low.isLowSurrogate()) bad("invalid \\u escape")
+                    out.append(low)
+                }
+            }
+            else -> bad("invalid escape")
+        }
+        i++
+    }
+
+    /** The UTF-16 unit of \uXXXX, with i on the 'u'; leaves i on the last digit. */
+    private fun unit(): Char {
+        var v = 0
+        repeat(4) {
+            i++
+            val d = if (peek() < '\u0080') Character.digit(peek(), 16) else -1
+            if (d < 0) bad("invalid \\u escape")
+            v = v * 16 + d
+        }
+        return v.toChar()
+    }
+}
+
+// ------------------------------------------------------------------ language tables and types
+
+internal class BinaryOp(val prec: Int, val nonassoc: Boolean)
+internal class Overload(val op: Op, val rule: String, val fnret: String)
+
+internal object Lang {
+    const val MAX_DEPTH = @@MAX_DEPTH@@
+    val keywords = setOf(@@KEYWORDS@@)
+    val binary = mapOf(
+@@BINARY@@
+    )
+    val unary = setOf(@@UNARY@@)
+    val methods = setOf(@@METHODS@@)
+
+    // Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
+    // See generator/resolve.py for shapes and rules.
+    val overloads: Map<String, Overload> = HashMap<String, Overload>().apply {
+@@RESOLVE@@
+    }
+
+    // Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
+    // name, or "?" for the element type of an empty list literal.
+    val primitives = setOf("bool", "int", "double", "string", "json")
+
+    fun isDigit(c: Char): Boolean = c in '0'..'9'
+    fun isIdentStart(c: Char): Boolean = c == '_' || c in 'a'..'z' || c in 'A'..'Z'
+    fun isIdentPart(c: Char): Boolean = isIdentStart(c) || isDigit(c)
+
+    /** A name that a program may declare. */
+    fun isName(s: String): Boolean = s.isNotEmpty() && isIdentStart(s[0]) && s.all { isIdentPart(it) } && s !in keywords
+
+    fun isList(t: String): Boolean = t.startsWith("list<")
+    fun element(t: String): String = if (isList(t)) t.substring(5, t.length - 1) else "?"
+
+    fun listOf(t: String): String {
+        // Types nest at most MAX_DEPTH levels, so converting values can't exhaust the stack.
+        var depth = 2
+        while (t.startsWith("list<", (depth - 2) * 5)) depth++
+        if (depth > MAX_DEPTH) throw JetException("list type is nested too deeply (more than $MAX_DEPTH levels)")
+        return "list<$t>"
+    }
+
+    /** Parses and normalises a declared type; [records] is the set of record names. */
+    fun parseType(source: String, records: Collection<String>): String {
+        val src = source.trim()
+        var i = 0
+        fun bad(): Nothing = throw JetException("invalid type '$src'")
+        fun token(): String {
+            while (i < src.length && src[i].isWhitespace()) i++
+            val start = i
+            if (i < src.length) i++
+            if (start < src.length && isIdentStart(src[start])) while (i < src.length && isIdentPart(src[i])) i++
+            return src.substring(start, i)
+        }
+        fun one(depth: Int): String {
+            if (depth > MAX_DEPTH) throw JetException("type '$src' is nested too deeply (more than $MAX_DEPTH levels)")
+            val name = token()
+            if (name.isEmpty() || !isIdentStart(name[0])) bad()
+            if (name == "list") {
+                if (token() != "<") bad()
+                val t = one(depth + 1)
+                if (token() != ">") bad()
+                return listOf(t)
+            }
+            if (name in primitives || name in records) return name
+            throw JetException("unknown type '$name'", code = "unknown_type", hint = suggest(name, primitives + records))
+        }
+        return one(1).also { if (token().isNotEmpty()) bad() }
+    }
+
+    /** The smallest type both a and b fit in (int widens to double, "?" fits anything), or null. */
+    fun join(a: String, b: String): String? = when {
+        a == b || b == "?" -> a
+        a == "?" -> b
+        (a == "int" && b == "double") || (a == "double" && b == "int") -> "double"
+        isList(a) && isList(b) -> join(element(a), element(b))?.let { listOf(it) }
+        else -> null
+    }
+
+    fun isAssignable(from: String, to: String): Boolean = join(from, to) == to
+
+    /** The coarse shape used as a key into [overloads]. */
+    fun shape(t: String): String = when {
+        t in primitives || t == "?" -> t
+        isList(t) -> element(t).let { if (it in primitives || it == "?") "list<$it>" else "list<*>" }
+        else -> "*"
+    }
+
+    /**
+     * The closest candidate to name for a "did you mean" hint: edit distance at most
+     * max(1, length / 3) and less than the name's length; ties go to the alphabetically first.
+     */
+    fun suggest(name: String, candidates: Iterable<String>): String? {
+        val limit = minOf(maxOf(1, name.length / 3), name.length - 1)
+        return candidates.map { it to distance(name, it) }.filter { it.second <= limit }
+            .minWithOrNull(compareBy({ it.second }, { it.first }))?.let { "did you mean '${it.first}'?" }
+    }
+
+    private fun distance(a: String, b: String): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length)
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (if (a[i - 1] == b[j - 1]) 0 else 1))
+            prev = cur
+        }
+        return prev[b.length]
+    }
+}
+
+// ------------------------------------------------------------------ lexer
+
+internal enum class Tk { Int, Double, String, Ident, Keyword, Punct, End }
+
+internal class Token(val kind: Tk, val text: String, val pos: Int, val value: Any? = null) {
+    /** Whether this is the operator, punctuation or keyword [s]. */
+    fun isOp(s: String): Boolean = (kind == Tk.Punct || kind == Tk.Keyword) && text == s
+}
+
+private fun syntaxError(message: String, pos: Int): Nothing = throw JetException(message, pos, "syntax")
+
+internal class Lexer(private val src: String) {
+    private var i = 0
+
+    private fun at(j: Int): Char = if (j < src.length) src[j] else '\u0000'
+
+    fun tokens(): List<Token> {
+        val out = ArrayList<Token>()
+        while (true) {
+            while (i < src.length && src[i].isWhitespace()) i++
+            if (i >= src.length) break
+            val c = src[i]
+            out.add(when {
+                Lang.isDigit(c) -> number()
+                Lang.isIdentStart(c) -> word()
+                c == '\'' || c == '"' -> string(c)
+                else -> punct()
+            })
+        }
+        out.add(Token(Tk.End, "end of expression", src.length))
+        return out
+    }
+
+    private fun digits() {
+        while (Lang.isDigit(at(i))) i++
+    }
+
+    private fun number(): Token {
+        val start = i
+        var double = false
+        digits()
+        if (at(i) == '.' && Lang.isDigit(at(i + 1))) {
+            double = true
+            i++
+            digits()
+        }
+        if (at(i) == 'e' || at(i) == 'E') {
+            val j = if (at(i + 1) == '+' || at(i + 1) == '-') i + 2 else i + 1
+            if (Lang.isDigit(at(j))) {
+                double = true
+                i = j
+                digits()
+            }
+        }
+        val text = src.substring(start, i)
+        if (Lang.isIdentStart(at(i))) syntaxError("invalid number '$text${at(i)}'", start)
+        if (text.length > 1 && text[0] == '0' && Lang.isDigit(text[1])) syntaxError("invalid number '$text' (leading zero)", start)
+        if (double) {
+            val v = text.toDouble()
+            if (!isFinite(v)) syntaxError("double literal out of range: $text", start)
+            return Token(Tk.Double, text, start, v)
+        }
+        val v = text.toLongOrNull()
+        if (v == null || v > (1L shl 53) - 1) syntaxError("integer literal out of range: $text", start)
+        return Token(Tk.Int, text, start, v)
+    }
+
+    private fun word(): Token {
+        val start = i
+        while (Lang.isIdentPart(at(i))) i++
+        val text = src.substring(start, i)
+        return Token(if (text in Lang.keywords) Tk.Keyword else Tk.Ident, text, start)
+    }
+
+    private fun string(quote: Char): Token {
+        val start = i++
+        val out = StringBuilder()
+        while (true) {
+            if (i >= src.length) syntaxError("unterminated string", start)
+            val c = src[i++]
+            if (c == quote) return Token(Tk.String, src.substring(start, i), start, out.toString())
+            if (c != '\\') {
+                out.append(c)
+                continue
+            }
+            when (val e = at(i++)) {
+                '\\', '\'', '"' -> out.append(e)
+                'n' -> out.append('\n')
+                't' -> out.append('\t')
+                'r' -> out.append('\r')
+                'u' -> {
+                    val close = src.indexOf('}', i)
+                    val hex = if (at(i) == '{' && close in i + 2..i + 7) src.substring(i + 1, close) else ""
+                    val cp = if (hex.all { Lang.isDigit(it) || it in 'a'..'f' || it in 'A'..'F' }) hex.toIntOrNull(16) else null
+                    if (cp == null || cp > 0x10FFFF || cp in 0xD800..0xDFFF) syntaxError("invalid \\u escape, expected \\u{XXXX}", i - 2)
+                    out.appendCodePoint(cp)
+                    i = close + 1
+                }
+                else -> syntaxError("invalid escape '\\${if (i > src.length) "" else e.toString()}'", i - 2)
+            }
+        }
+    }
+
+    private fun punct(): Token {
+        val p = punctuation.firstOrNull { src.startsWith(it, i) } ?: syntaxError("unexpected character '${src[i]}'", i)
+        return Token(Tk.Punct, p, i).also { i += p.length }
+    }
+
+    private companion object {
+        /** Longest first, so "=>" and "==" win over their first characters. */
+        val punctuation: List<String> =
+            (listOf("=>", "(", ")", "[", "]", ",", ".", "?", ":") + Lang.binary.keys + Lang.unary).distinct()
+                .filter { !Lang.isIdentStart(it[0]) }.sortedByDescending { it.length }
+    }
+}
+
+// ------------------------------------------------------------------ parser (precedence climbing)
+
+/** An untyped expression, as parsed. */
+internal sealed class Ast(val pos: Int) {
+    class Lit(val type: String, val value: Any?, pos: Int) : Ast(pos)
+    class Name(val name: String, pos: Int) : Ast(pos)
+    class ListOf(val items: List<Ast>, pos: Int) : Ast(pos)
+    class Member(val obj: Ast, val name: String, pos: Int) : Ast(pos)
+    class Index(val obj: Ast, val index: Ast, pos: Int) : Ast(pos)
+    class Call(val name: String, val args: List<Ast>, pos: Int) : Ast(pos)
+    class Unary(val op: String, val arg: Ast, pos: Int) : Ast(pos)
+    class Binary(val op: String, val l: Ast, val r: Ast, pos: Int) : Ast(pos)
+    class Cond(val c: Ast, val a: Ast, val b: Ast, pos: Int) : Ast(pos)
+    class Lambda(val param: String, val body: Ast, pos: Int) : Ast(pos)
+
+    fun children(): List<Ast> = when (this) {
+        is Lit, is Name -> emptyList()
+        is ListOf -> items
+        is Member -> listOf(obj)
+        is Index -> listOf(obj, index)
+        is Call -> args
+        is Unary -> listOf(arg)
+        is Binary -> listOf(l, r)
+        is Cond -> listOf(c, a, b)
+        is Lambda -> listOf(body)
+    }
+}
+
+internal class Parser(src: String) {
+    private val tokens = Lexer(src).tokens()
+    private var i = 0
+
+    // Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here, in the
+    // checker or in the evaluator. A failed parse is thrown away, so the depth is only restored on a
+    // normal return.
+    private var depth = 0
+
+    private fun deeper(pos: Int) {
+        if (++depth > Lang.MAX_DEPTH) syntaxError("expression is nested too deeply (more than ${Lang.MAX_DEPTH} levels)", pos)
+    }
+
+    private inline fun nested(parse: () -> Ast): Ast {
+        val saved = depth
+        return parse().also { depth = saved }
+    }
+
+    private fun peek(): Token = tokens[i]
+
+    private fun accept(text: String): Boolean = peek().isOp(text).also { if (it) i++ }
+
+    private fun expect(text: String) {
+        if (!accept(text)) syntaxError("expected '$text' but found '${peek().text}'", peek().pos)
+    }
+
+    private fun binaryOp(t: Token): BinaryOp? = if (t.kind == Tk.Punct || t.kind == Tk.Keyword) Lang.binary[t.text] else null
+
+    fun parse(): Ast {
+        val e = expr()
+        if (peek().kind != Tk.End) syntaxError("unexpected '${peek().text}'", peek().pos)
+        return e
+    }
+
+    private fun expr(): Ast = nested {
+        val t = peek()
+        deeper(t.pos)
+        if (accept("if")) {
+            val c = expr()
+            expect("then")
+            val a = expr()
+            expect("else")
+            Ast.Cond(c, a, expr(), t.pos)
+        } else {
+            val c = binary(1)
+            if (accept("?")) {
+                val a = expr()
+                expect(":")
+                Ast.Cond(c, a, expr(), c.pos)
+            } else c
+        }
+    }
+
+    private fun binary(min: Int): Ast = nested {
+        var l = unary()
+        while (true) {
+            val t = peek()
+            val op = binaryOp(t)
+            if (op == null || op.prec < min) break
+            i++
+            deeper(t.pos)
+            l = Ast.Binary(t.text, l, binary(op.prec + 1), t.pos)
+            if (op.nonassoc && binaryOp(peek())?.prec == op.prec)
+                syntaxError("'${t.text}' and '${peek().text}' do not chain; use parentheses or &&", peek().pos)
+        }
+        l
+    }
+
+    private fun unary(): Ast = nested {
+        val t = peek()
+        if ((t.kind == Tk.Punct || t.kind == Tk.Keyword) && t.text in Lang.unary) {
+            i++
+            deeper(t.pos)
+            Ast.Unary(t.text, unary(), t.pos)
+        } else postfix()
+    }
+
+    private fun postfix(): Ast = nested {
+        var e = primary()
+        while (true) {
+            val t = peek()
+            if (!t.isOp(".") && !t.isOp("[")) break
+            deeper(t.pos)
+            i++
+            if (t.text == ".") {
+                val name = tokens[i++]
+                if (name.kind != Tk.Ident) syntaxError("expected a name after '.' but found '${name.text}'", name.pos)
+                e = if (peek().isOp("(")) Ast.Call(name.text, listOf(e) + callArgs(), name.pos) else Ast.Member(e, name.text, name.pos)
+            } else {
+                val index = expr()
+                expect("]")
+                e = Ast.Index(e, index, t.pos)
+            }
+        }
+        e
+    }
+
+    private fun callArgs(): List<Ast> {
+        expect("(")
+        val args = ArrayList<Ast>()
+        if (accept(")")) return args
+        do {
+            val t = peek()
+            if (t.kind == Tk.Ident && tokens[i + 1].isOp("=>")) {
+                i += 2
+                args.add(Ast.Lambda(t.text, expr(), t.pos))
+            } else args.add(expr())
+        } while (accept(","))
+        expect(")")
+        return args
+    }
+
+    private fun primary(): Ast {
+        val t = tokens[i++]
+        return when {
+            t.kind == Tk.Int -> Ast.Lit("int", t.value, t.pos)
+            t.kind == Tk.Double -> Ast.Lit("double", t.value, t.pos)
+            t.kind == Tk.String -> Ast.Lit("string", t.value, t.pos)
+            // f(a, b) is the same call as a.f(b).
+            t.kind == Tk.Ident -> if (peek().isOp("(")) Ast.Call(t.text, callArgs(), t.pos) else Ast.Name(t.text, t.pos)
+            t.isOp("true") || t.isOp("false") -> Ast.Lit("bool", t.text == "true", t.pos)
+            t.isOp("(") -> expr().also { expect(")") }
+            t.isOp("[") -> {
+                val items = ArrayList<Ast>()
+                if (!accept("]")) {
+                    do items.add(expr()) while (accept(","))
+                    expect("]")
+                }
+                Ast.ListOf(items, t.pos)
+            }
+            else -> syntaxError(if (t.kind == Tk.End) "unexpected end of expression" else "unexpected '${t.text}'", t.pos)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ checker: Ast -> typed nodes
+
+/** A name's slot and type; type null if its definition failed to load. */
+internal class Slot(val index: Int, val type: String?)
+internal class HostFn(val params: List<String>, val ret: String, val fn: JetFunction)
+
+/** A step that uses a name whose own definition failed: not reported again. */
+internal class Skipped : Exception()
+
+private fun mismatch(message: String, pos: Int): JetException = JetException(message, pos, "type_mismatch")
+
+internal class Checker(private val records: Map<String, List<Field>>, private val globals: Map<String, Slot>,
+                       private val hosts: Map<String, HostFn>, private val convs: Conv.Factory) {
+    /** Number of lambda slots allocated. */
+    var locals = 0
+    /** Every input and step name, checked or not, for hints. */
+    val names = ArrayList<String>()
+    private var constant = false  // while checking an input default
+
+    fun checkDefault(a: Ast): Node {
+        constant = true
+        try {
+            return check(a, emptyMap())
+        } finally {
+            constant = false
+        }
+    }
+
+    fun check(a: Ast, scope: Map<String, Slot>): Node = when (a) {
+        is Ast.Lit -> LitNode(a.value, a.type)
+        is Ast.ListOf -> {
+            var t = "?"
+            val items = a.items.map { x ->
+                check(x, scope).also { n ->
+                    t = Lang.join(t, n.type) ?: throw mismatch("list items have different types: $t and ${n.type}", x.pos)
+                }
+            }
+            ListNode(items, Lang.listOf(t))
+        }
+        is Ast.Name -> name(a, scope)
+        is Ast.Member -> member(a, scope)
+        is Ast.Cond -> {
+            val c = check(a.c, scope)
+            if (c.type != "bool") throw mismatch("condition must be bool, got ${c.type}", a.c.pos)
+            val x = check(a.a, scope)
+            val y = check(a.b, scope)
+            CondNode(c, x, y, Lang.join(x.type, y.type)
+                ?: throw mismatch("'then' and 'else' have different types: ${x.type} and ${y.type}", a.pos))
+        }
+        is Ast.Binary -> resolve("binary", a.op, listOf(a.l, a.r), scope, a.pos)
+        is Ast.Unary -> resolve("unary", a.op, listOf(a.arg), scope, a.pos)
+        is Ast.Index -> resolve("index", "[]", listOf(a.obj, a.index), scope, a.pos)
+        is Ast.Call -> {
+            val host = hosts[a.name]
+            when {
+                a.args.isEmpty() -> throw JetException("'${a.name}' needs at least one argument", a.pos, "invalid_call")
+                a.name in Lang.methods -> resolve("method", a.name, a.args, scope, a.pos)
+                host != null -> host(a, host, scope)
+                else -> throw JetException("unknown method '${a.name}'", a.pos, "unknown_method",
+                    Lang.suggest(a.name, Lang.methods + hosts.keys))
+            }
+        }
+        is Ast.Lambda -> throw JetException("unexpected lambda", a.pos, "syntax")
+    }
+
+    private fun name(a: Ast.Name, scope: Map<String, Slot>): Node {
+        if (constant) throw JetException("a default value must be a literal, but uses '${a.name}'", a.pos, "not_constant")
+        scope[a.name]?.let { return LocalNode(it.index, it.type!!) }
+        val g = globals[a.name]
+            ?: throw JetException("unknown name '${a.name}'", a.pos, "unknown_name", Lang.suggest(a.name, scope.keys + names))
+        return GlobalNode(g.index, g.type ?: throw Skipped())
+    }
+
+    private fun member(a: Ast.Member, scope: Map<String, Slot>): Node {
+        val obj = check(a.obj, scope)
+        if (obj.type == "json") {
+            // j.key is sugar for j['key'].
+            val hit = Lang.overloads.getValue("index:[](json,string)")
+            return OpNode(hit.op, arrayOf(obj, LitNode(a.name, "string")), hit.rule)
+        }
+        val fields = records[obj.type].orEmpty()
+        val i = fields.indexOfFirst { it.name == a.name }
+        if (i < 0) {
+            throw JetException("${obj.type} has no field '${a.name}'", a.pos, "unknown_field",
+                Lang.suggest(a.name, fields.map { it.name }))
+        }
+        return FieldNode(obj, i, fields[i].type)
+    }
+
+    private fun describe(name: String, types: List<String>): String =
+        "no '$name' method for ${types[0]}" + if (types.size > 1) " with (${types.drop(1).joinToString(", ")})" else ""
+
+    /** A call to a function registered by the app: arguments must fit its declared signature. */
+    private fun host(a: Ast.Call, host: HostFn, scope: Map<String, Slot>): Node {
+        a.args.firstOrNull { it is Ast.Lambda }?.let {
+            throw JetException("'${a.name}' is a host function and cannot take a lambda", it.pos, "invalid_call")
+        }
+        val args = a.args.map { check(it, scope) }
+        // Any value can be handed to a json parameter.
+        val fits = args.size == host.params.size &&
+            args.indices.all { host.params[it] == "json" || Lang.isAssignable(args[it].type, host.params[it]) }
+        if (!fits) {
+            throw mismatch("${describe(a.name, args.map { it.type })}; " +
+                "expected ${host.params[0]}.${a.name}(${host.params.drop(1).joinToString(", ")})", a.pos)
+        }
+        val params = args.indices.map { convs.of(if (host.params[it] == "json") args[it].type else host.params[it]) }
+        return HostNode(a.name, host.fn, args, params, convs.of(host.ret), host.ret)
+    }
+
+    /** Looks the call up in the generated overload table and applies its result rule. */
+    private fun resolve(kind: String, token: String, asts: List<Ast>, scope: Map<String, Slot>, pos: Int): Node {
+        val args = asts.map { if (it is Ast.Lambda) null else check(it, scope) }
+        val types = args.map { it?.type ?: "fn" }
+        fun noMatch(): JetException =
+            mismatch(if (kind == "method") describe(token, types) else "cannot apply '$token' to ${types.joinToString(" and ")}", pos)
+        val key = "$kind:$token(${types.joinToString(",") { if (it == "fn") it else Lang.shape(it) }})"
+        val hit = Lang.overloads[key] ?: throw noMatch()
+
+        var fnType = ""
+        val nodes = Array(args.size) { i ->
+            args[i] ?: lambda(token, asts[i] as Ast.Lambda, Lang.element(types[0]), hit, scope, pos).also { fnType = it.body.type }
+        }
+        val type = when (hit.rule) {
+            "\$0" -> types[0]
+            "el\$0" -> Lang.element(types[0])
+            "join\$0\$1" -> Lang.join(types[0], types[1])
+            "list\$fn" -> Lang.listOf(fnType)
+            else -> hit.rule
+        }
+        return OpNode(hit.op, nodes, type ?: throw noMatch())
+    }
+
+    private fun lambda(token: String, x: Ast.Lambda, param: String, hit: Overload, scope: Map<String, Slot>, pos: Int): LambdaNode {
+        if ('?' in param) throw mismatch("cannot infer the element type of '[]' here", pos)
+        if (x.param in scope || x.param in globals)
+            throw JetException("lambda parameter '${x.param}' shadows an existing name", x.pos, "shadowing")
+        val slot = locals++
+        val body = check(x.body, scope + (x.param to Slot(slot, param)))
+        val wanted = if (hit.fnret.isEmpty()) emptyList() else hit.fnret.split('|')  // e.g. "int|double|string": any of them
+        if (wanted.isNotEmpty() && wanted.none { Lang.isAssignable(body.type, it) })
+            throw mismatch("'$token' needs a lambda returning ${wanted.joinToString(" or ")}, got ${body.type}", x.body.pos)
+        return LambdaNode(slot, body)
+    }
+}
+
+// ------------------------------------------------------------------ program loading
+
+/** Loads and checks one program, collecting problems. */
+internal class Loader(private val functions: Map<String, JetFunction>) {
+    private val problems = ArrayList<JetException>()
+    private val names = HashSet<String>()
+
+    /**
+     * Runs f; a JetException becomes a problem at [where] and the result is null.
+     * [text] is the expression that error positions point into, for line and column.
+     */
+    private inline fun <T : Any> at(where: String, text: String = "", f: () -> T): T? = try {
+        f()
+    } catch (e: JetException) {
+        e.locate(where, text)
+        problems.add(e)
+        null
+    } catch (_: Skipped) {
+        null
+    }
+
+    private fun declare(name: String, where: String): Boolean = at(where) {
+        if (!Lang.isName(name)) throw JetException("invalid name '$name'")
+        if (!names.add(name)) throw JetException("'$name' is declared more than once")
+    } != null
+
+    @Suppress("UNCHECKED_CAST")
+    private fun obj(v: Any?, where: String): Map<String, Any?>? =
+        at(where) { v as? Map<String, Any?> ?: throw JetException("expected an object") }
+
+    fun load(source: Any?): LoadResult {
+        val program = loadProgram(source)
+        return LoadResult(if (problems.isEmpty()) program else null, problems)
+    }
+
+    private fun loadProgram(source: Any?): Loaded? {
+        val prog = obj(source, "program") ?: return null
+        at("program") {
+            prog.keys.firstOrNull { it !in topKeys }?.let { throw JetException("unknown key '$it'", hint = Lang.suggest(it, topKeys)) }
+            if (prog["jet"] != JetProgram.VERSION) throw JetException("expected \"jet\": \"${JetProgram.VERSION}\"")
+        } ?: return null
+
+        // Problems in the records make every later check unreliable, so they end the check.
+        val records = records(if ("types" in prog) obj(prog["types"], "types") ?: return null else emptyMap()) ?: return null
+        val convs = Conv.Factory(records)
+        val globals = LinkedHashMap<String, Slot>()
+        val checker = Checker(records, globals, hosts(records.keys), convs)
+
+        val inputs = ArrayList<Input>()
+        for ((name, spec) in (if ("inputs" in prog) obj(prog["inputs"], "inputs") else null).orEmpty()) {
+            if (!declare(name, "inputs.$name")) continue
+            checker.names.add(name)
+            val input = at("inputs.$name", spec as? String ?: "") { input(name, spec, records.keys, checker, convs) }
+            globals[name] = Slot(globals.size, input?.type)
+            if (input != null) inputs.add(input)
+        }
+        val steps = steps(obj(prog["steps"], "steps").orEmpty(), checker, globals)
+        val outputs = outputs(prog["outputs"], globals, convs)
+        return Loaded(records, inputs, steps, outputs, checker.locals)
+    }
+
+    /** The declared records, or null if any has a problem. */
+    private fun records(types: Map<String, Any?>): Map<String, List<Field>>? {
+        for (name in types.keys) {
+            at("types.$name") {
+                if (name in Lang.primitives || name == "list") throw JetException("'$name' is a built-in type")
+            }
+            declare(name, "types.$name")
+        }
+        val records = LinkedHashMap<String, List<Field>>()
+        for ((name, spec) in types) {
+            records[name] = obj(spec, "types.$name").orEmpty().mapNotNull { (field, type) ->
+                at("types.$name.$field") {
+                    if (!Lang.isName(field)) throw JetException("invalid field name '$field'")
+                    Field(field, Lang.parseType(type as? String ?: throw JetException("expected a type string"), types.keys))
+                }
+            }
+        }
+        if (problems.isNotEmpty()) return null
+
+        // How deeply each record nests other records (1 for none); 0 while it is being worked out.
+        val heights = HashMap<String, Int>()
+        fun tooDeep(): Nothing = throw JetException("records are nested too deeply (more than ${Lang.MAX_DEPTH} levels)")
+        fun visit(name: String, path: List<String>): Int {
+            val known = heights[name]
+            if (known == 0) throw JetException("record cycle: ${(path + name).joinToString(" -> ")}", code = "cycle")
+            if (known != null) return known
+            if (path.size >= Lang.MAX_DEPTH) tooDeep()
+            heights[name] = 0
+            var height = 1
+            // A record directly containing itself could never be built; list<Self> is fine.
+            for (f in records.getValue(name)) if (f.type in records) height = maxOf(height, 1 + visit(f.type, path + name))
+            if (height > Lang.MAX_DEPTH) tooDeep()
+            heights[name] = height
+            return height
+        }
+        for (name in records.keys) at("types.$name") { visit(name, emptyList()) } ?: return null
+        return records
+    }
+
+    /** Host functions: a bad registration is a bug in the app, not in the rules, so it throws. */
+    private fun hosts(records: Collection<String>): Map<String, HostFn> = functions.mapValues { (name, fn) ->
+        try {
+            val (params, ret) = parseSignature(name, fn.signature, records)
+            HostFn(params, ret, fn)
+        } catch (e: JetException) {
+            e.code = "invalid_function"
+            throw e
+        }
+    }
+
+    private fun input(name: String, spec: Any?, records: Collection<String>, checker: Checker, convs: Conv.Factory): Input {
+        if (spec !is String) throw JetException("expected a type string, e.g. \"int\" or \"bool = false\"")
+        val eq = spec.indexOf('=')
+        val type = Lang.parseType(if (eq < 0) spec else spec.substring(0, eq), records)
+        if (eq < 0) return Input(name, type, convs.of(type), null)
+        val fallback = try {
+            checker.checkDefault(Parser(spec.substring(eq + 1)).parse())
+        } catch (e: JetException) {
+            if (e.pos >= 0) e.pos += eq + 1
+            throw e
+        }
+        if (!Lang.isAssignable(fallback.type, type)) throw mismatch("expected $type but got ${fallback.type}", eq + 1)
+        return Input(name, type, convs.of(type), fallback)
+    }
+
+    /**
+     * Parses all steps, then checks them in dependency order, which is also the order they are evaluated in.
+     * (JSON objects are unordered, so declaration order means nothing.)
+     */
+    private fun steps(specs: Map<String, Any?>, checker: Checker, globals: MutableMap<String, Slot>): List<Node> {
+        val asts = LinkedHashMap<String, Ast?>()
+        for ((name, src) in specs) {
+            if (!declare(name, "steps.$name")) continue
+            checker.names.add(name)
+            asts[name] = at("steps.$name", src as? String ?: "") {
+                Parser(src as? String ?: throw JetException("expected an expression string")).parse()
+            }
+        }
+        fun refs(a: Ast, found: MutableSet<String>) {
+            if (a is Ast.Name && a.name in asts) found.add(a.name)
+            for (c in a.children()) refs(c, found)
+        }
+        val steps = ArrayList<Node>()
+        val visiting = HashSet<String>()
+        val inCycle = HashSet<String>()
+        fun add(name: String, path: List<String>) {
+            if (name in globals) return
+            if (!visiting.add(name)) {
+                val members = path.drop(path.indexOf(name))
+                at("steps.$name") { throw JetException("circular reference: ${(members + name).joinToString(" -> ")}", code = "cycle") }
+                inCycle.addAll(members)
+                return
+            }
+            val ast = asts[name]
+            if (ast != null) for (d in HashSet<String>().also { refs(ast, it) }.sorted()) add(d, path + name)
+            val node = if (ast == null || name in inCycle) null else at("steps.$name", specs[name] as String) {
+                checker.check(ast, emptyMap()).also {
+                    if ('?' in it.type) throw mismatch("cannot infer the element type of '[]' here", 0)
+                }
+            }
+            globals[name] = Slot(globals.size, node?.type)
+            if (node != null) steps.add(node)
+        }
+        for (name in asts.keys.sorted()) add(name, emptyList())
+        return steps
+    }
+
+    private fun outputs(spec: Any?, globals: Map<String, Slot>, convs: Conv.Factory): List<Output> {
+        val list = at("outputs") { spec as? List<*> ?: throw JetException("expected a list of names") }.orEmpty()
+        val seen = HashSet<String>()
+        return list.mapIndexedNotNull { i, name ->
+            at("outputs[$i]") {
+                if (name !is String) throw JetException("expected a name")
+                if (!seen.add(name)) throw JetException("'$name' is listed twice")
+                val g = globals[name] ?: throw JetException("unknown name '$name'", code = "unknown_name", hint = Lang.suggest(name, globals.keys))
+                val type = g.type ?: throw Skipped()
+                Output(name, g.index, type, convs.of(type))
+            }
+        }
+    }
+
+    companion object {
+        private val topKeys = listOf("jet", "description", "types", "inputs", "steps", "outputs")
+
+        /** Parses a host function signature such as "string, string -> bool" into its parameters and result. */
+        fun parseSignature(name: String, signature: String, records: Collection<String>): Pair<List<String>, String> {
+            val where = "function '$name'"
+            if (!Lang.isName(name)) throw JetException("$where: invalid name")
+            if (name in Lang.methods) throw JetException("$where: '$name' is a built-in method and cannot be replaced")
+            val arrow = signature.lastIndexOf("->")
+            if (arrow < 0) throw JetException("$where: expected a signature like \"string, string -> bool\"")
+            try {
+                // No type has a comma in it, so every comma separates two parameters.
+                val params = signature.substring(0, arrow).split(',').filter { it.isNotBlank() }.map { Lang.parseType(it, records) }
+                if (params.isEmpty()) throw JetException("needs at least one parameter (the value it is called on)")
+                return params to Lang.parseType(signature.substring(arrow + 2), records)
+            } catch (e: JetException) {
+                throw e.prefix(where)
+            }
+        }
+    }
+}

@@ -5,6 +5,8 @@ dist/
 __pycache__/
 bin/
 obj/
+.gradle/
+.kotlin/
 target/
 Cargo.lock
 _site/
