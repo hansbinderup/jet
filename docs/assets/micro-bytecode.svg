@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="mb-t mb-d">
   <title id="mb-t">Two ways onto the device</title>
-  <desc id="mb-d">A rule's JSON stays the source. A device running micro-jet can take the JSON as it is, and then parses and type checks it itself, which needs 68 KB of flash for the full build on a Cortex-M0+. Or the rule is compiled ahead of time with jet-cli, to_bytecode in any runtime, or in the browser, where it is checked; the device loads the .jetb bytecode 50 to 150 times faster, in a build that needs 34 KB of flash. Evaluating is the same either way.</desc>
+  <desc id="mb-d">A rule's JSON stays the source. A device running micro-jet can take the JSON as it is, and then parses and type checks it itself, which needs 68 KB of flash for the full build on a Cortex-M0+. Or the rule is compiled ahead of time with jet-cli, to_bytecode in any runtime, or in the browser, where it is checked; the device loads the .jetb bytecode 4 to 10 times faster, in a build that needs 34 KB of flash. Evaluating is the same either way.</desc>
   <defs>
     <pattern id="mb-grid" width="32" height="32" patternUnits="userSpaceOnUse">
       <path d="M32 0H0V32" fill="none" stroke="#1f2a44" stroke-width="1"/>
@@ -87,7 +87,7 @@
         <path d="M88 72h12" stroke="#22c55e" stroke-width="1.6" marker-end="url(#mb-arrow-g)"/>
         <rect x="104" y="58" width="84" height="28" rx="6" fill="#0b1120" stroke="#2a3754"/><text x="146" y="77" fill="#cbd5e1" text-anchor="middle">evaluate</text>
       </g>
-      <text x="16" y="118" fill="#4ade80" font-size="13" font-weight="600">34 KB flash · loads 50 to 150× faster</text>
+      <text x="16" y="118" fill="#4ade80" font-size="13" font-weight="600">34 KB flash · loads 4 to 10× faster</text>
     </g>
 
     <text x="28" y="420" fill="#64748b" font-size="12">Flash: the full preset on a Cortex-M0+, micro-jet's own code at -Os. Evaluating is the same either way.</text>

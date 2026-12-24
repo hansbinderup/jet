@@ -163,8 +163,8 @@ const micro = {
     return `
       <section id="micro-bytecode" class="ref-sec">
         <h2>Compile to bytecode</h2>
-        <p class="lead">Compile a rule ahead of time and the device skips the parser and the type checker: it loads 50 to
-          150 times faster, in a build that needs half the flash. Here the JavaScript runtime compiles in your browser;
+        <p class="lead">Compile a rule ahead of time and the device skips the parser and the type checker: it loads 4 to
+          10 times faster, in a build that needs half the flash. Here the JavaScript runtime compiles in your browser;
           <a class="link" href="#docs/jet-cli">jet-cli</a> and <code>to_bytecode</code> in <a class="link" href="#use/compile-for-micro">every runtime</a>
           write the same bytes. <a class="link" href="#docs/bytecode">More in the Bytecode guide</a>.</p>
         <ol class="bc-steps">

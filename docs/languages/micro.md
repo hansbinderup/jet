@@ -408,7 +408,7 @@ method on its first argument: `'cpu_temp'.reading()`.
 ## Bytecode
 
 A device can load rules compiled ahead of time, as bytecode, instead of JSON.
-It skips the parser and the type checker, so it loads 50 to 150 times faster
+It skips the parser and the type checker, so it loads 4 to 10 times faster
 in less than half the memory, and a build that loads only bytecode takes less
 than half the flash (see [Size](#size)). Compile with `jet-cli` or with
 `to_bytecode` in any runtime, and load with `microjet_load_bytecode`:
@@ -474,8 +474,8 @@ step.
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
 **Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
-stay on the server, so the build is about half the size, and rules load 50 to
-150 times faster in less than half the memory. Rules are checked when
+stay on the server, so the build is about half the size, and rules load 4 to
+10 times faster in less than half the memory. Rules are checked when
 `jet-cli` compiles them, for the release the device runs.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |

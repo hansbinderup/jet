@@ -206,7 +206,7 @@ A rule reaches the device in one of two ways. The device can take the JSON as
 it is and check it itself, or the rule can be compiled ahead of time to
 [bytecode](docs/languages/bytecode.md), with [`jet-cli`](#command-line-jet-cli),
 `to_bytecode` in any runtime or [in your browser](https://hansbinderup.github.io/jet/#micro/bytecode).
-Bytecode loads 50 to 150 times faster, in a build that needs half the flash.
+Bytecode loads 4 to 10 times faster, in a build that needs half the flash.
 
 <img src="docs/assets/micro-bytecode.svg" alt="Two ways onto the device: send the rule's JSON as it is, and micro-jet parses and type checks it on the device; or compile it ahead of time with jet-cli, to_bytecode or in the browser, and the device only loads and evaluates it, in half the flash." width="100%">
 
@@ -233,7 +233,7 @@ needs compiling, and any Jet version the build supports loads.
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
 **Loads bytecode.** The parser and type checker stay on the server, so the
-build is half the size, a rule loads 50 to 150 times faster, and loading needs
+build is half the size, a rule loads 4 to 10 times faster, and loading needs
 less than half the memory. The rule is checked when it's compiled, and has to
 be compiled for the micro-jet release the device runs. A checksum catches
 bytecode damaged on the way; a device that takes bytecode from a source it
