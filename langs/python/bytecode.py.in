@@ -75,6 +75,12 @@ def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optiona
         raise JetError(str(e), None, "unsupported") from None
 
 
+class _Msg:
+    """Why micro-jet can't run a rule, from spec/messages.json."""
+
+    @@BYTECODE_MESSAGES@@
+
+
 class _Unsupported(Exception):
     pass
 
@@ -142,7 +148,7 @@ def _need(have, needs):
     """Raises naming the first feature in `needs` the target leaves out."""
     for name, bit in _FEATURES:
         if needs & ~have & bit:
-            raise _Unsupported(f"the target has no {name} (MICROJET_{name.upper()}), which this rule needs")
+            raise _Unsupported(_Msg.missing_feature(name, name.upper()))
 
 
 class _Types:
@@ -162,7 +168,7 @@ class _Types:
         elif s in self.names:
             b = _FIRST_RECORD + self.names.index(s)
         else:
-            raise _Unsupported(f"micro-jet does not support the type '{s}'")
+            raise _Unsupported(_Msg.unsupported_type(s))
         return b + lists * _LIST1
 
     def is_record(self, t):
@@ -193,7 +199,7 @@ def _layout(records):
                 offsets.append(len(flat))
                 flat.extend(types.rec(t)["flat"] if types.is_record(t) else [t])
             if len(flat) > 0xFFFF:
-                raise _Unsupported("micro-jet does not support records this large")
+                raise _Unsupported(_Msg.record_too_large())
             r.update(size=len(flat), offsets=offsets, flat=flat)
             done[k] = progress = True
         if not progress:
@@ -248,7 +254,7 @@ class _Gen:
 
     def u16(self, ins, v):
         if v > 0xFFFF:
-            raise _Unsupported("micro-jet does not support rules this large")
+            raise _Unsupported(_Msg.code_too_large())
         self.put(ins, v, v >> 8)
 
     def patch(self, at, v):
@@ -266,7 +272,7 @@ class _Gen:
         blob = (len(self.code) + 5 + 7) & ~7
         nxt = blob + 8 + len(b) + 1
         if nxt > 0xFFFF:
-            raise _Unsupported("micro-jet does not support rules this large")
+            raise _Unsupported(_Msg.code_too_large())
         self.put(_CONST_S, blob, blob >> 8, nxt, nxt >> 8)
         self.code.extend(bytes(blob - len(self.code)))
         self.code.extend(struct.pack("<q", len(b)) + b + b"\0")
@@ -288,7 +294,7 @@ class _Gen:
             elif n.t == "string":
                 self.string(n.v)
             else:
-                raise _Unsupported("micro-jet does not support this literal")
+                raise _Unsupported(_Msg.unsupported_literal())
             self.grow(1)
         elif k == "list":
             el = t - _LIST1 if _depth(t) > 0 else 0
@@ -347,7 +353,7 @@ class _Gen:
             return
         micro = _MICRO_OPS.get(op)
         if micro is None:
-            raise _Unsupported(f"micro-jet does not support '{Op(op).name}'")
+            raise _Unsupported(_Msg.unsupported_op(Op(op).name))
         mid, sig, joins, features = micro
         _need(self.have, features)
         lam = args[1] if len(args) > 1 and args[1].k == "lambda" else None
@@ -355,7 +361,7 @@ class _Gen:
             # A lambda call is a loop over the list (SPEC.md, Bytecode).
             it = _ITER_KINDS.get(op)
             if it is None:
-                raise _Unsupported(f"micro-jet does not support '{Op(op).name}'")
+                raise _Unsupported(_Msg.unsupported_op(Op(op).name))
             self.expr(args[0])
             self.put(_ITER_BEGIN, it)
             self.grow(2)
@@ -379,7 +385,7 @@ class _Gen:
 
     def host(self, n):
         if not self.target["host_functions"]:
-            raise _Unsupported(f"the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{n.name}'")
+            raise _Unsupported(_Msg.missing_host_functions(n.name))
         index = next((i for i, h in enumerate(self.hosts) if h[0] == n.name), None)
         if index is None:
             d = self.functions[n.name]
@@ -427,7 +433,7 @@ def _write(program, functions, target, hash_):
     for j, step in enumerate(program._steps):
         t = g.expr(step)
         if _depth(t) > 0 and _base(t) == 0:
-            raise _Unsupported("cannot infer the element type of '[]' here")
+            raise _Unsupported(_Msg.unknown_list_type())
         # A step that ends in a bool, int or double holds no memory, so what it made on the way
         # can go; one that ends in a string or a list of those is one block, moved down.
         kind = _base(t - _LIST1) if _depth(t) == 1 else _base(t)
@@ -444,11 +450,11 @@ def _write(program, functions, target, hash_):
         step_types.append(t)
     g.put(_RET)
     if len(g.code) > 0xFFFF:
-        raise _Unsupported("micro-jet does not support rules this large")
+        raise _Unsupported(_Msg.code_too_large())
     n_slots = n_inputs + n_steps + g.lambdas
     outputs = program._outputs
     if max(n_slots, g.max_height, len(types.recs), n_inputs, len(outputs)) > 0xFFFF:
-        raise _Unsupported("this rule is too large for bytecode")
+        raise _Unsupported(_Msg.tables_too_large())
 
     def slot_type(slot):
         return inputs[slot][1] if slot < n_inputs else step_types[slot - n_inputs]

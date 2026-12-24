@@ -101,7 +101,7 @@ extension JetValue: CustomStringConvertible {
         do {
             self = try JSONReader.read(text)
         } catch let e as BadJSON {
-            throw fail("not valid JSON: \(e.message)")
+            throw fail(Msg.not_json(e.message).text)
         }
     }
 
@@ -306,7 +306,7 @@ extension JetObject: CustomStringConvertible {
 extension JetObject: Codable {
     public init(from decoder: any Decoder) throws {
         guard case .object(let o) = try JetValue(from: decoder) else {
-            throw DecodingError.typeMismatch(JetObject.self, .init(codingPath: decoder.codingPath, debugDescription: "expected an object"))
+            throw DecodingError.typeMismatch(JetObject.self, .init(codingPath: decoder.codingPath, debugDescription: Msg.expected_object().text))
         }
         self = o
     }
@@ -350,6 +350,109 @@ public struct JetError: Error, Sendable, CustomStringConvertible, LocalizedError
 
     public var description: String { message }
     public var errorDescription: String? { message }
+}
+
+/// What is wrong with a program, and its error code.
+struct LoadMessage {
+    let code: String
+    let text: String
+}
+
+/// Every error message, from spec/messages.json.
+enum Msg {
+    static func not_json(_ reason: Any) -> LoadMessage { LoadMessage(code: "invalid_json", text: "not valid JSON: \(reason)") }
+    static func expected_object() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected an object") }
+    static func unknown_key(_ key: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "unknown key '\(key)'") }
+    static func wrong_version() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected \"jet\": \"0.1\"") }
+    static func invalid_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid name '\(name)'") }
+    static func duplicate_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is declared more than once") }
+    static func builtin_type(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is a built-in type") }
+    static func invalid_field_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid field name '\(name)'") }
+    static func expected_field_type() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected a type string") }
+    static func expected_input_type() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected a type string, e.g. \"int\" or \"bool = false\"") }
+    static func expected_expression() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected an expression string") }
+    static func expected_names() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected a list of names") }
+    static func expected_name() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected a name") }
+    static func duplicate_output(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is listed twice") }
+    static func invalid_type(_ text: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid type '\(text)'") }
+    static func type_too_deep(_ text: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "type '\(text)' is nested too deeply (more than 100 levels)") }
+    static func list_type_too_deep() -> LoadMessage { LoadMessage(code: "invalid_program", text: "list type is nested too deeply (more than 100 levels)") }
+    static func records_too_deep() -> LoadMessage { LoadMessage(code: "invalid_program", text: "records are nested too deeply (more than 100 levels)") }
+    static func invalid_number(_ text: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "invalid number '\(text)'") }
+    static func leading_zero(_ text: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "invalid number '\(text)' (leading zero)") }
+    static func double_literal_range(_ text: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "double literal out of range: \(text)") }
+    static func int_literal_range(_ text: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "integer literal out of range: \(text)") }
+    static func unterminated_string() -> LoadMessage { LoadMessage(code: "syntax", text: "unterminated string") }
+    static func invalid_unicode_escape() -> LoadMessage { LoadMessage(code: "syntax", text: "invalid \\u escape, expected \\u{XXXX}") }
+    static func invalid_escape(_ character: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "invalid escape '\\\(character)'") }
+    static func unexpected_character(_ character: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected character '\(character)'") }
+    static func expression_too_deep() -> LoadMessage { LoadMessage(code: "syntax", text: "expression is nested too deeply (more than 100 levels)") }
+    static func expected_token(_ token: Any, _ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "expected '\(token)' but found '\(found)'") }
+    static func expected_member(_ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "expected a name after '.' but found '\(found)'") }
+    static func unexpected_token(_ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected '\(found)'") }
+    static func unexpected_end() -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected end of expression") }
+    static func unexpected_lambda() -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected lambda") }
+    static func no_chaining(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "'\(first)' and '\(second)' do not chain; use parentheses or &&") }
+    static func list_items_differ(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "list items have different types: \(first) and \(second)") }
+    static func branches_differ(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "'then' and 'else' have different types: \(first) and \(second)") }
+    static func condition_not_bool(_ actual: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "condition must be bool, got \(actual)") }
+    static func unknown_item_type() -> LoadMessage { LoadMessage(code: "type_mismatch", text: "cannot infer the element type of '[]' here") }
+    static func no_method(_ name: Any, _ actual: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "no '\(name)' method for \(actual)") }
+    static func no_host_method(_ name: Any, _ actual: Any, _ signature: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "no '\(name)' method for \(actual); expected \(signature)") }
+    static func no_operator(_ token: Any, _ actual: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "cannot apply '\(token)' to \(actual)") }
+    static func wrong_lambda_result(_ name: Any, _ expected: Any, _ actual: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "'\(name)' needs a lambda returning \(expected), got \(actual)") }
+    static func wrong_default_type(_ expected: Any, _ actual: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "expected \(expected) but got \(actual)") }
+    static func unknown_name(_ name: Any) -> LoadMessage { LoadMessage(code: "unknown_name", text: "unknown name '\(name)'") }
+    static func unknown_type(_ name: Any) -> LoadMessage { LoadMessage(code: "unknown_type", text: "unknown type '\(name)'") }
+    static func unknown_method(_ name: Any) -> LoadMessage { LoadMessage(code: "unknown_method", text: "unknown method '\(name)'") }
+    static func unknown_field(_ record: Any, _ name: Any) -> LoadMessage { LoadMessage(code: "unknown_field", text: "\(record) has no field '\(name)'") }
+    static func not_constant(_ name: Any) -> LoadMessage { LoadMessage(code: "not_constant", text: "a default value must be a literal, but uses '\(name)'") }
+    static func shadowing(_ name: Any) -> LoadMessage { LoadMessage(code: "shadowing", text: "lambda parameter '\(name)' shadows an existing name") }
+    static func no_arguments(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_call", text: "'\(name)' needs at least one argument") }
+    static func host_lambda(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_call", text: "'\(name)' is a host function and cannot take a lambda") }
+    static func circular_reference(_ path: Any) -> LoadMessage { LoadMessage(code: "cycle", text: "circular reference: \(path)") }
+    static func record_cycle(_ path: Any) -> LoadMessage { LoadMessage(code: "cycle", text: "record cycle: \(path)") }
+    static func function_name() -> LoadMessage { LoadMessage(code: "invalid_function", text: "invalid name") }
+    static func function_builtin(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_function", text: "'\(name)' is a built-in method and cannot be replaced") }
+    static func function_signature() -> LoadMessage { LoadMessage(code: "invalid_function", text: "expected a signature like \"string, string -> bool\"") }
+    static func function_parameters() -> LoadMessage { LoadMessage(code: "invalid_function", text: "needs at least one parameter (the value it is called on)") }
+    static func inputs_not_object() -> String { "inputs must be an object" }
+    static func inputs_not_json(_ reason: Any) -> String { "inputs: not valid JSON: \(reason)" }
+    static func missing_input(_ name: Any) -> String { "missing input '\(name)'" }
+    static func expected_value(_ expected: Any) -> String { "expected \(expected)" }
+    static func missing_field(_ name: Any) -> String { "missing field '\(name)'" }
+    static func value_too_deep(_ levels: some BinaryInteger) -> String { "nested too deeply (more than \(levels) levels)" }
+    static func function_failed(_ name: Any, _ reason: Any) -> String { "\(name)() failed: \(reason)" }
+    static func integer_overflow() -> String { "integer overflow" }
+    static func division_by_zero() -> String { "division by zero" }
+    static func modulo_by_zero() -> String { "modulo by zero" }
+    static func index_out_of_range(_ index: some BinaryInteger, _ size: some BinaryInteger) -> String { "index \(index) out of range for list of size \(size)" }
+    static func empty_list(_ what: Any) -> String { "\(what): empty list" }
+    static func negative_count(_ what: Any, _ count: some BinaryInteger) -> String { "\(what): negative count \(count)" }
+    static func substring_range(_ start: some BinaryInteger, _ end: some BinaryInteger, _ length: some BinaryInteger) -> String { "substring(\(start), \(end)) out of range for a string of length \(length)" }
+    static func empty_search() -> String { "replace(): empty search string" }
+    static func time_range(_ what: Any, _ time: some BinaryInteger) -> String { "\(what): time \(time) is outside years 0000-9999" }
+    static func invalid_time(_ text: Any) -> String { "time('\(text)'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z" }
+    static func add_months_range() -> String { "add_months(): result is outside years 0000-9999" }
+    static func json_index_null(_ index: some BinaryInteger) -> String { "json [\(index)]: got null" }
+    static func json_index_type(_ index: some BinaryInteger, _ kind: Any) -> String { "json [\(index)]: expected an array, got \(kind)" }
+    static func json_member_null(_ key: Any) -> String { "json .\(key): got null" }
+    static func json_member_type(_ key: Any, _ kind: Any) -> String { "json .\(key): expected an object, got \(kind)" }
+    static func json_no_key(_ key: Any) -> String { "json has no key '\(key)'" }
+    static func json_size_type(_ kind: Any) -> String { "json size(): expected an array or object, got \(kind)" }
+    static func json_get_type(_ key: Any, _ kind: Any) -> String { "json get('\(key)'): expected an object, got \(kind)" }
+    static func json_keys_type(_ kind: Any) -> String { "json keys(): expected an object, got \(kind)" }
+    static func json_conversion(_ method: Any, _ actual: Any) -> String { "json \(method)(): got \(actual)" }
+    static func int_range(_ what: Any, _ value: Any) -> String { "\(what): \(value) is out of range for int" }
+    static func clamp_range(_ lo: Any, _ hi: Any) -> String { "clamp: lo (\(lo)) is greater than hi (\(hi))" }
+    static func round_places(_ places: some BinaryInteger) -> String { "round: \(places) decimal places is out of range (-15..15)" }
+    static func pow_exponent(_ exponent: some BinaryInteger, _ number: some BinaryInteger) -> String { "pow: negative exponent \(exponent) for int; use a double, e.g. pow(\(number).0, \(exponent))" }
+    static func sqrt_negative(_ value: Any) -> String { "sqrt of negative number \(value)" }
+    static func not_an_integer(_ text: Any) -> String { "int: '\(text)' is not an integer" }
+    static func integer_text_range(_ text: Any) -> String { "int: '\(text)' is out of range" }
+    static func not_a_number(_ text: Any) -> String { "double: '\(text)' is not a number" }
+    static func number_text_range(_ text: Any) -> String { "double: '\(text)' is out of range" }
+    static func string_not_finite(_ value: Any) -> String { "string: cannot convert \(value) to string" }
 }
 
 // Shared helpers for the Swift runtime. Spliced into Jet.swift by the generator.
@@ -532,7 +635,7 @@ public struct JetProgram: Sendable {
                 } else if let fallback = input.fallback {
                     frame.globals[slot] = try fallback.ev(frame)
                 } else {
-                    throw fail("missing input '\(input.name)'")
+                    throw fail(Msg.missing_input(input.name))
                 }
             }
             for (i, step) in loaded.steps.enumerated() { frame.globals[loaded.inputs.count + i] = try step.ev(frame) }
@@ -547,10 +650,10 @@ public struct JetProgram: Sendable {
     /// - Throws: ``JetRuntimeError`` if the text is not a JSON object, an input is missing or has the wrong type, or a step fails.
     public func evaluate(json inputs: String) throws -> JetObject {
         do {
-            guard case .object(let o) = try JSONReader.read(inputs) else { throw fail("inputs must be an object") }
+            guard case .object(let o) = try JSONReader.read(inputs) else { throw fail(Msg.inputs_not_object()) }
             return try evaluate(o)
         } catch let e as BadJSON {
-            throw fail("inputs: not valid JSON: \(e.message)")
+            throw fail(Msg.inputs_not_json(e.message))
         }
     }
 
@@ -571,7 +674,7 @@ public struct JetProgram: Sendable {
             return Loader(functions).load(try JSONReader.read(json))
         } catch {
             let reason = (error as? BadJSON)?.message ?? "\(error)"
-            return .failure(JetError(problems: [JetProblem(code: "invalid_json", message: "not valid JSON: \(reason)", path: "program")]))
+            return .failure(JetError(problems: [JetProblem(code: "invalid_json", message: Msg.not_json(reason).text, path: "program")]))
         }
     }
 
@@ -1109,7 +1212,7 @@ final class HostNode: Node {
         } catch let e as JetRuntimeError {
             throw e
         } catch {
-            throw JetRuntimeError("\(name)() failed: \(error)", cause: error)
+            throw JetRuntimeError(Msg.function_failed(name, error), cause: error)
         }
         return try ret.read(result, "\(name)() result")
     }
@@ -1149,7 +1252,7 @@ enum Ops {
     /// The result of a ...ReportingOverflow method, or an error.
     @inline(__always)
     private static func checked(_ r: (partialValue: Int64, overflow: Bool)) throws -> Int64 {
-        if r.overflow { throw fail("integer overflow") }
+        if r.overflow { throw fail(Msg.integer_overflow()) }
         return r.partialValue
     }
 
@@ -1242,7 +1345,7 @@ enum Ops {
 
     // jet:op div_int
     static func div_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-        if b == 0 { throw fail("division by zero") }
+        if b == 0 { throw fail(Msg.division_by_zero()) }
         return try checked(a.dividedReportingOverflow(by: b))  // truncates toward zero
     }
     // jet:op div_double
@@ -1250,7 +1353,7 @@ enum Ops {
 
     // jet:op mod_int
     static func mod_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-        if b == 0 { throw fail("modulo by zero") }
+        if b == 0 { throw fail(Msg.modulo_by_zero()) }
         return b == -1 ? 0 : a % b  // sign follows a; Int64.min % -1 traps
     }
     // jet:op mod_double
@@ -1265,7 +1368,7 @@ enum Ops {
 
     // jet:op index
     static func index(_ xs: [Value], _ i: Int64) throws -> Value {
-        if i < 0 || i >= xs.count { throw fail("index \(i) out of range for list of size \(xs.count)") }
+        if i < 0 || i >= xs.count { throw fail(Msg.index_out_of_range(i, xs.count)) }
         return xs[Int(i)]
     }
 
@@ -1298,12 +1401,12 @@ enum Ops {
     // ---------------------------------------------------------------- list helpers
 
     private static func nonEmpty(_ xs: [Value], _ what: String) throws -> [Value] {
-        if xs.isEmpty { throw fail("\(what): empty list") }
+        if xs.isEmpty { throw fail(Msg.empty_list(what)) }
         return xs
     }
 
     private static func countOk(_ n: Int64, _ what: String) throws -> Int {
-        if n < 0 { throw fail("\(what): negative count \(n)") }
+        if n < 0 { throw fail(Msg.negative_count(what, n)) }
         return Int(clamping: n)
     }
 
@@ -1470,7 +1573,7 @@ enum Ops {
     // jet:op substring
     static func substring(_ s: String, _ start: Int64, _ end: Int64) throws -> String {
         let n = length(s)
-        if start < 0 || end > n || start > end { throw fail("substring(\(start), \(end)) out of range for a string of length \(n)") }
+        if start < 0 || end > n || start > end { throw fail(Msg.substring_range(start, end, n)) }
         let scalars = s.unicodeScalars
         let from = scalars.index(scalars.startIndex, offsetBy: Int(start))
         return String(scalars[from..<scalars.index(from, offsetBy: Int(end - start))])
@@ -1478,7 +1581,7 @@ enum Ops {
 
     // jet:op replace
     static func replace(_ s: String, _ from: String, _ to: String) throws -> String {
-        if from.isEmpty { throw fail("replace(): empty search string") }
+        if from.isEmpty { throw fail(Msg.empty_search()) }
         return pieces(s, from).joined(separator: to)
     }
 
@@ -1519,7 +1622,7 @@ enum Ops {
     }
 
     private static func civil(_ t: Int64, _ what: String) throws -> (y: Int64, m: Int64, d: Int64) {
-        if t < minTime || t > maxTime { throw fail("\(what): time \(t) is outside years 0000-9999") }
+        if t < minTime || t > maxTime { throw fail(Msg.time_range(what, t)) }
         let z = floorDiv(t, dayLength) + 719468
         let era = floorDiv(z, 146097)
         let doe = z - era * 146097
@@ -1576,7 +1679,7 @@ enum Ops {
     // jet:op time_of_string
     static func time_of_string(_ s: String) throws -> Int64 {
         guard let t = isoTime(s) else {
-            throw fail("time('\(s)'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z")
+            throw fail(Msg.invalid_time(s))
         }
         return t
     }
@@ -1616,7 +1719,7 @@ enum Ops {
         let total = (-120000...120000).contains(n) ? c.y * 12 + (c.m - 1) + n : -1
         let y = floorDiv(total, 12)
         let m = floorMod(total, 12) + 1
-        if y < 0 || y > 9999 { throw fail("add_months(): result is outside years 0000-9999") }
+        if y < 0 || y > 9999 { throw fail(Msg.add_months_range()) }
         return daysFromCivil(y, m, min(c.d, monthDays(y, m))) * dayLength + floorMod(t, dayLength)
     }
 
@@ -1638,17 +1741,17 @@ enum Ops {
 
     // jet:op json_at
     static func json_at(_ j: JetValue, _ i: Int64) throws -> JetValue {
-        if case .null = j { throw Missing(message: "json [\(i)]: got null") }
-        guard case .list(let xs) = j else { throw fail("json [\(i)]: expected an array, got \(kind(j))") }
-        if i < 0 || i >= xs.count { throw Missing(message: "index \(i) out of range for list of size \(xs.count)") }
+        if case .null = j { throw Missing(message: Msg.json_index_null(i)) }
+        guard case .list(let xs) = j else { throw fail(Msg.json_index_type(i, kind(j))) }
+        if i < 0 || i >= xs.count { throw Missing(message: Msg.index_out_of_range(i, xs.count)) }
         return xs[Int(i)]
     }
 
     // jet:op json_key
     static func json_key(_ j: JetValue, _ k: String) throws -> JetValue {
-        if case .null = j { throw Missing(message: "json .\(k): got null") }
-        guard case .object(let o) = j else { throw fail("json .\(k): expected an object, got \(kind(j))") }
-        guard let v = o[k] else { throw Missing(message: "json has no key '\(k)'") }
+        if case .null = j { throw Missing(message: Msg.json_member_null(k)) }
+        guard case .object(let o) = j else { throw fail(Msg.json_member_type(k, kind(j))) }
+        guard let v = o[k] else { throw Missing(message: Msg.json_no_key(k)) }
         return v
     }
 
@@ -1657,13 +1760,13 @@ enum Ops {
         switch j {
         case .list(let xs): return Int64(xs.count)
         case .object(let o): return Int64(o.count)
-        default: throw fail("json size(): expected an array or object, got \(kind(j))")
+        default: throw fail(Msg.json_size_type(kind(j)))
         }
     }
 
     // jet:op json_get
     static func json_get(_ j: JetValue, _ k: String) throws -> JetValue {
-        guard case .object(let o) = j else { throw fail("json get('\(k)'): expected an object, got \(kind(j))") }
+        guard case .object(let o) = j else { throw fail(Msg.json_get_type(k, kind(j))) }
         return o[k] ?? .null
     }
 
@@ -1672,7 +1775,7 @@ enum Ops {
 
     // jet:op json_keys
     static func json_keys(_ j: JetValue) throws -> [Value] {
-        guard case .object(let o) = j else { throw fail("json keys(): expected an object, got \(kind(j))") }
+        guard case .object(let o) = j else { throw fail(Msg.json_keys_type(kind(j))) }
         return o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) }
     }
 
@@ -1684,7 +1787,7 @@ enum Ops {
 
     // jet:op json_as_bool
     static func json_as_bool(_ j: JetValue) throws -> Bool {
-        guard case .bool(let b) = j else { throw fail("json as_bool(): got \(kind(j))") }
+        guard case .bool(let b) = j else { throw fail(Msg.json_conversion("as_bool", kind(j))) }
         return b
     }
 
@@ -1693,26 +1796,26 @@ enum Ops {
         switch j {
         case .int(let i): return i
         case .double(let d) where isWholeInt(d): return Int64(d)  // whole numbers such as 3.0
-        case .double(let d): throw fail("json as_int(): got \(numberText(d))")
-        default: throw fail("json as_int(): got \(kind(j))")
+        case .double(let d): throw fail(Msg.json_conversion("as_int", numberText(d)))
+        default: throw fail(Msg.json_conversion("as_int", kind(j)))
         }
     }
 
     // jet:op json_as_double
     static func json_as_double(_ j: JetValue) throws -> Double {
-        guard let d = j.doubleValue else { throw fail("json as_double(): got \(kind(j))") }
+        guard let d = j.doubleValue else { throw fail(Msg.json_conversion("as_double", kind(j))) }
         return d
     }
 
     // jet:op json_as_string
     static func json_as_string(_ j: JetValue) throws -> String {
-        guard case .string(let s) = j else { throw fail("json as_string(): got \(kind(j))") }
+        guard case .string(let s) = j else { throw fail(Msg.json_conversion("as_string", kind(j))) }
         return s
     }
 
     // jet:op json_as_list
     static func json_as_list(_ j: JetValue) throws -> [Value] {
-        guard case .list(let xs) = j else { throw fail("json as_list(): got \(kind(j))") }
+        guard case .list(let xs) = j else { throw fail(Msg.json_conversion("as_list", kind(j))) }
         return xs.map { .json($0) }
     }
 
@@ -1743,7 +1846,7 @@ enum Ops {
 
     /// A double that must become an int: finite and within the exact int range.
     private static func toInt(_ d: Double, _ what: String) throws -> Int64 {
-        if !d.isFinite || abs(d) > Double(maxExact) { throw fail("\(what): \(numberText(d)) is out of range for int") }
+        if !d.isFinite || abs(d) > Double(maxExact) { throw fail(Msg.int_range(what, numberText(d))) }
         return Int64(d)
     }
 
@@ -1769,13 +1872,13 @@ enum Ops {
 
     // jet:op clamp_int
     static func clamp_int(_ x: Int64, _ lo: Int64, _ hi: Int64) throws -> Int64 {
-        if lo > hi { throw fail("clamp: lo (\(lo)) is greater than hi (\(hi))") }
+        if lo > hi { throw fail(Msg.clamp_range(lo, hi)) }
         return min(max(x, lo), hi)
     }
 
     // jet:op clamp_double
     static func clamp_double(_ x: Double, _ lo: Double, _ hi: Double) throws -> Double {
-        if lo > hi { throw fail("clamp: lo (\(numberText(lo))) is greater than hi (\(numberText(hi)))") }
+        if lo > hi { throw fail(Msg.clamp_range(numberText(lo), numberText(hi))) }
         return min2(max2(x, lo), hi)
     }
 
@@ -1790,7 +1893,7 @@ enum Ops {
 
     // jet:op round_digits
     static func round_digits(_ x: Double, _ n: Int64) throws -> Double {
-        if n < -15 || n > 15 { throw fail("round: \(n) decimal places is out of range (-15..15)") }
+        if n < -15 || n > 15 { throw fail(Msg.round_places(n)) }
         let f = powersOfTen[Int(abs(n))]
         let r = n >= 0 ? roundHalfAway(x * f) / f : roundHalfAway(x / f) * f
         return r == 0 ? 0 : r
@@ -1798,7 +1901,7 @@ enum Ops {
 
     // jet:op pow_int
     static func pow_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-        if b < 0 { throw fail("pow: negative exponent \(b) for int; use a double, e.g. pow(\(a).0, \(b))") }
+        if b < 0 { throw fail(Msg.pow_exponent(b, a)) }
         var r: Int64 = 1
         var square = a
         var e = b
@@ -1818,7 +1921,7 @@ enum Ops {
 
     // jet:op sqrt_double
     static func sqrt_double(_ a: Double) throws -> Double {
-        if a < 0 { throw fail("sqrt of negative number \(numberText(a))") }
+        if a < 0 { throw fail(Msg.sqrt_negative(numberText(a))) }
         return a.squareRoot()
     }
 
@@ -1856,8 +1959,8 @@ enum Ops {
     // jet:op int_of_string
     static func int_of_string(_ s: String) throws -> Int64 {
         let digits = s.utf8.first == UInt8(ascii: "-") || s.utf8.first == UInt8(ascii: "+") ? s.utf8.dropFirst() : s.utf8[...]
-        if digits.isEmpty || !digits.allSatisfy({ (0x30...0x39).contains($0) }) { throw fail("int: '\(s)' is not an integer") }
-        guard let v = Int64(s), (-maxExact...maxExact).contains(v) else { throw fail("int: '\(s)' is out of range") }
+        if digits.isEmpty || !digits.allSatisfy({ (0x30...0x39).contains($0) }) { throw fail(Msg.not_an_integer(s)) }
+        guard let v = Int64(s), (-maxExact...maxExact).contains(v) else { throw fail(Msg.integer_text_range(s)) }
         return v
     }
 
@@ -1866,8 +1969,8 @@ enum Ops {
 
     // jet:op double_of_string
     static func double_of_string(_ s: String) throws -> Double {
-        guard isNumber(s), let v = Double(s) else { throw fail("double: '\(s)' is not a number") }
-        if !v.isFinite { throw fail("double: '\(s)' is out of range") }
+        guard isNumber(s), let v = Double(s) else { throw fail(Msg.not_a_number(s)) }
+        if !v.isFinite { throw fail(Msg.number_text_range(s)) }
         return v
     }
 
@@ -1878,7 +1981,7 @@ enum Ops {
 
     // jet:op string_of_double
     static func string_of_double(_ d: Double) throws -> String {
-        if !d.isFinite { throw fail("string: cannot convert \(numberText(d)) to string") }
+        if !d.isFinite { throw fail(Msg.string_not_finite(numberText(d))) }
         return numberText(d)
     }
 
@@ -1948,11 +2051,11 @@ final class Conv {
             var out: [Value] = []
             out.reserveCapacity(fields.count)
             for (i, name) in shape.keys.enumerated() {
-                guard let x = o.member(name, near: i) else { throw BadValue(problem: "missing field '\(name)'") }
+                guard let x = o.member(name, near: i) else { throw BadValue(problem: Msg.missing_field(name)) }
                 out.append(try within(".\(name)") { try fields[i].read(x, depth + 1) })
             }
             return .record(out)
-        default: throw BadValue(problem: "expected \(kind == .list ? "list" : type)")
+        default: throw BadValue(problem: Msg.expected_value(kind == .list ? "list" : type))
         }
     }
 
@@ -1967,7 +2070,7 @@ final class Conv {
 
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
     private func limit(_ depth: Int) throws {
-        if depth > Lang.maxDepth { throw BadValue(problem: "nested too deeply (more than \(Lang.maxDepth) levels)") }
+        if depth > Lang.maxDepth { throw BadValue(problem: Msg.value_too_deep(Lang.maxDepth)) }
     }
 
     /// The value as the app gets it: records as objects, and ints in double places as doubles.
@@ -2086,7 +2189,7 @@ struct JSONReader {
         space()
         switch peek {
         case UInt8(ascii: "{"), UInt8(ascii: "["):
-            if open.count >= JSONReader.maxDepth { throw bad("nested too deeply (more than \(JSONReader.maxDepth) levels)") }
+            if open.count >= JSONReader.maxDepth { throw bad(Msg.value_too_deep(JSONReader.maxDepth)) }
             let isObject = peek == UInt8(ascii: "{")
             i += 1
             space()
@@ -2180,7 +2283,7 @@ struct JSONReader {
         var start = i
         var out: [UInt8] = []
         while true {
-            guard i < s.count else { throw bad("unterminated string") }
+            guard i < s.count else { throw bad(Msg.unterminated_string().text) }
             switch s[i] {
             case UInt8(ascii: "\""):
                 let rest = UnsafeBufferPointer(rebasing: s[start..<i])
@@ -2314,11 +2417,15 @@ struct Failure: Error {
     var message: String
     /// 0-based offset in the expression, in Unicode scalars, or nil.
     var pos: Int?
-    var code = "invalid_program"
+    var code: String
     var hint: String?
 
-    static func syntax(_ message: String, _ pos: Int) -> Failure { Failure(message: message, pos: pos, code: "syntax") }
-    static func mismatch(_ message: String, _ pos: Int) -> Failure { Failure(message: message, pos: pos, code: "type_mismatch") }
+    init(_ m: LoadMessage, _ pos: Int? = nil, hint: String? = nil) {
+        message = m.text
+        code = m.code
+        self.pos = pos
+        self.hint = hint
+    }
 }
 
 enum Lang {
@@ -2666,7 +2773,7 @@ enum Lang {
     static func listOf(_ t: String) throws -> String {
         // Types nest at most maxDepth levels, so converting values can't exhaust the stack.
         if t.utf8.reduce(0, { $0 + ($1 == UInt8(ascii: "<") ? 1 : 0) }) + 2 > maxDepth {
-            throw Failure(message: "list type is nested too deeply (more than \(maxDepth) levels)")
+            throw Failure(Msg.list_type_too_deep())
         }
         return "list<\(t)>"
     }
@@ -2676,7 +2783,7 @@ enum Lang {
         let text = trim(source)
         let src = Array(text.unicodeScalars)
         var i = 0
-        func bad() -> Failure { Failure(message: "invalid type '\(text)'") }
+        func bad() -> Failure { Failure(Msg.invalid_type(text)) }
         func token() -> String {
             while i < src.count && src[i].properties.isWhitespace { i += 1 }
             let start = i
@@ -2690,12 +2797,12 @@ enum Lang {
         while name == "list" {
             if token() != "<" { throw bad() }
             lists += 1
-            if lists >= maxDepth { throw Failure(message: "type '\(text)' is nested too deeply (more than \(maxDepth) levels)") }
+            if lists >= maxDepth { throw Failure(Msg.type_too_deep(text)) }
             name = token()
         }
         guard let first = name.unicodeScalars.first, isIdentStart(first) else { throw bad() }
         if !primitives.contains(name) && !records.contains(name) {
-            throw Failure(message: "unknown type '\(name)'", code: "unknown_type", hint: suggest(name, primitives.union(records)))
+            throw Failure(Msg.unknown_type(name), hint: suggest(name, primitives.union(records)))
         }
         for _ in 0..<lists {
             if token() != ">" { throw bad() }
@@ -2843,15 +2950,15 @@ struct Lexer {
             }
         }
         let text = Lang.text(src[start..<i])
-        if Lang.isIdentStart(at(i)) { throw Failure.syntax("invalid number '\(text)\(at(i))'", start) }
+        if Lang.isIdentStart(at(i)) { throw Failure(Msg.invalid_number("\(text)\(at(i))"), start) }
         if at(start) == "0" && i > start + 1 && Lang.isDigit(at(start + 1)) {
-            throw Failure.syntax("invalid number '\(text)' (leading zero)", start)
+            throw Failure(Msg.leading_zero(text), start)
         }
         if isDouble {
-            guard let v = Double(text), v.isFinite else { throw Failure.syntax("double literal out of range: \(text)", start) }
+            guard let v = Double(text), v.isFinite else { throw Failure(Msg.double_literal_range(text), start) }
             return Token(kind: .double, text: text, pos: start, value: .double(v))
         }
-        guard let v = Int64(text), v < 1 << 53 else { throw Failure.syntax("integer literal out of range: \(text)", start) }
+        guard let v = Int64(text), v < 1 << 53 else { throw Failure(Msg.int_literal_range(text), start) }
         return Token(kind: .int, text: text, pos: start, value: .int(v))
     }
 
@@ -2867,7 +2974,7 @@ struct Lexer {
         i += 1
         var out = String.UnicodeScalarView()
         while true {
-            if i >= src.count { throw Failure.syntax("unterminated string", start) }
+            if i >= src.count { throw Failure(Msg.unterminated_string(), start) }
             let c = src[i]
             i += 1
             if c == quote { return Token(kind: .string, text: Lang.text(src[start..<i]), pos: start, value: .string(String(out))) }
@@ -2890,16 +2997,16 @@ struct Lexer {
             let digits = hex.compactMap(Lang.hexDigit)
             guard (1...6).contains(hex.count), digits.count == hex.count, at(hex.endIndex) == "}",
                   let c = Unicode.Scalar(digits.reduce(0) { $0 * 16 + $1 })
-            else { throw Failure.syntax("invalid \\u escape, expected \\u{XXXX}", i - 2) }
+            else { throw Failure(Msg.invalid_unicode_escape(), i - 2) }
             i = hex.endIndex + 1
             return c
-        default: throw Failure.syntax("invalid escape '\\\(i > src.count ? "" : String(e))'", i - 2)
+        default: throw Failure(Msg.invalid_escape(i > src.count ? "" : String(e)), i - 2)
         }
     }
 
     private mutating func punct() throws -> Token {
         guard let p = Lexer.punctuation.first(where: { src[i...].starts(with: $0.scalars) }) else {
-            throw Failure.syntax("unexpected character '\(src[i])'", i)
+            throw Failure(Msg.unexpected_character(src[i]), i)
         }
         defer { i += p.scalars.count }
         return Token(kind: .punct, text: p.text, pos: i)
@@ -2958,7 +3065,7 @@ struct Parser {
 
     private mutating func deeper(_ pos: Int) throws {
         depth += 1
-        if depth > Lang.maxDepth { throw Failure.syntax("expression is nested too deeply (more than \(Lang.maxDepth) levels)", pos) }
+        if depth > Lang.maxDepth { throw Failure(Msg.expression_too_deep(), pos) }
     }
 
     private var peek: Token { tokens[i] }
@@ -2975,11 +3082,11 @@ struct Parser {
     }
 
     private mutating func expect(_ text: String) throws {
-        if !accept(text) { throw Failure.syntax("expected '\(text)' but found '\(peek.text)'", peek.pos) }
+        if !accept(text) { throw Failure(Msg.expected_token(text, peek.text), peek.pos) }
     }
 
     private func unexpected(_ t: Token) -> Failure {
-        .syntax(t.kind == .end ? "unexpected end of expression" : "unexpected '\(t.text)'", t.pos)
+        Failure(t.kind == .end ? Msg.unexpected_end() : Msg.unexpected_token(t.text), t.pos)
     }
 
     private func binaryOp(_ t: Token) -> BinaryOp? { t.kind == .punct || t.kind == .keyword ? Lang.binary[t.text] : nil }
@@ -3026,7 +3133,7 @@ struct Parser {
 
     private func checkChain(_ t: Token, _ op: BinaryOp) throws {
         if binaryOp(peek)?.prec == op.prec {
-            throw Failure.syntax("'\(t.text)' and '\(peek.text)' do not chain; use parentheses or &&", peek.pos)
+            throw Failure(Msg.no_chaining(t.text, peek.text), peek.pos)
         }
     }
 
@@ -3062,7 +3169,7 @@ struct Parser {
     /// The rest of e.name or e.name(...), after the dot.
     private mutating func member(_ e: Ast) throws -> Ast {
         let name = next()
-        if name.kind != .ident { throw Failure.syntax("expected a name after '.' but found '\(name.text)'", name.pos) }
+        if name.kind != .ident { throw Failure(Msg.expected_member(name.text), name.pos) }
         return peek.isOp("(") ? Ast(.call, name.text, try callArgs([e]), name.pos) : Ast(.member, name.text, [e], name.pos)
     }
 
@@ -3169,7 +3276,7 @@ final class Checker {
         case .unary: return try resolve("unary", a, scope)
         case .index: return try resolve("index", a, scope)
         case .call: return try call(a, scope)
-        case .lambda: throw Failure.syntax("unexpected lambda", a.pos)
+        case .lambda: throw Failure(Msg.unexpected_lambda(), a.pos)
         }
     }
 
@@ -3193,7 +3300,7 @@ final class Checker {
     }
 
     private func joinItem(_ type: String, _ n: Node, _ pos: Int) throws -> String {
-        guard let t = Lang.join(type, n.type) else { throw Failure.mismatch("list items have different types: \(type) and \(n.type)", pos) }
+        guard let t = Lang.join(type, n.type) else { throw Failure(Msg.list_items_differ(type, n.type), pos) }
         return t
     }
 
@@ -3204,21 +3311,21 @@ final class Checker {
         return try condNode(c, x, try check(a.args[2], scope), a.pos)
     }
 
-    private func notBool(_ c: Node, _ pos: Int) -> Failure { .mismatch("condition must be bool, got \(c.type)", pos) }
+    private func notBool(_ c: Node, _ pos: Int) -> Failure { Failure(Msg.condition_not_bool(c.type), pos) }
 
     private func condNode(_ c: Node, _ a: Node, _ b: Node, _ pos: Int) throws -> Node {
         guard let t = Lang.join(a.type, b.type) else {
-            throw Failure.mismatch("'then' and 'else' have different types: \(a.type) and \(b.type)", pos)
+            throw Failure(Msg.branches_differ(a.type, b.type), pos)
         }
         return CondNode(c, a, b, t)
     }
 
     private func name(_ a: Ast, _ scope: [String: Slot]) throws -> Node {
         let name = a.text
-        if constant { throw Failure(message: "a default value must be a literal, but uses '\(name)'", pos: a.pos, code: "not_constant") }
+        if constant { throw Failure(Msg.not_constant(name), a.pos) }
         if let l = scope[name] { return LocalNode(l.index, l.type!) }
         guard let g = globals[name] else {
-            throw Failure(message: "unknown name '\(name)'", pos: a.pos, code: "unknown_name", hint: Lang.suggest(name, scope.keys + names))
+            throw Failure(Msg.unknown_name(name), a.pos, hint: Lang.suggest(name, scope.keys + names))
         }
         guard let type = g.type else { throw Skipped() }
         return GlobalNode(g.index, type)
@@ -3234,8 +3341,7 @@ final class Checker {
         }
         let fields = records[obj.type] ?? []
         guard let i = fields.firstIndex(where: { $0.name == a.text }) else {
-            throw Failure(message: "\(obj.type) has no field '\(a.text)'", pos: a.pos, code: "unknown_field",
-                          hint: Lang.suggest(a.text, fields.map(\.name)))
+            throw Failure(Msg.unknown_field(obj.type, a.text), a.pos, hint: Lang.suggest(a.text, fields.map(\.name)))
         }
         return FieldNode(obj, i, fields[i].type)
     }
@@ -3247,27 +3353,27 @@ final class Checker {
     }
 
     private func findHost(_ a: Ast) throws -> HostFunction {
-        if a.args.isEmpty { throw Failure(message: "'\(a.text)' needs at least one argument", pos: a.pos, code: "invalid_call") }
+        if a.args.isEmpty { throw Failure(Msg.no_arguments(a.text), a.pos) }
         guard let host = hosts[a.text] else {
-            throw Failure(message: "unknown method '\(a.text)'", pos: a.pos, code: "unknown_method",
-                          hint: Lang.suggest(a.text, Lang.methods.union(hosts.keys)))
+            throw Failure(Msg.unknown_method(a.text), a.pos, hint: Lang.suggest(a.text, Lang.methods.union(hosts.keys)))
         }
         if let lambda = a.args.first(where: { $0.kind == .lambda }) {
-            throw Failure(message: "'\(a.text)' is a host function and cannot take a lambda", pos: lambda.pos, code: "invalid_call")
+            throw Failure(Msg.host_lambda(a.text), lambda.pos)
         }
         return host
     }
 
-    private func describe(_ name: String, _ types: [String]) -> String {
-        "no '\(name)' method for \(types[0])" + (types.count > 1 ? " with (\(types.dropFirst().joined(separator: ", ")))" : "")
+    /// The types a method is called with, for a message: `int with (string)`.
+    private func callTypes(_ types: [String]) -> String {
+        types[0] + (types.count > 1 ? " with (\(types.dropFirst().joined(separator: ", ")))" : "")
     }
 
     /// A call to a function registered by the app: arguments must fit its declared signature.
     private func host(_ a: Ast, _ host: HostFunction, _ args: [Node]) throws -> Node {
         // Any value can be handed to a json parameter.
         if args.count != host.params.count || !zip(args, host.params).allSatisfy({ $1 == "json" || Lang.isAssignable($0.type, $1) }) {
-            let expected = "expected \(host.params[0]).\(a.text)(\(host.params.dropFirst().joined(separator: ", ")))"
-            throw Failure.mismatch("\(describe(a.text, args.map(\.type))); \(expected)", a.pos)
+            let signature = "\(host.params[0]).\(a.text)(\(host.params.dropFirst().joined(separator: ", ")))"
+            throw Failure(Msg.no_host_method(a.text, callTypes(args.map(\.type)), signature), a.pos)
         }
         let params = zip(args, host.params).map { convs.of($1 == "json" ? $0.type : $1) }
         return HostNode(a.text, host.fn, args, params: params, ret: convs.of(host.ret), host.ret)
@@ -3284,7 +3390,7 @@ final class Checker {
 
     private func noMatch(_ kind: String, _ a: Ast, _ args: [Node?]) -> Failure {
         let types = args.map { $0?.type ?? "fn" }
-        return .mismatch(kind == "method" ? describe(a.text, types) : "cannot apply '\(a.text)' to \(types.joined(separator: " and "))", a.pos)
+        return Failure(kind == "method" ? Msg.no_method(a.text, callTypes(types)) : Msg.no_operator(a.text, types.joined(separator: " and ")), a.pos)
     }
 
     /// The overload for these arguments; nil stands for a lambda.
@@ -3321,9 +3427,9 @@ final class Checker {
     private func bind(_ call: Ast, _ i: Int, _ list: Node?, _ scope: [String: Slot]) throws -> [String: Slot] {
         let param = call.args[i].text
         let type = Lang.element(list?.type ?? "?")
-        if type.utf8.contains(UInt8(ascii: "?")) { throw Failure.mismatch("cannot infer the element type of '[]' here", call.pos) }
+        if type.utf8.contains(UInt8(ascii: "?")) { throw Failure(Msg.unknown_item_type(), call.pos) }
         if scope[param] != nil || globals[param] != nil {
-            throw Failure(message: "lambda parameter '\(param)' shadows an existing name", pos: call.args[i].pos, code: "shadowing")
+            throw Failure(Msg.shadowing(param), call.args[i].pos)
         }
         var inner = scope
         inner[param] = Slot(index: locals, type: type)
@@ -3334,8 +3440,7 @@ final class Checker {
     private func checkResult(_ call: Ast, _ i: Int, _ hit: Overload, _ body: Node) throws {
         let wanted = hit.fnret.split(separator: "|").map(String.init)  // e.g. "int|double|string": any of them
         if !wanted.isEmpty && !wanted.contains(where: { Lang.isAssignable(body.type, $0) }) {
-            throw Failure.mismatch("'\(call.text)' needs a lambda returning \(wanted.joined(separator: " or ")), got \(body.type)",
-                                   call.args[i].args[0].pos)
+            throw Failure(Msg.wrong_lambda_result(call.text, wanted.joined(separator: " or "), body.type), call.args[i].args[0].pos)
         }
     }
 }
@@ -3374,15 +3479,15 @@ final class Loader {
 
     private func declare(_ name: String, _ path: String) -> Bool {
         at(path) {
-            if !Lang.isName(name) { throw Failure(message: "invalid name '\(name)'") }
-            if !names.insert(name).inserted { throw Failure(message: "'\(name)' is declared more than once") }
+            if !Lang.isName(name) { throw Failure(Msg.invalid_name(name)) }
+            if !names.insert(name).inserted { throw Failure(Msg.duplicate_name(name)) }
             return true
         } ?? false
     }
 
     private func object(_ v: JetValue?, _ path: String) -> JetObject? {
         at(path) {
-            guard case .object(let o)? = v else { throw Failure(message: "expected an object") }
+            guard case .object(let o)? = v else { throw Failure(Msg.expected_object()) }
             return o
         }
     }
@@ -3397,9 +3502,9 @@ final class Loader {
         guard let prog = object(source, "program") else { return nil }
         let isJet: Void? = at("program") {
             if let key = prog.keys.first(where: { !Loader.topKeys.contains($0) }) {
-                throw Failure(message: "unknown key '\(key)'", hint: Lang.suggest(key, Loader.topKeys))
+                throw Failure(Msg.unknown_key(key), hint: Lang.suggest(key, Loader.topKeys))
             }
-            guard case .string(JetProgram.version)? = prog["jet"] else { throw Failure(message: "expected \"jet\": \"\(JetProgram.version)\"") }
+            guard case .string(JetProgram.version)? = prog["jet"] else { throw Failure(Msg.wrong_version()) }
         }
         if isJet == nil { return nil }
 
@@ -3427,15 +3532,15 @@ final class Loader {
     private func records(_ types: JetObject) -> [Record]? {
         for name in types.keys {
             at("types.\(name)") {
-                if Lang.primitives.contains(name) || name == "list" { throw Failure(message: "'\(name)' is a built-in type") }
+                if Lang.primitives.contains(name) || name == "list" { throw Failure(Msg.builtin_type(name)) }
             }
             _ = declare(name, "types.\(name)")
         }
         let records = types.map { name, spec in
             Record(name: name, fields: (object(spec, "types.\(name)") ?? [:]).compactMap { field, type in
                 at("types.\(name).\(field)") {
-                    if !Lang.isName(field) { throw Failure(message: "invalid field name '\(field)'") }
-                    guard case .string(let type) = type else { throw Failure(message: "expected a type string") }
+                    if !Lang.isName(field) { throw Failure(Msg.invalid_field_name(field)) }
+                    guard case .string(let type) = type else { throw Failure(Msg.expected_field_type()) }
                     return Field(name: field, type: try Lang.parseType(type, types.keys))
                 }
             })
@@ -3445,10 +3550,10 @@ final class Loader {
         let fields = Dictionary(uniqueKeysWithValues: records.map { ($0.name, $0.fields) })
         // How deeply each record nests other records (1 for none); 0 while it is being worked out.
         var heights: [String: Int] = [:]
-        let tooDeep = Failure(message: "records are nested too deeply (more than \(Lang.maxDepth) levels)")
+        let tooDeep = Failure(Msg.records_too_deep())
         func visit(_ name: String, _ path: [String]) throws -> Int {
             if let known = heights[name] {
-                if known == 0 { throw Failure(message: "record cycle: \((path + [name]).joined(separator: " -> "))", code: "cycle") }
+                if known == 0 { throw Failure(Msg.record_cycle((path + [name]).joined(separator: " -> "))) }
                 return known
             }
             if path.count >= Lang.maxDepth { throw tooDeep }
@@ -3482,21 +3587,21 @@ final class Loader {
 
     /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
     static func parseSignature(_ name: String, _ signature: String, _ records: [String]) throws -> (params: [String], ret: String) {
-        if !Lang.isName(name) { throw Failure(message: "invalid name") }
-        if Lang.methods.contains(name) { throw Failure(message: "'\(name)' is a built-in method and cannot be replaced") }
+        if !Lang.isName(name) { throw Failure(Msg.function_name()) }
+        if Lang.methods.contains(name) { throw Failure(Msg.function_builtin(name)) }
         guard let arrow = signature.range(of: "->", options: [.backwards, .literal]) else {
-            throw Failure(message: "expected a signature like \"string, string -> bool\"")
+            throw Failure(Msg.function_signature())
         }
         // No type has a comma in it, so every comma separates two parameters.
         let params = signature[..<arrow.lowerBound].unicodeScalars.split(separator: ",")
             .filter { !$0.allSatisfy(\.properties.isWhitespace) }
             .map { String($0) }
-        if params.isEmpty { throw Failure(message: "needs at least one parameter (the value it is called on)") }
+        if params.isEmpty { throw Failure(Msg.function_parameters()) }
         return (try params.map { try Lang.parseType($0, records) }, try Lang.parseType(String(signature[arrow.upperBound...]), records))
     }
 
     private func input(_ name: String, _ spec: JetValue, _ records: [String], _ checker: Checker, _ convs: Conv.Factory) throws -> Input {
-        guard case .string(let spec) = spec else { throw Failure(message: "expected a type string, e.g. \"int\" or \"bool = false\"") }
+        guard case .string(let spec) = spec else { throw Failure(Msg.expected_input_type()) }
         let scalars = Array(spec.unicodeScalars)
         guard let eq = scalars.firstIndex(of: "=") else {
             let type = try Lang.parseType(spec, records)
@@ -3511,7 +3616,7 @@ final class Loader {
             if let pos = e.pos { e.pos = pos + eq + 1 }
             throw e
         }
-        if !Lang.isAssignable(fallback.type, type) { throw Failure.mismatch("expected \(type) but got \(fallback.type)", eq + 1) }
+        if !Lang.isAssignable(fallback.type, type) { throw Failure(Msg.wrong_default_type(type, fallback.type), eq + 1) }
         return Input(name: name, type: type, conv: convs.of(type), fallback: fallback)
     }
 
@@ -3524,7 +3629,7 @@ final class Loader {
             checker.names.append(name)
             sources[name] = spec.stringValue ?? ""
             asts[name] = at("steps.\(name)", sources[name]!) {
-                guard case .string(let src) = spec else { throw Failure(message: "expected an expression string") }
+                guard case .string(let src) = spec else { throw Failure(Msg.expected_expression()) }
                 var parser = try Parser(src)
                 return try parser.parse()
             }
@@ -3547,7 +3652,7 @@ final class Loader {
             if let ast = asts[name], !inCycle.contains(name) {
                 node = at("steps.\(name)", sources[name]!) {
                     let n = try checker.check(ast, [:])
-                    if n.type.utf8.contains(UInt8(ascii: "?")) { throw Failure.mismatch("cannot infer the element type of '[]' here", 0) }
+                    if n.type.utf8.contains(UInt8(ascii: "?")) { throw Failure(Msg.unknown_item_type(), 0) }
                     return n
                 }
             }
@@ -3574,7 +3679,7 @@ final class Loader {
                     continue
                 }
                 let members = path[path.firstIndex(of: dep)!...]
-                at("steps.\(dep)") { throw Failure(message: "circular reference: \((members + [dep]).joined(separator: " -> "))", code: "cycle") }
+                at("steps.\(dep)") { throw Failure(Msg.circular_reference((members + [dep]).joined(separator: " -> "))) }
                 inCycle.formUnion(members)
             }
         }
@@ -3583,16 +3688,16 @@ final class Loader {
 
     private func outputs(_ spec: JetValue?, _ globals: [String: Slot], _ convs: Conv.Factory) -> [Output] {
         let names: [JetValue] = at("outputs") {
-            guard case .list(let names)? = spec else { throw Failure(message: "expected a list of names") }
+            guard case .list(let names)? = spec else { throw Failure(Msg.expected_names()) }
             return names
         } ?? []
         var seen = Set<String>()
         return names.enumerated().compactMap { (i, item) -> Output? in
             at("outputs[\(i)]") {
-                guard case .string(let name) = item else { throw Failure(message: "expected a name") }
-                if !seen.insert(name).inserted { throw Failure(message: "'\(name)' is listed twice") }
+                guard case .string(let name) = item else { throw Failure(Msg.expected_name()) }
+                if !seen.insert(name).inserted { throw Failure(Msg.duplicate_output(name)) }
                 guard let g = globals[name] else {
-                    throw Failure(message: "unknown name '\(name)'", code: "unknown_name", hint: Lang.suggest(name, globals.keys))
+                    throw Failure(Msg.unknown_name(name), hint: Lang.suggest(name, globals.keys))
                 }
                 guard let type = g.type else { throw Skipped() }
                 return Output(name: name, slot: g.index, conv: convs.of(type))

@@ -78,6 +78,18 @@ def _distance(a, b):
     return prev[len(b)]
 
 
+class _Msg:
+    """Every error message, from spec/messages.json. A problem in a program is (code, message)."""
+
+    @@MESSAGES@@
+
+
+def _load_error(m, pos=None, hint=None):
+    """The error for a problem in a program: a _Msg with a code."""
+    code, message = m
+    return JetError(message, pos, code, hint)
+
+
 @@INCLUDE:support.py@@
 
 
@@ -151,7 +163,7 @@ def _list_of(t):
     while t.startswith("list<", i):
         depth, i = depth + 1, i + 5
     if depth > MAX_DEPTH:
-        raise JetError(f"list type is nested too deeply (more than {MAX_DEPTH} levels)")
+        raise _load_error(_Msg.list_type_too_deep())
     return f"list<{t}>"
 
 
@@ -161,12 +173,12 @@ def _parse_type(src, records):
     i = 0
 
     def bad():
-        return JetError(f"invalid type '{src.strip()}'")
+        return _load_error(_Msg.invalid_type(src.strip()))
 
     def one(depth):
         nonlocal i
         if depth > MAX_DEPTH:
-            raise JetError(f"type '{src.strip()}' is nested too deeply (more than {MAX_DEPTH} levels)")
+            raise _load_error(_Msg.type_too_deep(src.strip()))
         name = toks[i] if i < len(toks) else None
         i += 1
         if name is None or not _is_name(name):
@@ -182,7 +194,7 @@ def _parse_type(src, records):
             return _list_of(t)
         if name in PRIMS or name in records:
             return name
-        raise JetError(f"unknown type '{name}'", None, "unknown_type", _suggest(name, [*PRIMS, *records]))
+        raise _load_error(_Msg.unknown_type(name), None, _suggest(name, [*PRIMS, *records]))
 
     t = one(1)
     if i != len(toks):
@@ -223,10 +235,6 @@ def _shape(t):
 _STRUCTURAL = ["=>", "(", ")", "[", "]", ",", ".", "?", ":"]
 _PUNCT = sorted({p for p in [*_STRUCTURAL, *BINARY, *UNARY] if not re.match(r"[A-Za-z_]", p)},
                 key=lambda p: -len(p))
-
-
-def _syntax_error(message, pos):
-    return JetError(message, pos, "syntax")
 
 
 def _digit(c):
@@ -284,17 +292,17 @@ def _tokenize(src):
                         i += 1
             text = src[start:i]
             if _ident_start(at(i)):
-                raise _syntax_error(f"invalid number '{text}{at(i)}'", start)
+                raise _load_error(_Msg.invalid_number(f"{text}{at(i)}"), start)
             if len(text) > 1 and text[0] == "0" and _digit(text[1]):
-                raise _syntax_error(f"invalid number '{text}' (leading zero)", start)
+                raise _load_error(_Msg.leading_zero(text), start)
             if dbl:
                 v = float(text)
                 if not math.isfinite(v):
-                    raise _syntax_error(f"double literal out of range: {text}", start)
+                    raise _load_error(_Msg.double_literal_range(text), start)
             else:
                 v = int(text)
                 if v > _MAX_EXACT:
-                    raise _syntax_error(f"integer literal out of range: {text}", start)
+                    raise _load_error(_Msg.int_literal_range(text), start)
             toks.append(_Tok("double" if dbl else "int", text, start, v))
             continue
         if _ident_start(c):
@@ -308,7 +316,7 @@ def _tokenize(src):
             s = []
             while True:
                 if i >= n:
-                    raise _syntax_error("unterminated string", start)
+                    raise _load_error(_Msg.unterminated_string(), start)
                 ch = src[i]
                 if ch == c:
                     i += 1
@@ -331,16 +339,16 @@ def _tokenize(src):
                     m = re.match(r"\{([0-9A-Fa-f]{1,6})\}", src[i:])
                     cp = int(m.group(1), 16) if m else -1
                     if not m or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
-                        raise _syntax_error("invalid \\u escape, expected \\u{XXXX}", i - 2)
+                        raise _load_error(_Msg.invalid_unicode_escape(), i - 2)
                     s.append(chr(cp))
                     i += len(m.group(0))
                 else:
-                    raise _syntax_error(f"invalid escape '\\{e}'", i - 2)
+                    raise _load_error(_Msg.invalid_escape(e), i - 2)
             toks.append(_Tok("string", src[start:i], start, "".join(s)))
             continue
         p = next((x for x in _PUNCT if src.startswith(x, i)), None)
         if p is None:
-            raise _syntax_error(f"unexpected character '{c}'", start)
+            raise _load_error(_Msg.unexpected_character(c), start)
         toks.append(_Tok("punct", p, start))
         i += len(p)
     toks.append(_Tok("eof", "end of expression", n))
@@ -370,7 +378,7 @@ class _Parser:
     def deeper(self, pos):
         self.depth += 1
         if self.depth > MAX_DEPTH:
-            raise _syntax_error(f"expression is nested too deeply (more than {MAX_DEPTH} levels)", pos)
+            raise _load_error(_Msg.expression_too_deep(), pos)
 
     def peek(self):
         return self.toks[self.i]
@@ -392,7 +400,7 @@ class _Parser:
 
     def expect(self, text):
         if not self.accept(text):
-            raise _syntax_error(f"expected '{text}' but found '{self.peek().text}'", self.peek().pos)
+            raise _load_error(_Msg.expected_token(text, self.peek().text), self.peek().pos)
 
     @staticmethod
     def bin_info(t):
@@ -401,7 +409,7 @@ class _Parser:
     def parse(self):
         e = self.expr()
         if self.peek().kind != "eof":
-            raise _syntax_error(f"unexpected '{self.peek().text}'", self.peek().pos)
+            raise _load_error(_Msg.unexpected_token(self.peek().text), self.peek().pos)
         return e
 
     @_nested
@@ -435,8 +443,7 @@ class _Parser:
             left = _Node("binary", op=t.text, l=left, r=right, pos=t.pos)
             following = self.bin_info(self.peek())
             if info[1] and following is not None and following[0] == info[0]:
-                raise _syntax_error(f"'{t.text}' and '{self.peek().text}' do not chain; use parentheses or &&",
-                                    self.peek().pos)
+                raise _load_error(_Msg.no_chaining(t.text, self.peek().text), self.peek().pos)
 
     @_nested
     def unary(self):
@@ -457,7 +464,7 @@ class _Parser:
             if self.accept("."):
                 name = self.next()
                 if name.kind != "ident":
-                    raise _syntax_error(f"expected a name after '.' but found '{name.text}'", name.pos)
+                    raise _load_error(_Msg.expected_member(name.text), name.pos)
                 if self.is_op(self.peek(), "("):
                     e = _Node("call", obj=e, name=name.text, args=self.call_args(), pos=name.pos)
                 else:
@@ -510,7 +517,7 @@ class _Parser:
                         break
                 self.expect("]")
             return _Node("list", items=items, pos=t.pos)
-        raise _syntax_error("unexpected end of expression" if t.kind == "eof" else f"unexpected '{t.text}'", t.pos)
+        raise _load_error(_Msg.unexpected_end() if t.kind == "eof" else _Msg.unexpected_token(t.text), t.pos)
 
 
 def _parse(src):
@@ -520,6 +527,11 @@ def _parse(src):
 # ------------------------------------------------------------------ checker: AST -> typed nodes
 
 _FAILED = "!"  # type of a name whose definition failed to load; names that use it are skipped
+
+
+def _call_types(types):
+    """The types a method is called with, for a message: "int with (string)"."""
+    return types[0] + (f" with ({', '.join(types[1:])})" if len(types) > 1 else "")
 
 
 class _Checker:
@@ -541,12 +553,12 @@ class _Checker:
             for n, x in enumerate(items):
                 j = _join(t, x.t)
                 if not j:
-                    raise JetError(f"list items have different types: {t} and {x.t}", a.items[n].pos, "type_mismatch")
+                    raise _load_error(_Msg.list_items_differ(t, x.t), a.items[n].pos)
                 t = j
             return _Node("list", items=items, t=_list_of(t))
         if k == "name":
             if self.constant:
-                raise JetError(f"a default value must be a literal, but uses '{a.name}'", a.pos, "not_constant")
+                raise _load_error(_Msg.not_constant(a.name), a.pos)
             local = scope.get(a.name)
             if local:
                 return _Node("local", slot=local[0], t=local[1])
@@ -555,7 +567,7 @@ class _Checker:
                 raise _Skipped(f"'{a.name}' is invalid", a.pos)
             if g:
                 return _Node("global", slot=g[0], t=g[1])
-            raise JetError(f"unknown name '{a.name}'", a.pos, "unknown_name", _suggest(a.name, [*scope, *self.values]))
+            raise _load_error(_Msg.unknown_name(a.name), a.pos, _suggest(a.name, [*scope, *self.values]))
         if k == "field":
             obj = self.check(a.obj, scope)
             if obj.t == "json":
@@ -566,16 +578,16 @@ class _Checker:
             hit = next((ft for f, ft in fields if f == a.name), None) if fields is not None else None
             if hit is None:
                 names = [f for f, _ in fields] if fields is not None else []
-                raise JetError(f"{obj.t} has no field '{a.name}'", a.pos, "unknown_field", _suggest(a.name, names))
+                raise _load_error(_Msg.unknown_field(obj.t, a.name), a.pos, _suggest(a.name, names))
             return _Node("field", obj=obj, name=a.name, t=hit)
         if k == "cond":
             c = self.check(a.c, scope)
             if c.t != "bool":
-                raise JetError(f"condition must be bool, got {c.t}", a.c.pos, "type_mismatch")
+                raise _load_error(_Msg.condition_not_bool(c.t), a.c.pos)
             x, y = self.check(a.a, scope), self.check(a.b, scope)
             t = _join(x.t, y.t)
             if not t:
-                raise JetError(f"'then' and 'else' have different types: {x.t} and {y.t}", a.pos, "type_mismatch")
+                raise _load_error(_Msg.branches_differ(x.t, y.t), a.pos)
             return _Node("cond", c=c, a=x, b=y, t=t)
         if k == "binary":
             return self.resolve("binary", a.op, [a.l, a.r], scope, a.pos)
@@ -586,24 +598,22 @@ class _Checker:
         if k == "call":
             args = [a.obj, *a.args] if a.obj is not None else a.args
             if not args:
-                raise JetError(f"'{a.name}' needs at least one argument", a.pos, "invalid_call")
+                raise _load_error(_Msg.no_arguments(a.name), a.pos)
             return self.resolve("method", a.name, args, scope, a.pos)
-        raise JetError(f"unexpected {k}", a.get("pos"), "syntax")
+        raise _load_error(_Msg.unexpected_lambda(), a.get("pos"))
 
     def custom(self, name, custom, arg_asts, scope, pos):
         """A call to a function registered by the host: arguments must fit its declared signature."""
         params, ret, fn = custom
         lam = next((x for x in arg_asts if x.k == "lambda"), None)
         if lam is not None:
-            raise JetError(f"'{name}' is a host function and cannot take a lambda", lam.pos, "invalid_call")
+            raise _load_error(_Msg.host_lambda(name), lam.pos)
         args = [self.check(x, scope) for x in arg_asts]
         # Any value can be handed to a json parameter.
         ok = len(args) == len(params) and all(p == "json" or _assignable(x.t, p) for x, p in zip(args, params))
         if not ok:
-            got = [x.t for x in args]
-            rest = f" with ({', '.join(got[1:])})" if len(got) > 1 else ""
-            raise JetError(f"no '{name}' method for {got[0]}{rest}; expected {params[0]}.{name}({', '.join(params[1:])})",
-                           pos, "type_mismatch")
+            got = _call_types([x.t for x in args])
+            raise _load_error(_Msg.no_host_method(name, got, f"{params[0]}.{name}({', '.join(params[1:])})"), pos)
         return _Node("custom", name=name, fn=fn, records=self.records, args=args, t=ret)
 
     def resolve(self, kind, token, arg_asts, scope, pos):
@@ -611,8 +621,7 @@ class _Checker:
         if kind == "method" and token not in METHODS:
             custom = self.customs.get(token)
             if custom is None:
-                raise JetError(f"unknown method '{token}'", pos, "unknown_method",
-                               _suggest(token, [*sorted(METHODS), *self.customs]))
+                raise _load_error(_Msg.unknown_method(token), pos, _suggest(token, [*sorted(METHODS), *self.customs]))
             return self.custom(token, custom, arg_asts, scope, pos)
         args = [x if x.k == "lambda" else self.check(x, scope) for x in arg_asts]
         tys = ["fn" if x.k == "lambda" else x.t for x in args]
@@ -620,9 +629,8 @@ class _Checker:
 
         def no_match():
             if kind == "method":
-                rest = f" with ({', '.join(tys[1:])})" if len(tys) > 1 else ""
-                return JetError(f"no '{token}' method for {tys[0]}{rest}", pos, "type_mismatch")
-            return JetError(f"cannot apply '{token}' to {' and '.join(tys)}", pos, "type_mismatch")
+                return _load_error(_Msg.no_method(token, _call_types(tys)), pos)
+            return _load_error(_Msg.no_operator(token, ' and '.join(tys)), pos)
 
         if hit is None:
             raise no_match()
@@ -636,16 +644,15 @@ class _Checker:
                 continue
             param = _el(tys[0])
             if "?" in param:
-                raise JetError("cannot infer the element type of '[]' here", pos, "type_mismatch")
+                raise _load_error(_Msg.unknown_item_type(), pos)
             if x.param in scope or x.param in self.globals:
-                raise JetError(f"lambda parameter '{x.param}' shadows an existing name", x.pos, "shadowing")
+                raise _load_error(_Msg.shadowing(x.param), x.pos)
             slot = self.locals
             self.locals += 1
             body = self.check(x.body, {**scope, x.param: (slot, param)})
             wanted = fnret.split("|") if fnret else []  # e.g. "int|double|string": any of them
             if wanted and not any(_assignable(body.t, w) for w in wanted):
-                raise JetError(f"'{token}' needs a lambda returning {' or '.join(wanted)}, got {body.t}",
-                               x.body.get("pos") if x.body.get("pos") is not None else x.pos, "type_mismatch")
+                raise _load_error(_Msg.wrong_lambda_result(token, ' or '.join(wanted), body.t), x.body.get("pos") if x.body.get("pos") is not None else x.pos)
             fn_type = body.t
             out.append(_Node("lambda", slot=slot, body=body))
 
@@ -669,12 +676,16 @@ class _Checker:
 def _parse_custom_sig(name, sig, records):
     """Parse a host function signature such as "string, string -> bool"."""
     where = f"function '{name}'"
+
+    def bad(m):
+        return JetError(f"{where}: {m[1]}", None, m[0])
+
     if not _is_name(name) or name in KEYWORDS:
-        raise JetError(f"{where}: invalid name")
+        raise bad(_Msg.function_name())
     if name in METHODS:
-        raise JetError(f"{where}: '{name}' is a built-in method and cannot be replaced")
+        raise bad(_Msg.function_builtin(name))
     if not isinstance(sig, str) or "->" not in sig:
-        raise JetError(f'{where}: expected a signature like "string, string -> bool"')
+        raise bad(_Msg.function_signature())
     arrow = sig.rindex("->")
     ps, depth, cur = [], 0, ""
     for c in sig[:arrow]:
@@ -691,7 +702,7 @@ def _parse_custom_sig(name, sig, records):
     try:
         params = [_parse_type(p, records) for p in ps if p.strip() != ""]
         if not params:
-            raise JetError("needs at least one parameter (the value it is called on)")
+            raise _load_error(_Msg.function_parameters())
         return params, _parse_type(sig[arrow + 2:], records)
     except JetError as e:
         e.message = f"{where}: {e.message}"
@@ -705,7 +716,7 @@ def _call_custom(n, args_fns, env, lc):
     except JetRuntimeError:
         raise
     except Exception as e:  # noqa: BLE001 - any failure in the host function is a runtime error
-        raise JetRuntimeError(f"{n.name}() failed: {e}") from e
+        raise JetRuntimeError(_Msg.function_failed(n.name, e)) from e
     return _check_value(n.t, result, f"{n.name}() result", n.records)
 
 
@@ -779,38 +790,38 @@ def _is_number(v):
 def _check_value(t, v, path, records, depth=1):
     if t == "bool":
         if not isinstance(v, bool):
-            fail(f"{path}: expected bool")
+            fail(f"{path}: {_Msg.expected_value('bool')}")
         return v
     if t == "int":
         if isinstance(v, int) and not isinstance(v, bool) and _INT_MIN <= v <= _INT_MAX:
             return v
         if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
             return int(v)
-        fail(f"{path}: expected int")
+        fail(f"{path}: {_Msg.expected_value('int')}")
     if t == "double":
         if not _is_number(v):
-            fail(f"{path}: expected double")
+            fail(f"{path}: {_Msg.expected_value('double')}")
         return float(v)
     if t == "string":
         if not isinstance(v, str):
-            fail(f"{path}: expected string")
+            fail(f"{path}: {_Msg.expected_value('string')}")
         return v
     if t == "json":
         return v
     # Records can contain lists of themselves, so data can nest without end; cap it like rules.
     if depth > MAX_DEPTH:
-        fail(f"{path}: nested too deeply (more than {MAX_DEPTH} levels)")
+        fail(f"{path}: {_Msg.value_too_deep(MAX_DEPTH)}")
     if _is_list(t):
         if not isinstance(v, (list, tuple)):
-            fail(f"{path}: expected list")
+            fail(f"{path}: {_Msg.expected_value('list')}")
         e = _el(t)
         return [_check_value(e, x, f"{path}[{i}]", records, depth + 1) for i, x in enumerate(v)]
     if not isinstance(v, dict):
-        fail(f"{path}: expected {t}")
+        fail(f"{path}: {_Msg.expected_value(t)}")
     out = {}
     for f, ft in records[t]:
         if f not in v:
-            fail(f"{path}: missing field '{f}'")
+            fail(f"{path}: {_Msg.missing_field(f)}")
         out[f] = _check_value(ft, v[f], f"{path}.{f}", records, depth + 1)
     return out
 
@@ -835,7 +846,7 @@ def _converter(t, records, cache):
         def conv(v, parent, key, depth):
             if v is True or v is False:
                 return v
-            fail(f"{_path(parent, key)}: expected bool")
+            fail(f"{_path(parent, key)}: {_Msg.expected_value('bool')}")
     elif t == "int":
         def conv(v, parent, key, depth):
             if type(v) is int and _INT_MIN <= v <= _INT_MAX:
@@ -844,18 +855,18 @@ def _converter(t, records, cache):
                 return int(v)
             if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
                 return int(v)
-            fail(f"{_path(parent, key)}: expected int")
+            fail(f"{_path(parent, key)}: {_Msg.expected_value('int')}")
     elif t == "double":
         def conv(v, parent, key, depth):
             if type(v) is float:
                 return v
             if not _is_number(v):
-                fail(f"{_path(parent, key)}: expected double")
+                fail(f"{_path(parent, key)}: {_Msg.expected_value('double')}")
             return float(v)
     elif t == "string":
         def conv(v, parent, key, depth):
             if not isinstance(v, str):
-                fail(f"{_path(parent, key)}: expected string")
+                fail(f"{_path(parent, key)}: {_Msg.expected_value('string')}")
             return v
     elif t == "json":
         def conv(v, parent, key, depth):
@@ -866,9 +877,9 @@ def _converter(t, records, cache):
         def conv(v, parent, key, depth):
             # Records can contain lists of themselves, so data can nest without end; cap it like rules.
             if depth > MAX_DEPTH:
-                fail(f"{_path(parent, key)}: nested too deeply (more than {MAX_DEPTH} levels)")
+                fail(f"{_path(parent, key)}: {_Msg.value_too_deep(MAX_DEPTH)}")
             if not isinstance(v, (list, tuple)):
-                fail(f"{_path(parent, key)}: expected list")
+                fail(f"{_path(parent, key)}: {_Msg.expected_value('list')}")
             e, here, d = elem[0], (parent, key), depth + 1
             return [e(x, here, i, d) for i, x in enumerate(v)]
         cache[t] = conv
@@ -879,13 +890,13 @@ def _converter(t, records, cache):
 
         def conv(v, parent, key, depth):
             if depth > MAX_DEPTH:
-                fail(f"{_path(parent, key)}: nested too deeply (more than {MAX_DEPTH} levels)")
+                fail(f"{_path(parent, key)}: {_Msg.value_too_deep(MAX_DEPTH)}")
             if not isinstance(v, dict):
-                fail(f"{_path(parent, key)}: expected {t}")
+                fail(f"{_path(parent, key)}: {_Msg.expected_value(t)}")
             out, here, d = {}, (parent, key), depth + 1
             for f, fc in fields:
                 if f not in v:
-                    fail(f"{_path(parent, key)}: missing field '{f}'")
+                    fail(f"{_path(parent, key)}: {_Msg.missing_field(f)}")
                 out[f] = fc(v[f], here, f, d)
             return out
         cache[t] = conv
@@ -963,7 +974,7 @@ def _load(source, functions):
         except (ValueError, RecursionError) as e:
             # Python's json module recurses, so very deeply nested text raises RecursionError.
             reason = "nested too deeply" if isinstance(e, RecursionError) else e
-            err = JetError(f"not valid JSON: {reason}", None, "invalid_json")
+            err = _load_error(_Msg.not_json(reason))
             err.path = "program"
             err.bare = err.message
             err.message = f"program: {err.message}"
@@ -996,12 +1007,12 @@ def _load(source, functions):
 
     def check_top():
         if not isinstance(p, dict):
-            raise JetError("expected an object")
+            raise _load_error(_Msg.expected_object())
         for k in p:
             if k not in _TOP_KEYS:
-                raise JetError(f"unknown key '{k}'", None, "invalid_program", _suggest(k, _TOP_KEYS))
+                raise _load_error(_Msg.unknown_key(k), None, _suggest(k, _TOP_KEYS))
         if p.get("jet") != VERSION:
-            raise JetError(f'expected "jet": "{VERSION}"')
+            raise _load_error(_Msg.wrong_version())
 
     if failed(at("program", check_top)):
         return done()
@@ -1011,16 +1022,16 @@ def _load(source, functions):
     def declare(name, where):
         def f():
             if not _is_name(name) or name in KEYWORDS:
-                raise JetError(f"invalid name '{name}'")
+                raise _load_error(_Msg.invalid_name(name))
             if name in names:
-                raise JetError(f"'{name}' is declared more than once")
+                raise _load_error(_Msg.duplicate_name(name))
             names.add(name)
         return not failed(at(where, f))
 
     def obj(v, where):
         def f():
             if not isinstance(v, dict):
-                raise JetError("expected an object")
+                raise _load_error(_Msg.expected_object())
             return v
         return at(where, f)
 
@@ -1033,7 +1044,7 @@ def _load(source, functions):
     for name in types:
         def builtin(name=name):
             if name in PRIMS or name == "list":
-                raise JetError(f"'{name}' is a built-in type")
+                raise _load_error(_Msg.builtin_type(name))
         at(f"types.{name}", builtin)
         declare(name, f"types.{name}")
     records = {}
@@ -1044,9 +1055,9 @@ def _load(source, functions):
 
         def field(f, ts):
             if not _is_name(f) or f in KEYWORDS:
-                raise JetError(f"invalid field name '{f}'")
+                raise _load_error(_Msg.invalid_field_name(f))
             if not isinstance(ts, str):
-                raise JetError("expected a type string")
+                raise _load_error(_Msg.expected_field_type())
             return (f, _parse_type(ts, record_names))
 
         records[name] = [at(f"types.{name}.{f}", lambda f=f, ts=ts: field(f, ts)) for f, ts in fs.items()]
@@ -1059,9 +1070,9 @@ def _load(source, functions):
         if state.get(name) == 2:
             return heights[name]
         if state.get(name) == 1:
-            raise JetError(f"record cycle: {' -> '.join([*path, name])}", None, "cycle")
+            raise _load_error(_Msg.record_cycle(' -> '.join([*path, name])))
         if len(path) >= MAX_DEPTH:
-            raise JetError(f"records are nested too deeply (more than {MAX_DEPTH} levels)")
+            raise _load_error(_Msg.records_too_deep())
         state[name] = 1
         height = 1
         for _, ft in records[name]:
@@ -1069,7 +1080,7 @@ def _load(source, functions):
             if ft in records:
                 height = max(height, 1 + visit(ft, [*path, name]))
         if height > MAX_DEPTH:
-            raise JetError(f"records are nested too deeply (more than {MAX_DEPTH} levels)")
+            raise _load_error(_Msg.records_too_deep())
         state[name] = 2
         heights[name] = height
         return height
@@ -1109,7 +1120,7 @@ def _load(source, functions):
 
         def load_input(name=name, spec=spec):
             if not isinstance(spec, str):
-                raise JetError('expected a type string, e.g. "int" or "bool = false"')
+                raise _load_error(_Msg.expected_input_type())
             eq = spec.find("=")
             t = _parse_type(spec if eq < 0 else spec[:eq], record_names)
             fallback = None
@@ -1124,7 +1135,7 @@ def _load(source, functions):
                 finally:
                     checker.constant = False
                 if not _assignable(fallback.t, t):
-                    raise JetError(f"expected {t} but got {fallback.t}", eq + 1, "type_mismatch")
+                    raise _load_error(_Msg.wrong_default_type(t, fallback.t), eq + 1)
             return (name, t, fallback)
 
         inp = at(where, load_input, spec if isinstance(spec, str) else "")
@@ -1145,7 +1156,7 @@ def _load(source, functions):
 
         def parse_step(src=src):
             if not isinstance(src, str):
-                raise JetError("expected an expression string")
+                raise _load_error(_Msg.expected_expression())
             return _parse(src)
 
         asts[name] = at(f"steps.{name}", parse_step, src if isinstance(src, str) else "")
@@ -1173,7 +1184,7 @@ def _load(source, functions):
             members = path[path.index(name):]
 
             def cycle():
-                raise JetError(f"circular reference: {' -> '.join([*members, name])}", None, "cycle")
+                raise _load_error(_Msg.circular_reference(' -> '.join([*members, name])))
             at(f"steps.{name}", cycle)
             in_cycle.update(members)
             return
@@ -1186,7 +1197,7 @@ def _load(source, functions):
         def check_step():
             n = checker.check(ast, {})
             if "?" in n.t:
-                raise JetError("cannot infer the element type of '[]' here", 0, "type_mismatch")
+                raise _load_error(_Msg.unknown_item_type(), 0)
             return n
 
         node = _FAILED_RESULT if failed(ast) or name in in_cycle else at(f"steps.{name}", check_step, sources[name])
@@ -1201,18 +1212,18 @@ def _load(source, functions):
     # Outputs
     def load_outputs():
         if not isinstance(p.get("outputs"), list):
-            raise JetError("expected a list of names")
+            raise _load_error(_Msg.expected_names())
         seen = set()
 
         def one(o):
             if not isinstance(o, str):
-                raise JetError("expected a name")
+                raise _load_error(_Msg.expected_name())
             if o in seen:
-                raise JetError(f"'{o}' is listed twice")
+                raise _load_error(_Msg.duplicate_output(o))
             seen.add(o)
             g = globals_.get(o)
             if g is None:
-                raise JetError(f"unknown name '{o}'", None, "unknown_name", _suggest(o, globals_))
+                raise _load_error(_Msg.unknown_name(o), None, _suggest(o, globals_))
             return (o, g[0], g[1])
 
         return [at(f"outputs[{i}]", lambda o=o: one(o)) for i, o in enumerate(p["outputs"])]
@@ -1264,7 +1275,7 @@ class Program:
     def evaluate(self, inputs: Mapping[str, Any]) -> Dict[str, Any]:
         """Evaluate with an inputs dict. Returns the outputs dict. Raises JetRuntimeError."""
         if not isinstance(inputs, Mapping):
-            fail("inputs must be an object")
+            fail(_Msg.inputs_not_object())
         env = []
         lc = [None] * self._local_count
         for (name, _, _), conv, fallback in zip(self._inputs, self._convs, self._fallbacks):
@@ -1273,7 +1284,7 @@ class Program:
             elif fallback is not None:
                 env.append(fallback(env, lc))
             else:
-                fail(f"missing input '{name}'")
+                fail(_Msg.missing_input(name))
         for step in self._step_fns:
             env.append(step(env, lc))
         return {name: _output(t, env[slot], self._records) for name, slot, t in self._outputs}

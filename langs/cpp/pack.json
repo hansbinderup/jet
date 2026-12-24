@@ -9,7 +9,20 @@
   "string_escapes": {
     "?": "\\?"
   },
+  "unused_messages": {
+    "inputs_not_json": "Inputs are parsed by the app, never by the runtime."
+  },
   "formats": {
+    "messages": {
+      "ref": "msg::",
+      "string": "const std::string& {name}",
+      "int": "std::int64_t {name}",
+      "text": "\"{body}\"",
+      "text_string": "\" + {name} + \"",
+      "text_int": "\" + std::to_string({name}) + \"",
+      "load": "inline LoadMessage {id}({params}) {{ return {{{code}, {text}}}; }}",
+      "plain": "inline std::string {id}({params}) {{ return {text}; }}"
+    },
     "bytecode": {
       "header": "constexpr std::uint8_t {ID} = {value};",
       "types": "constexpr std::uint32_t T_{ID} = {value};",

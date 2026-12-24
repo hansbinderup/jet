@@ -100,7 +100,7 @@ extension JetValue: CustomStringConvertible {
         do {
             self = try JSONReader.read(text)
         } catch let e as BadJSON {
-            throw fail("not valid JSON: \(e.message)")
+            throw fail(Msg.not_json(e.message).text)
         }
     }
 
@@ -305,7 +305,7 @@ extension JetObject: CustomStringConvertible {
 extension JetObject: Codable {
     public init(from decoder: any Decoder) throws {
         guard case .object(let o) = try JetValue(from: decoder) else {
-            throw DecodingError.typeMismatch(JetObject.self, .init(codingPath: decoder.codingPath, debugDescription: "expected an object"))
+            throw DecodingError.typeMismatch(JetObject.self, .init(codingPath: decoder.codingPath, debugDescription: Msg.expected_object().text))
         }
         self = o
     }
@@ -349,6 +349,17 @@ public struct JetError: Error, Sendable, CustomStringConvertible, LocalizedError
 
     public var description: String { message }
     public var errorDescription: String? { message }
+}
+
+/// What is wrong with a program, and its error code.
+struct LoadMessage {
+    let code: String
+    let text: String
+}
+
+/// Every error message, from spec/messages.json.
+enum Msg {
+    @@MESSAGES@@
 }
 
 @@INCLUDE:Support.swift@@
@@ -426,7 +437,7 @@ public struct JetProgram: Sendable {
                 } else if let fallback = input.fallback {
                     frame.globals[slot] = try fallback.ev(frame)
                 } else {
-                    throw fail("missing input '\(input.name)'")
+                    throw fail(Msg.missing_input(input.name))
                 }
             }
             for (i, step) in loaded.steps.enumerated() { frame.globals[loaded.inputs.count + i] = try step.ev(frame) }
@@ -441,10 +452,10 @@ public struct JetProgram: Sendable {
     /// - Throws: ``JetRuntimeError`` if the text is not a JSON object, an input is missing or has the wrong type, or a step fails.
     public func evaluate(json inputs: String) throws -> JetObject {
         do {
-            guard case .object(let o) = try JSONReader.read(inputs) else { throw fail("inputs must be an object") }
+            guard case .object(let o) = try JSONReader.read(inputs) else { throw fail(Msg.inputs_not_object()) }
             return try evaluate(o)
         } catch let e as BadJSON {
-            throw fail("inputs: not valid JSON: \(e.message)")
+            throw fail(Msg.inputs_not_json(e.message))
         }
     }
 
@@ -465,7 +476,7 @@ public struct JetProgram: Sendable {
             return Loader(functions).load(try JSONReader.read(json))
         } catch {
             let reason = (error as? BadJSON)?.message ?? "\(error)"
-            return .failure(JetError(problems: [JetProblem(code: "invalid_json", message: "not valid JSON: \(reason)", path: "program")]))
+            return .failure(JetError(problems: [JetProblem(code: "invalid_json", message: Msg.not_json(reason).text, path: "program")]))
         }
     }
 
@@ -733,7 +744,7 @@ final class HostNode: Node {
         } catch let e as JetRuntimeError {
             throw e
         } catch {
-            throw JetRuntimeError("\(name)() failed: \(error)", cause: error)
+            throw JetRuntimeError(Msg.function_failed(name, error), cause: error)
         }
         return try ret.read(result, "\(name)() result")
     }
@@ -808,11 +819,11 @@ final class Conv {
             var out: [Value] = []
             out.reserveCapacity(fields.count)
             for (i, name) in shape.keys.enumerated() {
-                guard let x = o.member(name, near: i) else { throw BadValue(problem: "missing field '\(name)'") }
+                guard let x = o.member(name, near: i) else { throw BadValue(problem: Msg.missing_field(name)) }
                 out.append(try within(".\(name)") { try fields[i].read(x, depth + 1) })
             }
             return .record(out)
-        default: throw BadValue(problem: "expected \(kind == .list ? "list" : type)")
+        default: throw BadValue(problem: Msg.expected_value(kind == .list ? "list" : type))
         }
     }
 
@@ -827,7 +838,7 @@ final class Conv {
 
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
     private func limit(_ depth: Int) throws {
-        if depth > Lang.maxDepth { throw BadValue(problem: "nested too deeply (more than \(Lang.maxDepth) levels)") }
+        if depth > Lang.maxDepth { throw BadValue(problem: Msg.value_too_deep(Lang.maxDepth)) }
     }
 
     /// The value as the app gets it: records as objects, and ints in double places as doubles.
@@ -946,7 +957,7 @@ struct JSONReader {
         space()
         switch peek {
         case UInt8(ascii: "{"), UInt8(ascii: "["):
-            if open.count >= JSONReader.maxDepth { throw bad("nested too deeply (more than \(JSONReader.maxDepth) levels)") }
+            if open.count >= JSONReader.maxDepth { throw bad(Msg.value_too_deep(JSONReader.maxDepth)) }
             let isObject = peek == UInt8(ascii: "{")
             i += 1
             space()
@@ -1040,7 +1051,7 @@ struct JSONReader {
         var start = i
         var out: [UInt8] = []
         while true {
-            guard i < s.count else { throw bad("unterminated string") }
+            guard i < s.count else { throw bad(Msg.unterminated_string().text) }
             switch s[i] {
             case UInt8(ascii: "\""):
                 let rest = UnsafeBufferPointer(rebasing: s[start..<i])
@@ -1174,11 +1185,15 @@ struct Failure: Error {
     var message: String
     /// 0-based offset in the expression, in Unicode scalars, or nil.
     var pos: Int?
-    var code = "invalid_program"
+    var code: String
     var hint: String?
 
-    static func syntax(_ message: String, _ pos: Int) -> Failure { Failure(message: message, pos: pos, code: "syntax") }
-    static func mismatch(_ message: String, _ pos: Int) -> Failure { Failure(message: message, pos: pos, code: "type_mismatch") }
+    init(_ m: LoadMessage, _ pos: Int? = nil, hint: String? = nil) {
+        message = m.text
+        code = m.code
+        self.pos = pos
+        self.hint = hint
+    }
 }
 
 enum Lang {
@@ -1226,7 +1241,7 @@ enum Lang {
     static func listOf(_ t: String) throws -> String {
         // Types nest at most maxDepth levels, so converting values can't exhaust the stack.
         if t.utf8.reduce(0, { $0 + ($1 == UInt8(ascii: "<") ? 1 : 0) }) + 2 > maxDepth {
-            throw Failure(message: "list type is nested too deeply (more than \(maxDepth) levels)")
+            throw Failure(Msg.list_type_too_deep())
         }
         return "list<\(t)>"
     }
@@ -1236,7 +1251,7 @@ enum Lang {
         let text = trim(source)
         let src = Array(text.unicodeScalars)
         var i = 0
-        func bad() -> Failure { Failure(message: "invalid type '\(text)'") }
+        func bad() -> Failure { Failure(Msg.invalid_type(text)) }
         func token() -> String {
             while i < src.count && src[i].properties.isWhitespace { i += 1 }
             let start = i
@@ -1250,12 +1265,12 @@ enum Lang {
         while name == "list" {
             if token() != "<" { throw bad() }
             lists += 1
-            if lists >= maxDepth { throw Failure(message: "type '\(text)' is nested too deeply (more than \(maxDepth) levels)") }
+            if lists >= maxDepth { throw Failure(Msg.type_too_deep(text)) }
             name = token()
         }
         guard let first = name.unicodeScalars.first, isIdentStart(first) else { throw bad() }
         if !primitives.contains(name) && !records.contains(name) {
-            throw Failure(message: "unknown type '\(name)'", code: "unknown_type", hint: suggest(name, primitives.union(records)))
+            throw Failure(Msg.unknown_type(name), hint: suggest(name, primitives.union(records)))
         }
         for _ in 0..<lists {
             if token() != ">" { throw bad() }
@@ -1403,15 +1418,15 @@ struct Lexer {
             }
         }
         let text = Lang.text(src[start..<i])
-        if Lang.isIdentStart(at(i)) { throw Failure.syntax("invalid number '\(text)\(at(i))'", start) }
+        if Lang.isIdentStart(at(i)) { throw Failure(Msg.invalid_number("\(text)\(at(i))"), start) }
         if at(start) == "0" && i > start + 1 && Lang.isDigit(at(start + 1)) {
-            throw Failure.syntax("invalid number '\(text)' (leading zero)", start)
+            throw Failure(Msg.leading_zero(text), start)
         }
         if isDouble {
-            guard let v = Double(text), v.isFinite else { throw Failure.syntax("double literal out of range: \(text)", start) }
+            guard let v = Double(text), v.isFinite else { throw Failure(Msg.double_literal_range(text), start) }
             return Token(kind: .double, text: text, pos: start, value: .double(v))
         }
-        guard let v = Int64(text), v < 1 << 53 else { throw Failure.syntax("integer literal out of range: \(text)", start) }
+        guard let v = Int64(text), v < 1 << 53 else { throw Failure(Msg.int_literal_range(text), start) }
         return Token(kind: .int, text: text, pos: start, value: .int(v))
     }
 
@@ -1427,7 +1442,7 @@ struct Lexer {
         i += 1
         var out = String.UnicodeScalarView()
         while true {
-            if i >= src.count { throw Failure.syntax("unterminated string", start) }
+            if i >= src.count { throw Failure(Msg.unterminated_string(), start) }
             let c = src[i]
             i += 1
             if c == quote { return Token(kind: .string, text: Lang.text(src[start..<i]), pos: start, value: .string(String(out))) }
@@ -1450,16 +1465,16 @@ struct Lexer {
             let digits = hex.compactMap(Lang.hexDigit)
             guard (1...6).contains(hex.count), digits.count == hex.count, at(hex.endIndex) == "}",
                   let c = Unicode.Scalar(digits.reduce(0) { $0 * 16 + $1 })
-            else { throw Failure.syntax("invalid \\u escape, expected \\u{XXXX}", i - 2) }
+            else { throw Failure(Msg.invalid_unicode_escape(), i - 2) }
             i = hex.endIndex + 1
             return c
-        default: throw Failure.syntax("invalid escape '\\\(i > src.count ? "" : String(e))'", i - 2)
+        default: throw Failure(Msg.invalid_escape(i > src.count ? "" : String(e)), i - 2)
         }
     }
 
     private mutating func punct() throws -> Token {
         guard let p = Lexer.punctuation.first(where: { src[i...].starts(with: $0.scalars) }) else {
-            throw Failure.syntax("unexpected character '\(src[i])'", i)
+            throw Failure(Msg.unexpected_character(src[i]), i)
         }
         defer { i += p.scalars.count }
         return Token(kind: .punct, text: p.text, pos: i)
@@ -1518,7 +1533,7 @@ struct Parser {
 
     private mutating func deeper(_ pos: Int) throws {
         depth += 1
-        if depth > Lang.maxDepth { throw Failure.syntax("expression is nested too deeply (more than \(Lang.maxDepth) levels)", pos) }
+        if depth > Lang.maxDepth { throw Failure(Msg.expression_too_deep(), pos) }
     }
 
     private var peek: Token { tokens[i] }
@@ -1535,11 +1550,11 @@ struct Parser {
     }
 
     private mutating func expect(_ text: String) throws {
-        if !accept(text) { throw Failure.syntax("expected '\(text)' but found '\(peek.text)'", peek.pos) }
+        if !accept(text) { throw Failure(Msg.expected_token(text, peek.text), peek.pos) }
     }
 
     private func unexpected(_ t: Token) -> Failure {
-        .syntax(t.kind == .end ? "unexpected end of expression" : "unexpected '\(t.text)'", t.pos)
+        Failure(t.kind == .end ? Msg.unexpected_end() : Msg.unexpected_token(t.text), t.pos)
     }
 
     private func binaryOp(_ t: Token) -> BinaryOp? { t.kind == .punct || t.kind == .keyword ? Lang.binary[t.text] : nil }
@@ -1586,7 +1601,7 @@ struct Parser {
 
     private func checkChain(_ t: Token, _ op: BinaryOp) throws {
         if binaryOp(peek)?.prec == op.prec {
-            throw Failure.syntax("'\(t.text)' and '\(peek.text)' do not chain; use parentheses or &&", peek.pos)
+            throw Failure(Msg.no_chaining(t.text, peek.text), peek.pos)
         }
     }
 
@@ -1622,7 +1637,7 @@ struct Parser {
     /// The rest of e.name or e.name(...), after the dot.
     private mutating func member(_ e: Ast) throws -> Ast {
         let name = next()
-        if name.kind != .ident { throw Failure.syntax("expected a name after '.' but found '\(name.text)'", name.pos) }
+        if name.kind != .ident { throw Failure(Msg.expected_member(name.text), name.pos) }
         return peek.isOp("(") ? Ast(.call, name.text, try callArgs([e]), name.pos) : Ast(.member, name.text, [e], name.pos)
     }
 
@@ -1729,7 +1744,7 @@ final class Checker {
         case .unary: return try resolve("unary", a, scope)
         case .index: return try resolve("index", a, scope)
         case .call: return try call(a, scope)
-        case .lambda: throw Failure.syntax("unexpected lambda", a.pos)
+        case .lambda: throw Failure(Msg.unexpected_lambda(), a.pos)
         }
     }
 
@@ -1753,7 +1768,7 @@ final class Checker {
     }
 
     private func joinItem(_ type: String, _ n: Node, _ pos: Int) throws -> String {
-        guard let t = Lang.join(type, n.type) else { throw Failure.mismatch("list items have different types: \(type) and \(n.type)", pos) }
+        guard let t = Lang.join(type, n.type) else { throw Failure(Msg.list_items_differ(type, n.type), pos) }
         return t
     }
 
@@ -1764,21 +1779,21 @@ final class Checker {
         return try condNode(c, x, try check(a.args[2], scope), a.pos)
     }
 
-    private func notBool(_ c: Node, _ pos: Int) -> Failure { .mismatch("condition must be bool, got \(c.type)", pos) }
+    private func notBool(_ c: Node, _ pos: Int) -> Failure { Failure(Msg.condition_not_bool(c.type), pos) }
 
     private func condNode(_ c: Node, _ a: Node, _ b: Node, _ pos: Int) throws -> Node {
         guard let t = Lang.join(a.type, b.type) else {
-            throw Failure.mismatch("'then' and 'else' have different types: \(a.type) and \(b.type)", pos)
+            throw Failure(Msg.branches_differ(a.type, b.type), pos)
         }
         return CondNode(c, a, b, t)
     }
 
     private func name(_ a: Ast, _ scope: [String: Slot]) throws -> Node {
         let name = a.text
-        if constant { throw Failure(message: "a default value must be a literal, but uses '\(name)'", pos: a.pos, code: "not_constant") }
+        if constant { throw Failure(Msg.not_constant(name), a.pos) }
         if let l = scope[name] { return LocalNode(l.index, l.type!) }
         guard let g = globals[name] else {
-            throw Failure(message: "unknown name '\(name)'", pos: a.pos, code: "unknown_name", hint: Lang.suggest(name, scope.keys + names))
+            throw Failure(Msg.unknown_name(name), a.pos, hint: Lang.suggest(name, scope.keys + names))
         }
         guard let type = g.type else { throw Skipped() }
         return GlobalNode(g.index, type)
@@ -1794,8 +1809,7 @@ final class Checker {
         }
         let fields = records[obj.type] ?? []
         guard let i = fields.firstIndex(where: { $0.name == a.text }) else {
-            throw Failure(message: "\(obj.type) has no field '\(a.text)'", pos: a.pos, code: "unknown_field",
-                          hint: Lang.suggest(a.text, fields.map(\.name)))
+            throw Failure(Msg.unknown_field(obj.type, a.text), a.pos, hint: Lang.suggest(a.text, fields.map(\.name)))
         }
         return FieldNode(obj, i, fields[i].type)
     }
@@ -1807,27 +1821,27 @@ final class Checker {
     }
 
     private func findHost(_ a: Ast) throws -> HostFunction {
-        if a.args.isEmpty { throw Failure(message: "'\(a.text)' needs at least one argument", pos: a.pos, code: "invalid_call") }
+        if a.args.isEmpty { throw Failure(Msg.no_arguments(a.text), a.pos) }
         guard let host = hosts[a.text] else {
-            throw Failure(message: "unknown method '\(a.text)'", pos: a.pos, code: "unknown_method",
-                          hint: Lang.suggest(a.text, Lang.methods.union(hosts.keys)))
+            throw Failure(Msg.unknown_method(a.text), a.pos, hint: Lang.suggest(a.text, Lang.methods.union(hosts.keys)))
         }
         if let lambda = a.args.first(where: { $0.kind == .lambda }) {
-            throw Failure(message: "'\(a.text)' is a host function and cannot take a lambda", pos: lambda.pos, code: "invalid_call")
+            throw Failure(Msg.host_lambda(a.text), lambda.pos)
         }
         return host
     }
 
-    private func describe(_ name: String, _ types: [String]) -> String {
-        "no '\(name)' method for \(types[0])" + (types.count > 1 ? " with (\(types.dropFirst().joined(separator: ", ")))" : "")
+    /// The types a method is called with, for a message: `int with (string)`.
+    private func callTypes(_ types: [String]) -> String {
+        types[0] + (types.count > 1 ? " with (\(types.dropFirst().joined(separator: ", ")))" : "")
     }
 
     /// A call to a function registered by the app: arguments must fit its declared signature.
     private func host(_ a: Ast, _ host: HostFunction, _ args: [Node]) throws -> Node {
         // Any value can be handed to a json parameter.
         if args.count != host.params.count || !zip(args, host.params).allSatisfy({ $1 == "json" || Lang.isAssignable($0.type, $1) }) {
-            let expected = "expected \(host.params[0]).\(a.text)(\(host.params.dropFirst().joined(separator: ", ")))"
-            throw Failure.mismatch("\(describe(a.text, args.map(\.type))); \(expected)", a.pos)
+            let signature = "\(host.params[0]).\(a.text)(\(host.params.dropFirst().joined(separator: ", ")))"
+            throw Failure(Msg.no_host_method(a.text, callTypes(args.map(\.type)), signature), a.pos)
         }
         let params = zip(args, host.params).map { convs.of($1 == "json" ? $0.type : $1) }
         return HostNode(a.text, host.fn, args, params: params, ret: convs.of(host.ret), host.ret)
@@ -1844,7 +1858,7 @@ final class Checker {
 
     private func noMatch(_ kind: String, _ a: Ast, _ args: [Node?]) -> Failure {
         let types = args.map { $0?.type ?? "fn" }
-        return .mismatch(kind == "method" ? describe(a.text, types) : "cannot apply '\(a.text)' to \(types.joined(separator: " and "))", a.pos)
+        return Failure(kind == "method" ? Msg.no_method(a.text, callTypes(types)) : Msg.no_operator(a.text, types.joined(separator: " and ")), a.pos)
     }
 
     /// The overload for these arguments; nil stands for a lambda.
@@ -1881,9 +1895,9 @@ final class Checker {
     private func bind(_ call: Ast, _ i: Int, _ list: Node?, _ scope: [String: Slot]) throws -> [String: Slot] {
         let param = call.args[i].text
         let type = Lang.element(list?.type ?? "?")
-        if type.utf8.contains(UInt8(ascii: "?")) { throw Failure.mismatch("cannot infer the element type of '[]' here", call.pos) }
+        if type.utf8.contains(UInt8(ascii: "?")) { throw Failure(Msg.unknown_item_type(), call.pos) }
         if scope[param] != nil || globals[param] != nil {
-            throw Failure(message: "lambda parameter '\(param)' shadows an existing name", pos: call.args[i].pos, code: "shadowing")
+            throw Failure(Msg.shadowing(param), call.args[i].pos)
         }
         var inner = scope
         inner[param] = Slot(index: locals, type: type)
@@ -1894,8 +1908,7 @@ final class Checker {
     private func checkResult(_ call: Ast, _ i: Int, _ hit: Overload, _ body: Node) throws {
         let wanted = hit.fnret.split(separator: "|").map(String.init)  // e.g. "int|double|string": any of them
         if !wanted.isEmpty && !wanted.contains(where: { Lang.isAssignable(body.type, $0) }) {
-            throw Failure.mismatch("'\(call.text)' needs a lambda returning \(wanted.joined(separator: " or ")), got \(body.type)",
-                                   call.args[i].args[0].pos)
+            throw Failure(Msg.wrong_lambda_result(call.text, wanted.joined(separator: " or "), body.type), call.args[i].args[0].pos)
         }
     }
 }
@@ -1934,15 +1947,15 @@ final class Loader {
 
     private func declare(_ name: String, _ path: String) -> Bool {
         at(path) {
-            if !Lang.isName(name) { throw Failure(message: "invalid name '\(name)'") }
-            if !names.insert(name).inserted { throw Failure(message: "'\(name)' is declared more than once") }
+            if !Lang.isName(name) { throw Failure(Msg.invalid_name(name)) }
+            if !names.insert(name).inserted { throw Failure(Msg.duplicate_name(name)) }
             return true
         } ?? false
     }
 
     private func object(_ v: JetValue?, _ path: String) -> JetObject? {
         at(path) {
-            guard case .object(let o)? = v else { throw Failure(message: "expected an object") }
+            guard case .object(let o)? = v else { throw Failure(Msg.expected_object()) }
             return o
         }
     }
@@ -1957,9 +1970,9 @@ final class Loader {
         guard let prog = object(source, "program") else { return nil }
         let isJet: Void? = at("program") {
             if let key = prog.keys.first(where: { !Loader.topKeys.contains($0) }) {
-                throw Failure(message: "unknown key '\(key)'", hint: Lang.suggest(key, Loader.topKeys))
+                throw Failure(Msg.unknown_key(key), hint: Lang.suggest(key, Loader.topKeys))
             }
-            guard case .string(JetProgram.version)? = prog["jet"] else { throw Failure(message: "expected \"jet\": \"\(JetProgram.version)\"") }
+            guard case .string(JetProgram.version)? = prog["jet"] else { throw Failure(Msg.wrong_version()) }
         }
         if isJet == nil { return nil }
 
@@ -1987,15 +2000,15 @@ final class Loader {
     private func records(_ types: JetObject) -> [Record]? {
         for name in types.keys {
             at("types.\(name)") {
-                if Lang.primitives.contains(name) || name == "list" { throw Failure(message: "'\(name)' is a built-in type") }
+                if Lang.primitives.contains(name) || name == "list" { throw Failure(Msg.builtin_type(name)) }
             }
             _ = declare(name, "types.\(name)")
         }
         let records = types.map { name, spec in
             Record(name: name, fields: (object(spec, "types.\(name)") ?? [:]).compactMap { field, type in
                 at("types.\(name).\(field)") {
-                    if !Lang.isName(field) { throw Failure(message: "invalid field name '\(field)'") }
-                    guard case .string(let type) = type else { throw Failure(message: "expected a type string") }
+                    if !Lang.isName(field) { throw Failure(Msg.invalid_field_name(field)) }
+                    guard case .string(let type) = type else { throw Failure(Msg.expected_field_type()) }
                     return Field(name: field, type: try Lang.parseType(type, types.keys))
                 }
             })
@@ -2005,10 +2018,10 @@ final class Loader {
         let fields = Dictionary(uniqueKeysWithValues: records.map { ($0.name, $0.fields) })
         // How deeply each record nests other records (1 for none); 0 while it is being worked out.
         var heights: [String: Int] = [:]
-        let tooDeep = Failure(message: "records are nested too deeply (more than \(Lang.maxDepth) levels)")
+        let tooDeep = Failure(Msg.records_too_deep())
         func visit(_ name: String, _ path: [String]) throws -> Int {
             if let known = heights[name] {
-                if known == 0 { throw Failure(message: "record cycle: \((path + [name]).joined(separator: " -> "))", code: "cycle") }
+                if known == 0 { throw Failure(Msg.record_cycle((path + [name]).joined(separator: " -> "))) }
                 return known
             }
             if path.count >= Lang.maxDepth { throw tooDeep }
@@ -2042,21 +2055,21 @@ final class Loader {
 
     /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
     static func parseSignature(_ name: String, _ signature: String, _ records: [String]) throws -> (params: [String], ret: String) {
-        if !Lang.isName(name) { throw Failure(message: "invalid name") }
-        if Lang.methods.contains(name) { throw Failure(message: "'\(name)' is a built-in method and cannot be replaced") }
+        if !Lang.isName(name) { throw Failure(Msg.function_name()) }
+        if Lang.methods.contains(name) { throw Failure(Msg.function_builtin(name)) }
         guard let arrow = signature.range(of: "->", options: [.backwards, .literal]) else {
-            throw Failure(message: "expected a signature like \"string, string -> bool\"")
+            throw Failure(Msg.function_signature())
         }
         // No type has a comma in it, so every comma separates two parameters.
         let params = signature[..<arrow.lowerBound].unicodeScalars.split(separator: ",")
             .filter { !$0.allSatisfy(\.properties.isWhitespace) }
             .map { String($0) }
-        if params.isEmpty { throw Failure(message: "needs at least one parameter (the value it is called on)") }
+        if params.isEmpty { throw Failure(Msg.function_parameters()) }
         return (try params.map { try Lang.parseType($0, records) }, try Lang.parseType(String(signature[arrow.upperBound...]), records))
     }
 
     private func input(_ name: String, _ spec: JetValue, _ records: [String], _ checker: Checker, _ convs: Conv.Factory) throws -> Input {
-        guard case .string(let spec) = spec else { throw Failure(message: "expected a type string, e.g. \"int\" or \"bool = false\"") }
+        guard case .string(let spec) = spec else { throw Failure(Msg.expected_input_type()) }
         let scalars = Array(spec.unicodeScalars)
         guard let eq = scalars.firstIndex(of: "=") else {
             let type = try Lang.parseType(spec, records)
@@ -2071,7 +2084,7 @@ final class Loader {
             if let pos = e.pos { e.pos = pos + eq + 1 }
             throw e
         }
-        if !Lang.isAssignable(fallback.type, type) { throw Failure.mismatch("expected \(type) but got \(fallback.type)", eq + 1) }
+        if !Lang.isAssignable(fallback.type, type) { throw Failure(Msg.wrong_default_type(type, fallback.type), eq + 1) }
         return Input(name: name, type: type, conv: convs.of(type), fallback: fallback)
     }
 
@@ -2084,7 +2097,7 @@ final class Loader {
             checker.names.append(name)
             sources[name] = spec.stringValue ?? ""
             asts[name] = at("steps.\(name)", sources[name]!) {
-                guard case .string(let src) = spec else { throw Failure(message: "expected an expression string") }
+                guard case .string(let src) = spec else { throw Failure(Msg.expected_expression()) }
                 var parser = try Parser(src)
                 return try parser.parse()
             }
@@ -2107,7 +2120,7 @@ final class Loader {
             if let ast = asts[name], !inCycle.contains(name) {
                 node = at("steps.\(name)", sources[name]!) {
                     let n = try checker.check(ast, [:])
-                    if n.type.utf8.contains(UInt8(ascii: "?")) { throw Failure.mismatch("cannot infer the element type of '[]' here", 0) }
+                    if n.type.utf8.contains(UInt8(ascii: "?")) { throw Failure(Msg.unknown_item_type(), 0) }
                     return n
                 }
             }
@@ -2134,7 +2147,7 @@ final class Loader {
                     continue
                 }
                 let members = path[path.firstIndex(of: dep)!...]
-                at("steps.\(dep)") { throw Failure(message: "circular reference: \((members + [dep]).joined(separator: " -> "))", code: "cycle") }
+                at("steps.\(dep)") { throw Failure(Msg.circular_reference((members + [dep]).joined(separator: " -> "))) }
                 inCycle.formUnion(members)
             }
         }
@@ -2143,16 +2156,16 @@ final class Loader {
 
     private func outputs(_ spec: JetValue?, _ globals: [String: Slot], _ convs: Conv.Factory) -> [Output] {
         let names: [JetValue] = at("outputs") {
-            guard case .list(let names)? = spec else { throw Failure(message: "expected a list of names") }
+            guard case .list(let names)? = spec else { throw Failure(Msg.expected_names()) }
             return names
         } ?? []
         var seen = Set<String>()
         return names.enumerated().compactMap { (i, item) -> Output? in
             at("outputs[\(i)]") {
-                guard case .string(let name) = item else { throw Failure(message: "expected a name") }
-                if !seen.insert(name).inserted { throw Failure(message: "'\(name)' is listed twice") }
+                guard case .string(let name) = item else { throw Failure(Msg.expected_name()) }
+                if !seen.insert(name).inserted { throw Failure(Msg.duplicate_output(name)) }
                 guard let g = globals[name] else {
-                    throw Failure(message: "unknown name '\(name)'", code: "unknown_name", hint: Lang.suggest(name, globals.keys))
+                    throw Failure(Msg.unknown_name(name), hint: Lang.suggest(name, globals.keys))
                 }
                 guard let type = g.type else { throw Skipped() }
                 return Output(name: name, slot: g.index, conv: convs.of(type))

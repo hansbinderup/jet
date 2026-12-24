@@ -5,7 +5,21 @@
   "output": "swift/Jet.swift",
   "extra_outputs": { "swift/JetBytecode.swift": "JetBytecode.swift.in" },
   "comment": "//",
+  "unused_messages": {
+    "unsupported_literal": "A checked literal is always a bool, int, double or string.",
+    "unknown_list_type": "Loading already refuses such a step."
+  },
   "formats": {
+    "messages": {
+      "ref": "Msg.",
+      "string": "_ {name}: Any",
+      "int": "_ {name}: some BinaryInteger",
+      "text": "\"{body}\"",
+      "text_string": "\\({name})",
+      "text_int": "\\({name})",
+      "load": "static func {id}({params}) -> LoadMessage {{ LoadMessage(code: {code}, text: {text}) }}",
+      "plain": "static func {id}({params}) -> String {{ {text} }}"
+    },
     "bytecode": {
       "header": "private let {camel} = {value}",
       "types": "static let {camel} = MicroType({value})",

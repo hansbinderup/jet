@@ -37,7 +37,7 @@ internal object Ops {
 
 private const val MAX_EXACT = (1L shl 53) - 1  // ints are exact only up to 2^53 on every runtime (JS numbers are doubles)
 
-private fun overflow(): Nothing = fail("integer overflow")
+private fun overflow(): Nothing = fail(Msg.integer_overflow())
 
 /** A number as double: the elements of a list of doubles may still be Longs. */
 internal fun num(x: Any?): Double = (x as Number).toDouble()
@@ -148,7 +148,7 @@ private fun mul_double(a: Double, b: Double): Double = a * b
 
 // jet:op div_int
 private fun div_int(a: Long, b: Long): Long {
-    if (b == 0L) fail("division by zero")
+    if (b == 0L) fail(Msg.division_by_zero())
     if (a == Long.MIN_VALUE && b == -1L) overflow()
     return a / b  // truncates toward zero, as Jet's does
 }
@@ -157,7 +157,7 @@ private fun div_double(a: Double, b: Double): Double = a / b  // IEEE: x / 0 is 
 
 // jet:op mod_int
 private fun mod_int(a: Long, b: Long): Long {
-    if (b == 0L) fail("modulo by zero")
+    if (b == 0L) fail(Msg.modulo_by_zero())
     return a % b  // sign follows a
 }
 // jet:op mod_double
@@ -172,7 +172,7 @@ private fun neg_double(a: Double): Double = -a
 
 // jet:op index
 private fun index(xs: List<Any?>, i: Long): Any? {
-    if (i < 0 || i >= xs.size) fail("index $i out of range for list of size ${xs.size}")
+    if (i < 0 || i >= xs.size) fail(Msg.index_out_of_range(i, xs.size))
     return xs[i.toInt()]
 }
 
@@ -204,10 +204,10 @@ private fun any(xs: List<Any?>, f: Fn): Boolean = xs.any { f(it) as Boolean }
 
 // ---------------------------------------------------------------- list helpers
 
-private fun nonEmpty(xs: List<Any?>, what: String): List<Any?> = if (xs.isEmpty()) fail("$what: empty list") else xs
+private fun nonEmpty(xs: List<Any?>, what: String): List<Any?> = if (xs.isEmpty()) fail(Msg.empty_list(what)) else xs
 
 private fun countOk(n: Long, what: String): Int {
-    if (n < 0) fail("$what: negative count $n")
+    if (n < 0) fail(Msg.negative_count(what, n))
     return minOf(n, Int.MAX_VALUE.toLong()).toInt()
 }
 
@@ -345,14 +345,14 @@ private fun substring_from(s: String, start: Long): String = substring(s, start,
 // jet:op substring
 private fun substring(s: String, start: Long, end: Long): String {
     val n = length(s)
-    if (start < 0 || end > n || start > end) fail("substring($start, $end) out of range for a string of length $n")
+    if (start < 0 || end > n || start > end) fail(Msg.substring_range(start, end, n))
     val from = s.offsetByCodePoints(0, start.toInt())
     return s.substring(from, s.offsetByCodePoints(from, (end - start).toInt()))
 }
 
 // jet:op replace
 private fun replace(s: String, from: String, to: String): String {
-    if (from.isEmpty()) fail("replace(): empty search string")
+    if (from.isEmpty()) fail(Msg.empty_search())
     return s.replace(from, to)
 }
 
@@ -389,7 +389,7 @@ private fun daysFromCivil(year: Long, m: Long, d: Long): Long {
 }
 
 private fun civil(t: Long, what: String): Civil {
-    if (t < MIN_TIME || t > MAX_TIME) fail("$what: time $t is outside years 0000-9999")
+    if (t < MIN_TIME || t > MAX_TIME) fail(Msg.time_range(what, t))
     val z = floorDiv(t, DAY) + 719468
     val era = floorDiv(z, 146097)
     val doe = z - era * 146097
@@ -407,7 +407,7 @@ private fun pad(n: Long, width: Int): String = n.toString().padStart(width, '0')
 
 // jet:op time_of_string
 private fun time_of_string(s: String): Long {
-    fun bad(): Nothing = fail("time('$s'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z")
+    fun bad(): Nothing = fail(Msg.invalid_time(s))
     val m = iso.matchEntire(s) ?: bad()
     fun part(i: Int): Long = m.groupValues[i].ifEmpty { "0" }.toLong()
     val y = part(1)
@@ -456,11 +456,11 @@ private fun add_days(t: Long, n: Long): Long = add_int(t, mul_int(n, DAY))
 private fun add_months(t: Long, n: Long): Long {
     val c = civil(t, "add_months()")
     // Beyond 10000 years either way the result is out of range; checking first avoids an overflow below.
-    if (n < -120000 || n > 120000) fail("add_months(): result is outside years 0000-9999")
+    if (n < -120000 || n > 120000) fail(Msg.add_months_range())
     val total = c.y * 12 + (c.m - 1) + n
     val y = floorDiv(total, 12)
     val m = floorMod(total, 12) + 1
-    if (y < 0 || y > 9999) fail("add_months(): result is outside years 0000-9999")
+    if (y < 0 || y > 9999) fail(Msg.add_months_range())
     return daysFromCivil(y, m, minOf(c.d, monthDays(y, m))) * DAY + floorMod(t, DAY)
 }
 
@@ -480,57 +480,57 @@ private fun kind(j: Any?): String = when (j) {
 
 // jet:op json_at
 private fun json_at(j: Any?, i: Long): Any? {
-    if (j == null) failMissing("json [$i]: got null")
-    if (j !is List<*>) fail("json [$i]: expected an array, got ${kind(j)}")
-    if (i < 0 || i >= j.size) failMissing("index $i out of range for list of size ${j.size}")
+    if (j == null) failMissing(Msg.json_index_null(i))
+    if (j !is List<*>) fail(Msg.json_index_type(i, kind(j)))
+    if (i < 0 || i >= j.size) failMissing(Msg.index_out_of_range(i, j.size))
     return j[i.toInt()]
 }
 
 // jet:op json_key
 private fun json_key(j: Any?, k: String): Any? {
-    if (j == null) failMissing("json .$k: got null")
-    if (j !is Map<*, *>) fail("json .$k: expected an object, got ${kind(j)}")
-    return j[k] ?: if (j.containsKey(k)) null else failMissing("json has no key '$k'")
+    if (j == null) failMissing(Msg.json_member_null(k))
+    if (j !is Map<*, *>) fail(Msg.json_member_type(k, kind(j)))
+    return j[k] ?: if (j.containsKey(k)) null else failMissing(Msg.json_no_key(k))
 }
 
 // jet:op size_json
 private fun size_json(j: Any?): Long = when (j) {
     is List<*> -> j.size.toLong()
     is Map<*, *> -> j.size.toLong()
-    else -> fail("json size(): expected an array or object, got ${kind(j)}")
+    else -> fail(Msg.json_size_type(kind(j)))
 }
 
 // jet:op json_get
-private fun json_get(j: Any?, k: String): Any? = (j as? Map<*, *> ?: fail("json get('$k'): expected an object, got ${kind(j)}"))[k]
+private fun json_get(j: Any?, k: String): Any? = (j as? Map<*, *> ?: fail(Msg.json_get_type(k, kind(j))))[k]
 
 // jet:op json_has
 private fun json_has(j: Any?, k: String): Boolean = j is Map<*, *> && j.containsKey(k)
 
 // jet:op json_keys
 private fun json_keys(j: Any?): List<Any?> =
-    (j as? Map<*, *> ?: fail("json keys(): expected an object, got ${kind(j)}")).keys.sortedWith(::compareKeys)
+    (j as? Map<*, *> ?: fail(Msg.json_keys_type(kind(j)))).keys.sortedWith(::compareKeys)
 
 // jet:op json_is_null
 private fun json_is_null(j: Any?): Boolean = j == null
 
 // jet:op json_as_bool
-private fun json_as_bool(j: Any?): Boolean = j as? Boolean ?: fail("json as_bool(): got ${kind(j)}")
+private fun json_as_bool(j: Any?): Boolean = j as? Boolean ?: fail(Msg.json_conversion("as_bool", kind(j)))
 
 // jet:op json_as_int
 private fun json_as_int(j: Any?): Long = when {
     j is Long -> j
     j is Double && isWholeInt(j) -> j.toLong()  // whole numbers such as 3.0
-    else -> fail("json as_int(): got ${if (j is Double) numberText(j) else kind(j)}")
+    else -> fail(Msg.json_conversion("as_int", if (j is Double) numberText(j) else kind(j)))
 }
 
 // jet:op json_as_double
-private fun json_as_double(j: Any?): Double = (j as? Number ?: fail("json as_double(): got ${kind(j)}")).toDouble()
+private fun json_as_double(j: Any?): Double = (j as? Number ?: fail(Msg.json_conversion("as_double", kind(j)))).toDouble()
 
 // jet:op json_as_string
-private fun json_as_string(j: Any?): String = j as? String ?: fail("json as_string(): got ${kind(j)}")
+private fun json_as_string(j: Any?): String = j as? String ?: fail(Msg.json_conversion("as_string", kind(j)))
 
 // jet:op json_as_list
-private fun json_as_list(j: Any?): List<Any?> = j as? List<Any?> ?: fail("json as_list(): got ${kind(j)}")
+private fun json_as_list(j: Any?): List<Any?> = j as? List<Any?> ?: fail(Msg.json_conversion("as_list", kind(j)))
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -556,7 +556,7 @@ private fun coalesce_string(left: () -> Any?, right: () -> String): String = pre
 
 /** A double that must become an int: finite and within the exact int range. */
 private fun toInt(d: Double, what: String): Long {
-    if (!isFinite(d) || abs(d) > MAX_EXACT) fail("$what: ${numberText(d)} is out of range for int")
+    if (!isFinite(d) || abs(d) > MAX_EXACT) fail(Msg.int_range(what, numberText(d)))
     return d.toLong()
 }
 
@@ -586,13 +586,13 @@ private fun max_double(a: Double, b: Double): Double = max2(a, b)
 
 // jet:op clamp_int
 private fun clamp_int(x: Long, lo: Long, hi: Long): Long {
-    if (lo > hi) fail("clamp: lo ($lo) is greater than hi ($hi)")
+    if (lo > hi) fail(Msg.clamp_range(lo, hi))
     return minOf(maxOf(x, lo), hi)
 }
 
 // jet:op clamp_double
 private fun clamp_double(x: Double, lo: Double, hi: Double): Double {
-    if (lo > hi) fail("clamp: lo (${numberText(lo)}) is greater than hi (${numberText(hi)})")
+    if (lo > hi) fail(Msg.clamp_range(numberText(lo), numberText(hi)))
     return min2(max2(x, lo), hi)
 }
 
@@ -607,7 +607,7 @@ private val powersOfTen = doubleArrayOf(1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 
 
 // jet:op round_digits
 private fun round_digits(x: Double, n: Long): Double {
-    if (n < -15 || n > 15) fail("round: $n decimal places is out of range (-15..15)")
+    if (n < -15 || n > 15) fail(Msg.round_places(n))
     val f = powersOfTen[abs(n.toInt())]
     val r = if (n >= 0) roundHalfAway(x * f) / f else roundHalfAway(x / f) * f
     return if (r == 0.0) 0.0 else r
@@ -615,7 +615,7 @@ private fun round_digits(x: Double, n: Long): Double {
 
 // jet:op pow_int
 private fun pow_int(a: Long, b: Long): Long {
-    if (b < 0) fail("pow: negative exponent $b for int; use a double, e.g. pow($a.0, $b)")
+    if (b < 0) fail(Msg.pow_exponent(b, a))
     var r = 1L
     var square = a
     var e = b
@@ -632,7 +632,7 @@ private fun pow_double(a: Double, b: Double): Double = a.pow(b)  // the same spe
 
 // jet:op sqrt_double
 private fun sqrt_double(a: Double): Double {
-    if (a < 0) fail("sqrt of negative number ${numberText(a)}")
+    if (a < 0) fail(Msg.sqrt_negative(numberText(a)))
     return sqrt(a)
 }
 
@@ -648,9 +648,9 @@ private fun int_of_double(d: Double): Long = toInt(truncate(d), "int")
 
 // jet:op int_of_string
 private fun int_of_string(s: String): Long {
-    if (!intText.matches(s)) fail("int: '$s' is not an integer")
+    if (!intText.matches(s)) fail(Msg.not_an_integer(s))
     val v = s.toLongOrNull()
-    if (v == null || v < -MAX_EXACT || v > MAX_EXACT) fail("int: '$s' is out of range")
+    if (v == null || v < -MAX_EXACT || v > MAX_EXACT) fail(Msg.integer_text_range(s))
     return v
 }
 
@@ -659,9 +659,9 @@ private fun double_of_double(d: Double): Double = d
 
 // jet:op double_of_string
 private fun double_of_string(s: String): Double {
-    if (!doubleText.matches(s)) fail("double: '$s' is not a number")
+    if (!doubleText.matches(s)) fail(Msg.not_a_number(s))
     val v = s.toDouble()
-    if (!isFinite(v)) fail("double: '$s' is out of range")
+    if (!isFinite(v)) fail(Msg.number_text_range(s))
     return v
 }
 
@@ -672,7 +672,7 @@ private fun string_of_int(i: Long): String = i.toString()
 
 // jet:op string_of_double
 private fun string_of_double(d: Double): String {
-    if (!isFinite(d)) fail("string: cannot convert ${numberText(d)} to string")
+    if (!isFinite(d)) fail(Msg.string_not_finite(numberText(d)))
     return numberText(d)
 }
 

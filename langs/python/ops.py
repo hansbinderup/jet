@@ -33,7 +33,7 @@ INF = float("inf")
 def check_int(v):
     """ints are 64-bit; anything beyond is an overflow."""
     if v > INT_MAX or v < INT_MIN:
-        fail("integer overflow")
+        fail(_Msg.integer_overflow())
     return v
 
 
@@ -142,7 +142,7 @@ def trunc_div(a, b):
 # jet:op div_int
 def div_int(a, b):
     if b == 0:
-        fail("division by zero")
+        fail(_Msg.division_by_zero())
     return check_int(trunc_div(a, b))
 
 
@@ -159,7 +159,7 @@ def div_double(a, b):
 # jet:op mod_int
 def mod_int(a, b):
     if b == 0:
-        fail("modulo by zero")
+        fail(_Msg.modulo_by_zero())
     return a - b * trunc_div(a, b)  # sign follows a (Python's % follows b)
 
 
@@ -182,7 +182,7 @@ def neg_double(a): return -a
 # jet:op index
 def index(xs, i):
     if i < 0 or i >= len(xs):
-        fail(f"index {i} out of range for list of size {len(xs)}")
+        fail(_Msg.index_out_of_range(i, len(xs)))
     return xs[i]
 
 
@@ -232,13 +232,13 @@ def any(xs, f):
 
 def non_empty(xs, what):
     if not xs:
-        fail(f"{what}: empty list")
+        fail(_Msg.empty_list(what))
     return xs
 
 
 def count_ok(n, what):
     if n < 0:
-        fail(f"{what}: negative count {n}")
+        fail(_Msg.negative_count(what, n))
     return n
 
 
@@ -366,14 +366,14 @@ def substring_from(s, start): return substring(s, start, len(s))
 # jet:op substring
 def substring(s, start, end):
     if start < 0 or end > len(s) or start > end:
-        fail(f"substring({start}, {end}) out of range for a string of length {len(s)}")
+        fail(_Msg.substring_range(start, end, len(s)))
     return s[start:end]
 
 
 # jet:op replace
 def replace(s, old, new):
     if old == "":
-        fail("replace(): empty search string")
+        fail(_Msg.empty_search())
     return s.replace(old, new)
 
 
@@ -419,7 +419,7 @@ def civil_from_days(z):
 
 def civil(t, what):
     if t < MIN_TIME or t > MAX_TIME:
-        fail(f"{what}: time {t} is outside years 0000-9999")
+        fail(_Msg.time_range(what, t))
     return civil_from_days(t // DAY)
 
 
@@ -431,7 +431,7 @@ def time_of_string(s):
     m = ISO.fullmatch(s)
 
     def bad():
-        fail(f"time('{s}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z")
+        fail(_Msg.invalid_time(s))
 
     if not m:
         bad()
@@ -484,7 +484,7 @@ def add_months(t, n):
     total = y * 12 + (m - 1) + n
     ny, nm = total // 12, total % 12 + 1
     if ny < 0 or ny > 9999:
-        fail("add_months(): result is outside years 0000-9999")
+        fail(_Msg.add_months_range())
     return days_from_civil(ny, nm, min(d, month_days(ny, nm))) * DAY + t % DAY
 
 
@@ -509,22 +509,22 @@ def kind(j):
 # jet:op json_at
 def json_at(j, i):
     if j is None:
-        fail_missing(f"json [{i}]: got null")
+        fail_missing(_Msg.json_index_null(i))
     if not isinstance(j, list):
-        fail(f"json [{i}]: expected an array, got {kind(j)}")
+        fail(_Msg.json_index_type(i, kind(j)))
     if i < 0 or i >= len(j):
-        fail_missing(f"index {i} out of range for list of size {len(j)}")
+        fail_missing(_Msg.index_out_of_range(i, len(j)))
     return j[i]
 
 
 # jet:op json_key
 def json_key(j, k):
     if j is None:
-        fail_missing(f"json .{k}: got null")
+        fail_missing(_Msg.json_member_null(k))
     if not isinstance(j, dict):
-        fail(f"json .{k}: expected an object, got {kind(j)}")
+        fail(_Msg.json_member_type(k, kind(j)))
     if k not in j:
-        fail_missing(f"json has no key '{k}'")
+        fail_missing(_Msg.json_no_key(k))
     return j[k]
 
 
@@ -532,13 +532,13 @@ def json_key(j, k):
 def size_json(j):
     if isinstance(j, (list, dict)):
         return len(j)
-    fail(f"json size(): expected an array or object, got {kind(j)}")
+    fail(_Msg.json_size_type(kind(j)))
 
 
 # jet:op json_get
 def json_get(j, k):
     if not isinstance(j, dict):
-        fail(f"json get('{k}'): expected an object, got {kind(j)}")
+        fail(_Msg.json_get_type(k, kind(j)))
     return j.get(k)
 
 
@@ -549,7 +549,7 @@ def json_has(j, k): return isinstance(j, dict) and k in j
 # jet:op json_keys
 def json_keys(j):
     if not isinstance(j, dict):
-        fail(f"json keys(): expected an object, got {kind(j)}")
+        fail(_Msg.json_keys_type(kind(j)))
     return sorted(j)
 
 
@@ -560,7 +560,7 @@ def json_is_null(j): return j is None
 # jet:op json_as_bool
 def json_as_bool(j):
     if not isinstance(j, bool):
-        fail(f"json as_bool(): got {kind(j)}")
+        fail(_Msg.json_conversion("as_bool", kind(j)))
     return j
 
 
@@ -570,27 +570,27 @@ def json_as_int(j):
         return j
     if isinstance(j, float) and math.isfinite(j) and j.is_integer() and INT_MIN <= j <= INT_MAX:
         return int(j)  # whole numbers such as 3.0
-    fail(f"json as_int(): got {j if isinstance(j, (int, float)) and not isinstance(j, bool) else kind(j)}")
+    fail(_Msg.json_conversion("as_int", j if isinstance(j, (int, float)) and not isinstance(j, bool) else kind(j)))
 
 
 # jet:op json_as_double
 def json_as_double(j):
     if not isinstance(j, (int, float)) or isinstance(j, bool):
-        fail(f"json as_double(): got {kind(j)}")
+        fail(_Msg.json_conversion("as_double", kind(j)))
     return float(j)
 
 
 # jet:op json_as_string
 def json_as_string(j):
     if not isinstance(j, str):
-        fail(f"json as_string(): got {kind(j)}")
+        fail(_Msg.json_conversion("as_string", kind(j)))
     return j
 
 
 # jet:op json_as_list
 def json_as_list(j):
     if not isinstance(j, list):
-        fail(f"json as_list(): got {kind(j)}")
+        fail(_Msg.json_conversion("as_list", kind(j)))
     return j
 
 # ---------------------------------------------------------------- ?? (fallback)
@@ -643,7 +643,7 @@ def coalesce_string(left, right):
 def to_int(d, what, whole):
     """A double that must become an int: finite and within the exact int range."""
     if not math.isfinite(d) or abs(d) > MAX_EXACT:
-        fail(f"{what}: {string_of_number(d)} is out of range for int")
+        fail(_Msg.int_range(what, string_of_number(d)))
     return int(whole(d))
 
 
@@ -688,14 +688,14 @@ def max_double(a, b): return max2(a, b)
 # jet:op clamp_int
 def clamp_int(x, lo, hi):
     if lo > hi:
-        fail(f"clamp: lo ({lo}) is greater than hi ({hi})")
+        fail(_Msg.clamp_range(lo, hi))
     return min2(max2(x, lo), hi)
 
 
 # jet:op clamp_double
 def clamp_double(x, lo, hi):
     if lo > hi:
-        fail(f"clamp: lo ({string_of_number(lo)}) is greater than hi ({string_of_number(hi)})")
+        fail(_Msg.clamp_range(string_of_number(lo), string_of_number(hi)))
     return min2(max2(x, lo), hi)
 
 
@@ -710,7 +710,7 @@ def round_to_int(x): return to_int(round_half_away(x), "round", int)
 # jet:op round_digits
 def round_digits(x, n):
     if n < -15 or n > 15:
-        fail(f"round: {n} decimal places is out of range (-15..15)")
+        fail(_Msg.round_places(n))
     f = 10.0 ** abs(n)
     r = round_half_away(x * f) / f if n >= 0 else round_half_away(x / f) * f
     return 0.0 if r == 0 else r
@@ -719,7 +719,7 @@ def round_digits(x, n):
 # jet:op pow_int
 def pow_int(a, b):
     if b < 0:
-        fail(f"pow: negative exponent {b} for int; use a double, e.g. pow({a}.0, {b})")
+        fail(_Msg.pow_exponent(b, a))
     r, base, e = 1, a, b
     while e > 0:
         if e % 2 == 1:
@@ -752,7 +752,7 @@ def pow_double(a, b):
 # jet:op sqrt_double
 def sqrt_double(a):
     if a < 0:
-        fail(f"sqrt of negative number {string_of_number(a)}")
+        fail(_Msg.sqrt_negative(string_of_number(a)))
     return math.sqrt(a)
 
 # ---------------------------------------------------------------- conversions
@@ -802,10 +802,10 @@ def int_of_double(d): return to_int(d, "int", math.trunc)
 # jet:op int_of_string
 def int_of_string(s):
     if not INT_TEXT.fullmatch(s):
-        fail(f"int: '{s}' is not an integer")
+        fail(_Msg.not_an_integer(s))
     v = int(s)
     if abs(v) > MAX_EXACT:
-        fail(f"int: '{s}' is out of range")
+        fail(_Msg.integer_text_range(s))
     return v
 
 
@@ -816,10 +816,10 @@ def double_of_double(d): return d
 # jet:op double_of_string
 def double_of_string(s):
     if not DOUBLE_TEXT.fullmatch(s):
-        fail(f"double: '{s}' is not a number")
+        fail(_Msg.not_a_number(s))
     v = float(s)
     if not math.isfinite(v):
-        fail(f"double: '{s}' is out of range")
+        fail(_Msg.number_text_range(s))
     return v
 
 
@@ -832,7 +832,7 @@ def string_of_int(i): return str(i)
 # jet:op string_of_double
 def string_of_double(d):
     if not math.isfinite(d):
-        fail(f"string: cannot convert {string_of_number(d)} to string")
+        fail(_Msg.string_not_finite(string_of_number(d)))
     return string_of_number(d)
 
 

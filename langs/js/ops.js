@@ -18,7 +18,7 @@ import { fail } from "./support.js";
 
 /** ints are exact only up to 2^53 in JS; anything beyond is an overflow. */
 function checkInt(v) {
-  if (!Number.isSafeInteger(v)) fail("integer overflow");
+  if (!Number.isSafeInteger(v)) fail(Msg.integer_overflow());
   return v === 0 ? 0 : v; // no -0
 }
 
@@ -123,7 +123,7 @@ function mul_double(a, b) { return a * b; }
 
 // jet:op div_int
 function div_int(a, b) {
-  if (b === 0) fail("division by zero");
+  if (b === 0) fail(Msg.division_by_zero());
   return checkInt(Math.trunc(a / b));
 }
 // jet:op div_double
@@ -131,7 +131,7 @@ function div_double(a, b) { return a / b; }
 
 // jet:op mod_int
 function mod_int(a, b) {
-  if (b === 0) fail("modulo by zero");
+  if (b === 0) fail(Msg.modulo_by_zero());
   return checkInt(a % b);
 }
 // jet:op mod_double
@@ -146,7 +146,7 @@ function neg_double(a) { return -a; }
 
 // jet:op index
 function index(xs, i) {
-  if (i < 0 || i >= xs.length) fail(`index ${i} out of range for list of size ${xs.length}`);
+  if (i < 0 || i >= xs.length) fail(Msg.index_out_of_range(i, xs.length));
   return xs[i];
 }
 
@@ -169,8 +169,8 @@ function any(xs, f) { return xs.some(f); }
 
 // ---------------------------------------------------------------- list helpers
 
-const nonEmpty = (xs, what) => { if (xs.length === 0) fail(`${what}: empty list`); return xs; };
-const count_ok = (n, what) => { if (n < 0) fail(`${what}: negative count ${n}`); return n; };
+const nonEmpty = (xs, what) => { if (xs.length === 0) fail(Msg.empty_list(what)); return xs; };
+const count_ok = (n, what) => { if (n < 0) fail(Msg.negative_count(what, n)); return n; };
 // Ascending order for numbers (NaN last) and strings (by code point).
 const ascending = (a, b) => {
   if (typeof a === "string") return cmpStr(a, b);
@@ -269,14 +269,14 @@ function substring_from(s, start) { return substring(s, start, length(s)); }
 function substring(s, start, end) {
   const cs = chars(s);
   if (start < 0 || end > cs.length || start > end) {
-    fail(`substring(${start}, ${end}) out of range for a string of length ${cs.length}`);
+    fail(Msg.substring_range(start, end, cs.length));
   }
   return cs.slice(start, end).join("");
 }
 
 // jet:op replace
 function replace(s, from, to) {
-  if (from === "") fail("replace(): empty search string");
+  if (from === "") fail(Msg.empty_search());
   return s.split(from).join(to);
 }
 // jet:op split
@@ -314,7 +314,7 @@ function civilFromDays(z) {
 }
 
 function civil(t, what) {
-  if (t < MIN_TIME || t > MAX_TIME) fail(`${what}: time ${t} is outside years 0000-9999`);
+  if (t < MIN_TIME || t > MAX_TIME) fail(Msg.time_range(what, t));
   return civilFromDays(fdiv(t, DAY));
 }
 
@@ -323,7 +323,7 @@ const ISO = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?
 // jet:op time_of_string
 function time_of_string(s) {
   const m = ISO.exec(s);
-  const bad = () => fail(`time('${s}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z`);
+  const bad = () => fail(Msg.invalid_time(s));
   if (!m) bad();
   const [y, mo, d, h = 0, mi = 0, sec = 0] = m.slice(1, 7).map((x) => (x === undefined ? undefined : Number(x)));
   if (mo < 1 || mo > 12 || d < 1 || d > monthDays(y, mo) || h > 23 || mi > 59 || sec > 59) bad();
@@ -363,7 +363,7 @@ function add_days(t, n) { return checkInt(t + checkInt(n * DAY)); }
 function add_months(t, n) {
   const [y, m, d] = civil(t, "add_months()");
   const total = y * 12 + (m - 1) + n, ny = fdiv(total, 12), nm = mod(total, 12) + 1;
-  if (ny < 0 || ny > 9999) fail(`add_months(): result is outside years 0000-9999`);
+  if (ny < 0 || ny > 9999) fail(Msg.add_months_range());
   return daysFromCivil(ny, nm, Math.min(d, monthDays(ny, nm))) * DAY + mod(t, DAY);
 }
 // jet:op days_between
@@ -376,17 +376,17 @@ const kind = (j) => (j === null ? "null" : Array.isArray(j) ? "array" : typeof j
 
 // jet:op json_at
 function json_at(j, i) {
-  if (j === null) failMissing(`json [${i}]: got null`);
-  if (!Array.isArray(j)) fail(`json [${i}]: expected an array, got ${kind(j)}`);
-  if (i < 0 || i >= j.length) failMissing(`index ${i} out of range for list of size ${j.length}`);
+  if (j === null) failMissing(Msg.json_index_null(i));
+  if (!Array.isArray(j)) fail(Msg.json_index_type(i, kind(j)));
+  if (i < 0 || i >= j.length) failMissing(Msg.index_out_of_range(i, j.length));
   return j[i];
 }
 
 // jet:op json_key
 function json_key(j, k) {
-  if (j === null) failMissing(`json .${k}: got null`);
-  if (!isObject(j)) fail(`json .${k}: expected an object, got ${kind(j)}`);
-  if (!Object.prototype.hasOwnProperty.call(j, k)) failMissing(`json has no key '${k}'`);
+  if (j === null) failMissing(Msg.json_member_null(k));
+  if (!isObject(j)) fail(Msg.json_member_type(k, kind(j)));
+  if (!Object.prototype.hasOwnProperty.call(j, k)) failMissing(Msg.json_no_key(k));
   return j[k];
 }
 
@@ -394,12 +394,12 @@ function json_key(j, k) {
 function size_json(j) {
   if (Array.isArray(j)) return j.length;
   if (isObject(j)) return Object.keys(j).length;
-  return fail(`json size(): expected an array or object, got ${kind(j)}`);
+  return fail(Msg.json_size_type(kind(j)));
 }
 
 // jet:op json_get
 function json_get(j, k) {
-  if (!isObject(j)) fail(`json get('${k}'): expected an object, got ${kind(j)}`);
+  if (!isObject(j)) fail(Msg.json_get_type(k, kind(j)));
   return Object.prototype.hasOwnProperty.call(j, k) ? j[k] : null;
 }
 
@@ -408,7 +408,7 @@ function json_has(j, k) { return isObject(j) && Object.prototype.hasOwnProperty.
 
 // jet:op json_keys
 function json_keys(j) {
-  if (!isObject(j)) fail(`json keys(): expected an object, got ${kind(j)}`);
+  if (!isObject(j)) fail(Msg.json_keys_type(kind(j)));
   return Object.keys(j).sort(cmpStr);
 }
 
@@ -416,19 +416,19 @@ function json_keys(j) {
 function json_is_null(j) { return j === null; }
 
 // jet:op json_as_bool
-function json_as_bool(j) { return typeof j === "boolean" ? j : fail(`json as_bool(): got ${kind(j)}`); }
+function json_as_bool(j) { return typeof j === "boolean" ? j : fail(Msg.json_conversion("as_bool", kind(j))); }
 
 // jet:op json_as_int
-function json_as_int(j) { return Number.isSafeInteger(j) ? j : fail(`json as_int(): got ${typeof j === "number" ? j : kind(j)}`); }
+function json_as_int(j) { return Number.isSafeInteger(j) ? j : fail(Msg.json_conversion("as_int", typeof j === "number" ? j : kind(j))); }
 
 // jet:op json_as_double
-function json_as_double(j) { return typeof j === "number" ? j : fail(`json as_double(): got ${kind(j)}`); }
+function json_as_double(j) { return typeof j === "number" ? j : fail(Msg.json_conversion("as_double", kind(j))); }
 
 // jet:op json_as_string
-function json_as_string(j) { return typeof j === "string" ? j : fail(`json as_string(): got ${kind(j)}`); }
+function json_as_string(j) { return typeof j === "string" ? j : fail(Msg.json_conversion("as_string", kind(j))); }
 
 // jet:op json_as_list
-function json_as_list(j) { return Array.isArray(j) ? j : fail(`json as_list(): got ${kind(j)}`); }
+function json_as_list(j) { return Array.isArray(j) ? j : fail(Msg.json_conversion("as_list", kind(j))); }
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -458,7 +458,7 @@ function coalesce_string(left, right) { const v = present(left); return v === un
 
 /** A double that must become an int: finite and within the exact int range. */
 function toInt(d, what) {
-  if (!Number.isFinite(d) || !Number.isSafeInteger(d)) fail(`${what}: ${d} is out of range for int`);
+  if (!Number.isFinite(d) || !Number.isSafeInteger(d)) fail(Msg.int_range(what, d));
   return d === 0 ? 0 : d;
 }
 
@@ -478,12 +478,12 @@ function max_double(a, b) { return Math.max(a, b); }
 
 // jet:op clamp_int
 function clamp_int(x, lo, hi) {
-  if (lo > hi) fail(`clamp: lo (${lo}) is greater than hi (${hi})`);
+  if (lo > hi) fail(Msg.clamp_range(lo, hi));
   return Math.min(Math.max(x, lo), hi);
 }
 // jet:op clamp_double
 function clamp_double(x, lo, hi) {
-  if (lo > hi) fail(`clamp: lo (${lo}) is greater than hi (${hi})`);
+  if (lo > hi) fail(Msg.clamp_range(lo, hi));
   return Math.min(Math.max(x, lo), hi);
 }
 
@@ -498,7 +498,7 @@ function ceil_to_int(x) { return toInt(Math.ceil(x), "ceil"); }
 function round_to_int(x) { return toInt(roundHalfAway(x), "round"); }
 // jet:op round_digits
 function round_digits(x, n) {
-  if (n < -15 || n > 15) fail(`round: ${n} decimal places is out of range (-15..15)`);
+  if (n < -15 || n > 15) fail(Msg.round_places(n));
   const f = Math.pow(10, Math.abs(n));
   const r = n >= 0 ? roundHalfAway(x * f) / f : roundHalfAway(x / f) * f;
   return r === 0 ? 0 : r;
@@ -506,7 +506,7 @@ function round_digits(x, n) {
 
 // jet:op pow_int
 function pow_int(a, b) {
-  if (b < 0) fail(`pow: negative exponent ${b} for int; use a double, e.g. pow(${a}.0, ${b})`);
+  if (b < 0) fail(Msg.pow_exponent(b, a));
   let r = 1;
   for (let base = a, e = b; e > 0; e = Math.floor(e / 2)) {
     if (e % 2 === 1) r = checkInt(r * base);
@@ -519,7 +519,7 @@ function pow_double(a, b) { return Math.pow(a, b); }
 
 // jet:op sqrt_double
 function sqrt_double(a) {
-  if (a < 0) fail(`sqrt of negative number ${a}`);
+  if (a < 0) fail(Msg.sqrt_negative(a));
   return Math.sqrt(a);
 }
 
@@ -531,9 +531,9 @@ function int_of_int(a) { return a; }
 function int_of_double(d) { return toInt(Math.trunc(d), "int"); }
 // jet:op int_of_string
 function int_of_string(s) {
-  if (!/^[+-]?[0-9]+$/.test(s)) fail(`int: '${s}' is not an integer`);
+  if (!/^[+-]?[0-9]+$/.test(s)) fail(Msg.not_an_integer(s));
   const v = Number(s);
-  if (!Number.isSafeInteger(v)) fail(`int: '${s}' is out of range`);
+  if (!Number.isSafeInteger(v)) fail(Msg.integer_text_range(s));
   return v === 0 ? 0 : v;
 }
 
@@ -541,9 +541,9 @@ function int_of_string(s) {
 function double_of_double(d) { return d; }
 // jet:op double_of_string
 function double_of_string(s) {
-  if (!/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(s)) fail(`double: '${s}' is not a number`);
+  if (!/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(s)) fail(Msg.not_a_number(s));
   const v = Number(s);
-  if (!Number.isFinite(v)) fail(`double: '${s}' is out of range`);
+  if (!Number.isFinite(v)) fail(Msg.number_text_range(s));
   return v;
 }
 
@@ -553,7 +553,7 @@ function string_of_bool(b) { return b ? "true" : "false"; }
 function string_of_int(i) { return String(i); }
 // jet:op string_of_double
 function string_of_double(d) {
-  if (!Number.isFinite(d)) fail(`string: cannot convert ${d} to string`);
+  if (!Number.isFinite(d)) fail(Msg.string_not_finite(d));
   return String(d);
 }
 // jet:op string_of_string

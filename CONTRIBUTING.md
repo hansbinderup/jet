@@ -6,6 +6,7 @@ This repository is how they are made:
 
 ```
 spec/jet.spec.json      what every operator and method means: token, precedence, signatures
+spec/messages.json      every error message and its error code
 spec/bytecode.json      the numbers in micro-jet bytecode: instructions, types, features
 langs/<lang>/ops.*      how <lang> implements them: one ordinary, tagged function per overload
 langs/<lang>/*.in       the rest of that runtime: parser, type checker, evaluator, JSON in/out
@@ -114,7 +115,7 @@ test:js` fails if you forget to regenerate the case file.
 // langs/cpp/ops.hpp
 // jet:op max_int
 inline std::int64_t max_int(const List& xs) {
-    if (xs.empty()) fail("max() of an empty list");
+    if (xs.empty()) fail(msg::empty_list("max"));
     std::int64_t m = xs[0].as_int();
     for (const auto& x : xs) m = std::max(m, x.as_int());
     return m;
@@ -125,14 +126,15 @@ inline std::int64_t max_int(const List& xs) {
 // langs/js/ops.js
 // jet:op max_int
 function max_int(xs) {
-  if (xs.length === 0) fail("max() of an empty list");
+  if (xs.length === 0) fail(Msg.empty_list("max"));
   return Math.max(...xs);
 }
 ```
 
 The comment at the top of each `ops` file lists how Jet types arrive as
-arguments in that language. These are normal source files, so your IDE
-understands them. Anything between `jet:ide-only:begin` and
+arguments in that language. Error messages come from `spec/messages.json` (see
+[below](#add-or-change-an-error-message)). These are normal source files, so your IDE
+understands them, except for `Msg`, which only exists once generated. Anything between `jet:ide-only:begin` and
 `jet:ide-only:end` exists only for the IDE and is dropped when generating.
 
 **3. Add conformance cases** in `conformance/cases/`, for example
@@ -146,6 +148,30 @@ the implementation, the generator stops and names it. Commit the files that `tes
 ```
 error: langs/js/ops.js: no implementation tagged for max_double
 ```
+
+## Add or change an error message
+
+Every message is in `spec/messages.json`, once for all languages:
+
+```json
+"unknown_name": { "unknown_name": "unknown name '{name}'" }
+```
+
+The generator writes a function per message into each runtime, and the code
+calls it: `Msg.unknown_name(a.name)` in most languages, `msg::unknown_name(...)`
+in C++ and Rust, `_Msg.unknown_name(...)` in Python. Parameters come in the
+order they first appear in the text; `{size:int}` is an integer.
+
+- `load`: problems in a program, grouped by error code (SPEC.md, "Validation").
+  These functions return the code with the text.
+- `runtime`: errors while evaluating.
+- `bytecode`: why a rule can't become bytecode.
+
+To change a wording, edit that file. To add a message, add it there and call it
+in every language: the generator stops if a language calls a message that
+doesn't exist, or doesn't use one that does. If a language has no use for
+one, say why in `unused_messages` in its `pack.json`. micro-jet has its own,
+shorter messages.
 
 ## Change the bytecode
 
@@ -179,8 +205,9 @@ Copy the JavaScript pack (the smallest) and translate it:
    format strings that tell the generator how to call an op, pass a lazy or
    lambda argument, write an `Op` enum member (`op_enum`) and refer to one
    (`op_ref`), and extract `bool/int/double/string/list` from a runtime
-   value. `bools` sets how `true` and `false` are written (Python: `True`,
-   `False`). A slot that starts an indented template line is indented as a
+   value. `messages` says how a function that makes an error message looks
+   (`@@MESSAGES@@`), and `bytecode` how a bytecode constant does. `bools`
+   sets how `true` and `false` are written (Python: `True`, `False`). A slot that starts an indented template line is indented as a
    block, so a pack can splice `ops` into a function body (the Python pack
    does this to keep its ops private).
 4. **A conformance runner** under `conformance/` that loads every case and

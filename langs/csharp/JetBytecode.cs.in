@@ -74,6 +74,12 @@ public static class JetBytecode
 
     static readonly JsonSerializerOptions CompactText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    // Why micro-jet can't run a rule, from spec/messages.json.
+    static class Msg
+    {
+        @@BYTECODE_MESSAGES@@
+    }
+
     sealed class UnsupportedException : Exception
     {
         public UnsupportedException(string message) : base(message) { }
@@ -143,7 +149,7 @@ public static class JetBytecode
     {
         foreach (var (name, bit) in Features)
             if ((needs & ~have & bit) != 0)
-                throw new UnsupportedException($"the target has no {name} (MICROJET_{name.ToUpperInvariant()}), which this rule needs");
+                throw new UnsupportedException(Msg.missing_feature(name, name.ToUpperInvariant()));
     }
 
     sealed class Rec
@@ -181,7 +187,7 @@ public static class JetBytecode
                 case "string": b = TString; break;
                 default:
                     int i = Names.IndexOf(s);
-                    if (i < 0) throw new UnsupportedException($"micro-jet does not support the type '{s}'");
+                    if (i < 0) throw new UnsupportedException(Msg.unsupported_type(s));
                     b = FirstRecord + (uint)i;
                     break;
             }
@@ -218,7 +224,7 @@ public static class JetBytecode
                     if (types.IsRecord(t)) r.Flat.AddRange(types.RecOf(t).Flat);
                     else r.Flat.Add(t);
                 }
-                if (r.Flat.Count > 0xFFFF) throw new UnsupportedException("micro-jet does not support records this large");
+                if (r.Flat.Count > 0xFFFF) throw new UnsupportedException(Msg.record_too_large());
                 done[k] = progress = true;
             }
             if (!progress) throw new UnsupportedException("record cycle");
@@ -288,7 +294,7 @@ public static class JetBytecode
         public void Put(params int[] bytes) { foreach (int b in bytes) Code.Add((byte)(b & 0xFF)); }
         public void U16(byte ins, int v)
         {
-            if (v > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+            if (v > 0xFFFF) throw new UnsupportedException(Msg.code_too_large());
             Put(ins, v, v >> 8);
         }
         void Patch(int at, int v) { Code[at] = (byte)(v & 0xFF); Code[at + 1] = (byte)((v >> 8) & 0xFF); }
@@ -306,7 +312,7 @@ public static class JetBytecode
             byte[] b = Encoding.UTF8.GetBytes(s);
             int blob = (Code.Count + 5 + 7) & ~7;
             int next = blob + 8 + b.Length + 1;
-            if (next > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+            if (next > 0xFFFF) throw new UnsupportedException(Msg.code_too_large());
             Put(CONST_S, blob, blob >> 8, next, next >> 8);
             while (Code.Count < blob) Code.Add(0);
             Le64(b.Length);
@@ -326,7 +332,7 @@ public static class JetBytecode
                     else if (n.T == "int") { Put(CONST_I); Le64(Convert.ToInt64(n.V, System.Globalization.CultureInfo.InvariantCulture)); }
                     else if (n.T == "double") { Put(CONST_D); Le64(BitConverter.DoubleToInt64Bits(Convert.ToDouble(n.V, System.Globalization.CultureInfo.InvariantCulture))); }
                     else if (n.T == "string") Str((string)n.V!);
-                    else throw new UnsupportedException("micro-jet does not support this literal");
+                    else throw new UnsupportedException(Msg.unsupported_literal());
                     Grow(1);
                     break;
                 case NodeKind.List:
@@ -401,13 +407,13 @@ public static class JetBytecode
                 Patch(at + 1, Code.Count);
                 return;
             }
-            if (!MicroOps.TryGetValue(op, out var micro)) throw new UnsupportedException($"micro-jet does not support '{op}'");
+            if (!MicroOps.TryGetValue(op, out var micro)) throw new UnsupportedException(Msg.unsupported_op(op));
             Need(_have, micro.Features);
             if (args.Count > 1 && args[1].K == NodeKind.Lambda)
             {
                 // A lambda call is a loop over the list (SPEC.md, Bytecode).
                 var lambda = args[1];
-                if (!IterKinds.TryGetValue(op, out int it)) throw new UnsupportedException($"micro-jet does not support '{op}'");
+                if (!IterKinds.TryGetValue(op, out int it)) throw new UnsupportedException(Msg.unsupported_op(op));
                 Expr(args[0]);
                 Put(ITER_BEGIN, it);
                 Grow(2);
@@ -434,7 +440,7 @@ public static class JetBytecode
         void EmitHost(TNode n)
         {
             if (!_target.HostFunctions)
-                throw new UnsupportedException($"the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{n.Name}'");
+                throw new UnsupportedException(Msg.missing_host_functions(n.Name));
             int index = Hosts.FindIndex(h => h.Name == n.Name);
             if (index < 0)
             {
@@ -486,7 +492,7 @@ public static class JetBytecode
         for (int j = 0; j < nSteps; j++)
         {
             uint t = g.Expr(program.Steps[j]);
-            if (Depth(t) > 0 && Base(t) == 0) throw new UnsupportedException("cannot infer the element type of '[]' here");
+            if (Depth(t) > 0 && Base(t) == 0) throw new UnsupportedException(Msg.unknown_list_type());
             // A step that ends in a bool, int or double holds no memory, so what it made on the way can go;
             // one that ends in a string or a list of those is one block, moved down.
             uint kind = Depth(t) == 1 ? Base(t - List1) : Base(t);
@@ -503,10 +509,10 @@ public static class JetBytecode
             stepTypes.Add(t);
         }
         g.Put(RET);
-        if (g.Code.Count > 0xFFFF) throw new UnsupportedException("micro-jet does not support rules this large");
+        if (g.Code.Count > 0xFFFF) throw new UnsupportedException(Msg.code_too_large());
         int nSlots = nInputs + nSteps + g.Lambdas;
         if (nSlots > 0xFFFF || g.MaxHeight > 0xFFFF || types.Recs.Count > 0xFFFF || nInputs > 0xFFFF || program.Outputs.Count > 0xFFFF)
-            throw new UnsupportedException("this rule is too large for bytecode");
+            throw new UnsupportedException(Msg.tables_too_large());
 
         var out_ = new List<byte>();
         void U(ulong v, int n) { for (int i = 0; i < n; i++) out_.Add((byte)(v >> (8 * i))); }

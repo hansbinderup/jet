@@ -4,7 +4,22 @@
   "ops": "ops.rs",
   "output": "rust/jet.rs",
   "comment": "//",
+  "unused_messages": {
+    "unsupported_expression": "The compiler handles every kind of expression."
+  },
   "formats": {
+    "messages": {
+      "ref": "msg::",
+      "string": "{name}: impl Display",
+      "int": "{name}: impl Display",
+      "text": "format!(\"{body}\")",
+      "literal": "\"{body}\".into()",
+      "text_string": "{{{name}}}",
+      "text_int": "{{{name}}}",
+      "escapes": {"{": "{{", "}": "}}"},
+      "load": "pub(super) fn {id}({params}) -> LoadMessage {{\n    LoadMessage {{ code: {code}, text: {text} }}\n}}",
+      "plain": "pub(super) fn {id}({params}) -> String {{\n    {text}\n}}"
+    },
     "bytecode": {
       "header": "pub const {ID}: u8 = {value};",
       "types": "const T_{ID}: u32 = {value};",

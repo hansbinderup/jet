@@ -11,6 +11,11 @@ import { JetError, Program, VERSION, __bytecode } from "./jet.js";
 
 const { Op, parseCustomSig, MAX_DEPTH } = __bytecode;
 
+// Why micro-jet can't run a rule, from spec/messages.json.
+const Msg = {
+  @@BYTECODE_MESSAGES@@
+};
+
 // micro-jet's overloads as its bytecode numbers them: op -> number, signature, whether the result
 // type joins the arguments', and the micro-jet features it needs.
 const MICRO_OPS = new Map([
@@ -117,7 +122,7 @@ function typeNeeds(t) {
 /** Throws naming the first feature in `needs` the target leaves out. */
 function need(have, needs) {
   const missing = FEATURES.find(([, bit]) => needs & ~have & bit);
-  if (missing) throw unsupported(`the target has no ${missing[0]} (MICROJET_${missing[0].toUpperCase()}), which this rule needs`);
+  if (missing) throw unsupported(Msg.missing_feature(missing[0], missing[0].toUpperCase()));
 }
 
 class BytecodeTypes {
@@ -140,7 +145,7 @@ class BytecodeTypes {
       case "string": b = BC.T_STRING; break;
       default: {
         const i = this.names.indexOf(s);
-        if (i < 0) throw unsupported(`micro-jet does not support the type '${s}'`);
+        if (i < 0) throw unsupported(Msg.unsupported_type(s));
         b = BC.FIRST_RECORD + i;
       }
     }
@@ -174,7 +179,7 @@ function layout(records) {
         if (types.isRecord(t)) flat.push(...types.rec(t).flat);
         else flat.push(t);
       }
-      if (flat.length > 0xffff) throw unsupported("micro-jet does not support records this large");
+      if (flat.length > 0xffff) throw unsupported(Msg.record_too_large());
       Object.assign(r, { size: flat.length, offsets, flat });
       done[k] = progress = true;
     }
@@ -226,7 +231,7 @@ class BytecodeGen {
   grow(by) { this.height += by; this.maxHeight = Math.max(this.maxHeight, this.height); }
   put(...bytes) { for (const b of bytes) this.code.push(b & 0xff); }
   u16(ins, v) {
-    if (v > 0xffff) throw unsupported("micro-jet does not support rules this large");
+    if (v > 0xffff) throw unsupported(Msg.code_too_large());
     this.put(ins, v, v >> 8);
   }
   patch(at, v) { this.code[at] = v & 0xff; this.code[at + 1] = (v >> 8) & 0xff; }
@@ -239,7 +244,7 @@ class BytecodeGen {
     const b = utf8(s);
     const blob = (this.code.length + 5 + 7) & ~7;
     const next = blob + 8 + b.length + 1;
-    if (next > 0xffff) throw unsupported("micro-jet does not support rules this large");
+    if (next > 0xffff) throw unsupported(Msg.code_too_large());
     this.put(BC.CONST_S, blob, blob >> 8, next, next >> 8);
     while (this.code.length < blob) this.code.push(0);
     const len = new DataView(new ArrayBuffer(8));
@@ -262,7 +267,7 @@ class BytecodeGen {
           this.put(n.t === "int" ? BC.CONST_I : BC.CONST_D);
           this.bytes(v);
         } else if (n.t === "string") this.string(n.v);
-        else throw unsupported("micro-jet does not support this literal");
+        else throw unsupported(Msg.unsupported_literal());
         this.grow(1);
         break;
       }
@@ -329,13 +334,13 @@ class BytecodeGen {
       return;
     }
     const micro = MICRO_OPS.get(op);
-    if (!micro) throw unsupported(`micro-jet does not support '${OP_NAMES.get(op)}'`);
+    if (!micro) throw unsupported(Msg.unsupported_op(OP_NAMES.get(op)));
     need(this.have, micro.features);
     const lambda = args[1]?.k === "lambda" ? args[1] : undefined;
     if (lambda) {
       // A lambda call is a loop over the list (SPEC.md, Bytecode).
       const it = ITER_KINDS.get(op);
-      if (it === undefined) throw unsupported(`micro-jet does not support '${OP_NAMES.get(op)}'`);
+      if (it === undefined) throw unsupported(Msg.unsupported_op(OP_NAMES.get(op)));
       this.expr(args[0]);
       this.put(BC.ITER_BEGIN, it);
       this.grow(2);
@@ -360,7 +365,7 @@ class BytecodeGen {
 
   host(n) {
     if (!this.target.hostFunctions) {
-      throw unsupported(`the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '${n.name}'`);
+      throw unsupported(Msg.missing_host_functions(n.name));
     }
     let index = this.hosts.findIndex((h) => h.name === n.name);
     if (index < 0) {
@@ -403,7 +408,7 @@ function writeBytecode(program, functions, target, hash) {
   g.height = 0;
   const stepTypes = program.steps.map((s, j) => {
     const t = g.expr(s);
-    if (depthOf(t) > 0 && baseOf(t) === 0) throw unsupported("cannot infer the element type of '[]' here");
+    if (depthOf(t) > 0 && baseOf(t) === 0) throw unsupported(Msg.unknown_list_type());
     // A step that ends in a bool, int or double holds no memory, so what it made on the way can
     // go; one that ends in a string or a list of those is one block, moved down.
     const kind = depthOf(t) === 1 ? baseOf(t - BC.LIST1) : baseOf(t);
@@ -418,11 +423,11 @@ function writeBytecode(program, functions, target, hash) {
     return t;
   });
   g.put(BC.RET);
-  if (g.code.length > 0xffff) throw unsupported("micro-jet does not support rules this large");
+  if (g.code.length > 0xffff) throw unsupported(Msg.code_too_large());
   const nSlots = nInputs + nSteps + g.lambdas;
   const slotType = (slot) => (slot < nInputs ? inputs[slot].t : stepTypes[slot - nInputs]);
   if (nSlots > 0xffff || g.maxHeight > 0xffff || types.recs.length > 0xffff || nInputs > 0xffff || program.outputs.length > 0xffff) {
-    throw unsupported("this rule is too large for bytecode");
+    throw unsupported(Msg.tables_too_large());
   }
 
   const out = [];

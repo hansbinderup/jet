@@ -39,7 +39,7 @@ const long MaxExact = (1L << 53) - 1; // ints are exact only up to 2^53 on every
 static long Checked(Func<long> f)
 {
     try { return f(); }
-    catch (OverflowException) { throw new JetRuntimeException("integer overflow"); }
+    catch (OverflowException) { throw new JetRuntimeException(Msg.integer_overflow()); }
 }
 
 /// <summary>A number as double: the elements of a list of doubles may still be longs.</summary>
@@ -148,7 +148,7 @@ static double mul_double(double a, double b) => a * b;
 // jet:op div_int
 static long div_int(long a, long b)
 {
-    if (b == 0) Fail("division by zero");
+    if (b == 0) Fail(Msg.division_by_zero());
     return Checked(() => checked(a / b));  // C# division truncates toward zero, as Jet's does
 }
 
@@ -158,7 +158,7 @@ static double div_double(double a, double b) => a / b;  // IEEE: x / 0 is +-inf,
 // jet:op mod_int
 static long mod_int(long a, long b)
 {
-    if (b == 0) Fail("modulo by zero");
+    if (b == 0) Fail(Msg.modulo_by_zero());
     return b == -1 ? 0 : a % b;  // sign follows a; long.MinValue % -1 would throw
 }
 
@@ -175,7 +175,7 @@ static double neg_double(double a) => -a;
 // jet:op index
 static object? index(List<object?> xs, long i)
 {
-    if (i < 0 || i >= xs.Count) Fail($"index {i} out of range for list of size {xs.Count}");
+    if (i < 0 || i >= xs.Count) Fail(Msg.index_out_of_range(i, xs.Count));
     return xs[(int)i];
 }
 
@@ -221,13 +221,13 @@ static bool any(List<object?> xs, Func<object?, object?> f)
 
 static List<object?> NonEmpty(List<object?> xs, string what)
 {
-    if (xs.Count == 0) Fail($"{what}: empty list");
+    if (xs.Count == 0) Fail(Msg.empty_list(what));
     return xs;
 }
 
 static int CountOk(long n, string what)
 {
-    if (n < 0) Fail($"{what}: negative count {n}");
+    if (n < 0) Fail(Msg.negative_count(what, n));
     return (int)Math.Min(n, int.MaxValue);
 }
 
@@ -444,14 +444,14 @@ static string substring(string s, long start, long end)
 {
     var cs = Chars(s);
     if (start < 0 || end > cs.Count || start > end)
-        Fail($"substring({start}, {end}) out of range for a string of length {cs.Count}");
+        Fail(Msg.substring_range(start, end, cs.Count));
     return string.Concat(cs.Skip((int)start).Take((int)(end - start)));
 }
 
 // jet:op replace
 static string replace(string s, string from, string to)
 {
-    if (from.Length == 0) Fail("replace(): empty search string");
+    if (from.Length == 0) Fail(Msg.empty_search());
     return s.Replace(from, to, StringComparison.Ordinal);
 }
 
@@ -498,7 +498,7 @@ static (long Y, long M, long D) CivilFromDays(long z)
 
 static (long Y, long M, long D) Civil(long t, string what)
 {
-    if (t < MinTime || t > MaxTime) Fail($"{what}: time {t} is outside years 0000-9999");
+    if (t < MinTime || t > MaxTime) Fail(Msg.time_range(what, t));
     return CivilFromDays(FDiv(t, Day));
 }
 
@@ -512,7 +512,7 @@ static string Pad(long n, int w) => n.ToString(CultureInfo.InvariantCulture).Pad
 static long time_of_string(string s)
 {
     var m = Iso.Match(s);
-    void Bad() => Fail($"time('{s}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z");
+    void Bad() => Fail(Msg.invalid_time(s));
     if (!m.Success) Bad();
     long G(int i) => m.Groups[i].Success ? long.Parse(m.Groups[i].Value, CultureInfo.InvariantCulture) : 0;
     long y = G(1), mo = G(2), d = G(3), h = G(4), mi = G(5), sec = G(6);
@@ -566,9 +566,9 @@ static long add_months(long t, long n)
     var (y, m, d) = Civil(t, "add_months()");
     long total = 0;
     try { total = checked(y * 12 + (m - 1) + n); }
-    catch (OverflowException) { Fail("add_months(): result is outside years 0000-9999"); }
+    catch (OverflowException) { Fail(Msg.add_months_range()); }
     long ny = FDiv(total, 12), nm = FMod(total, 12) + 1;
-    if (ny < 0 || ny > 9999) Fail("add_months(): result is outside years 0000-9999");
+    if (ny < 0 || ny > 9999) Fail(Msg.add_months_range());
     return DaysFromCivil(ny, nm, Math.Min(d, MonthDays(ny, nm))) * Day + FMod(t, Day);
 }
 
@@ -590,18 +590,18 @@ static string Kind(object? j) => j switch
 // jet:op json_at
 static object? json_at(object? j, long i)
 {
-    if (j is null) FailMissing($"json [{i}]: got null");
-    if (j is not List<object?> xs) throw Error($"json [{i}]: expected an array, got {Kind(j)}");
-    if (i < 0 || i >= xs.Count) FailMissing($"index {i} out of range for list of size {xs.Count}");
+    if (j is null) FailMissing(Msg.json_index_null(i));
+    if (j is not List<object?> xs) throw Error(Msg.json_index_type(i, Kind(j)));
+    if (i < 0 || i >= xs.Count) FailMissing(Msg.index_out_of_range(i, xs.Count));
     return xs[(int)i];
 }
 
 // jet:op json_key
 static object? json_key(object? j, string k)
 {
-    if (j is null) FailMissing($"json .{k}: got null");
-    if (j is not Dictionary<string, object?> o) throw Error($"json .{k}: expected an object, got {Kind(j)}");
-    if (!o.TryGetValue(k, out var v)) FailMissing($"json has no key '{k}'");
+    if (j is null) FailMissing(Msg.json_member_null(k));
+    if (j is not Dictionary<string, object?> o) throw Error(Msg.json_member_type(k, Kind(j)));
+    if (!o.TryGetValue(k, out var v)) FailMissing(Msg.json_no_key(k));
     return v;
 }
 
@@ -610,13 +610,13 @@ static long size_json(object? j) => j switch
 {
     List<object?> xs => xs.Count,
     Dictionary<string, object?> o => o.Count,
-    _ => throw Error($"json size(): expected an array or object, got {Kind(j)}"),
+    _ => throw Error(Msg.json_size_type(Kind(j))),
 };
 
 // jet:op json_get
 static object? json_get(object? j, string k)
 {
-    if (j is not Dictionary<string, object?> o) throw Error($"json get('{k}'): expected an object, got {Kind(j)}");
+    if (j is not Dictionary<string, object?> o) throw Error(Msg.json_get_type(k, Kind(j)));
     return o.TryGetValue(k, out var v) ? v : null;
 }
 
@@ -626,7 +626,7 @@ static bool json_has(object? j, string k) => j is Dictionary<string, object?> o 
 // jet:op json_keys
 static List<object?> json_keys(object? j)
 {
-    if (j is not Dictionary<string, object?> o) throw Error($"json keys(): expected an object, got {Kind(j)}");
+    if (j is not Dictionary<string, object?> o) throw Error(Msg.json_keys_type(Kind(j)));
     var keys = o.Keys.ToList();
     keys.Sort(CmpStr);  // keys are unique, so an unstable sort is fine
     return L(keys);
@@ -636,24 +636,24 @@ static List<object?> json_keys(object? j)
 static bool json_is_null(object? j) => j is null;
 
 // jet:op json_as_bool
-static bool json_as_bool(object? j) => j is bool b ? b : throw Error($"json as_bool(): got {Kind(j)}");
+static bool json_as_bool(object? j) => j is bool b ? b : throw Error(Msg.json_conversion("as_bool", Kind(j)));
 
 // jet:op json_as_int
 static long json_as_int(object? j)
 {
     if (j is long l) return l;
     if (j is double d && WholeInt(d)) return (long)d;  // whole numbers such as 3.0
-    throw Error($"json as_int(): got {(j is double x ? StringOfNumber(x) : Kind(j))}");
+    throw Error(Msg.json_conversion("as_int", (j is double x ? StringOfNumber(x) : Kind(j))));
 }
 
 // jet:op json_as_double
-static double json_as_double(object? j) => j is long or double ? D(j) : throw Error($"json as_double(): got {Kind(j)}");
+static double json_as_double(object? j) => j is long or double ? D(j) : throw Error(Msg.json_conversion("as_double", Kind(j)));
 
 // jet:op json_as_string
-static string json_as_string(object? j) => j is string s ? s : throw Error($"json as_string(): got {Kind(j)}");
+static string json_as_string(object? j) => j is string s ? s : throw Error(Msg.json_conversion("as_string", Kind(j)));
 
 // jet:op json_as_list
-static List<object?> json_as_list(object? j) => j is List<object?> xs ? xs : throw Error($"json as_list(): got {Kind(j)}");
+static List<object?> json_as_list(object? j) => j is List<object?> xs ? xs : throw Error(Msg.json_conversion("as_list", Kind(j)));
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -681,7 +681,7 @@ static string coalesce_string(Func<object?> left, Func<string> right) => Present
 /// <summary>A double that must become an int: finite and within the exact int range.</summary>
 static long ToInt(double d, string what)
 {
-    if (!double.IsFinite(d) || Math.Abs(d) > MaxExact) Fail($"{what}: {StringOfNumber(d)} is out of range for int");
+    if (!double.IsFinite(d) || Math.Abs(d) > MaxExact) Fail(Msg.int_range(what, StringOfNumber(d)));
     return (long)d;
 }
 
@@ -708,14 +708,14 @@ static double max_double(double a, double b) => Max2(a, b);
 // jet:op clamp_int
 static long clamp_int(long x, long lo, long hi)
 {
-    if (lo > hi) Fail($"clamp: lo ({lo}) is greater than hi ({hi})");
+    if (lo > hi) Fail(Msg.clamp_range(lo, hi));
     return Math.Min(Math.Max(x, lo), hi);
 }
 
 // jet:op clamp_double
 static double clamp_double(double x, double lo, double hi)
 {
-    if (lo > hi) Fail($"clamp: lo ({StringOfNumber(lo)}) is greater than hi ({StringOfNumber(hi)})");
+    if (lo > hi) Fail(Msg.clamp_range(StringOfNumber(lo), StringOfNumber(hi)));
     return Min2(Max2(x, lo), hi);
 }
 
@@ -729,7 +729,7 @@ static long round_to_int(double x) => ToInt(RoundHalfAway(x), "round");
 // jet:op round_digits
 static double round_digits(double x, long n)
 {
-    if (n < -15 || n > 15) Fail($"round: {n} decimal places is out of range (-15..15)");
+    if (n < -15 || n > 15) Fail(Msg.round_places(n));
     double f = Math.Pow(10.0, Math.Abs(n));
     double r = n >= 0 ? RoundHalfAway(x * f) / f : RoundHalfAway(x / f) * f;
     return r == 0 ? 0.0 : r;
@@ -738,7 +738,7 @@ static double round_digits(double x, long n)
 // jet:op pow_int
 static long pow_int(long a, long b)
 {
-    if (b < 0) Fail($"pow: negative exponent {b} for int; use a double, e.g. pow({a}.0, {b})");
+    if (b < 0) Fail(Msg.pow_exponent(b, a));
     long r = 1, b2 = a, e = b;
     while (e > 0)
     {
@@ -760,7 +760,7 @@ static double pow_double(double a, double b)
 // jet:op sqrt_double
 static double sqrt_double(double a)
 {
-    if (a < 0) Fail($"sqrt of negative number {StringOfNumber(a)}");
+    if (a < 0) Fail(Msg.sqrt_negative(StringOfNumber(a)));
     return Math.Sqrt(a);
 }
 
@@ -777,9 +777,9 @@ static long int_of_double(double d) => ToInt(Math.Truncate(d), "int");
 // jet:op int_of_string
 static long int_of_string(string s)
 {
-    if (!IntText.IsMatch(s)) Fail($"int: '{s}' is not an integer");
+    if (!IntText.IsMatch(s)) Fail(Msg.not_an_integer(s));
     if (!long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long v) || Math.Abs(v) > MaxExact)
-        Fail($"int: '{s}' is out of range");
+        Fail(Msg.integer_text_range(s));
     return v;
 }
 
@@ -789,9 +789,9 @@ static double double_of_double(double d) => d;
 // jet:op double_of_string
 static double double_of_string(string s)
 {
-    if (!DoubleText.IsMatch(s)) Fail($"double: '{s}' is not a number");
+    if (!DoubleText.IsMatch(s)) Fail(Msg.not_a_number(s));
     double v = double.Parse(s, NumberStyles.Float, CultureInfo.InvariantCulture);
-    if (!double.IsFinite(v)) Fail($"double: '{s}' is out of range");
+    if (!double.IsFinite(v)) Fail(Msg.number_text_range(s));
     return v;
 }
 
@@ -803,7 +803,7 @@ static string string_of_int(long i) => i.ToString(CultureInfo.InvariantCulture);
 // jet:op string_of_double
 static string string_of_double(double d)
 {
-    if (!double.IsFinite(d)) Fail($"string: cannot convert {StringOfNumber(d)} to string");
+    if (!double.IsFinite(d)) Fail(Msg.string_not_finite(StringOfNumber(d)));
     return StringOfNumber(d);
 }
 

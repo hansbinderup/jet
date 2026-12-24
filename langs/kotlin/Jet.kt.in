@@ -33,6 +33,8 @@ public class JetException internal constructor(
     /** A suggestion such as `did you mean 'total'?`, or null. */
     public val hint: String? = null,
 ) : RuntimeException(text) {
+    internal constructor(m: LoadMessage, pos: Int = -1, hint: String? = null) : this(m.text, pos, m.code, hint)
+
     /** Stable category, such as `syntax`, `unknown_name` or `type_mismatch` (see SPEC.md, "Validation"). */
     public var code: String = code
         internal set
@@ -163,7 +165,7 @@ public class JetProgram private constructor(result: LoadResult) {
             frame.globals[slot] = when {
                 v != null || inputs.containsKey(input.name) -> input.conv.read(v, input.name)
                 input.fallback != null -> input.fallback.ev(frame)
-                else -> fail("missing input '${input.name}'")
+                else -> fail(Msg.missing_input(input.name))
             }
         }
         loaded.steps.forEachIndexed { i, step -> frame.globals[loaded.inputs.size + i] = step.ev(frame) }
@@ -181,10 +183,10 @@ public class JetProgram private constructor(result: LoadResult) {
         val inputs = try {
             JsonReader(inputsJson).read()
         } catch (e: BadJson) {
-            fail("inputs: not valid JSON: ${e.message}")
+            fail(Msg.inputs_not_json(e.message))
         }
         @Suppress("UNCHECKED_CAST")
-        return evaluate(inputs as? Map<String, Any?> ?: fail("inputs must be an object"))
+        return evaluate(inputs as? Map<String, Any?> ?: fail(Msg.inputs_not_object()))
     }
 
     public companion object {
@@ -227,7 +229,7 @@ public class JetProgram private constructor(result: LoadResult) {
         }
 
         private fun invalidJson(e: Exception): LoadResult {
-            val problem = JetException("not valid JSON: ${e.message}", code = "invalid_json")
+            val problem = JetException(Msg.not_json(e.message))
             problem.locate("program", "")
             return LoadResult(null, listOf(problem))
         }
@@ -253,7 +255,7 @@ public object JetJson {
     public fun parse(text: String): Any? = try {
         JsonReader(text).read()
     } catch (e: BadJson) {
-        throw IllegalArgumentException("not valid JSON: ${e.message}")
+        throw IllegalArgumentException(Msg.not_json(e.message).text)
     }
 
     /**
@@ -310,6 +312,15 @@ public object JetJson {
         }
         out.append('"')
     }
+}
+
+/** What is wrong with a program, and its error code. */
+internal class LoadMessage(val code: String, val text: String)
+
+/** Every error message, from spec/messages.json. */
+@Suppress("FunctionName", "LocalVariableName")
+internal object Msg {
+    @@MESSAGES@@
 }
 
 @@INCLUDE:Support.kt@@
@@ -391,7 +402,7 @@ internal class HostNode(val name: String, val fn: JetFunction, val args: List<No
         } catch (e: JetRuntimeException) {
             throw e
         } catch (e: Exception) {
-            throw JetRuntimeException("$name() failed: ${e.message ?: e.javaClass.simpleName}", e)
+            throw JetRuntimeException(Msg.function_failed(name, e.message ?: e.javaClass.simpleName), e)
         }
         return ret.read(result, "$name() result")
     }
@@ -431,7 +442,7 @@ private fun number(v: Number): Number = when (v) {
 internal fun plain(v: Any?, depth: Int): Any? {
     if (v == null || v is String || v is Boolean) return v
     if (v is Number) return number(v)
-    if (depth > MAX_JSON_DEPTH) throw BadValue("nested too deeply (more than $MAX_JSON_DEPTH levels)")
+    if (depth > MAX_JSON_DEPTH) throw BadValue(Msg.value_too_deep(MAX_JSON_DEPTH))
     if (v is List<*>) return v.mapIndexed { i, x -> within({ "[$i]" }) { plain(x, depth + 1) } }
     if (v is Map<*, *>) {
         val out = LinkedHashMap<String, Any?>()
@@ -484,7 +495,7 @@ internal class Conv private constructor(private val type: String) {
             Kind.Json -> return plain(v, 1)
             Kind.List -> {
                 limit(depth)
-                if (v !is List<*>) throw BadValue("expected list")
+                if (v !is List<*>) throw BadValue(Msg.expected_value("list"))
                 val el = element!!
                 val out = ArrayList<Any?>(v.size)
                 for (x in v) out.add(within({ "[${out.size}]" }) { el.read(x, depth + 1) })
@@ -495,18 +506,18 @@ internal class Conv private constructor(private val type: String) {
                 if (v is Map<*, *>) {
                     return Rec(Array(names.size) { i ->
                         val x = v[names[i]]
-                        if (x == null && !v.containsKey(names[i])) throw BadValue("missing field '${names[i]}'")
+                        if (x == null && !v.containsKey(names[i])) throw BadValue(Msg.missing_field(names[i]))
                         within({ ".${names[i]}" }) { fields[i].read(x, depth + 1) }
                     })
                 }
             }
         }
-        throw BadValue("expected $type")
+        throw BadValue(Msg.expected_value(type))
     }
 
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
     private fun limit(depth: Int) {
-        if (depth > Lang.MAX_DEPTH) throw BadValue("nested too deeply (more than ${Lang.MAX_DEPTH} levels)")
+        if (depth > Lang.MAX_DEPTH) throw BadValue(Msg.value_too_deep(Lang.MAX_DEPTH))
     }
 
     /** The value as the app gets it: records as maps, and ints in double places as doubles. */
@@ -591,7 +602,7 @@ internal class JsonReader(private val s: String) {
     }
 
     private fun open(depth: Int) {
-        if (depth > MAX_JSON_DEPTH) bad("nested too deeply (more than $MAX_JSON_DEPTH levels)")
+        if (depth > MAX_JSON_DEPTH) bad(Msg.value_too_deep(MAX_JSON_DEPTH))
         i++
         space()
     }
@@ -668,7 +679,7 @@ internal class JsonReader(private val s: String) {
         while (true) {
             val c = peek()
             when {
-                i >= s.length -> bad("unterminated string")
+                i >= s.length -> bad(Msg.unterminated_string().text)
                 c == '"' -> {
                     i++
                     return out.toString()
@@ -761,7 +772,7 @@ internal object Lang {
         // Types nest at most MAX_DEPTH levels, so converting values can't exhaust the stack.
         var depth = 2
         while (t.startsWith("list<", (depth - 2) * 5)) depth++
-        if (depth > MAX_DEPTH) throw JetException("list type is nested too deeply (more than $MAX_DEPTH levels)")
+        if (depth > MAX_DEPTH) throw JetException(Msg.list_type_too_deep())
         return "list<$t>"
     }
 
@@ -769,7 +780,7 @@ internal object Lang {
     fun parseType(source: String, records: Collection<String>): String {
         val src = source.trim()
         var i = 0
-        fun bad(): Nothing = throw JetException("invalid type '$src'")
+        fun bad(): Nothing = throw JetException(Msg.invalid_type(src))
         fun token(): String {
             while (i < src.length && src[i].isWhitespace()) i++
             val start = i
@@ -778,7 +789,7 @@ internal object Lang {
             return src.substring(start, i)
         }
         fun one(depth: Int): String {
-            if (depth > MAX_DEPTH) throw JetException("type '$src' is nested too deeply (more than $MAX_DEPTH levels)")
+            if (depth > MAX_DEPTH) throw JetException(Msg.type_too_deep(src))
             val name = token()
             if (name.isEmpty() || !isIdentStart(name[0])) bad()
             if (name == "list") {
@@ -788,7 +799,7 @@ internal object Lang {
                 return listOf(t)
             }
             if (name in primitives || name in records) return name
-            throw JetException("unknown type '$name'", code = "unknown_type", hint = suggest(name, primitives + records))
+            throw JetException(Msg.unknown_type(name), hint = suggest(name, primitives + records))
         }
         return one(1).also { if (token().isNotEmpty()) bad() }
     }
@@ -843,7 +854,6 @@ internal class Token(val kind: Tk, val text: String, val pos: Int, val value: An
     fun isOp(s: String): Boolean = (kind == Tk.Punct || kind == Tk.Keyword) && text == s
 }
 
-private fun syntaxError(message: String, pos: Int): Nothing = throw JetException(message, pos, "syntax")
 
 internal class Lexer(private val src: String) {
     private var i = 0
@@ -889,15 +899,15 @@ internal class Lexer(private val src: String) {
             }
         }
         val text = src.substring(start, i)
-        if (Lang.isIdentStart(at(i))) syntaxError("invalid number '$text${at(i)}'", start)
-        if (text.length > 1 && text[0] == '0' && Lang.isDigit(text[1])) syntaxError("invalid number '$text' (leading zero)", start)
+        if (Lang.isIdentStart(at(i))) throw JetException(Msg.invalid_number("${text}${at(i)}"), start)
+        if (text.length > 1 && text[0] == '0' && Lang.isDigit(text[1])) throw JetException(Msg.leading_zero(text), start)
         if (double) {
             val v = text.toDouble()
-            if (!isFinite(v)) syntaxError("double literal out of range: $text", start)
+            if (!isFinite(v)) throw JetException(Msg.double_literal_range(text), start)
             return Token(Tk.Double, text, start, v)
         }
         val v = text.toLongOrNull()
-        if (v == null || v > (1L shl 53) - 1) syntaxError("integer literal out of range: $text", start)
+        if (v == null || v > (1L shl 53) - 1) throw JetException(Msg.int_literal_range(text), start)
         return Token(Tk.Int, text, start, v)
     }
 
@@ -912,7 +922,7 @@ internal class Lexer(private val src: String) {
         val start = i++
         val out = StringBuilder()
         while (true) {
-            if (i >= src.length) syntaxError("unterminated string", start)
+            if (i >= src.length) throw JetException(Msg.unterminated_string(), start)
             val c = src[i++]
             if (c == quote) return Token(Tk.String, src.substring(start, i), start, out.toString())
             if (c != '\\') {
@@ -928,17 +938,17 @@ internal class Lexer(private val src: String) {
                     val close = src.indexOf('}', i)
                     val hex = if (at(i) == '{' && close in i + 2..i + 7) src.substring(i + 1, close) else ""
                     val cp = if (hex.all { Lang.isDigit(it) || it in 'a'..'f' || it in 'A'..'F' }) hex.toIntOrNull(16) else null
-                    if (cp == null || cp > 0x10FFFF || cp in 0xD800..0xDFFF) syntaxError("invalid \\u escape, expected \\u{XXXX}", i - 2)
+                    if (cp == null || cp > 0x10FFFF || cp in 0xD800..0xDFFF) throw JetException(Msg.invalid_unicode_escape(), i - 2)
                     out.appendCodePoint(cp)
                     i = close + 1
                 }
-                else -> syntaxError("invalid escape '\\${if (i > src.length) "" else e.toString()}'", i - 2)
+                else -> throw JetException(Msg.invalid_escape(if (i > src.length) "" else e.toString()), i - 2)
             }
         }
     }
 
     private fun punct(): Token {
-        val p = punctuation.firstOrNull { src.startsWith(it, i) } ?: syntaxError("unexpected character '${src[i]}'", i)
+        val p = punctuation.firstOrNull { src.startsWith(it, i) } ?: throw JetException(Msg.unexpected_character(src[i]), i)
         return Token(Tk.Punct, p, i).also { i += p.length }
     }
 
@@ -988,7 +998,7 @@ internal class Parser(src: String) {
     private var depth = 0
 
     private fun deeper(pos: Int) {
-        if (++depth > Lang.MAX_DEPTH) syntaxError("expression is nested too deeply (more than ${Lang.MAX_DEPTH} levels)", pos)
+        if (++depth > Lang.MAX_DEPTH) throw JetException(Msg.expression_too_deep(), pos)
     }
 
     private inline fun nested(parse: () -> Ast): Ast {
@@ -1001,14 +1011,14 @@ internal class Parser(src: String) {
     private fun accept(text: String): Boolean = peek().isOp(text).also { if (it) i++ }
 
     private fun expect(text: String) {
-        if (!accept(text)) syntaxError("expected '$text' but found '${peek().text}'", peek().pos)
+        if (!accept(text)) throw JetException(Msg.expected_token(text, peek().text), peek().pos)
     }
 
     private fun binaryOp(t: Token): BinaryOp? = if (t.kind == Tk.Punct || t.kind == Tk.Keyword) Lang.binary[t.text] else null
 
     fun parse(): Ast {
         val e = expr()
-        if (peek().kind != Tk.End) syntaxError("unexpected '${peek().text}'", peek().pos)
+        if (peek().kind != Tk.End) throw JetException(Msg.unexpected_token(peek().text), peek().pos)
         return e
     }
 
@@ -1041,7 +1051,7 @@ internal class Parser(src: String) {
             deeper(t.pos)
             l = Ast.Binary(t.text, l, binary(op.prec + 1), t.pos)
             if (op.nonassoc && binaryOp(peek())?.prec == op.prec)
-                syntaxError("'${t.text}' and '${peek().text}' do not chain; use parentheses or &&", peek().pos)
+                throw JetException(Msg.no_chaining(t.text, peek().text), peek().pos)
         }
         l
     }
@@ -1064,7 +1074,7 @@ internal class Parser(src: String) {
             i++
             if (t.text == ".") {
                 val name = tokens[i++]
-                if (name.kind != Tk.Ident) syntaxError("expected a name after '.' but found '${name.text}'", name.pos)
+                if (name.kind != Tk.Ident) throw JetException(Msg.expected_member(name.text), name.pos)
                 e = if (peek().isOp("(")) Ast.Call(name.text, listOf(e) + callArgs(), name.pos) else Ast.Member(e, name.text, name.pos)
             } else {
                 val index = expr()
@@ -1108,7 +1118,7 @@ internal class Parser(src: String) {
                 }
                 Ast.ListOf(items, t.pos)
             }
-            else -> syntaxError(if (t.kind == Tk.End) "unexpected end of expression" else "unexpected '${t.text}'", t.pos)
+            else -> throw JetException(if (t.kind == Tk.End) Msg.unexpected_end() else Msg.unexpected_token(t.text), t.pos)
         }
     }
 }
@@ -1122,7 +1132,6 @@ internal class HostFn(val params: List<String>, val ret: String, val fn: JetFunc
 /** A step that uses a name whose own definition failed: not reported again. */
 internal class Skipped : Exception()
 
-private fun mismatch(message: String, pos: Int): JetException = JetException(message, pos, "type_mismatch")
 
 internal class Checker(private val records: Map<String, List<Field>>, private val globals: Map<String, Slot>,
                        private val hosts: Map<String, HostFn>, private val convs: Conv.Factory) {
@@ -1147,7 +1156,7 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
             var t = "?"
             val items = a.items.map { x ->
                 check(x, scope).also { n ->
-                    t = Lang.join(t, n.type) ?: throw mismatch("list items have different types: $t and ${n.type}", x.pos)
+                    t = Lang.join(t, n.type) ?: throw JetException(Msg.list_items_differ(t, n.type), x.pos)
                 }
             }
             ListNode(items, Lang.listOf(t))
@@ -1156,11 +1165,11 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
         is Ast.Member -> member(a, scope)
         is Ast.Cond -> {
             val c = check(a.c, scope)
-            if (c.type != "bool") throw mismatch("condition must be bool, got ${c.type}", a.c.pos)
+            if (c.type != "bool") throw JetException(Msg.condition_not_bool(c.type), a.c.pos)
             val x = check(a.a, scope)
             val y = check(a.b, scope)
             CondNode(c, x, y, Lang.join(x.type, y.type)
-                ?: throw mismatch("'then' and 'else' have different types: ${x.type} and ${y.type}", a.pos))
+                ?: throw JetException(Msg.branches_differ(x.type, y.type), a.pos))
         }
         is Ast.Binary -> resolve("binary", a.op, listOf(a.l, a.r), scope, a.pos)
         is Ast.Unary -> resolve("unary", a.op, listOf(a.arg), scope, a.pos)
@@ -1168,21 +1177,20 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
         is Ast.Call -> {
             val host = hosts[a.name]
             when {
-                a.args.isEmpty() -> throw JetException("'${a.name}' needs at least one argument", a.pos, "invalid_call")
+                a.args.isEmpty() -> throw JetException(Msg.no_arguments(a.name), a.pos)
                 a.name in Lang.methods -> resolve("method", a.name, a.args, scope, a.pos)
                 host != null -> host(a, host, scope)
-                else -> throw JetException("unknown method '${a.name}'", a.pos, "unknown_method",
-                    Lang.suggest(a.name, Lang.methods + hosts.keys))
+                else -> throw JetException(Msg.unknown_method(a.name), a.pos, hint = Lang.suggest(a.name, Lang.methods + hosts.keys))
             }
         }
-        is Ast.Lambda -> throw JetException("unexpected lambda", a.pos, "syntax")
+        is Ast.Lambda -> throw JetException(Msg.unexpected_lambda(), a.pos)
     }
 
     private fun name(a: Ast.Name, scope: Map<String, Slot>): Node {
-        if (constant) throw JetException("a default value must be a literal, but uses '${a.name}'", a.pos, "not_constant")
+        if (constant) throw JetException(Msg.not_constant(a.name), a.pos)
         scope[a.name]?.let { return LocalNode(it.index, it.type!!) }
         val g = globals[a.name]
-            ?: throw JetException("unknown name '${a.name}'", a.pos, "unknown_name", Lang.suggest(a.name, scope.keys + names))
+            ?: throw JetException(Msg.unknown_name(a.name), a.pos, hint = Lang.suggest(a.name, scope.keys + names))
         return GlobalNode(g.index, g.type ?: throw Skipped())
     }
 
@@ -1196,27 +1204,27 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
         val fields = records[obj.type].orEmpty()
         val i = fields.indexOfFirst { it.name == a.name }
         if (i < 0) {
-            throw JetException("${obj.type} has no field '${a.name}'", a.pos, "unknown_field",
-                Lang.suggest(a.name, fields.map { it.name }))
+            throw JetException(Msg.unknown_field(obj.type, a.name), a.pos, hint = Lang.suggest(a.name, fields.map { it.name }))
         }
         return FieldNode(obj, i, fields[i].type)
     }
 
-    private fun describe(name: String, types: List<String>): String =
-        "no '$name' method for ${types[0]}" + if (types.size > 1) " with (${types.drop(1).joinToString(", ")})" else ""
+    /** The types a method is called with, for a message: `int with (string)`. */
+    private fun callTypes(types: List<String>): String =
+        types[0] + if (types.size > 1) " with (${types.drop(1).joinToString(", ")})" else ""
 
     /** A call to a function registered by the app: arguments must fit its declared signature. */
     private fun host(a: Ast.Call, host: HostFn, scope: Map<String, Slot>): Node {
         a.args.firstOrNull { it is Ast.Lambda }?.let {
-            throw JetException("'${a.name}' is a host function and cannot take a lambda", it.pos, "invalid_call")
+            throw JetException(Msg.host_lambda(a.name), it.pos)
         }
         val args = a.args.map { check(it, scope) }
         // Any value can be handed to a json parameter.
         val fits = args.size == host.params.size &&
             args.indices.all { host.params[it] == "json" || Lang.isAssignable(args[it].type, host.params[it]) }
         if (!fits) {
-            throw mismatch("${describe(a.name, args.map { it.type })}; " +
-                "expected ${host.params[0]}.${a.name}(${host.params.drop(1).joinToString(", ")})", a.pos)
+            val signature = "${host.params[0]}.${a.name}(${host.params.drop(1).joinToString(", ")})"
+            throw JetException(Msg.no_host_method(a.name, callTypes(args.map { it.type }), signature), a.pos)
         }
         val params = args.indices.map { convs.of(if (host.params[it] == "json") args[it].type else host.params[it]) }
         return HostNode(a.name, host.fn, args, params, convs.of(host.ret), host.ret)
@@ -1227,7 +1235,7 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
         val args = asts.map { if (it is Ast.Lambda) null else check(it, scope) }
         val types = args.map { it?.type ?: "fn" }
         fun noMatch(): JetException =
-            mismatch(if (kind == "method") describe(token, types) else "cannot apply '$token' to ${types.joinToString(" and ")}", pos)
+            JetException(if (kind == "method") Msg.no_method(token, callTypes(types)) else Msg.no_operator(token, types.joinToString(" and ")), pos)
         val key = "$kind:$token(${types.joinToString(",") { if (it == "fn") it else Lang.shape(it) }})"
         val hit = Lang.overloads[key] ?: throw noMatch()
 
@@ -1246,14 +1254,14 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
     }
 
     private fun lambda(token: String, x: Ast.Lambda, param: String, hit: Overload, scope: Map<String, Slot>, pos: Int): LambdaNode {
-        if ('?' in param) throw mismatch("cannot infer the element type of '[]' here", pos)
+        if ('?' in param) throw JetException(Msg.unknown_item_type(), pos)
         if (x.param in scope || x.param in globals)
-            throw JetException("lambda parameter '${x.param}' shadows an existing name", x.pos, "shadowing")
+            throw JetException(Msg.shadowing(x.param), x.pos)
         val slot = locals++
         val body = check(x.body, scope + (x.param to Slot(slot, param)))
         val wanted = if (hit.fnret.isEmpty()) emptyList() else hit.fnret.split('|')  // e.g. "int|double|string": any of them
         if (wanted.isNotEmpty() && wanted.none { Lang.isAssignable(body.type, it) })
-            throw mismatch("'$token' needs a lambda returning ${wanted.joinToString(" or ")}, got ${body.type}", x.body.pos)
+            throw JetException(Msg.wrong_lambda_result(token, wanted.joinToString(" or "), body.type), x.body.pos)
         return LambdaNode(slot, body)
     }
 }
@@ -1280,13 +1288,13 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
     }
 
     private fun declare(name: String, where: String): Boolean = at(where) {
-        if (!Lang.isName(name)) throw JetException("invalid name '$name'")
-        if (!names.add(name)) throw JetException("'$name' is declared more than once")
+        if (!Lang.isName(name)) throw JetException(Msg.invalid_name(name))
+        if (!names.add(name)) throw JetException(Msg.duplicate_name(name))
     } != null
 
     @Suppress("UNCHECKED_CAST")
     private fun obj(v: Any?, where: String): Map<String, Any?>? =
-        at(where) { v as? Map<String, Any?> ?: throw JetException("expected an object") }
+        at(where) { v as? Map<String, Any?> ?: throw JetException(Msg.expected_object()) }
 
     fun load(source: Any?): LoadResult {
         val program = loadProgram(source)
@@ -1296,8 +1304,8 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
     private fun loadProgram(source: Any?): Loaded? {
         val prog = obj(source, "program") ?: return null
         at("program") {
-            prog.keys.firstOrNull { it !in topKeys }?.let { throw JetException("unknown key '$it'", hint = Lang.suggest(it, topKeys)) }
-            if (prog["jet"] != JetProgram.VERSION) throw JetException("expected \"jet\": \"${JetProgram.VERSION}\"")
+            prog.keys.firstOrNull { it !in topKeys }?.let { throw JetException(Msg.unknown_key(it), hint = Lang.suggest(it, topKeys)) }
+            if (prog["jet"] != JetProgram.VERSION) throw JetException(Msg.wrong_version())
         } ?: return null
 
         // Problems in the records make every later check unreliable, so they end the check.
@@ -1323,7 +1331,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
     private fun records(types: Map<String, Any?>): Map<String, List<Field>>? {
         for (name in types.keys) {
             at("types.$name") {
-                if (name in Lang.primitives || name == "list") throw JetException("'$name' is a built-in type")
+                if (name in Lang.primitives || name == "list") throw JetException(Msg.builtin_type(name))
             }
             declare(name, "types.$name")
         }
@@ -1331,8 +1339,8 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
         for ((name, spec) in types) {
             records[name] = obj(spec, "types.$name").orEmpty().mapNotNull { (field, type) ->
                 at("types.$name.$field") {
-                    if (!Lang.isName(field)) throw JetException("invalid field name '$field'")
-                    Field(field, Lang.parseType(type as? String ?: throw JetException("expected a type string"), types.keys))
+                    if (!Lang.isName(field)) throw JetException(Msg.invalid_field_name(field))
+                    Field(field, Lang.parseType(type as? String ?: throw JetException(Msg.expected_field_type()), types.keys))
                 }
             }
         }
@@ -1340,10 +1348,10 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
 
         // How deeply each record nests other records (1 for none); 0 while it is being worked out.
         val heights = HashMap<String, Int>()
-        fun tooDeep(): Nothing = throw JetException("records are nested too deeply (more than ${Lang.MAX_DEPTH} levels)")
+        fun tooDeep(): Nothing = throw JetException(Msg.records_too_deep())
         fun visit(name: String, path: List<String>): Int {
             val known = heights[name]
-            if (known == 0) throw JetException("record cycle: ${(path + name).joinToString(" -> ")}", code = "cycle")
+            if (known == 0) throw JetException(Msg.record_cycle((path + name).joinToString(" -> ")))
             if (known != null) return known
             if (path.size >= Lang.MAX_DEPTH) tooDeep()
             heights[name] = 0
@@ -1370,7 +1378,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
     }
 
     private fun input(name: String, spec: Any?, records: Collection<String>, checker: Checker, convs: Conv.Factory): Input {
-        if (spec !is String) throw JetException("expected a type string, e.g. \"int\" or \"bool = false\"")
+        if (spec !is String) throw JetException(Msg.expected_input_type())
         val eq = spec.indexOf('=')
         val type = Lang.parseType(if (eq < 0) spec else spec.substring(0, eq), records)
         if (eq < 0) return Input(name, type, convs.of(type), null)
@@ -1380,7 +1388,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
             if (e.pos >= 0) e.pos += eq + 1
             throw e
         }
-        if (!Lang.isAssignable(fallback.type, type)) throw mismatch("expected $type but got ${fallback.type}", eq + 1)
+        if (!Lang.isAssignable(fallback.type, type)) throw JetException(Msg.wrong_default_type(type, fallback.type), eq + 1)
         return Input(name, type, convs.of(type), fallback)
     }
 
@@ -1394,7 +1402,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
             if (!declare(name, "steps.$name")) continue
             checker.names.add(name)
             asts[name] = at("steps.$name", src as? String ?: "") {
-                Parser(src as? String ?: throw JetException("expected an expression string")).parse()
+                Parser(src as? String ?: throw JetException(Msg.expected_expression())).parse()
             }
         }
         fun refs(a: Ast, found: MutableSet<String>) {
@@ -1408,7 +1416,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
             if (name in globals) return
             if (!visiting.add(name)) {
                 val members = path.drop(path.indexOf(name))
-                at("steps.$name") { throw JetException("circular reference: ${(members + name).joinToString(" -> ")}", code = "cycle") }
+                at("steps.$name") { throw JetException(Msg.circular_reference((members + name).joinToString(" -> "))) }
                 inCycle.addAll(members)
                 return
             }
@@ -1416,7 +1424,7 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
             if (ast != null) for (d in HashSet<String>().also { refs(ast, it) }.sorted()) add(d, path + name)
             val node = if (ast == null || name in inCycle) null else at("steps.$name", specs[name] as String) {
                 checker.check(ast, emptyMap()).also {
-                    if ('?' in it.type) throw mismatch("cannot infer the element type of '[]' here", 0)
+                    if ('?' in it.type) throw JetException(Msg.unknown_item_type(), 0)
                 }
             }
             globals[name] = Slot(globals.size, node?.type)
@@ -1427,13 +1435,13 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
     }
 
     private fun outputs(spec: Any?, globals: Map<String, Slot>, convs: Conv.Factory): List<Output> {
-        val list = at("outputs") { spec as? List<*> ?: throw JetException("expected a list of names") }.orEmpty()
+        val list = at("outputs") { spec as? List<*> ?: throw JetException(Msg.expected_names()) }.orEmpty()
         val seen = HashSet<String>()
         return list.mapIndexedNotNull { i, name ->
             at("outputs[$i]") {
-                if (name !is String) throw JetException("expected a name")
-                if (!seen.add(name)) throw JetException("'$name' is listed twice")
-                val g = globals[name] ?: throw JetException("unknown name '$name'", code = "unknown_name", hint = Lang.suggest(name, globals.keys))
+                if (name !is String) throw JetException(Msg.expected_name())
+                if (!seen.add(name)) throw JetException(Msg.duplicate_output(name))
+                val g = globals[name] ?: throw JetException(Msg.unknown_name(name), hint = Lang.suggest(name, globals.keys))
                 val type = g.type ?: throw Skipped()
                 Output(name, g.index, type, convs.of(type))
             }
@@ -1446,14 +1454,14 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
         /** Parses a host function signature such as "string, string -> bool" into its parameters and result. */
         fun parseSignature(name: String, signature: String, records: Collection<String>): Pair<List<String>, String> {
             val where = "function '$name'"
-            if (!Lang.isName(name)) throw JetException("$where: invalid name")
-            if (name in Lang.methods) throw JetException("$where: '$name' is a built-in method and cannot be replaced")
+            if (!Lang.isName(name)) throw JetException("$where: ${Msg.function_name().text}")
+            if (name in Lang.methods) throw JetException("$where: ${Msg.function_builtin(name).text}")
             val arrow = signature.lastIndexOf("->")
-            if (arrow < 0) throw JetException("$where: expected a signature like \"string, string -> bool\"")
+            if (arrow < 0) throw JetException("$where: ${Msg.function_signature().text}")
             try {
                 // No type has a comma in it, so every comma separates two parameters.
                 val params = signature.substring(0, arrow).split(',').filter { it.isNotBlank() }.map { Lang.parseType(it, records) }
-                if (params.isEmpty()) throw JetException("needs at least one parameter (the value it is called on)")
+                if (params.isEmpty()) throw JetException(Msg.function_parameters())
                 return params to Lang.parseType(signature.substring(arrow + 2), records)
             } catch (e: JetException) {
                 throw e.prefix(where)

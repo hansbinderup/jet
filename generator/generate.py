@@ -79,6 +79,97 @@ def bytecode_slot(bytecode: dict, fmt: dict, arg: str) -> str:
                      for k, v in bytecode[group].items())
 
 
+@dataclass
+class Message:
+    id: str
+    slot: str  # the slot that writes it: MESSAGES | BYTECODE_MESSAGES
+    code: str | None  # the error code, for load problems
+    parts: list[str | tuple[str, str]]  # literal text, or (parameter, "string" | "int")
+
+    @property
+    def params(self) -> list[tuple[str, str]]:
+        return list(dict.fromkeys(p for p in self.parts if isinstance(p, tuple)))
+
+
+MESSAGE_PART = re.compile(r"\{\{|\}\}|\{(\w+)(?::(int))?\}|[^{}]+|[{}]")
+
+
+def load_messages(constants: dict[str, str]) -> dict[str, Message]:
+    """spec/messages.json: every error message by id. constants are the {names} filled in here."""
+    spec = json.loads((ROOT / "spec/messages.json").read_text(encoding="utf-8"))
+    groups = [("MESSAGES", code, group) for code, group in spec["load"].items()]
+    groups += [("MESSAGES", None, spec["runtime"]), ("BYTECODE_MESSAGES", None, spec["bytecode"])]
+    out: dict[str, Message] = {}
+    for slot, code, group in groups:
+        if isinstance(group, str):  # a $comment
+            continue
+        for mid, text in group.items():
+            if mid.startswith("$"):
+                continue
+            if mid in out:
+                raise GenError(f"spec/messages.json: '{mid}' is listed twice")
+            parts: list[str | tuple[str, str]] = []
+            for m in MESSAGE_PART.finditer(text):
+                if m.group(0) in "{}":
+                    raise GenError(f"spec/messages.json: '{mid}' has a lone '{m.group(0)}'")
+                name = m.group(1)
+                if name and name not in constants:
+                    parts.append((name, m.group(2) or "string"))
+                    continue
+                lit = constants[name] if name else {"{{": "{", "}}": "}"}.get(m.group(0), m.group(0))
+                if parts and isinstance(parts[-1], str):
+                    parts[-1] += lit
+                else:
+                    parts.append(lit)
+            out[mid] = Message(mid, slot, code, parts)
+            if len({n for n, _ in out[mid].params}) != len(out[mid].params):
+                raise GenError(f"spec/messages.json: '{mid}' uses a parameter with two types")
+    return out
+
+
+def render_message(m: Message, fmt: dict, escapes: dict) -> str:
+    """One message as a function of the runtime, as the pack's "messages" formats write it:
+
+    string, int      how a parameter of that type is declared
+    text, literal    a message with parameters, around {body}, and one without (default: "{body}")
+    text_string, text_int   how a parameter appears inside the text
+    escapes          characters to escape in the text, on top of JSON's escapes
+    load, plain      the function: with an error code, and without
+    """
+    text = "".join(quote(p, {**escapes, **fmt.get("escapes", {})} if m.params else escapes)[1:-1] if isinstance(p, str)
+                   else fill(fmt[f"text_{p[1]}"], name=p[0]) for p in m.parts)
+    text = fill(fmt["text"] if m.params else fmt.get("literal", '"{body}"'), body=text)
+    # Where a language joins strings with +, the text can start or end with an empty one.
+    text = re.sub(r'^"" \+ | \+ ""$', "", text)
+    params = ", ".join(fill(fmt[t], name=n) for n, t in m.params)
+    return fill(fmt["load"] if m.code else fmt["plain"], id=m.id, params=params, text=text, code=json.dumps(m.code))
+
+
+def used_messages(messages: dict[str, Message], pack: dict, pack_dir: Path, lang: str) -> set[str]:
+    """The messages a pack's sources call. All of them, or "unused_messages" in the pack says why not:
+    so a language can't word an error in its own way by accident."""
+    # Any container that ends in "ref": a language may keep the bytecode's messages in a BytecodeMsg.
+    ref = re.compile(rf"\b\w*{re.escape(pack['formats']['messages']['ref'])}(\w+)")
+    used: set[str] = set()
+    for path in sorted(pack_dir.iterdir()):
+        if path.name == "pack.json":
+            continue
+        for n, line in enumerate(path.read_text(encoding="utf-8").split("\n")):
+            for mid in ref.findall(line):
+                if mid not in messages:
+                    raise GenError(f"langs/{lang}/{path.name}:{n + 1}: spec/messages.json has no message '{mid}'")
+                used.add(mid)
+    unused = pack.get("unused_messages", {})
+    missing = [mid for mid in messages if mid not in used and mid not in unused]
+    if missing:
+        raise GenError(f"langs/{lang}: no use of the message {', '.join(missing)} (spec/messages.json); "
+                       f"if that is right, say why in the pack's \"unused_messages\"")
+    stale = [mid for mid in unused if mid in used or mid not in messages]
+    if stale:
+        raise GenError(f"langs/{lang}/pack.json: \"unused_messages\" lists {', '.join(stale)}, which is used or doesn't exist")
+    return used
+
+
 def needs_feature(op: dict, feature: dict) -> bool:
     """An overload needs a micro-jet feature when its signature mentions one of the feature's
     types, or when the feature lists it by id."""
@@ -371,6 +462,12 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
             fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(fill(fmt["feature_bit"], ID=f.upper()) for f in op_features(r)) or "0")
             for r in all_rows) if "op_feature" in fmt else "",
     }
+    if "messages" in fmt:
+        messages = load_messages({"max_depth": str(spec["limits"]["max_depth"]), "version": spec["version"]})
+        used = used_messages(messages, pack, pack_dir, lang)
+        for name in ("MESSAGES", "BYTECODE_MESSAGES"):
+            slots[name] = "\n".join(render_message(m, fmt["messages"], escapes) for m in messages.values()
+                                    if m.slot == name and m.id in used)
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
 
     template_name = f"langs/{lang}/{pack['template']}"

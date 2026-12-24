@@ -69,8 +69,14 @@ public object JetBytecode {
     }
 }
 
+/** Why micro-jet can't run a rule, from spec/messages.json. */
+@Suppress("FunctionName")
+private object BytecodeMsg {
+    @@BYTECODE_MESSAGES@@
+}
+
 private fun unsupported(message: String): Nothing = throw JetException(message, code = "unsupported")
-private fun tooLarge(): Nothing = unsupported("micro-jet does not support rules this large")
+private fun tooLarge(): Nothing = unsupported(BytecodeMsg.code_too_large())
 
 /** One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs. */
 private class MicroOp(val id: Int, val signature: String, val joins: Boolean, val features: Int)
@@ -177,7 +183,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
             "string" -> T_STRING
             else -> {
                 val i = recordNames.indexOf(t)
-                if (i < 0) unsupported("micro-jet does not support the type '$t'")
+                if (i < 0) unsupported(BytecodeMsg.unsupported_type(t))
                 FIRST_RECORD + i
             }
         }
@@ -189,7 +195,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
     /** Refuses the rule if the target leaves out a feature in the mask [needs]. */
     private fun need(needs: Int) {
         fun check(bit: Int, has: Boolean, name: String, flag: String) {
-            if (needs and bit != 0 && !has) unsupported("the target has no $name (MICROJET_$flag), which this rule needs")
+            if (needs and bit != 0 && !has) unsupported(BytecodeMsg.missing_feature(name, flag))
         }
         check(F_DOUBLES, target.doubles, "doubles", "DOUBLES")
         check(F_STRINGS, target.strings, "strings", "STRINGS")
@@ -226,7 +232,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
                     size(layoutOf(t))
                     r.cells.addAll(layoutOf(t).cells)
                 } else r.cells.add(t)
-                if (r.cells.size > 0xFFFF) unsupported("micro-jet does not support records this large")
+                if (r.cells.size > 0xFFFF) unsupported(BytecodeMsg.record_too_large())
             }
         }
         layouts.forEach { size(it) }
@@ -336,7 +342,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
             is CondNode -> cond(n, t)
             is OpNode -> op(n, t)
             is HostNode -> host(n)
-            else -> unsupported("micro-jet does not support this expression")
+            else -> unsupported(BytecodeMsg.unsupported_expression())
         }
         return t
     }
@@ -366,7 +372,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
             patch(toEnd)
             return
         }
-        val micro = microOps[n.op] ?: unsupported("micro-jet does not support '${n.op}'")
+        val micro = microOps[n.op] ?: unsupported(BytecodeMsg.unsupported_op(n.op))
         need(micro.features)
         val lambda = n.args.getOrNull(1) as? LambdaNode
         if (lambda != null) return loop(n, lambda)
@@ -377,7 +383,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
 
     /** A lambda call is a loop over the list (SPEC.md, Bytecode). */
     private fun loop(n: OpNode, lambda: LambdaNode) {
-        val kind = iterKinds[n.op] ?: unsupported("micro-jet does not support '${n.op}'")
+        val kind = iterKinds[n.op] ?: unsupported(BytecodeMsg.unsupported_op(n.op))
         expr(n.args[0])
         put(Ins.ITER_BEGIN, kind)
         grow(2)
@@ -400,7 +406,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
 
     private fun host(n: HostNode) {
         if (!target.hostFunctions)
-            unsupported("the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '${n.name}'")
+            unsupported(BytecodeMsg.missing_host_functions(n.name))
         var index = hosts.indexOfFirst { it.name == n.name }
         if (index < 0) {
             val (params, ret) = Loader.parseSignature(n.name, n.fn.signature, recordNames)
@@ -454,7 +460,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
         if (code.size > 0xFFFF) tooLarge()
         val slots = firstLambda + lambdas
         val counts = listOf(layouts.size, program.inputs.size, program.outputs.size, slots, maxHeight)
-        if (counts.any { it > 0xFFFF }) unsupported("this rule is too large for bytecode")
+        if (counts.any { it > 0xFFFF }) unsupported(BytecodeMsg.tables_too_large())
 
         val out = Bytes()
         out.put("JETB".toByteArray())
