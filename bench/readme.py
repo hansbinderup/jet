@@ -352,7 +352,7 @@ def micro_section(rows, svg_path, subtitle):
         "**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type;"
         " [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs"
         " from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type"
-        " check it" + (", or load the same rule as [bytecode](docs/languages/micro.md#bytecode) compiled ahead of time"
+        " check it" + (", or load the same rule as [bytecode](docs/languages/bytecode.md) compiled ahead of time"
                        if has_bytecode else "") + ". **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes."
         " micro-jet makes no allocations.",
         "",

@@ -111,34 +111,34 @@ has [its own numbers](#micro-jet-performance) below.
 <details>
 <summary><b>All numbers</b>: evaluate, load and memory</summary>
 
-Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-21. Fastest in **bold**.
+Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24. Fastest in **bold**.
 
 **Evaluate**: run a loaded rule on parsed inputs (the hot path).
 
-| Case | C++ | Rust | C# | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|
-| `shipping` | **838 ns** | 1.17 µs | 2.40 µs | 1.22 µs | 5.84 µs |
-| `checkout` | **4.12 µs** | 5.69 µs | 11.4 µs | 5.10 µs | 24.3 µs |
-| `orders-10k` | **4.80 ms** | 5.90 ms | 12.7 ms | 7.86 ms | 29.7 ms |
-| `top-sellers-10k` | **3.59 ms** | 3.71 ms | 8.80 ms | 5.72 ms | 15.0 ms |
+| Case | C++ | Rust | C# | Kotlin | Swift | JavaScript | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `shipping` | 1.10 µs | 1.45 µs | 3.00 µs | **419 ns** | 1.83 µs | 1.60 µs | 7.89 µs |
+| `checkout` | 5.52 µs | 7.08 µs | 14.5 µs | **1.84 µs** | 9.17 µs | 6.28 µs | 34.2 µs |
+| `orders-10k` | 5.93 ms | 7.60 ms | 16.9 ms | **2.46 ms** | 11.9 ms | 11.0 ms | 37.2 ms |
+| `top-sellers-10k` | 4.50 ms | 4.87 ms | 11.0 ms | **1.77 ms** | 7.25 ms | 7.74 ms | 19.3 ms |
 
 **Load**: parse the rule's JSON text and type check it.
 
-| Case | C++ | Rust | C# | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|
-| `shipping` | **22.1 µs** | 23.1 µs | 23.0 µs | 226 µs | 277 µs |
-| `checkout` | **72.8 µs** | 76.7 µs | 307 µs | 493 µs | 911 µs |
-| `orders-10k` | **41.9 µs** | 52.9 µs | 42.6 µs | 324 µs | 536 µs |
-| `top-sellers-10k` | **31.9 µs** | 40.8 µs | 33.5 µs | 270 µs | 426 µs |
+| Case | C++ | Rust | C# | Kotlin | Swift | JavaScript | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `shipping` | 31.6 µs | 31.0 µs | 31.4 µs | **10.9 µs** | 71.7 µs | 292 µs | 397 µs |
+| `checkout` | 107 µs | 106 µs | 375 µs | **30.4 µs** | 220 µs | 653 µs | 1.28 ms |
+| `orders-10k` | 60.5 µs | 68.9 µs | 56.4 µs | **22.0 µs** | 119 µs | 449 µs | 762 µs |
+| `top-sellers-10k` | 45.1 µs | 55.6 µs | 42.9 µs | **18.4 µs** | 101 µs | 383 µs | 590 µs |
 
 **Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
 
-| Case | C++ | Rust | C# | Python |
-|---|---:|---:|---:|---:|
-| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 2.15 KiB peak |
-| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 4.35 KiB peak |
-| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 2.45 MiB peak |
-| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 2.99 MiB peak |
+| Case | C++ | Rust | C# | Kotlin | Python |
+|---|---:|---:|---:|---:|---:|
+| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 808 B allocated | 2.15 KiB peak |
+| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 2.08 KiB allocated | 4.35 KiB peak |
+| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 1.43 MiB allocated | 2.45 MiB peak |
+| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 1.61 MiB allocated | 2.99 MiB peak |
 
 </details>
 
@@ -245,16 +245,16 @@ evaluates and writes the outputs.
 <details>
 <summary><b>All numbers</b>: time and buffers</summary>
 
-Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-21.
+Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24.
 
 **Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type; [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type check it, or load the same rule as [bytecode](docs/languages/bytecode.md) compiled ahead of time. **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes. micro-jet makes no allocations.
 
 | Case | Evaluate | JSON round | Load from JSON | Load from bytecode | Arena per run | Load buffer | Bytecode load buffer |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 192 ns | 2.17 µs | 18.0 µs | 290 ns | 368 B | 1.75 KiB | 783 B |
-| `checkout` | 997 ns | 24.1 µs | 66.6 µs | 742 ns | 1.25 KiB | 3.61 KiB | 1.55 KiB |
-| `orders-10k` | 1.52 ms | 15.4 ms | 44.5 µs | 449 ns | 830 KiB | 2.41 KiB | 1.04 KiB |
-| `top-sellers-10k` | 773 µs | 14.8 ms | 45.5 µs | 334 ns | 977 KiB | 2.1 KiB | 873 B |
+| `shipping` | 192 ns | 2.16 µs | 17.9 µs | 4.06 µs | 368 B | 1.75 KiB | 783 B |
+| `checkout` | 1.02 µs | 24.0 µs | 66.4 µs | 11.7 µs | 1.25 KiB | 3.61 KiB | 1.55 KiB |
+| `orders-10k` | 1.53 ms | 15.4 ms | 44.6 µs | 6.39 µs | 830 KiB | 2.41 KiB | 1.04 KiB |
+| `top-sellers-10k` | 785 µs | 14.6 ms | 45.7 µs | 4.80 µs | 977 KiB | 2.1 KiB | 873 B |
 
 </details>
 
