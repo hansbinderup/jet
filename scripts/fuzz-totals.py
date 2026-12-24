@@ -11,6 +11,7 @@ added. If it doesn't exist yet, counting starts from the oldest run that still h
 A fuzzer that was cancelled, or that found a bug before printing its totals, isn't counted.
 """
 import argparse
+import functools
 import json
 import re
 import subprocess
@@ -26,9 +27,17 @@ REPO = "hansbinderup/jet"
 MAX_RUNS = 60
 
 
+@functools.cache
+def gh_flags():
+    # Logs have colour codes, which newer versions of gh only output with this flag; older ones don't know it.
+    flag = "--allow-escape-sequences"
+    usage = subprocess.run(["gh", "api", "--help"], capture_output=True, text=True).stdout
+    return [flag] if flag in usage else []
+
+
 def gh(path):
     """The response body, or None if GitHub no longer has it (deleted logs, skipped jobs)."""
-    p = subprocess.run(["gh", "api", f"repos/{REPO}/actions/{path}"], capture_output=True)
+    p = subprocess.run(["gh", "api", *gh_flags(), f"repos/{REPO}/actions/{path}"], capture_output=True)
     if p.returncode:
         err = p.stderr.decode(errors="replace")
         if "HTTP 404" in err or "HTTP 410" in err:
