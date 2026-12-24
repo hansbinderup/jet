@@ -1,12 +1,19 @@
 name: CLI
 
 # Builds jet-cli for Linux, macOS and Windows, tests each build on that system, and packs it as
-# jet-cli-<system>.tar.gz (.zip on Windows). The Release workflow calls this for a new release's
-# tag and attaches the archives to it; on pull requests they are artifacts of the run.
+# jet-cli-<system>.tar.gz (.zip on Windows); see tools/jet-cli/pack.sh. The Release workflow calls
+# this for a new release's tag and attaches the archives to it. On pull requests they are artifacts
+# of the run, and it only runs when jet-cli itself changes, or version.txt: the release pull request
+# does that. The rust job in ci.yml tests jet-cli on Linux for every pull request.
 #
 # The names have no version, so releases/latest/download/jet-cli-linux-x64.tar.gz always works.
 on:
   pull_request:
+    paths:
+      - tools/jet-cli/**
+      - version.txt
+      - .github/workflows/cli.yml
+  workflow_dispatch:
   workflow_call:
     inputs:
       ref:
@@ -15,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: cli-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
@@ -22,18 +33,17 @@ jobs:
       matrix:
         include:
           # musl: one static binary for every Linux distribution, Alpine included.
-          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
-          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
-          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
-          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }   # tested with Rosetta
-          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { name: linux-x64, os: ubuntu-latest, targets: linux-x64=x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, targets: linux-arm64=aarch64-unknown-linux-musl }
+          # One Mac builds both; the x64 one is tested with Rosetta.
+          - { name: macos, os: macos-latest, targets: macos-arm64=aarch64-apple-darwin macos-x64=x86_64-apple-darwin }
+          - { name: windows-x64, os: windows-latest, targets: windows-x64=x86_64-pc-windows-msvc }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         shell: bash
     env:
-      CARGO_BUILD_TARGET: ${{ matrix.target }}
       # Without this the Windows build needs the Visual C++ runtime installed.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
       PYTHON: python
@@ -44,38 +54,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - run: rustup toolchain install stable --profile minimal --target "$CARGO_BUILD_TARGET"
-      - name: Test
-        run: cargo +stable test --release --locked --manifest-path tools/jet-cli/Cargo.toml
-      - name: Build and pack
+      - run: rustup toolchain install stable --profile minimal
+      - name: Test, build and pack
         run: |
-          cargo +stable build --release --locked --config profile.release.strip=true --manifest-path tools/jet-cli/Cargo.toml
-          mkdir -p dist/jet-cli dist/release
-          cp LICENSE dist/jet-cli/
-          cd dist/jet-cli
-          bin=../../tools/jet-cli/target/$CARGO_BUILD_TARGET/release/jet-cli
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp "$bin.exe" . && 7z a ../release/jet-cli-${{ matrix.name }}.zip jet-cli.exe LICENSE
-          else
-            cp "$bin" . && tar czf ../release/jet-cli-${{ matrix.name }}.tar.gz jet-cli LICENSE
-          fi
-      - name: Unpack and run it
-        run: |
-          mkdir unpacked
-          if [ "$RUNNER_OS" = Windows ]; then
-            7z x -ounpacked dist/release/jet-cli-${{ matrix.name }}.zip
-          else
-            tar xzf dist/release/jet-cli-${{ matrix.name }}.tar.gz -C unpacked
-          fi
-          jet=$PWD/unpacked/jet-cli
-          test "$("$jet" --version | tr -d '\r')" = "jet-cli $(tr -d '\r' < version.txt)"
-          cd examples && "$jet" validate && "$jet" test && "$jet" build
+          for target in ${{ matrix.targets }}; do
+            tools/jet-cli/pack.sh "${target%%=*}" "${target#*=}"
+          done
       - name: A copy of the GitHub releases for the install scripts
         run: |
           mkdir -p releases/latest/download "releases/download/v$(tr -d '\r' < version.txt)"
           for dir in releases/latest/download releases/download/v*; do cp dist/release/* "$dir"; done
       - name: Install it with install.sh
-        if: runner.os != 'Windows' && matrix.name != 'macos-x64'   # on this runner it picks macos-arm64
+        if: runner.os != 'Windows'
         run: |
           export JET_CLI_RELEASES=file://$PWD/releases JET_CLI_DIR=$PWD/installed
           sh < tools/jet-cli/install.sh
