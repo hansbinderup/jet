@@ -33,9 +33,10 @@ demo/build.py             generates jet.js and fills the placeholders
 demo/build_site.py        builds every version for GitHub Pages (_site/)
 demo/check-examples.mjs   loads and evaluates every example; part of npm run test:js
 demo/check-docs.mjs       loads every rule shown in the docs; part of npm run test:js
-demo/runtimes/            the same small programs in JavaScript, Python, C++, C# and Rust, with their rules
+demo/runtimes/            the same small programs in JavaScript, Python, C++, C#, Rust and Kotlin, with their rules
 demo/check-runtimes.mjs   runs them all and checks what they print (npm run test:runtime-examples,
-                          node demo/check-runtimes.mjs cpp for C++, ... csharp for C#, ... rust for Rust)
+                          node demo/check-runtimes.mjs cpp for C++, ... csharp for C#, ... rust for Rust,
+                          ... kotlin for Kotlin)
 demo/micro/               micro-jet programs in C++ and C (micro.json lists them), using the rules in demo/runtimes/
 demo/check-micro.mjs      builds and runs them, and checks they print what the other runtimes print
                           (npm run test:micro-examples)
@@ -58,7 +59,7 @@ The page has six views, each with a link of its own:
   in Form mode (both from before the two views were merged).
 * **Use in your app** (`#use`, `#use/<lang>`, `#use/<lang>/<section>`): install
   steps and a few programs (load and evaluate, your own functions, errors,
-  validate, compile for micro-jet) with a JavaScript / Python / C++ / C# / Rust picker. Every language does the
+  validate, compile for micro-jet) with a JavaScript / Python / C++ / C# / Rust / Kotlin picker. Every language does the
   same thing; the choice is remembered.
 * **micro-jet** (`#micro`, `#micro/<lang>`, `#micro/<lang>/<section>`): Jet on
   microcontrollers. An overview with the "two ways onto the device" diagram

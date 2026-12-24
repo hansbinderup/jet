@@ -9,13 +9,14 @@ const CODE_KEYWORDS = {
   c: "return|if|else|for|while|const|int|void|char|struct|static|sizeof|size_t|unsigned|long|typedef|enum",
   csharp: "using|namespace|new|var|return|if|else|for|foreach|in|while|try|catch|throw|class|record|public|private|static|void|bool|int|long|double|string|object",
   rust: "use|fn|let|mut|pub|struct|enum|impl|match|if|else|for|in|while|loop|return|move|as|dyn|ref|Ok|Err|Some|None",
+  kotlin: "package|import|val|var|fun|class|object|interface|return|if|else|when|for|in|is|as|while|do|try|catch|finally|throw|by|private|public|internal|override|lateinit|suspend",
 };
 const CODE_LITERALS = /^(true|false|null|None|True|False|nullptr|undefined)$/;
 
 /** A small highlighter for the host-language snippets: comments, strings, keywords, numbers, calls. */
 function highlightCode(src, lang) {
   const comment = lang === "python" ? "#[^\\n]*" : lang === "c" ? "\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*" : "\\/\\/[^\\n]*";
-  const strings = lang === "js" ? "`(?:[^`\\\\]|\\\\.)*`|" : lang === "csharp" ? '\\$*"""[\\s\\S]*?"""|\\$?' : "";
+  const strings = lang === "js" ? "`(?:[^`\\\\]|\\\\.)*`|" : lang === "csharp" ? '\\$*"""[\\s\\S]*?"""|\\$?' : lang === "kotlin" ? '"""[\\s\\S]*?"""|' : "";
   const pre = lang === "cpp" || lang === "c" ? "^#\\w+[^\\n]*" : "(?!)";   // #include lines
   const re = new RegExp(
     `(${comment})|(${strings}f?"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*')|(${pre})` +
@@ -69,7 +70,7 @@ const runtimes = {
           <div class="lang-only" data-for="${esc(l.id)}">
             <p class="lead">${esc(l.installNote)} More in the <a class="link" href="https://github.com/hansbinderup/jet/blob/main/${esc(l.guide)}" target="_blank" rel="noopener">${esc(l.name)} guide</a>.</p>
             <div class="snippet">
-              <div class="snippet-head"><span class="file">${l.id === "cpp" ? "CMakeLists.txt" : "terminal"}</span>
+              <div class="snippet-head"><span class="file">${{ cpp: "CMakeLists.txt", kotlin: "build.gradle.kts" }[l.id] ?? "terminal"}</span>
                 <button type="button" class="btn btn-ghost btn-xs" data-copy-install="${esc(l.id)}">${icon("copy")}Copy</button></div>
               <pre class="code-block">${esc(l.install)}</pre>
             </div>

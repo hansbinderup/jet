@@ -7,8 +7,9 @@
 //   node demo/check-runtimes.mjs cpp          C++ only (builds with CMake into build/runtimes)
 //   node demo/check-runtimes.mjs csharp       C# only (builds with dotnet into build/runtimes-csharp)
 //   node demo/check-runtimes.mjs rust         Rust only (builds with cargo into build/runtimes-rust)
+//   node demo/check-runtimes.mjs kotlin       Kotlin only (builds with Gradle into build/runtimes-kotlin)
 //
-// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp|rust.
+// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp|rust|kotlin.
 // Each example runs in a fresh folder holding its rule files, as a reader would run it.
 
 import { execFileSync } from "node:child_process";
@@ -69,6 +70,12 @@ if (wanted.includes("rust")) {
   execFileSync("cargo", ["build", "--quiet", "--manifest-path", join(DIR, "Cargo.toml"), "--target-dir", rustBuild], { stdio: "inherit" });
 }
 
+// The Kotlin examples are one Gradle project (demo/runtimes/build.gradle.kts), each file with a main().
+const kotlinBuild = join(ROOT, "build", "runtimes-kotlin");
+if (wanted.includes("kotlin")) {
+  execFileSync("gradle", ["--quiet", "--project-dir", DIR, "install"], { stdio: "inherit" });
+}
+
 const run = {
   js(source, cwd) {
     const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
@@ -95,6 +102,11 @@ const run = {
   },
   rust(_source, cwd, id) {
     return execFileSync(join(rustBuild, "debug", id), [], { cwd, encoding: "utf8" });
+  },
+  kotlin(_source, cwd, id) {
+    // load-and-evaluate.kt compiles to the class Load_and_evaluateKt.
+    const main = `${id[0].toUpperCase()}${id.slice(1).replaceAll("-", "_")}Kt`;
+    return execFileSync("java", ["-cp", join(kotlinBuild, "lib", "*"), main], { cwd, encoding: "utf8" });
   },
 };
 

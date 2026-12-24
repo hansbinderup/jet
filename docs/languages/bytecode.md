@@ -55,7 +55,7 @@ const calls = toBytecode(rulesJson, { functions, target: Target.numeric });
 ```
 
 <details>
-<summary>Python, C++, C# and Rust</summary>
+<summary>Python, C++, C#, Rust and Kotlin</summary>
 
 ```python tab
 from jet_runtime.bytecode import to_bytecode, Target
@@ -90,13 +90,22 @@ let small = to_bytecode_with(&rules_json, &BytecodeOptions { target: Target::NUM
 let calls = to_bytecode_with(&rules_json, &BytecodeOptions { functions: Some(&functions), target: Target::NUMERIC })?;
 ```
 
+```kotlin tab
+import io.github.hansbinderup.jet.JetBytecode
+import io.github.hansbinderup.jet.JetTarget
+
+val bytes = JetBytecode.toBytecode(rulesJson)                          // a ByteArray
+val small = JetBytecode.toBytecode(rulesJson, target = JetTarget.NUMERIC)
+val calls = JetBytecode.toBytecode(rulesJson, functions, JetTarget.NUMERIC)
+```
+
 </details>
 
-| | JavaScript | Python | C++ | C# | Rust |
-|---|---|---|---|---|---|
-| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` |
-| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... |
-| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature |
+| | JavaScript | Python | C++ | C# | Rust | Kotlin |
+|---|---|---|---|---|---|---|
+| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` |
+| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... |
+| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` |
 
 Pass the rule's JSON text where you can: the bytecode records its hash, and
 numbers records and inputs in the order the text declares them. A target is a
@@ -117,8 +126,9 @@ The runtime guides have the details:
 [JavaScript](javascript.md#compiling-rules-for-micro-jet),
 [Python](python.md#compiling-rules-for-micro-jet),
 [C++](cpp.md#compiling-rules-for-micro-jet),
-[C#](csharp.md#compiling-rules-for-micro-jet) and
-[Rust](rust.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
+[C#](csharp.md#compiling-rules-for-micro-jet),
+[Rust](rust.md#compiling-rules-for-micro-jet) and
+[Kotlin](kotlin.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
 compile with micro-jet itself: `microjet_compile` / `microjet::compile`.
 
 ## Load on the device
