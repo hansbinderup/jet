@@ -1,7 +1,7 @@
 # Installs jet-cli on Windows from a Jet release, and adds it to your user's PATH:
 #
-#   irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1))) 0.8.0
+#   irm https://hansbinderup.github.io/jet/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 0.8.0
 #
 # The argument is the release to install [default: the latest].
 #

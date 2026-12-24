@@ -12,6 +12,7 @@ Writes:
     _site/versions.json         the list the version picker reads
     _site/index.html            sends visitors to latest/ (or dev/ before the first
                                 release with docs), keeping the #hash so old links work
+    _site/install.sh, .ps1      jet-cli's install scripts, from main
 
 Needs the tags locally (actions/checkout with fetch-depth: 0). Standard library only.
 """
@@ -95,6 +96,8 @@ def main() -> int:
         shutil.copy(out / f"v{latest}" / "index.html", out / "latest" / "index.html")
     (out / "versions.json").write_text(json.dumps({"latest": latest, "versions": versions}, indent=2) + "\n", encoding="utf-8")
     (out / "index.html").write_text(REDIRECT.format(target="latest/" if latest else "dev/"), encoding="utf-8")
+    for script in ("install.sh", "install.ps1"):
+        shutil.copy(ROOT / "tools" / "jet-cli" / script, out / script)
     (out / ".nojekyll").write_text("", encoding="utf-8")
     print(f"site: {', '.join(v['id'] for v in versions)} -> {out}" + (f" (latest {latest})" if latest else " (no release with docs yet)"))
     return 0
