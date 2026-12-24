@@ -689,7 +689,7 @@ const cmpPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * @param options.functions host functions, as for Program.
  */
 export function validate(source, options = {}) {
-  return load(source, options).problems.map(problem).sort(byLocation);
+  return load(source, options).problems.map(problem);
 }
 
 function problem(e) {
@@ -699,7 +699,7 @@ function problem(e) {
   return out;
 }
 
-/** Load and check a program, collecting problems. Returns { program, problems }. */
+/** Load and check a program, collecting problems in byLocation order. Returns { program, problems }. */
 function load(source, options) {
   const problems = [];
   let p = source;
@@ -741,11 +741,11 @@ function load(source, options) {
     }
   };
   const failed = (v) => v === FAILED_RESULT;
-  const done = () => ({ problems });
+  const done = () => ({ problems: problems.sort(byLocation) });
 
   if (failed(at("program", () => {
     if (!isObject(p)) throw loadError(Msg.expected_object());
-    for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw loadError(Msg.unknown_key(k), undefined, suggest(k, TOP_KEYS));
+    for (const k of Object.keys(p).sort()) if (!TOP_KEYS.has(k)) throw loadError(Msg.unknown_key(k), undefined, suggest(k, TOP_KEYS));
     if (p.jet !== VERSION) throw loadError(Msg.wrong_version());
   }))) return done();
 
@@ -782,7 +782,8 @@ function load(source, options) {
     })));
   }
   if (problems.length > before) return done();
-  // visit returns how deeply the record nests other records (1 for none).
+  // visit returns how deeply the record nests other records (1 for none). Records and fields go in
+  // name order, so which of several cycles is reported doesn't depend on how the JSON is written.
   const state = new Map(), heights = new Map();
   const tooDeep = () => loadError(Msg.records_too_deep());
   const visit = (name, path) => {
@@ -793,7 +794,7 @@ function load(source, options) {
     if (path.length >= MAX_DEPTH) throw tooDeep();
     state.set(name, 1);
     let height = 1;
-    for (const f of records.get(name)) {
+    for (const f of [...records.get(name)].sort((a, b) => cmpPath(a.name, b.name))) {
       // A record directly containing itself could never be built; list<Self> is fine.
       if (records.has(f.type)) height = Math.max(height, 1 + visit(f.type, [...path, name]));
     }
@@ -802,7 +803,7 @@ function load(source, options) {
     heights.set(name, height);
     return height;
   };
-  for (const name of recordNames) {
+  for (const name of [...recordNames].sort()) {
     if (failed(at(`types.${name}`, () => visit(name, [])))) return done();
   }
 

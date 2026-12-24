@@ -211,12 +211,12 @@ pub fn validate(source: &str, functions: &Functions) -> Result<Vec<Problem>, Jet
 
 /// [`validate`] for a parsed JSON value.
 pub fn validate_value(source: &Value, functions: &Functions) -> Result<Vec<Problem>, JetError> {
-    let mut problems = match load(source, functions)? {
-        Ok(_) => Vec::new(),
-        Err(problems) => problems,
-    };
-    // Problem order, the same in every runtime: by section in reading order (program, types,
-    // inputs, steps, outputs), then by path, then by line and column.
+    Ok(load(source, functions)?.err().unwrap_or_default())
+}
+
+/// Problem order, the same in every runtime: by section in reading order (program, types,
+/// inputs, steps, outputs), then by path, then by line and column.
+fn sort_problems(problems: &mut [Problem]) {
     problems.sort_by(|a, b| {
         section(&a.path)
             .cmp(&section(&b.path))
@@ -224,7 +224,6 @@ pub fn validate_value(source: &Value, functions: &Functions) -> Result<Vec<Probl
             .then_with(|| a.line.unwrap_or(0).cmp(&b.line.unwrap_or(0)))
             .then_with(|| a.column.unwrap_or(0).cmp(&b.column.unwrap_or(0)))
     });
-    Ok(problems)
 }
 
 fn section(path: &str) -> i32 {
@@ -1637,7 +1636,16 @@ fn object(v: &Value) -> L<&Map<String, Value>> {
 
 /// Load and check a program. Err for a badly registered host function (a bug in the app, not in
 /// the rules); otherwise Ok with the program or with every problem found.
+/// The program, or its problems in the order of [`sort_problems`].
 fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
+    let mut loaded = load_unsorted(p, functions);
+    if let Ok(Err(problems)) = &mut loaded {
+        sort_problems(problems);
+    }
+    loaded
+}
+
+fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
     let mut pr = Problems { list: Vec::new() };
     macro_rules! done {
         () => {
@@ -1647,10 +1655,8 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
 
     let top = pr.at("program", "", (|| {
         let top = object(p)?;
-        for k in top.keys() {
-            if !TOP_KEYS.contains(&k.as_str()) {
-                return Err(err_hint(msg::unknown_key(k), None, suggest(k, TOP_KEYS.iter().copied())));
-            }
+        if let Some(k) = top.keys().filter(|k| !TOP_KEYS.contains(&k.as_str())).min() {
+            return Err(err_hint(msg::unknown_key(k), None, suggest(k, TOP_KEYS.iter().copied())));
         }
         if top.get("jet").and_then(Value::as_str) != Some(VERSION) {
             return Err(err(msg::wrong_version()));
@@ -1710,7 +1716,8 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         done!();
     }
     /// Returns how deeply the record nests other records (1 for none); state holds 1 while a
-    /// record is being visited and its height plus one once done.
+    /// record is being visited and its height plus one once done. Records and fields go in name
+    /// order, so which of several cycles is reported doesn't depend on how the JSON is written.
     fn visit(name: &str, path: &mut Vec<String>, state: &mut HashMap<String, usize>, records: &Records) -> L<usize> {
         let too_deep = || err(msg::records_too_deep());
         match state.get(name) {
@@ -1727,7 +1734,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         state.insert(name.to_string(), 1);
         path.push(name.to_string());
         let mut height = 1;
-        for f in &records[name] {
+        let mut fields: Vec<&Field> = records[name].iter().collect();
+        fields.sort_by(|a, b| a.name.cmp(&b.name));
+        for f in fields {
             // A record directly containing itself could never be built; list<Self> is fine.
             if records.contains_key(&f.ty) {
                 height = height.max(1 + visit(&f.ty, path, state, records)?);
@@ -1741,7 +1750,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         Ok(height)
     }
     let mut state = HashMap::new();
-    for name in types.keys() {
+    let mut by_name: Vec<&String> = types.keys().collect();
+    by_name.sort();
+    for name in by_name {
         let r = visit(name, &mut Vec::new(), &mut state, &records);
         if pr.at(&format!("types.{name}"), "", r).is_none() {
             done!();

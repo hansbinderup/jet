@@ -927,9 +927,9 @@ _TOP_KEYS = ("jet", "description", "types", "inputs", "steps", "outputs")
 _SECTIONS = ("program", "types", "inputs", "steps", "outputs")
 
 
-def _location_key(p):
-    head = re.split(r"[.\[]", p["path"])[0]
-    return (_SECTIONS.index(head) if head in _SECTIONS else -1, p["path"], p.get("line", 0), p.get("column", 0))
+def _location_key(e):
+    head = re.split(r"[.\[]", e.path)[0]
+    return (_SECTIONS.index(head) if head in _SECTIONS else -1, e.path, e.line or 0, e.column or 0)
 
 
 def validate(source: Union[str, bytes, Mapping[str, Any]],
@@ -940,7 +940,7 @@ def validate(source: Union[str, bytes, Mapping[str, Any]],
     position; an empty list means the program loads. Never raises for problems in the program
     itself. `source` is a parsed program (dict) or a JSON string; `functions` as for Program.
     """
-    return sorted((_problem(e) for e in _load(source, functions)[1]), key=_location_key)
+    return [_problem(e) for e in _load(source, functions)[1]]
 
 
 def _problem(e):
@@ -965,7 +965,8 @@ def _reject_constant(name):
 
 
 def _load(source, functions):
-    """Load and check a program, collecting problems. Returns (program or None, problems)."""
+    """Load and check a program, collecting problems in _location_key order.
+    Returns (program or None, problems)."""
     problems = []
     p = source
     if isinstance(source, (str, bytes, bytearray)):
@@ -1003,12 +1004,12 @@ def _load(source, functions):
         return v is _FAILED_RESULT
 
     def done():
-        return None, problems
+        return None, sorted(problems, key=_location_key)
 
     def check_top():
         if not isinstance(p, dict):
             raise _load_error(_Msg.expected_object())
-        for k in p:
+        for k in sorted(p, key=str):
             if k not in _TOP_KEYS:
                 raise _load_error(_Msg.unknown_key(k), None, _suggest(k, _TOP_KEYS))
         if p.get("jet") != VERSION:
@@ -1066,7 +1067,8 @@ def _load(source, functions):
     state, heights = {}, {}
 
     def visit(name, path):
-        """Returns how deeply the record nests other records (1 for none)."""
+        """Returns how deeply the record nests other records (1 for none). Records and fields go in
+        name order, so which of several cycles is reported doesn't depend on how the JSON is written."""
         if state.get(name) == 2:
             return heights[name]
         if state.get(name) == 1:
@@ -1075,7 +1077,7 @@ def _load(source, functions):
             raise _load_error(_Msg.records_too_deep())
         state[name] = 1
         height = 1
-        for _, ft in records[name]:
+        for _, ft in sorted(records[name]):
             # A record directly containing itself could never be built; list<Self> is fine.
             if ft in records:
                 height = max(height, 1 + visit(ft, [*path, name]))
@@ -1085,7 +1087,7 @@ def _load(source, functions):
         heights[name] = height
         return height
 
-    for name in record_names:
+    for name in sorted(record_names):
         if failed(at(f"types.{name}", lambda name=name: visit(name, []))):
             return done()
 

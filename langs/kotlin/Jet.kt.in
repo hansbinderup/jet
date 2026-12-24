@@ -202,13 +202,13 @@ public class JetProgram private constructor(result: LoadResult) {
         @JvmStatic
         @JvmOverloads
         public fun validate(source: String, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
-            sorted(load(source, functions).problems)
+            load(source, functions).problems.map { it.toProblem() }
 
         /** [validate] for JSON that is already parsed into maps, lists and plain values. */
         @JvmStatic
         @JvmOverloads
         public fun validate(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
-            sorted(load(source, functions).problems)
+            load(source, functions).problems.map { it.toProblem() }
 
         private fun load(source: String, functions: Map<String, JetFunction>): LoadResult {
             val json = try {
@@ -233,13 +233,6 @@ public class JetProgram private constructor(result: LoadResult) {
             problem.locate("program", "")
             return LoadResult(null, listOf(problem))
         }
-
-        // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
-        private val sections = listOf("program", "types", "inputs", "steps", "outputs")
-
-        private fun sorted(problems: List<JetException>): List<JetProblem> = problems.map { it.toProblem() }.sortedWith(
-            compareBy<JetProblem> { sections.indexOf(it.path.split('.', '[')[0]) }
-                .thenBy { it.path }.thenBy { it.line ?: 0 }.thenBy { it.column ?: 0 })
     }
 }
 
@@ -1298,13 +1291,13 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
 
     fun load(source: Any?): LoadResult {
         val program = loadProgram(source)
-        return LoadResult(if (problems.isEmpty()) program else null, problems)
+        return LoadResult(if (problems.isEmpty()) program else null, problems.sortedWith(byLocation))
     }
 
     private fun loadProgram(source: Any?): Loaded? {
         val prog = obj(source, "program") ?: return null
         at("program") {
-            prog.keys.firstOrNull { it !in topKeys }?.let { throw JetException(Msg.unknown_key(it), hint = Lang.suggest(it, topKeys)) }
+            prog.keys.filter { it !in topKeys }.minOrNull()?.let { throw JetException(Msg.unknown_key(it), hint = Lang.suggest(it, topKeys)) }
             if (prog["jet"] != JetProgram.VERSION) throw JetException(Msg.wrong_version())
         } ?: return null
 
@@ -1346,7 +1339,8 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
         }
         if (problems.isNotEmpty()) return null
 
-        // How deeply each record nests other records (1 for none); 0 while it is being worked out.
+        // How deeply each record nests other records (1 for none); 0 while it is being worked out. Records and
+        // fields go in name order, so which of several cycles is reported doesn't depend on how the JSON is written.
         val heights = HashMap<String, Int>()
         fun tooDeep(): Nothing = throw JetException(Msg.records_too_deep())
         fun visit(name: String, path: List<String>): Int {
@@ -1357,12 +1351,12 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
             heights[name] = 0
             var height = 1
             // A record directly containing itself could never be built; list<Self> is fine.
-            for (f in records.getValue(name)) if (f.type in records) height = maxOf(height, 1 + visit(f.type, path + name))
+            for (f in records.getValue(name).sortedBy { it.name }) if (f.type in records) height = maxOf(height, 1 + visit(f.type, path + name))
             if (height > Lang.MAX_DEPTH) tooDeep()
             heights[name] = height
             return height
         }
-        for (name in records.keys) at("types.$name") { visit(name, emptyList()) } ?: return null
+        for (name in records.keys.sorted()) at("types.$name") { visit(name, emptyList()) } ?: return null
         return records
     }
 
@@ -1450,6 +1444,11 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
 
     companion object {
         private val topKeys = listOf("jet", "description", "types", "inputs", "steps", "outputs")
+
+        // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
+        private val sections = listOf("program", "types", "inputs", "steps", "outputs")
+        private val byLocation = compareBy<JetException> { sections.indexOf(it.path!!.split('.', '[')[0]) }
+            .thenBy { it.path }.thenBy { it.line ?: 0 }.thenBy { it.column ?: 0 }
 
         /** Parses a host function signature such as "string, string -> bool" into its parameters and result. */
         fun parseSignature(name: String, signature: String, records: Collection<String>): Pair<List<String>, String> {
