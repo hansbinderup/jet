@@ -80,54 +80,34 @@ private val microOps: Map<Op, MicroOp> = EnumMap<Op, MicroOp>(Op::class.java).ap
 }
 private const val MICRO_OPS_HASH = @@MICRO_OPS_HASH@@L
 
-private const val FORMAT = 1
+// The numbers in bytecode, from spec/bytecode.json.
+@@BYTECODE:header@@
 
-// Types: bool 1, int 2, double 3, string 4, records from 5 in declaration order, plus LIST_OF for each
-// list around it. NO_TYPE is a type variable, a lambda, or no default.
-private const val LIST_OF = 0x10000
-private const val NO_TYPE = -1
-private const val T_BOOL = 1
-private const val T_INT = 2
-private const val T_DOUBLE = 3
-private const val T_STRING = 4
-private const val FIRST_RECORD = 5
+// Types: these, the records from FIRST_RECORD in declaration order, and LIST1 more for each list around
+// one. NO_TYPE is a type variable, a lambda, or no default.
+@@BYTECODE:types@@
+@@BYTECODE:layout@@
+@@BYTECODE:no_type@@
 
-// Instructions: one byte, then operands.
+/** Instructions: one byte, then operands. */
 private object Ins {
-    const val RET = 0
-    const val TRUE = 1
-    const val FALSE = 2
-    const val CONST_I = 3
-    const val CONST_D = 4
-    const val LOAD = 5
-    const val STORE = 6
-    const val JUMP = 7
-    const val JUMP_IF_FALSE = 8
-    const val AND = 9
-    const val OR = 10
-    const val TO_DOUBLE = 11
-    const val CALL = 12
-    const val NOP = 13
-    const val FIELD = 14
-    const val FIELD_REF = 15
-    const val LIST = 16
-    const val ITER_BEGIN = 17
-    const val ITER_NEXT = 18
-    const val ITER_STEP = 19
-    const val ITER_END = 20
-    const val CONST_S = 21
-    const val HOST = 22
-    const val STORE_FREE = 23
-    const val STORE_MOVE = 24
+    @@BYTECODE:instructions@@
+
+    // Sort orders and STORE_MOVE kinds.
+    @@BYTECODE:orders@@
+    @@BYTECODE:moves@@
 }
 
-private val iterKinds = listOf(Op.map, Op.filter, Op.all, Op.any, Op.count, Op.sort_by)
+/** ITER_* kinds. */
+private val iterKinds = mapOf(
+    @@BYTECODE:loops@@
+)
 
-// The target's features, as the masks in microOps number them.
-private val features = listOf("doubles", "strings", "lists", "dates")
+// The target's features, as bits in the masks in microOps.
+@@BYTECODE:features@@
 
-private fun depth(t: Int): Int = t / LIST_OF
-private fun base(t: Int): Int = t % LIST_OF
+private fun depth(t: Int): Int = t / LIST1
+private fun base(t: Int): Int = t % LIST1
 private fun widens(from: Int, to: Int): Boolean = from != NO_TYPE && to != NO_TYPE && base(from) == T_INT && base(to) == T_DOUBLE
 
 /** Bytes, little-endian. */
@@ -189,7 +169,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
             t = Lang.element(t)
             lists++
         }
-        return lists * LIST_OF + when (t) {
+        return lists * LIST1 + when (t) {
             "?" -> 0
             "bool" -> T_BOOL
             "int" -> T_INT
@@ -206,22 +186,19 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
     private fun isRecord(t: Int): Boolean = depth(t) == 0 && t >= FIRST_RECORD
     private fun layoutOf(t: Int): Layout = layouts[base(t) - FIRST_RECORD]
 
-    private fun has(feature: String): Boolean = when (feature) {
-        "doubles" -> target.doubles
-        "strings" -> target.strings
-        "lists" -> target.lists
-        else -> target.dates
-    }
-
     /** Refuses the rule if the target leaves out a feature in the mask [needs]. */
     private fun need(needs: Int) {
-        features.forEachIndexed { k, f ->
-            if (needs and (1 shl k) != 0 && !has(f)) unsupported("the target has no $f (MICROJET_${f.map { it - 32 }.joinToString("")}), which this rule needs")
+        fun check(bit: Int, has: Boolean, name: String, flag: String) {
+            if (needs and bit != 0 && !has) unsupported("the target has no $name (MICROJET_$flag), which this rule needs")
         }
+        check(F_DOUBLES, target.doubles, "doubles", "DOUBLES")
+        check(F_STRINGS, target.strings, "strings", "STRINGS")
+        check(F_LISTS, target.lists, "lists", "LISTS")
+        check(F_DATES, target.dates, "dates", "DATES")
     }
 
     private fun needType(t: Int) =
-        need((if (base(t) == T_DOUBLE) 1 else 0) or (if (base(t) == T_STRING) 2 else 0) or (if (depth(t) > 0) 4 else 0))
+        need((if (base(t) == T_DOUBLE) F_DOUBLES else 0) or (if (base(t) == T_STRING) F_STRINGS else 0) or (if (depth(t) > 0) F_LISTS else 0))
 
     /** Parameter [i] of a signature such as "list<T>, int -> T"; NO_TYPE for a type variable or a lambda. */
     private fun paramType(signature: String, i: Int): Int {
@@ -339,7 +316,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
                 grow(1)
             }
             is ListNode -> {
-                val item = if (depth(t) > 0) t - LIST_OF else 0
+                val item = if (depth(t) > 0) t - LIST1 else 0
                 args(n.items) { item }
                 put16(Ins.LIST, n.items.size)
                 grow(1 - n.items.size)
@@ -400,8 +377,7 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
 
     /** A lambda call is a loop over the list (SPEC.md, Bytecode). */
     private fun loop(n: OpNode, lambda: LambdaNode) {
-        val kind = iterKinds.indexOf(n.op)
-        if (kind < 0) unsupported("micro-jet does not support '${n.op}'")
+        val kind = iterKinds[n.op] ?: unsupported("micro-jet does not support '${n.op}'")
         expr(n.args[0])
         put(Ins.ITER_BEGIN, kind)
         grow(2)
@@ -415,9 +391,9 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
         grow(-1)
         patch(toEnd)
         put(Ins.ITER_END, kind, when (base(body)) {
-            T_INT -> 1
-            T_STRING -> 2
-            else -> 0
+            T_INT -> Ins.ORDER_INT
+            T_STRING -> Ins.ORDER_STRING
+            else -> Ins.ORDER_DOUBLE
         })
         grow(-2)
     }
@@ -446,8 +422,8 @@ private class BytecodeWriter(private val program: Loaded, private val target: Je
         val scalar = depth(t) <= 1 && base(t) in T_BOOL..T_DOUBLE
         when {
             depth(t) == 0 && scalar -> put16(Ins.STORE_FREE, slot)
-            t == T_STRING -> put16(Ins.STORE_MOVE, slot, 0)
-            scalar -> put16(Ins.STORE_MOVE, slot, 1)
+            t == T_STRING -> put16(Ins.STORE_MOVE, slot, Ins.MOVE_STRING)
+            scalar -> put16(Ins.STORE_MOVE, slot, Ins.MOVE_LIST)
             else -> put16(Ins.STORE, slot)
         }
     }

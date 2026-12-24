@@ -76,24 +76,24 @@ struct Unsupported : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
-constexpr std::uint8_t FORMAT = 1;
-constexpr std::uint32_t LIST1 = 0x10000, NO_TYPE = 0xFFFFFFFFu, FIRST_RECORD = 5;
-constexpr std::uint32_t T_BOOL = 1, T_INT = 2, T_DOUBLE = 3, T_STRING = 4;
+// The numbers in bytecode, from spec/bytecode.json.
+@@BYTECODE:header@@
+// Types: these, the records from FIRST_RECORD, and LIST1 more for each list around one.
+@@BYTECODE:types@@
+@@BYTECODE:layout@@
+@@BYTECODE:no_type@@
 // Instructions: one byte, then operands.
-enum : std::uint8_t {
-    RET, TRUE_, FALSE_, CONST_I, CONST_D, LOAD, STORE, JUMP, JUMP_IF_FALSE, AND_, OR_, TO_DOUBLE, CALL, NOP, FIELD, FIELD_REF,
-    LIST, ITER_BEGIN, ITER_NEXT, ITER_STEP, ITER_END, CONST_S, HOST, STORE_FREE, STORE_MOVE
-};
-constexpr std::uint8_t ORDER_DOUBLE = 0, ORDER_INT = 1, ORDER_STRING = 2, MOVE_STRING = 0, MOVE_LIST = 1;
+@@BYTECODE:instructions@@
+// Sort orders and STORE_MOVE kinds.
+@@BYTECODE:orders@@
+@@BYTECODE:moves@@
+// The target's features, as bits in micro_ops' masks.
+@@BYTECODE:features@@
 
+/** The kind ITER_* instructions give a method with a lambda, or -1. */
 inline int iter_kind(Op op) {
     switch (op) {
-    case Op::map: return 0;
-    case Op::filter: return 1;
-    case Op::all: return 2;
-    case Op::any: return 3;
-    case Op::count: return 4;
-    case Op::sort_by: return 5;
+    @@BYTECODE:loops@@
     default: return -1;
     }
 }
@@ -124,15 +124,20 @@ inline bool widens(std::uint32_t from, std::uint32_t to) {
 /** The features a value of type `t` needs, as a mask. */
 inline int type_needs(std::uint32_t t) {
     if (t == NO_TYPE) return 0;
-    return (base(t) == T_DOUBLE ? 1 : 0) | (base(t) == T_STRING ? 2 : 0) | (depth(t) > 0 ? 4 : 0);
+    return (base(t) == T_DOUBLE ? F_DOUBLES : 0) | (base(t) == T_STRING ? F_STRINGS : 0) | (depth(t) > 0 ? F_LISTS : 0);
 }
 
 /** Throws naming the first feature in `needs` the target leaves out. */
 inline void need(int have, int needs) {
-    static const char* const names[][2] = {{"doubles", "DOUBLES"}, {"strings", "STRINGS"}, {"lists", "LISTS"}, {"dates", "DATES"}};
-    for (int k = 0; k < 4; ++k)
-        if (needs & ~have & (1 << k))
-            throw Unsupported(std::string("the target has no ") + names[k][0] + " (MICROJET_" + names[k][1] + "), which this rule needs");
+    static const std::pair<const char*, int> features[] = {
+        @@BYTECODE:features.table@@
+    };
+    for (const auto& [name, bit] : features) {
+        if (!(needs & ~have & bit)) continue;
+        std::string flag = name;
+        for (char& c : flag) c = static_cast<char>(c - 'a' + 'A');
+        throw Unsupported(std::string("the target has no ") + name + " (MICROJET_" + flag + "), which this rule needs");
+    }
 }
 
 struct Rec {
@@ -242,7 +247,7 @@ public:
     }
     /** Converts the value `offset` places below the top of the stack from `from` to `to`. */
     void widen(std::uint32_t from, std::uint32_t to, std::size_t offset) {
-        if (widens(from, to)) put({TO_DOUBLE, offset, offset >> 8, depth(from)});
+        if (widens(from, to)) put({I_TO_DOUBLE, offset, offset >> 8, depth(from)});
     }
 
     /** A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it. */
@@ -250,7 +255,7 @@ public:
         const std::size_t blob = (code.size() + 5 + 7) & ~static_cast<std::size_t>(7);
         const std::size_t next = blob + 8 + s.size() + 1;
         if (next > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
-        put({CONST_S, blob, blob >> 8, next, next >> 8});
+        put({I_CONST_S, blob, blob >> 8, next, next >> 8});
         code.resize(blob, 0);
         le64(s.size());
         raw(s.data(), s.size());
@@ -263,15 +268,15 @@ public:
         need(have_, type_needs(t));
         switch (n.k) {
         case Node::Lit:
-            if (n.t == "bool") put({n.lit.as_bool() ? TRUE_ : FALSE_});
+            if (n.t == "bool") put({n.lit.as_bool() ? I_TRUE : I_FALSE});
             else if (n.t == "int") {
-                put({CONST_I});
+                put({I_CONST_I});
                 le64(static_cast<std::uint64_t>(n.lit.as_int()));
             } else if (n.t == "double") {
                 const double d = n.lit.as_double();
                 std::uint64_t bits;
                 std::memcpy(&bits, &d, 8);
-                put({CONST_D});
+                put({I_CONST_D});
                 le64(bits);
             } else if (n.t == "string") string(n.lit.as_string());
             else throw Unsupported("micro-jet does not support this literal");
@@ -282,17 +287,17 @@ public:
             std::vector<std::uint32_t> ts;
             for (const auto& x : n.args) ts.push_back(expr(x));
             for (std::size_t j = 0; j < ts.size(); ++j) widen(ts[j], el, ts.size() - 1 - j);
-            u16(LIST, ts.size());
+            u16(I_LIST, ts.size());
             grow(1 - static_cast<long>(ts.size()));
             break;
         }
         case Node::Global:
-            u16(LOAD, slot_map_[n.index]);
+            u16(I_LOAD, slot_map_[n.index]);
             grow(1);
             break;
         case Node::Local:
             lambdas = std::max(lambdas, n.index + 1);
-            u16(LOAD, first_lambda_ + n.index);
+            u16(I_LOAD, first_lambda_ + n.index);
             grow(1);
             break;
         case Node::Field: {
@@ -302,26 +307,26 @@ public:
             const std::string& name = records_.at(obj.t)[n.index].name;
             std::size_t i = 0;
             while (rec.fields[i].first != name) ++i;
-            u16(types_.is_record(rec.fields[i].second) ? FIELD_REF : FIELD, rec.offsets[i]);
+            u16(types_.is_record(rec.fields[i].second) ? I_FIELD_REF : I_FIELD, rec.offsets[i]);
             break;
         }
         case Node::Cond: {
             expr(n.args[0]);
             const std::size_t jf = code.size();
-            u16(JUMP_IF_FALSE, 0);
+            u16(I_JUMP_IF_FALSE, 0);
             grow(-1);
             const std::size_t h = height;
             const std::uint32_t xt = expr(n.args[1]);
             // room to convert the then-branch, if the else-branch says so
             const std::size_t reserve = code.size();
-            put({NOP, NOP, NOP, NOP});
+            put({I_NOP, I_NOP, I_NOP, I_NOP});
             const std::size_t j = code.size();
-            u16(JUMP, 0);
+            u16(I_JUMP, 0);
             patch(jf + 1, code.size());
             height = h;
             const std::uint32_t yt = expr(n.args[2]);
             if (widens(xt, t)) {
-                code[reserve] = TO_DOUBLE;
+                code[reserve] = I_TO_DOUBLE;
                 code[reserve + 1] = 0;
                 code[reserve + 2] = 0;
                 code[reserve + 3] = static_cast<std::uint8_t>(depth(xt));
@@ -352,7 +357,7 @@ private:
             // && and ||: skip the right side when the left decides
             expr(args[0]);
             const std::size_t at = code.size();
-            u16(op == Op::logical_and ? AND_ : OR_, 0);
+            u16(op == Op::logical_and ? I_AND : I_OR, 0);
             grow(-1);
             expr(args[1]);
             patch(at + 1, code.size());
@@ -369,18 +374,18 @@ private:
             if (kind < 0) throw Unsupported("micro-jet does not support '" + op_name(op) + "'");
             const auto it_ = static_cast<std::size_t>(kind);
             expr(args[0]);
-            put({ITER_BEGIN, it_});
+            put({I_ITER_BEGIN, it_});
             grow(2);
             lambdas = std::max(lambdas, lambda.index + 1);
             const std::size_t top = code.size();
-            u16(ITER_NEXT, first_lambda_ + lambda.index);
+            u16(I_ITER_NEXT, first_lambda_ + lambda.index);
             put({0, 0});
             const std::uint32_t bt = expr(lambda.args[0]);
-            put({ITER_STEP, it_, top, top >> 8});
+            put({I_ITER_STEP, it_, top, top >> 8});
             grow(-1);
             patch(top + 3, code.size());
             const std::size_t order = base(bt) == T_INT ? ORDER_INT : base(bt) == T_STRING ? ORDER_STRING : ORDER_DOUBLE;
-            put({ITER_END, it_, order});
+            put({I_ITER_END, it_, order});
             grow(-2);
             return;
         }
@@ -388,7 +393,7 @@ private:
         for (const auto& a : args) ts.push_back(expr(a));
         for (std::size_t k = 0; k < ts.size(); ++k)
             widen(ts[k], micro.joins ? t : param_type(types_, micro.sig, k), ts.size() - 1 - k);
-        put({CALL, micro.id, micro.id >> 8, ts.size()});
+        put({I_CALL, micro.id, micro.id >> 8, ts.size()});
         grow(1 - static_cast<long>(ts.size()));
     }
 
@@ -408,7 +413,7 @@ private:
         std::vector<std::uint32_t> ts;
         for (const auto& a : n.args) ts.push_back(expr(a));
         for (std::size_t k = 0; k < ts.size(); ++k) widen(ts[k], used[index].params[k], ts.size() - 1 - k);
-        put({HOST, index, index >> 8, ts.size()});
+        put({I_HOST, index, index >> 8, ts.size()});
         grow(1 - static_cast<long>(ts.size()));
     }
 };
@@ -435,7 +440,7 @@ struct BytecodeAccess {
             types.recs.push_back(std::move(r));
         }
         layout(types);
-        const int have = (target.doubles ? 1 : 0) | (target.strings ? 2 : 0) | (target.lists ? 4 : 0) | (target.dates ? 8 : 0);
+        const int have = (target.doubles ? F_DOUBLES : 0) | (target.strings ? F_STRINGS : 0) | (target.lists ? F_LISTS : 0) | (target.dates ? F_DATES : 0);
         for (const auto& r : types.recs)
             for (const auto& f : r.fields) need(have, type_needs(f.second));
 
@@ -475,8 +480,8 @@ struct BytecodeAccess {
                 default_pc = static_cast<std::uint32_t>(g.code.size());
                 g.height = 0;
                 g.widen(g.expr(*inp.fallback), t, 0);
-                g.u16(STORE, d);
-                g.put({RET});
+                g.u16(I_STORE, d);
+                g.put({I_RET});
             }
             inputs.push_back(In{inp.name, t, d, default_pc});
         }
@@ -491,15 +496,15 @@ struct BytecodeAccess {
             const std::uint32_t kind = depth(t) == 1 ? base(t - LIST1) : base(t);
             const bool scalar = kind >= T_BOOL && kind <= T_DOUBLE && depth(t) <= 1;
             const std::size_t slot = n_inputs + j;
-            if (depth(t) == 0 && scalar) g.u16(STORE_FREE, slot);
+            if (depth(t) == 0 && scalar) g.u16(I_STORE_FREE, slot);
             else if ((depth(t) == 0 && kind == T_STRING) || (depth(t) == 1 && scalar)) {
-                g.u16(STORE_MOVE, slot);
+                g.u16(I_STORE_MOVE, slot);
                 g.put({depth(t) > 0 ? MOVE_LIST : MOVE_STRING});
-            } else g.u16(STORE, slot);
+            } else g.u16(I_STORE, slot);
             g.height = 0;
             step_types.push_back(t);
         }
-        g.put({RET});
+        g.put({I_RET});
         if (g.code.size() > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
         const std::size_t n_slots = n_inputs + n_steps + g.lambdas;
         if (n_slots > 0xFFFF || g.max_height > 0xFFFF || types.recs.size() > 0xFFFF || n_inputs > 0xFFFF || program.outputs_.size() > 0xFFFF)

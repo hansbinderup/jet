@@ -57,7 +57,7 @@ impl Target {
     pub const MINIMAL: Target = Target { doubles: false, strings: false, lists: false, dates: false, host_functions: false };
 
     fn mask(&self) -> u8 {
-        self.doubles as u8 | (self.strings as u8) << 1 | (self.lists as u8) << 2 | (self.dates as u8) << 3
+        bc::mask(self.doubles, self.strings, self.lists, self.dates)
     }
 }
 
@@ -87,72 +87,43 @@ pub fn to_bytecode_with(source: &str, options: &BytecodeOptions) -> Result<Vec<u
 mod bc {
     use super::*;
 
-    pub const FORMAT: u8 = 1;
-    const LIST1: u32 = 0x10000;
-    const NO_TYPE: u32 = 0xFFFF_FFFF;
-    const FIRST_RECORD: u32 = 5;
-    const T_BOOL: u32 = 1;
-    const T_INT: u32 = 2;
-    const T_DOUBLE: u32 = 3;
-    const T_STRING: u32 = 4;
-
-    // Instructions (SPEC.md, Bytecode): one byte, then operands.
-    const I_RET: u8 = 0;
-    const I_TRUE: u8 = 1;
-    const I_FALSE: u8 = 2;
-    const I_CONST_I: u8 = 3;
-    const I_CONST_D: u8 = 4;
-    const I_LOAD: u8 = 5;
-    const I_STORE: u8 = 6;
-    const I_JUMP: u8 = 7;
-    const I_JUMP_IF_FALSE: u8 = 8;
-    const I_AND: u8 = 9;
-    const I_OR: u8 = 10;
-    const I_TO_DOUBLE: u8 = 11;
-    const I_CALL: u8 = 12;
-    const I_NOP: u8 = 13;
-    const I_FIELD: u8 = 14;
-    const I_FIELD_REF: u8 = 15;
-    const I_LIST: u8 = 16;
-    const I_ITER_BEGIN: u8 = 17;
-    const I_ITER_NEXT: u8 = 18;
-    const I_ITER_STEP: u8 = 19;
-    const I_ITER_END: u8 = 20;
-    const I_CONST_S: u8 = 21;
-    const I_HOST: u8 = 22;
-    const I_STORE_FREE: u8 = 23;
-    const I_STORE_MOVE: u8 = 24;
-
-    // ITER_* kinds, sort orders and STORE_MOVE kinds.
-    const IT_MAP: u8 = 0;
-    const IT_FILTER: u8 = 1;
-    const IT_ALL: u8 = 2;
-    const IT_ANY: u8 = 3;
-    const IT_COUNT: u8 = 4;
-    const IT_SORT_BY: u8 = 5;
-    const ORDER_DOUBLE: u8 = 0;
-    const ORDER_INT: u8 = 1;
-    const ORDER_STRING: u8 = 2;
-    const MOVE_STRING: u8 = 0;
-    const MOVE_LIST: u8 = 1;
+    // The numbers in bytecode, from spec/bytecode.json.
+    @@BYTECODE:header@@
+    // Types: these, the records from FIRST_RECORD, and LIST1 more for each list around one.
+    @@BYTECODE:types@@
+    @@BYTECODE:layout@@
+    @@BYTECODE:no_type@@
+    // Instructions: one byte, then operands.
+    @@BYTECODE:instructions@@
+    // Sort orders and STORE_MOVE kinds.
+    @@BYTECODE:orders@@
+    @@BYTECODE:moves@@
+    // Target's features, as bits in MICRO_OPS' masks.
+    @@BYTECODE:features@@
 
     type B<T> = Result<T, String>;
 
-    // Target's feature bits, as MICRO_OPS gives them.
-    const FEATURES: [(&str, &str); 4] = [("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES")];
+    const FEATURES: &[(&str, u8)] = &[
+        @@BYTECODE:features.table@@
+    ];
+
+    /// Features as a mask.
+    pub fn mask(doubles: bool, strings: bool, lists: bool, dates: bool) -> u8 {
+        (doubles as u8 * F_DOUBLES) | (strings as u8 * F_STRINGS) | (lists as u8 * F_LISTS) | (dates as u8 * F_DATES)
+    }
 
     /// The features a value of type `t` needs.
     fn type_needs(t: u32) -> u8 {
         if t == NO_TYPE {
             return 0;
         }
-        (base(t) == T_DOUBLE) as u8 | ((base(t) == T_STRING) as u8) << 1 | ((depth(t) > 0) as u8) << 2
+        mask(base(t) == T_DOUBLE, base(t) == T_STRING, depth(t) > 0, false)
     }
 
     /// Err naming the first feature in `needs` the target leaves out.
     fn need(have: u8, needs: u8) -> B<()> {
-        match FEATURES.iter().enumerate().find(|(k, _)| needs & !have & (1 << k) != 0) {
-            Some((_, (name, flag))) => Err(format!("the target has no {name} (MICROJET_{flag}), which this rule needs")),
+        match FEATURES.iter().find(|(_, bit)| needs & !have & bit != 0) {
+            Some((name, _)) => Err(format!("the target has no {name} (MICROJET_{}), which this rule needs", name.to_uppercase())),
             None => Ok(()),
         }
     }
@@ -483,12 +454,7 @@ mod bc {
             if let Some(N::Lambda(slot, body)) = args.get(1).map(|a| &a.k) {
                 // A lambda call is a loop over the list (SPEC.md, Bytecode).
                 let it = match op {
-                    Op::map => IT_MAP,
-                    Op::filter => IT_FILTER,
-                    Op::all => IT_ALL,
-                    Op::any => IT_ANY,
-                    Op::count => IT_COUNT,
-                    Op::sort_by => IT_SORT_BY,
+                    @@BYTECODE:loops@@
                     _ => return Err(format!("micro-jet does not support '{op:?}'")),
                 };
                 self.expr(&args[0])?;

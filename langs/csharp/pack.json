@@ -7,6 +7,18 @@
   "comment": "//",
   "line_directive": "#line {line} \"../../{file}\"",
   "formats": {
+    "bytecode": {
+      "header": "const byte {Camel} = {value};",
+      "types": "const uint T{Camel} = {value};",
+      "layout": "const uint {Camel} = {value};",
+      "no_type": "const uint {Camel} = {value};",
+      "instructions": "const byte {ID} = {value};",
+      "loops": "[Op.{id}] = {value},",
+      "orders": "const byte Order{Camel} = {value};",
+      "moves": "const byte Move{Camel} = {value};",
+      "features": "const int F{Camel} = {value};",
+      "features.table": "(\"{id}\", F{Camel}),"
+    },
     "binary": "            ({token}, {prec}, {nonassoc}),",
     "unary": "{token}",
     "method": "{name}",

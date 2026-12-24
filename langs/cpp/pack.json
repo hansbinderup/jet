@@ -10,6 +10,18 @@
     "?": "\\?"
   },
   "formats": {
+    "bytecode": {
+      "header": "constexpr std::uint8_t {ID} = {value};",
+      "types": "constexpr std::uint32_t T_{ID} = {value};",
+      "layout": "constexpr std::uint32_t {ID} = {value};",
+      "no_type": "constexpr std::uint32_t {ID} = {value};",
+      "instructions": "constexpr std::uint8_t I_{ID} = {value};",
+      "loops": "case Op::{id}: return {value};",
+      "orders": "constexpr std::uint8_t ORDER_{ID} = {value};",
+      "moves": "constexpr std::uint8_t MOVE_{ID} = {value};",
+      "features": "constexpr int F_{ID} = {value};",
+      "features.table": "{{\"{id}\", F_{ID}}},"
+    },
     "binary": "        {{{token}, {{{prec}, {nonassoc}}}}},",
     "unary": "{token}",
     "method": "{name}",

@@ -6,6 +6,18 @@
   "extra_outputs": { "js/bytecode.js": "bytecode.js.in" },
   "comment": "//",
   "formats": {
+    "bytecode": {
+      "header": "{ID}: {value},",
+      "types": "T_{ID}: {value},",
+      "layout": "{ID}: {value},",
+      "no_type": "{ID}: {value},",
+      "instructions": "{ID}: {value},",
+      "loops": "[Op.{id}, {value}],",
+      "orders": "ORDER_{ID}: {value},",
+      "moves": "MOVE_{ID}: {value},",
+      "features": "F_{ID}: {value},",
+      "features.table": "[\"{id}\", BC.F_{ID}],"
+    },
     "binary": "  [{token}, {prec}, {nonassoc}],",
     "unary": "{token}",
     "method": "{name}",

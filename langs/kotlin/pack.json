@@ -7,6 +7,17 @@
   "comment": "//",
   "string_escapes": { "$": "\\$" },
   "formats": {
+    "bytecode": {
+      "header": "private const val {ID} = {value}",
+      "types": "private const val T_{ID} = {value}",
+      "layout": "private const val {ID} = {value}",
+      "no_type": "private const val {ID} = {value}.toInt()",
+      "instructions": "const val {ID} = {value}",
+      "loops": "Op.{id} to {value},",
+      "orders": "const val ORDER_{ID} = {value}",
+      "moves": "const val MOVE_{ID} = {value}",
+      "features": "private const val F_{ID} = {value}"
+    },
     "binary": "        {token} to BinaryOp({prec}, {nonassoc}),",
     "unary": "{token}",
     "method": "{name}",

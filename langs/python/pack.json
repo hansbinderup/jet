@@ -7,6 +7,18 @@
   "comment": "#",
   "bools": ["True", "False"],
   "formats": {
+    "bytecode": {
+      "header": "_{ID} = {value}",
+      "types": "_T_{ID} = {value}",
+      "layout": "_{ID} = {value}",
+      "no_type": "_{ID} = {value}",
+      "instructions": "_{ID} = {value}",
+      "loops": "Op.{id}: {value},",
+      "orders": "_ORDER_{ID} = {value}",
+      "moves": "_MOVE_{ID} = {value}",
+      "features": "_F_{ID} = {value}",
+      "features.table": "(\"{id}\", _F_{ID}),"
+    },
     "binary": "    ({token}, {prec}, {nonassoc}),",
     "unary": "{token}",
     "method": "{name}",

@@ -42,6 +42,50 @@ class Row:
 
 
 
+SPEC_ROW = re.compile(r"^\| (\d+) \| `([A-Z_]+)` \|.*\|", re.M)
+
+
+def load_bytecode() -> dict:
+    """spec/bytecode.json, checked: no number twice in a group, and SPEC.md lists the same instructions."""
+    spec = json.loads((ROOT / "spec/bytecode.json").read_text(encoding="utf-8"))
+    for group, members in spec.items():
+        if group.startswith("$"):
+            continue
+        numbers = [m["bit"] if isinstance(m, dict) else m for m in members.values()]
+        if len(set(numbers)) != len(numbers):
+            raise GenError(f"spec/bytecode.json: a number is used twice in '{group}'")
+    documented = {name.lower(): int(n) for n, name in SPEC_ROW.findall((ROOT / "SPEC.md").read_text(encoding="utf-8"))}
+    if documented != spec["instructions"]:
+        differ = sorted(set(documented.items()) ^ set(spec["instructions"].items()))
+        raise GenError(f"spec/bytecode.json and the instruction table in SPEC.md differ: {differ}")
+    return spec
+
+
+def camel(name: str) -> str:
+    head, *rest = name.split("_")
+    return head + "".join(w.capitalize() for w in rest)
+
+
+def bytecode_slot(bytecode: dict, fmt: dict, arg: str) -> str:
+    """@@BYTECODE:group@@: a line per member of a group in spec/bytecode.json, as the pack's
+    "bytecode" formats write it. A pack can write a group in more than one way: "group.variant"."""
+    group = arg.split(".")[0]
+    if group.startswith("$") or group not in bytecode:
+        raise GenError(f"@@BYTECODE:{arg}@@: spec/bytecode.json has no '{group}'")
+    if arg not in fmt.get("bytecode", {}):
+        raise GenError(f"@@BYTECODE:{arg}@@: the pack has no \"bytecode\" format for '{arg}'")
+    return "\n".join(fill(fmt["bytecode"][arg], id=k, ID=k.upper(), camel=camel(k), Camel=camel("_" + k),
+                          value=v["bit"] if isinstance(v, dict) else v)
+                     for k, v in bytecode[group].items())
+
+
+def needs_feature(op: dict, feature: dict) -> bool:
+    """An overload needs a micro-jet feature when its signature mentions one of the feature's
+    types, or when the feature lists it by id."""
+    words = set(re.findall(r"[a-z]+", op["sig"]))
+    return bool(words & set(feature.get("types", []))) or op["id"] in feature.get("ops", [])
+
+
 def fnv1a32(text: str) -> int:
     h = 0x811C9DC5
     for b in text.encode("utf-8"):
@@ -219,23 +263,25 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
 
     op_enum = fmt.get("op_enum_sep", "\n").join(fill(fmt["op_enum"], id=r.op["id"], index=r.index) for r in all_rows)
 
-    # Optional features (micro-jet's compile-time flags): an overload needs a feature when its
-    # signature mentions one of the feature's types, or when the feature lists it by id.
-    features = pack.get("features", [])
-    for f in features:
+    # Optional features (micro-jet's compile-time flags): in its own pack, an overload that
+    # needs one is only compiled when the feature's macro ("feature_macro") is on.
+    bytecode = load_bytecode()
+    features = bytecode["features"] if "feature_macro" in fmt else {}
+    for name, f in bytecode["features"].items():
         for i in f.get("ops", []):
             if i not in {r.op["id"] for r in all_rows}:
-                raise GenError(f"langs/{lang}/pack.json: feature {f['macro']} lists '{i}', which is not a supported overload")
+                raise GenError(f"spec/bytecode.json: feature '{name}' lists '{i}', which is not a supported overload")
 
-    def op_features(r: Row) -> list[dict]:
-        words = set(re.findall(r"[a-z]+", r.op["sig"]))
-        return [f for f in features if words & set(f.get("sig", [])) or r.op["id"] in f.get("ops", [])]
+    def op_features(r: Row) -> list[str]:
+        return [name for name, f in features.items() if needs_feature(r.op, f)]
+
+    def feature_cond(r: Row) -> str:
+        return " && ".join(fill(fmt["feature_macro"], ID=name.upper()) for name in op_features(r))
 
     def guarded(text: str, r: Row) -> str:
-        needs = op_features(r)
-        if not needs:
+        if not op_features(r):
             return text
-        return "\n".join([fill(fmt["feature_if"], cond=" && ".join(f["macro"] for f in needs)), text, fmt["feature_endif"]])
+        return "\n".join([fill(fmt["feature_if"], cond=feature_cond(r)), text, fmt["feature_endif"]])
 
     resolve_rows = fmt.get("resolve_sep", "\n").join(
         guarded(fill(fmt["resolve"], key=string_literal(e.key), op=op_ref(all_rows[e.op]),
@@ -282,13 +328,9 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         full = rows(spec)
         keep = [r for r in full if r.op["id"] in set(micro["ops"])]
         joins = {full[e.op].op["id"] for e in resolve.build(full) if e.rule == "join$0$1"}
-        # The micro-jet features an overload needs, as a mask: bit k is langs/c-micro/pack.json's
-        # k-th feature (doubles 1, strings 2, lists 4, dates 8).
-        micro_features = json.loads((ROOT / "langs/c-micro/pack.json").read_text(encoding="utf-8"))["features"]
 
         def micro_mask(r: Row) -> int:
-            words = set(re.findall(r"[a-z]+", r.op["sig"]))
-            return sum(1 << k for k, f in enumerate(micro_features) if words & set(f.get("sig", [])) or r.op["id"] in f.get("ops", []))
+            return sum(f["bit"] for f in bytecode["features"].values() if needs_feature(r.op, f))
 
         micro_ops = fmt.get("micro_op_sep", "\n").join(
             fill(fmt["micro_op"], id=r.op["id"], micro=i, sig=string_literal(r.op["sig"]), join=r.op["id"] in joins, features=micro_mask(r))
@@ -309,7 +351,7 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "RESOLVE": resolve_rows,
         "RESOLVE_COUNT": str(len(table)),
         "OPS": splice(ops_text, f"langs/{lang}/{ops_file}", directive, {
-            r.op["id"]: (fill(fmt["feature_if"], cond=" && ".join(f["macro"] for f in op_features(r))), fmt["feature_endif"])
+            r.op["id"]: (fill(fmt["feature_if"], cond=feature_cond(r)), fmt["feature_endif"])
             for r in all_rows if op_features(r)}),
         "OP_ENUM": op_enum,
         "OP_NAMES": ", ".join(r.op["id"] for r in all_rows),
@@ -322,11 +364,11 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
                                                      for r in all_rows) if "op_sig" in fmt else "",
         # Each overload's parameter and result types, packed for micro-jet's bytecode verifier.
         "OP_TYPES": fmt.get("op_type_sep", ",\n").join(
-            fill(fmt["op_type"], id=r.op["id"], **op_type_codes(r.op["sig"]))
+            fill(fmt["op_type"], id=r.op["id"], **op_type_codes(r.op["sig"], bytecode["types"]))
             for r in all_rows) if "op_type" in fmt else "",
         "EVAL_CASES": "\n".join(cases),
         "OP_FEATURES": fmt.get("op_feature_sep", ",\n").join(
-            fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(f["bit"] for f in op_features(r)) or "0")
+            fill(fmt["op_feature"], id=r.op["id"], mask=" | ".join(fill(fmt["feature_bit"], ID=f.upper()) for f in op_features(r)) or "0")
             for r in all_rows) if "op_feature" in fmt else "",
     }
     template = (pack_dir / pack["template"]).read_text(encoding="utf-8")
@@ -334,38 +376,46 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     template_name = f"langs/{lang}/{pack['template']}"
 
     def slot(m: re.Match) -> str:
-        name, include = m.group(1), m.group(2)
+        name, arg = m.group(1), m.group(2)
         if name == "INCLUDE":
-            return splice((pack_dir / include).read_text(encoding="utf-8"), f"langs/{lang}/{include}", directive)
+            return "\n".join(expand(splice((pack_dir / arg).read_text(encoding="utf-8"), f"langs/{lang}/{arg}", directive)))
+        if name == "BYTECODE":
+            return bytecode_slot(bytecode, fmt, arg or "")
         if name not in slots:
             raise GenError(f"{template_name}: unknown slot @@{name}@@")
         return slots[name]
 
-    out: list[str] = []
-    for n, line in enumerate(template.split("\n")):
-        replaced = re.sub(r"@@([A-Z_]+)(?::([\w.\-/]+))?@@", slot, line)
-        indent = line[:len(line) - len(line.lstrip())]
-        if indent and line.lstrip().startswith("@@"):
-            # A slot that starts an indented line is a block: indent every line of it
-            # (Python needs this; spliced files are written unindented).
-            replaced = "\n".join(indent + x if x.strip() and i else x
-                                  for i, x in enumerate(replaced.split("\n")))
-        out.append(replaced)
-        # With line directives on (development builds), compiler errors point at the
-        # template or the pack file you edit instead of the generated output.
-        if directive and replaced != line and "\n" in replaced:
-            out.append(fill(directive, line=n + 2, file=template_name))
+    def expand(text: str, resume: str | None = None) -> list[str]:
+        """Fill the slots in a template or an included file. resume is the line directive to put
+        after a slot of several lines, so that compiler errors point at the template again."""
+        out: list[str] = []
+        for n, line in enumerate(text.split("\n")):
+            replaced = re.sub(r"@@([A-Z_]+)(?::([\w.\-/]+))?@@", slot, line)
+            indent = line[:len(line) - len(line.lstrip())]
+            if indent and line.lstrip().startswith("@@"):
+                # A slot that starts an indented line is a block: indent every line of it
+                # (Python needs this; spliced files are written unindented).
+                replaced = "\n".join(indent + x if x.strip() and i else x
+                                      for i, x in enumerate(replaced.split("\n")))
+            out.append(replaced)
+            # With line directives on (development builds), compiler errors point at the
+            # template or the pack file you edit instead of the generated output.
+            if resume and replaced != line and "\n" in replaced:
+                out.append(fill(resume, line=n + 2, file=template_name))
+        return out
+
+    out = expand(template, directive)
     if directive:
         out.insert(1, fill(directive, line=2, file=template_name))
     return "\n".join(out)
 
 
-def op_type_codes(sig: str) -> dict:
+def op_type_codes(sig: str, types: dict) -> dict:
     """A signature such as "list<T>, int -> T" packed one byte per type, for micro-jet's bytecode
     verifier: the base in the low 3 bits (bool 1, int 2, double 3, string 4, the type variable
     T 5) and the list depth above them (times 8); 0 for no parameter. An overload that takes a
     lambda is only ever compiled to a loop, never called: all zero."""
-    bases = {"bool": 1, "int": 2, "double": 3, "string": 4, "T": 5}
+    bases = {**types, "T": len(types) + 1}
 
     def code(t: str) -> int:
         t = t.strip()

@@ -129,7 +129,12 @@ typedef enum microjet_status {
     MICROJET_ERR_INDEX          /* no input or output with that index */
 } microjet_status;
 
-typedef enum microjet_type { MICROJET_TYPE_NONE = 0, MICROJET_TYPE_BOOL, MICROJET_TYPE_INT, MICROJET_TYPE_DOUBLE, MICROJET_TYPE_STRING, MICROJET_TYPE_RECORD, MICROJET_TYPE_LIST } microjet_type;
+typedef enum microjet_type {
+    MICROJET_TYPE_NONE = 0,
+    @@BYTECODE:types@@
+    MICROJET_TYPE_RECORD,
+    MICROJET_TYPE_LIST
+} microjet_type;
 
 /**
  * Why a rule failed to load, in the same terms as validate() in the other runtimes: `code`
@@ -283,7 +288,7 @@ void microjet_program_free(microjet_program* program);
  * firmware, or build with MICROJET_VERIFY, which checks the types, jumps and loops too, so that
  * any bytes that load are safe to evaluate.
  */
-#define MICROJET_BYTECODE_FORMAT 1
+@@BYTECODE:header@@
 
 /** FNV-1a 64 of the rule's JSON text, as compiled bytecode records it. */
 uint64_t microjet_source_hash(const char* json, size_t json_len);
@@ -462,6 +467,12 @@ size_t microjet_problem_format(const microjet_problem* problem, char* buf, size_
 #include <string.h>
 
 @@INCLUDE:support.h@@
+
+/* How a list is sorted: sort, and sort_by's ITER_END. */
+enum {
+    @@BYTECODE:orders@@
+};
+
 @@OPS@@
 
 #define MICROJET__MAX_DEPTH @@MAX_DEPTH@@
@@ -497,10 +508,7 @@ static const char* const microjet__op_sigs[] = {
 #endif
 
 /* The optional features each overload needs (see MICROJET_DOUBLES and the others). */
-#define MICROJET__F_DOUBLES 1
-#define MICROJET__F_STRINGS 2
-#define MICROJET__F_LISTS 4
-#define MICROJET__F_DATES 8
+@@BYTECODE:features@@
 #define MICROJET__FEATURES                                                                      \
     ((MICROJET_DOUBLES ? MICROJET__F_DOUBLES : 0) | (MICROJET_STRINGS ? MICROJET__F_STRINGS : 0) | \
      (MICROJET_LISTS ? MICROJET__F_LISTS : 0) | (MICROJET_DATES ? MICROJET__F_DATES : 0))
@@ -582,8 +590,7 @@ typedef struct microjet__type {
 
 /* A type id: the low 16 bits pick an entry of the table, the bits above count the list<...>
  * around it, so list<list<int>> is MICROJET_TYPE_INT + 2 * MICROJET__LIST1. */
-#define MICROJET__LIST1 0x10000
-#define MICROJET__FIRST_RECORD 5
+@@BYTECODE:layout@@
 #define MICROJET__BASE(t) ((t) & 0xFFFF)
 #define MICROJET__DEPTH(t) ((t) >> 16)
 #define MICROJET__NO_TYPE (-1)
@@ -1013,14 +1020,12 @@ typedef struct microjet__prog {
     uint32_t code_len;
 } microjet__prog;
 
-/* Instructions: one byte, then operands. Jumps are absolute 16-bit code offsets. */
+/* Instructions (SPEC.md, Bytecode): one byte, then operands. Jumps are absolute 16-bit code offsets. */
 enum microjet__ins {
-    MICROJET__I_RET, MICROJET__I_TRUE, MICROJET__I_FALSE, MICROJET__I_CONST_I, MICROJET__I_CONST_D, MICROJET__I_LOAD, MICROJET__I_STORE,
-    MICROJET__I_JUMP, MICROJET__I_JUMP_IF_FALSE, MICROJET__I_AND, MICROJET__I_OR, MICROJET__I_TO_DOUBLE, MICROJET__I_CALL, MICROJET__I_NOP,
-    MICROJET__I_FIELD,     /* record on the stack -> the value of one of its fields */
-    MICROJET__I_FIELD_REF, /* record on the stack -> a record inside it */
-    MICROJET__I_LIST,      /* the top n values -> a list of them */
-    /* A lambda call such as xs.map(x => x * 2) is a loop:
+    /* FIELD_REF is FIELD for a record inside a record. CONST_S carries a string literal, 8-byte aligned.
+     * STORE_FREE and STORE_MOVE also give back what a step took from the arena (all but its value).
+     *
+     * A lambda call such as xs.map(x => x * 2) is a loop:
      *     ITER_BEGIN kind          xs -> xs, i, acc
      *   loop:
      *     ITER_NEXT slot, end      the lambda's parameter = xs[i], or jump to end
@@ -1028,16 +1033,18 @@ enum microjet__ins {
      *     ITER_STEP kind, loop     fold the result into acc, i + 1, jump back
      *   end:
      *     ITER_END kind, ints      xs, i, acc -> the call's result */
-    MICROJET__I_ITER_BEGIN, MICROJET__I_ITER_NEXT, MICROJET__I_ITER_STEP, MICROJET__I_ITER_END,
-    MICROJET__I_CONST_S, /* blob offset, next pc: a string literal stored in the code, 8-byte aligned */
-    MICROJET__I_HOST,    /* function index, argc: call a host function */
-    MICROJET__I_STORE_FREE, /* slot: STORE a step's bool, int or double, and give back what the step took from the arena */
-    MICROJET__I_STORE_MOVE  /* slot, MICROJET__MOVE_*: STORE a step's string or list of scalars, moved to where the step started */
+    @@BYTECODE:instructions@@
 };
 
-enum { MICROJET__MOVE_STRING, MICROJET__MOVE_LIST };
+/* STORE_MOVE kinds. */
+enum {
+    @@BYTECODE:moves@@
+};
 
-enum microjet__iter { MICROJET__IT_MAP, MICROJET__IT_FILTER, MICROJET__IT_ALL, MICROJET__IT_ANY, MICROJET__IT_COUNT, MICROJET__IT_SORT_BY };
+/* ITER_* kinds. */
+enum microjet__iter {
+    @@BYTECODE:loops@@
+};
 
 /* A lambda parameter in scope while its body is checked. */
 typedef struct microjet__lam {

@@ -207,21 +207,25 @@ private let microOps: [Op: MicroOp] = {
 }()
 private let microOpsHash: UInt32 = 0x19034E69
 
+// The numbers in bytecode, from spec/bytecode.json.
 private let format = 1
 
-/// A type as bytecode numbers it: bool 1, int 2, double 3, string 4, records from 5 in declaration order, plus
-/// `listOf` for each list around it. The item of an empty list is 0.
+/// A type as bytecode numbers it: these, the records from `firstRecord` in declaration order, and `list1` more
+/// for each list around one. The item of an empty list is 0.
 private struct MicroType: Equatable {
-    static let listOf = 0x10000
-    static let bool = MicroType(1), int = MicroType(2), double = MicroType(3), string = MicroType(4)
+    static let bool = MicroType(1)
+    static let int = MicroType(2)
+    static let double = MicroType(3)
+    static let string = MicroType(4)
     static let firstRecord = 5
+    static let list1 = 0x10000
 
     let number: Int
     init(_ number: Int) { self.number = number }
 
-    var depth: Int { number / MicroType.listOf }
-    var base: MicroType { MicroType(number % MicroType.listOf) }
-    var item: MicroType { MicroType(depth > 0 ? number - MicroType.listOf : 0) }
+    var depth: Int { number / MicroType.list1 }
+    var base: MicroType { MicroType(number % MicroType.list1) }
+    var item: MicroType { MicroType(depth > 0 ? number - MicroType.list1 : 0) }
     /// The index of the record this is, or is a list of; or nil.
     var recordIndex: Int? { base.number >= MicroType.firstRecord ? base.number - MicroType.firstRecord : nil }
     var isRecord: Bool { depth == 0 && recordIndex != nil }
@@ -229,12 +233,61 @@ private struct MicroType: Equatable {
 
 /// Instructions: one byte, then operands.
 private enum Ins: UInt8 {
-    case ret, pushTrue, pushFalse, constInt, constDouble, load, store, jump, jumpIfFalse, and, or, toDouble, call, nop, field, fieldRef,
-         list, iterBegin, iterNext, iterStep, iterEnd, constString, host, storeFree, storeMove
+    case `ret` = 0
+    case `true` = 1
+    case `false` = 2
+    case `constI` = 3
+    case `constD` = 4
+    case `load` = 5
+    case `store` = 6
+    case `jump` = 7
+    case `jumpIfFalse` = 8
+    case `and` = 9
+    case `or` = 10
+    case `toDouble` = 11
+    case `call` = 12
+    case `nop` = 13
+    case `field` = 14
+    case `fieldRef` = 15
+    case `list` = 16
+    case `iterBegin` = 17
+    case `iterNext` = 18
+    case `iterStep` = 19
+    case `iterEnd` = 20
+    case `constS` = 21
+    case `host` = 22
+    case `storeFree` = 23
+    case `storeMove` = 24
+}
+
+private enum Order {
+    static let double = 0
+    static let int = 1
+    static let string = 2
+}
+
+private enum Move {
+    static let string = 0
+    static let list = 1
+}
+
+/// The target's features, as bits in the masks in microOps.
+private enum Feature {
+    static let doubles = 1
+    static let strings = 2
+    static let lists = 4
+    static let dates = 8
 }
 
 /// The operators that are loops, as ITER_* instructions number them.
-private let iterKinds: [Op] = [.map, .filter, .all, .any, .count, .sort_by]
+private let iterKinds: [Op: Int] = [
+    .map: 0,
+    .filter: 1,
+    .all: 2,
+    .any: 3,
+    .count: 4,
+    .sort_by: 5,
+]
 
 /// Bytes, little-endian.
 private struct Bytes {
@@ -331,20 +384,20 @@ private struct BytecodeWriter {
             guard let i = recordNames.firstIndex(of: t) else { throw Unsupported("micro-jet does not support the type '\(t)'") }
             base = MicroType.firstRecord + i
         }
-        return MicroType(lists * MicroType.listOf + base)
+        return MicroType(lists * MicroType.list1 + base)
     }
 
     /// Refuses the rule if the target leaves out a feature in the mask `needs`, numbered as in microOps.
     private func need(_ needs: Int) throws {
-        let features = [("doubles", "DOUBLES", target.doubles), ("strings", "STRINGS", target.strings),
-                        ("lists", "LISTS", target.lists), ("dates", "DATES", target.dates)]
-        for (k, (name, macro, has)) in features.enumerated() where needs & (1 << k) != 0 && !has {
+        let features = [(Feature.doubles, "doubles", "DOUBLES", target.doubles), (Feature.strings, "strings", "STRINGS", target.strings),
+                        (Feature.lists, "lists", "LISTS", target.lists), (Feature.dates, "dates", "DATES", target.dates)]
+        for (bit, name, macro, has) in features where needs & bit != 0 && !has {
             throw Unsupported("the target has no \(name) (MICROJET_\(macro)), which this rule needs")
         }
     }
 
     private func need(_ t: MicroType) throws {
-        try need((t.base == .double ? 1 : 0) | (t.base == .string ? 2 : 0) | (t.depth > 0 ? 4 : 0))
+        try need((t.base == .double ? Feature.doubles : 0) | (t.base == .string ? Feature.strings : 0) | (t.depth > 0 ? Feature.lists : 0))
     }
 
     /// Parameter i of a signature such as "list<T>, int -> T"; nil for a type variable or a lambda.
@@ -446,7 +499,7 @@ private struct BytecodeWriter {
         let at = (code.count + 5 + 7) & ~7
         let next = at + 8 + s.utf8.count + 1
         if next > 0xFFFF { throw Unsupported.tooLarge }
-        try put16(.constString, at)
+        try put16(.constS, at)
         code.put(next, as: UInt16.self)
         while code.count < at { code.put(UInt8(0)) }
         code.put(s.utf8.count, as: UInt64.self)
@@ -485,12 +538,12 @@ private struct BytecodeWriter {
 
     private mutating func literal(_ value: Value) throws {
         switch value {
-        case .bool(let b): put(b ? .pushTrue : .pushFalse)
+        case .bool(let b): put(b ? .true : .false)
         case .int(let i):
-            put(.constInt)
+            put(.constI)
             code.put(i)
         case .double(let d):
-            put(.constDouble)
+            put(.constD)
             code.put(d.bitPattern)
         default: try string(value.string)
         }
@@ -535,7 +588,7 @@ private struct BytecodeWriter {
 
     /// A lambda call is a loop over the list (SPEC.md, Bytecode).
     private mutating func loop(_ n: OpNode, _ lambda: LambdaNode) throws {
-        guard let kind = iterKinds.firstIndex(of: n.op) else { throw Unsupported("micro-jet does not support '\(n.op)'") }
+        guard let kind = iterKinds[n.op] else { throw Unsupported("micro-jet does not support '\(n.op)'") }
         _ = try expr(n.args[0])
         put(.iterBegin, kind)
         grow(2)
@@ -548,7 +601,7 @@ private struct BytecodeWriter {
         put(.iterStep, kind, top, top >> 8)
         grow(-1)
         patch(toEnd)
-        put(.iterEnd, kind, body.base == .int ? 1 : body.base == .string ? 2 : 0)
+        put(.iterEnd, kind, body.base == .int ? Order.int : body.base == .string ? Order.string : Order.double)
         grow(-2)
     }
 
@@ -577,9 +630,9 @@ private struct BytecodeWriter {
         if scalar && t.depth == 0 {
             try put16(.storeFree, slot)
         } else if t == .string {
-            try put16(.storeMove, slot, 0)
+            try put16(.storeMove, slot, Move.string)
         } else if scalar && t.depth == 1 {
-            try put16(.storeMove, slot, 1)
+            try put16(.storeMove, slot, Move.list)
         } else {
             try put16(.store, slot)
         }

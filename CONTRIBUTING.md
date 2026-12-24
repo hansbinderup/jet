@@ -6,6 +6,7 @@ This repository is how they are made:
 
 ```
 spec/jet.spec.json      what every operator and method means: token, precedence, signatures
+spec/bytecode.json      the numbers in micro-jet bytecode: instructions, types, features
 langs/<lang>/ops.*      how <lang> implements them: one ordinary, tagged function per overload
 langs/<lang>/*.in       the rest of that runtime: parser, type checker, evaluator, JSON in/out
 langs/<lang>/pack.json  small glue: how to call an op and convert arguments in <lang>
@@ -50,7 +51,7 @@ generator checks that every call whose types it supports resolves to one of
 them. Its conformance runner counts the cases that need more as unsupported.
 
 Its optional features (`MICROJET_DOUBLES`, `MICROJET_STRINGS`, `MICROJET_LISTS`,
-`MICROJET_DATES`) are declared in `langs/c-micro/pack.json`: the generator puts
+`MICROJET_DATES`) are declared in `spec/bytecode.json`: the generator puts
 every overload whose signature needs one, and its resolve table row, inside
 `#if`. Helpers in `ops.c` that only those overloads use need their own `#if`;
 `scripts/test-micro.sh` (CI runs it) builds every feature off on its own and
@@ -145,6 +146,15 @@ the implementation, the generator stops and names it. Commit the files that `tes
 ```
 error: langs/js/ops.js: no implementation tagged for max_double
 ```
+
+## Change the bytecode
+
+Every number in micro-jet's bytecode is in `spec/bytecode.json`. micro-jet and
+the bytecode compilers get their constants from it, with a slot such as
+`@@BYTECODE:instructions@@` that writes one line per member as
+`"bytecode"` in the pack's `formats` says. The generator stops if the instruction
+table in SPEC.md says something else. Add new instructions at the end: devices
+in the field hold bytecode with the old numbers.
 
 ## Add a language
 

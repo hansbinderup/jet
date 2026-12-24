@@ -79,17 +79,26 @@ class _Unsupported(Exception):
     pass
 
 
-_FORMAT, _LIST1, _NO_TYPE, _FIRST_RECORD = 1, 0x10000, 0xFFFFFFFF, 5
-_T_BOOL, _T_INT, _T_DOUBLE, _T_STRING = 1, 2, 3, 4
+# The numbers in bytecode, from spec/bytecode.json.
+@@BYTECODE:header@@
+# Types: these, the records from _FIRST_RECORD, and _LIST1 more for each list around one.
+@@BYTECODE:types@@
+@@BYTECODE:layout@@
+@@BYTECODE:no_type@@
 # Instructions: one byte, then operands.
-(_RET, _TRUE, _FALSE, _CONST_I, _CONST_D, _LOAD, _STORE, _JUMP, _JUMP_IF_FALSE, _AND, _OR, _TO_DOUBLE, _CALL,
- _NOP, _FIELD, _FIELD_REF, _LIST, _ITER_BEGIN, _ITER_NEXT, _ITER_STEP, _ITER_END, _CONST_S, _HOST, _STORE_FREE,
- _STORE_MOVE) = range(25)
-_ORDER_DOUBLE, _ORDER_INT, _ORDER_STRING = 0, 1, 2
-_MOVE_STRING, _MOVE_LIST = 0, 1
-_ITER_KINDS = {Op.map: 0, Op.filter: 1, Op.all: 2, Op.any: 3, Op.count: 4, Op.sort_by: 5}
-# The target's features, as _MICRO_OPS' masks number them.
-_FEATURES = [("doubles", "DOUBLES"), ("strings", "STRINGS"), ("lists", "LISTS"), ("dates", "DATES")]
+@@BYTECODE:instructions@@
+# Sort orders and STORE_MOVE kinds.
+@@BYTECODE:orders@@
+@@BYTECODE:moves@@
+# ITER_* kinds.
+_ITER_KINDS = {
+    @@BYTECODE:loops@@
+}
+# The target's features, as bits in _MICRO_OPS' masks.
+@@BYTECODE:features@@
+_FEATURES = [
+    @@BYTECODE:features.table@@
+]
 
 
 def _source_hash(text):
@@ -126,14 +135,14 @@ def _type_needs(t):
     """The features a value of type `t` needs, as a mask."""
     if t == _NO_TYPE:
         return 0
-    return (1 if _base(t) == _T_DOUBLE else 0) | (2 if _base(t) == _T_STRING else 0) | (4 if _depth(t) > 0 else 0)
+    return (_F_DOUBLES if _base(t) == _T_DOUBLE else 0) | (_F_STRINGS if _base(t) == _T_STRING else 0) | (_F_LISTS if _depth(t) > 0 else 0)
 
 
 def _need(have, needs):
     """Raises naming the first feature in `needs` the target leaves out."""
-    for k, (name, flag) in enumerate(_FEATURES):
-        if needs & ~have & (1 << k):
-            raise _Unsupported(f"the target has no {name} (MICROJET_{flag}), which this rule needs")
+    for name, bit in _FEATURES:
+        if needs & ~have & bit:
+            raise _Unsupported(f"the target has no {name} (MICROJET_{name.upper()}), which this rule needs")
 
 
 class _Types:
@@ -392,7 +401,7 @@ class _Gen:
 def _write(program, functions, target, hash_):
     records = program._records
     types = _layout(records)
-    have = sum(1 << k for k, (name, _) in enumerate(_FEATURES) if target[name])
+    have = sum(bit for name, bit in _FEATURES if target[name])
     for r in types.recs:
         for _, t in r["fields"]:
             _need(have, _type_needs(t))

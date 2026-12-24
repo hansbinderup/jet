@@ -448,8 +448,6 @@ static int microjet__scmp(const microjet__val* a, const microjet__val* b) {
 }
 #endif
 
-enum { MICROJET__ORDER_DOUBLE, MICROJET__ORDER_INT, MICROJET__ORDER_STRING };
-
 #if MICROJET_LISTS
 /* Ascending order as the other runtimes sort: numbers as doubles with NaN last, strings by bytes. */
 static int microjet__before(microjet__val a, microjet__val b, int order) {
