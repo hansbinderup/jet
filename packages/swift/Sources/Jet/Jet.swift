@@ -1952,7 +1952,7 @@ final class Conv {
                 out.append(try within(".\(name)") { try fields[i].read(x, depth + 1) })
             }
             return .record(out)
-        default: throw BadValue(problem: "expected \(type)")
+        default: throw BadValue(problem: "expected \(kind == .list ? "list" : type)")
         }
     }
 

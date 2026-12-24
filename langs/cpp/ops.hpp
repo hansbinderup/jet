@@ -792,16 +792,60 @@ std::string coalesce_string(L left, R right) {
 
 // ---------------------------------------------------------------- math
 
+/** Shortest round-trip digits of d, formatted like JavaScript's Number#toString. */
+inline std::string number_text(double d) {
+    if (std::isnan(d)) return "NaN";
+    if (std::isinf(d)) return d < 0 ? "-Infinity" : "Infinity";
+    if (d == 0) return "0";
+    // Shortest round-trip digits in scientific form, e.g. "1.2345e+02".
+    std::string sci;
+#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
+    char buf[64];
+    auto res = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::scientific);
+    sci.assign(buf, res.ptr);
+#else
+    for (int prec = 1; prec <= 17; ++prec) {
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os.precision(prec - 1);
+        os << std::scientific << d;
+        double back = 0;
+        std::istringstream in(os.str());
+        in.imbue(std::locale::classic());
+        in >> back;
+        if (back == d) { sci = os.str(); break; }
+    }
+#endif
+    std::string out = d < 0 ? "-" : "";
+    std::size_t p = d < 0 ? 1 : 0;
+    const std::size_t e = sci.find('e');
+    std::string digits;
+    for (std::size_t i = p; i < e; ++i)
+        if (sci[i] != '.') digits += sci[i];
+    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
+    const int k = static_cast<int>(digits.size());
+    const int n = std::stoi(sci.substr(e + 1)) + 1;  // value = 0.digits * 10^n
+    if (k <= n && n <= 21) {
+        out += digits + std::string(static_cast<std::size_t>(n - k), '0');
+    } else if (0 < n && n <= 21) {
+        out += digits.substr(0, static_cast<std::size_t>(n)) + "." + digits.substr(static_cast<std::size_t>(n));
+    } else if (-6 < n && n <= 0) {
+        out += "0." + std::string(static_cast<std::size_t>(-n), '0') + digits;
+    } else {
+        out += digits.substr(0, 1);
+        if (k > 1) out += "." + digits.substr(1);
+        out += (n - 1 > 0 ? "e+" : "e-") + std::to_string(std::abs(n - 1));
+    }
+    return out;
+}
+
 // Ints in Jet are exact only up to 2^53 on every runtime (JS numbers are doubles), so
 // conversions from double reject anything outside that range.
 constexpr double MAX_EXACT = 9007199254740991.0;  // 2^53 - 1
 
 inline std::int64_t to_int(double d, const char* what) {
     if (!std::isfinite(d) || d > MAX_EXACT || d < -MAX_EXACT) {
-        std::ostringstream os;
-        os.imbue(std::locale::classic());
-        os << what << ": " << d << " is out of range for int";
-        fail(os.str());
+        fail(std::string(what) + ": " + number_text(d) + " is out of range for int");
     }
     return static_cast<std::int64_t>(d);
 }
@@ -827,7 +871,7 @@ inline std::int64_t clamp_int(std::int64_t x, std::int64_t lo, std::int64_t hi) 
 }
 // jet:op clamp_double
 inline double clamp_double(double x, double lo, double hi) {
-    if (lo > hi) fail("clamp: lo is greater than hi");
+    if (lo > hi) fail("clamp: lo (" + number_text(lo) + ") is greater than hi (" + number_text(hi) + ")");
     return max_double(lo, min_double(x, hi));
 }
 
@@ -847,7 +891,7 @@ inline double round_digits(double x, std::int64_t n) {
 
 // jet:op pow_int
 inline std::int64_t pow_int(std::int64_t a, std::int64_t b) {
-    if (b < 0) fail("pow: negative exponent " + std::to_string(b) + " for int; use a double");
+    if (b < 0) fail("pow: negative exponent " + std::to_string(b) + " for int; use a double, e.g. pow(" + std::to_string(a) + ".0, " + std::to_string(b) + ")");
     std::int64_t r = 1;
     for (std::int64_t base = a, e = b; e > 0; e /= 2) {
         if (e % 2 == 1) r = mul_int(r, base);
@@ -861,7 +905,7 @@ inline double pow_double(double a, double b) { return std::pow(a, b); }
 
 // jet:op sqrt_double
 inline double sqrt_double(double a) {
-    if (a < 0) fail("sqrt of negative number");
+    if (a < 0) fail("sqrt of negative number " + number_text(a));
     return std::sqrt(a);
 }
 
@@ -922,51 +966,10 @@ inline std::string string_of_bool(bool b) { return b ? "true" : "false"; }
 // jet:op string_of_int
 inline std::string string_of_int(std::int64_t i) { return std::to_string(i); }
 
-/** Shortest round-trip digits of d, formatted like JavaScript's Number#toString. */
 // jet:op string_of_double
 inline std::string string_of_double(double d) {
-    if (!std::isfinite(d)) fail("string: cannot convert a non-finite double to string");
-    if (d == 0) return "0";
-    // Shortest round-trip digits in scientific form, e.g. "1.2345e+02".
-    std::string sci;
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-    char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::scientific);
-    sci.assign(buf, res.ptr);
-#else
-    for (int prec = 1; prec <= 17; ++prec) {
-        std::ostringstream os;
-        os.imbue(std::locale::classic());
-        os.precision(prec - 1);
-        os << std::scientific << d;
-        double back = 0;
-        std::istringstream in(os.str());
-        in.imbue(std::locale::classic());
-        in >> back;
-        if (back == d) { sci = os.str(); break; }
-    }
-#endif
-    std::string out = d < 0 ? "-" : "";
-    std::size_t p = d < 0 ? 1 : 0;
-    const std::size_t e = sci.find('e');
-    std::string digits;
-    for (std::size_t i = p; i < e; ++i)
-        if (sci[i] != '.') digits += sci[i];
-    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
-    const int k = static_cast<int>(digits.size());
-    const int n = std::stoi(sci.substr(e + 1)) + 1;  // value = 0.digits * 10^n
-    if (k <= n && n <= 21) {
-        out += digits + std::string(static_cast<std::size_t>(n - k), '0');
-    } else if (0 < n && n <= 21) {
-        out += digits.substr(0, static_cast<std::size_t>(n)) + "." + digits.substr(static_cast<std::size_t>(n));
-    } else if (-6 < n && n <= 0) {
-        out += "0." + std::string(static_cast<std::size_t>(-n), '0') + digits;
-    } else {
-        out += digits.substr(0, 1);
-        if (k > 1) out += "." + digits.substr(1);
-        out += (n - 1 > 0 ? "e+" : "e-") + std::to_string(std::abs(n - 1));
-    }
-    return out;
+    if (!std::isfinite(d)) fail("string: cannot convert " + number_text(d) + " to string");
+    return number_text(d);
 }
 // jet:op string_of_string
 inline std::string string_of_string(const std::string& s) { return s; }

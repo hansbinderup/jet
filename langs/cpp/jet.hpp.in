@@ -1147,7 +1147,7 @@ public:
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
             if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(*in.conv, *it, Path{&in.name}));
-            else if (it != inputs.end()) fail(in.name + ": expected " + in.type);
+            else if (it != inputs.end()) fail(in.name + ": expected " + (is_list(in.type) ? "list" : in.type));
             else if (in.fallback) env.push_back(eval(*in.fallback, c));
             else fail("missing input '" + in.name + "'");
         }
