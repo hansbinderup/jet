@@ -33,8 +33,8 @@ out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0
 > `Program(...)` raises `JetError` if the rule is broken, and `evaluate` raises
 > `JetRuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
-`rules.input_names` and `rules.output_names` list what the program expects
-and returns.
+`evaluate` also takes the inputs as a JSON string. `rules.input_names` and
+`rules.output_names` list what the program expects and returns.
 
 ## Errors
 

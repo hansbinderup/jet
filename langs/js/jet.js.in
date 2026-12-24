@@ -938,8 +938,28 @@ export class Program {
     this.convs = this.inputs.map((inp) => converter(inp.type, this.records, cache));
   }
 
-  /** Evaluate with an inputs object. Returns the outputs object. Throws JetRuntimeError. */
+  /** Names of the declared inputs, in declaration order. */
+  get inputNames() {
+    return this.inputs.map((i) => i.name);
+  }
+
+  /** Names of the outputs, in the order the program lists them. */
+  get outputNames() {
+    return this.outputs.map((o) => o.name);
+  }
+
+  /**
+   * Evaluate with an inputs object, or its JSON text. Returns the outputs object.
+   * Throws JetRuntimeError.
+   */
   evaluate(inputs) {
+    if (typeof inputs === "string") {
+      try {
+        inputs = JSON.parse(inputs);
+      } catch (e) {
+        fail(Msg.inputs_not_json(e.message));
+      }
+    }
     if (!isObject(inputs)) fail(Msg.inputs_not_object());
     const env = [];
     const locals = new Array(this.localCount);
