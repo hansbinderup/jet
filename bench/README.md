@@ -40,9 +40,10 @@ Commit the SVGs and README together. Only the parts between
 | Rust | a small timer and a counting allocator (`bench/rust`) | cargo |
 | C# | `Stopwatch` and `GC.GetAllocatedBytesForCurrentThread` (`bench/csharp`) | .NET 8 SDK |
 | Kotlin | `System.nanoTime` and `ThreadMXBean.getThreadAllocatedBytes` (`bench/kotlin`) | Gradle and JDK 17+ |
+| Swift | a small timer (`bench/swift`) | a Swift toolchain |
 | micro-jet | a small timer, and the smallest buffer that works (`bench/micro`) | CMake and a C and C++ compiler; nlohmann/json from the system, or downloaded |
 
-Python, Rust, C#, Kotlin and micro-jet use small hand-written harnesses (median of 7 rounds of
+Python, Rust, C#, Kotlin, Swift and micro-jet use small hand-written harnesses (median of 7 rounds of
 at least 100 ms each) instead of pytest-benchmark, criterion,
 BenchmarkDotNet or JMH: they build in seconds, need no extra packages and write the
 shared result format directly.
