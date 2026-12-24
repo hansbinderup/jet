@@ -31,9 +31,14 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/packages/rust/                the crate source (publish with `cargo publish` from here)
     dist/release/jet.rs                Rust: the single source file, for copying by hand
     dist/release/jet-lang-runtime-<v>.crate  Rust: the crate, as `cargo package` builds it
+    dist/packages/kotlin/              the Maven package source; build/repo in it is a Maven repository with the package
+    dist/release/Jet.kt                Kotlin: the single source file, for copying by hand
+    dist/release/JetBytecode.kt        Kotlin: the optional compiler to micro-jet bytecode (next to Jet.kt)
+    dist/release/jet-lang-runtime-<v>.jar, jet-lang-runtime-<v>-sources.jar
+                                       Kotlin, Java and Android: the Maven package
 
 Building the Python package needs `pip install build`, the NuGet package the .NET SDK (8+),
-and the crate cargo.
+the crate cargo, and the Maven package Gradle with a JDK (17+).
 
 Each package is its folder under packages/ plus the generated runtime.
 """
@@ -200,6 +205,26 @@ def main() -> int:
     subprocess.run(["cargo", "package", "--quiet", "--allow-dirty", "--manifest-path", str(rs / "Cargo.toml"),
                     "--target-dir", str(ROOT / "build" / "rust-package")], check=True)
     shutil.copy2(ROOT / "build" / "rust-package" / "package" / f"jet-lang-runtime-{version}.crate", release)
+
+    # Kotlin: Maven package (the generated files become src/)
+    kt = packages / "kotlin"
+    build_file = (ROOT / "packages" / "kotlin" / "build.gradle.kts").read_text()
+    if f'\nversion = "{version}"' not in build_file:
+        print(f"error: packages/kotlin/build.gradle.kts must have version = \"{version}\" (version.txt); "
+              "release-please keeps them in step", file=sys.stderr)
+        return 1
+    copy_tree(ROOT / "packages" / "kotlin", kt, skip={"example", "build", ".gradle"})
+    (kt / "src").mkdir(parents=True)
+    for source in ("Jet.kt", "JetBytecode.kt"):
+        shutil.copy2(DIST / "kotlin" / source, kt / "src" / source)
+        shutil.copy2(DIST / "kotlin" / source, release / source)
+    add_license(kt)
+    if shutil.which("gradle") is None:
+        print("error: building the Maven package needs Gradle (https://gradle.org) and a JDK", file=sys.stderr)
+        return 1
+    subprocess.run(["gradle", "--project-dir", str(kt), "--quiet", "build", "publish"], check=True)
+    for suffix in ("", "-sources"):
+        shutil.copy2(kt / "build" / "libs" / f"jet-lang-runtime-{version}{suffix}.jar", release)
 
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")

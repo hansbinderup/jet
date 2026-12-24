@@ -1,7 +1,7 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`, `Jet.cs`, `jet.rs`).
+`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`).
 This repository is how they are made:
 
 ```
@@ -22,14 +22,15 @@ flowchart LR
   gen --> py["jet_runtime.py"]
   gen --> cs["Jet.cs"]
   gen --> rs["jet.rs"]
+  gen --> kt["Jet.kt"]
   gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt
 ```
 
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, and Rust 1.70 or newer.
+Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, and Gradle 8 with JDK 17 or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
@@ -37,6 +38,7 @@ npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
 npm run test:python # generate jet_runtime.py and run the suite
 npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
+npm run test:kotlin # generate Jet.kt and run the suite
 npm run test:c-micro # generate microjet.h (micro-jet, for microcontrollers) and run the suite
 ```
 
@@ -61,7 +63,7 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 [fuzz/README.md](fuzz/README.md).
 
 ```sh
-scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust; the number is seconds
+scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin; the number is seconds
 ```
 
 ## Add an operator or method
@@ -122,7 +124,7 @@ understands them. Anything between `jet:ide-only:begin` and
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp` and `npm run test:rust`.** If a language is missing
+**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust` and `npm run test:kotlin`.** If a language is missing
 the implementation, the generator stops and names it:
 
 ```
@@ -199,15 +201,16 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
-   them to npm, PyPI, NuGet and crates.io.
+   them to npm, PyPI, NuGet, crates.io and Maven Central.
 
 Every language is released together with one version, since they all
 implement the same spec. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
 `packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
-(and the example next to it), `packages/cpp/CMakeLists.txt`,
+(and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
-snippet in `docs/languages/cpp.md`; release-please updates all of them, so
+snippet in `docs/languages/cpp.md` and the Gradle ones in
+`docs/languages/kotlin.md` and `packages/kotlin/README.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
 
@@ -226,12 +229,15 @@ Release assets:
 | `JetLang.Runtime.X.Y.Z.nupkg`, `JetLang.Runtime.X.Y.Z.snupkg` | the NuGet package and its symbols, as published |
 | `jet.rs` | Rust single source file |
 | `jet-lang-runtime-X.Y.Z.crate` | the crates.io crate, as published |
+| `Jet.kt` | Kotlin single source file |
+| `jet-lang-runtime-X.Y.Z.jar`, `jet-lang-runtime-X.Y.Z-sources.jar` | the Maven package, as published |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
 `packages/*/example` can install, compile and run against them. Building the
-Python package needs `pip install build`, the NuGet package the .NET SDK, and
-the crate cargo.
+Python package needs `pip install build`, the NuGet package the .NET SDK,
+the crate cargo, and the Maven package Gradle. The Maven build also checks the compiled runtime
+against Android 5's API, so it can't use something old phones don't have.
 `scripts/test-vcpkg.sh` then installs the vcpkg port (with the tarball you just
 built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
 
@@ -293,12 +299,27 @@ built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
      `rust-lang/crates-io-auth-action` and a token that lasts only for the
      job.
 
+- **Maven Central** (Kotlin, Java and Android): it has no trusted publishing, so it keeps a token.
+  1. Sign in to https://central.sonatype.com with GitHub. That verifies the
+     namespace `io.github.hansbinderup` by itself.
+  2. Open your avatar > **View Account** > **Generate User Token**, and add its
+     two halves as the secrets `MAVEN_CENTRAL_USERNAME` and
+     `MAVEN_CENTRAL_PASSWORD`.
+  3. Central only takes signed files. Make a key with `gpg --gen-key`, send
+     the public half to a key server with
+     `gpg --keyserver keyserver.ubuntu.com --send-keys <key id>`, and add the
+     output of `gpg --armor --export-secret-keys <key id>` as the secret
+     `MAVEN_SIGNING_KEY` and its passphrase as `MAVEN_SIGNING_PASSWORD`.
+  4. Set the variable `MAVEN_PUBLISH` to `true`. The next release publishes
+     `io.github.hansbinderup:jet-lang-runtime` (`scripts/publish-maven.sh`). A
+     version on Central can't be changed or deleted.
+
 ### Adding a language package
 
 Add `packages/<lang>/` with the package files, have `generator/package.py`
 copy the generated runtime into it, list its version file under
 `extra-files` in `release-please-config.json`, and add a publish step
-(Maven, ...) to the publish job.
+to the publish job.
 
 ## The docs site
 
