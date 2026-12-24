@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust> [seconds, default 60]
+# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin> [seconds, default 60]
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
 # harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust> [seconds]}
+lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin> [seconds]}
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
@@ -74,6 +74,14 @@ case "$lang" in
   rust)
     # Needs a nightly toolchain and `cargo install cargo-fuzz`. Builds with ASan and overflow checks.
     cargo +nightly fuzz run --fuzz-dir fuzz/rust jet "$corpus" "$out/seeds" -- "${flags[@]}"
+    ;;
+  kotlin)
+    # Jazzer instruments the runtime as it loads and brings its own libFuzzer. Its bug detectors
+    # (SQL injection, deserialization, ...) look for things the runtime has no code for.
+    gradle -p fuzz/kotlin --quiet install
+    java -cp "build/fuzz-kotlin/lib/*" com.code_intelligence.jazzer.Jazzer --target_class=Fuzz \
+      --instrumentation_includes='io.github.hansbinderup.jet.**' --reproducer_path="$out/crashes" \
+      "${flags[@]}" "$corpus" "$out/seeds"
     ;;
   *)
     echo "unknown runtime '$lang'" >&2

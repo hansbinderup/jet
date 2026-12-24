@@ -7,7 +7,7 @@ Reads the result files that bench/run.sh writes (see report.py). The README
 has two overviews, because the Jet runtimes and micro-jet run the same rules
 for different jobs:
 
-- the Jet runtimes (C++, Rust, C#, JavaScript, Python): writes
+- the Jet runtimes (C++, Rust, C#, Kotlin, JavaScript, Python): writes
   docs/assets/benchmarks.svg, evaluate time per case, one bar per runtime,
   fastest first, each bar labelled with its runtime, time and how many times
   slower than the fastest it is, and replaces the part of README.md between
@@ -38,6 +38,7 @@ RUNTIMES = {
     "cpp": ("C++", "#60a5fa"),
     "rust": ("Rust", "#fb923c"),
     "csharp": ("C#", "#c084fc"),
+    "kotlin": ("Kotlin", "#a3e635"),
     "js": ("JavaScript", "#facc15"),
     "python": ("Python", "#2dd4bf"),
 }

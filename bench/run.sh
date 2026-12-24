@@ -21,7 +21,7 @@ have() {
   return 1
 }
 
-for runtime in ${RUNTIMES:-cpp js python rust csharp micro}; do
+for runtime in ${RUNTIMES:-cpp js python rust csharp kotlin micro}; do
   echo "::group::$runtime"
   case $runtime in
     cpp)
@@ -54,6 +54,12 @@ for runtime in ${RUNTIMES:-cpp js python rust csharp micro}; do
         build=$root/build/bench-csharp-$tag
         dotnet build -c Release --nologo -v quiet "$root/bench/csharp" -p:JetRuntime="$dist/csharp/Jet.cs" -o "$build" >/dev/null
         dotnet "$build/Bench.dll" "$cases" --json "$out/csharp.json" $filter
+      fi ;;
+    kotlin)
+      if have gradle Kotlin; then
+        build=$root/build/bench-kotlin-$tag
+        gradle -p "$root/bench/kotlin" --quiet install -PjetRuntime="$dist/kotlin/Jet.kt" -PbuildTo="$build"
+        java -cp "$build/lib/*" BenchKt "$cases" --json "$out/kotlin.json" $filter
       fi ;;
     micro)
       if have cmake micro-jet; then

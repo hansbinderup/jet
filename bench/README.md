@@ -39,11 +39,12 @@ Commit the SVGs and README together. Only the parts between
 | Python | `timeit` and `tracemalloc` (`bench/python`) | Python 3.10+ |
 | Rust | a small timer and a counting allocator (`bench/rust`) | cargo |
 | C# | `Stopwatch` and `GC.GetAllocatedBytesForCurrentThread` (`bench/csharp`) | .NET 8 SDK |
+| Kotlin | `System.nanoTime` and `ThreadMXBean.getThreadAllocatedBytes` (`bench/kotlin`) | Gradle and JDK 17+ |
 | micro-jet | a small timer, and the smallest buffer that works (`bench/micro`) | CMake and a C and C++ compiler; nlohmann/json from the system, or downloaded |
 
-Python, Rust, C# and micro-jet use small hand-written harnesses (median of 7 rounds of
-at least 100 ms each) instead of pytest-benchmark, criterion or
-BenchmarkDotNet: they build in seconds, need no extra packages and write the
+Python, Rust, C#, Kotlin and micro-jet use small hand-written harnesses (median of 7 rounds of
+at least 100 ms each) instead of pytest-benchmark, criterion,
+BenchmarkDotNet or JMH: they build in seconds, need no extra packages and write the
 shared result format directly.
 
 ## What is measured
@@ -61,7 +62,7 @@ And memory, per run of a phase:
 | Column | Meaning | Runtimes |
 |--------|---------|----------|
 | `allocs` | number of allocations | C++, Rust (exact) |
-| `allocated` | bytes allocated in total | C++, Rust, C# (exact) |
+| `allocated` | bytes allocated in total | C++, Rust, C#, Kotlin (exact) |
 | `peak` | most bytes in use at once | C++, Rust (exact), Python (tracemalloc) |
 | `heap/op` | heap growth per iteration | JavaScript (depends on the garbage collector, so a rough guide) |
 
