@@ -32,7 +32,10 @@ def seeds():
         text = suite["source"] if "source" in suite else json.dumps(suite["program"])
         cases = suite.get("cases") or [{"inputs": {}}]
         for case in cases:
-            yield seed(text, case.get("inputs", {}))
+            if "inputs_text" in case:
+                yield seed(text) + b"\0" + case["inputs_text"].encode()
+            else:
+                yield seed(text, case.get("inputs", {}))
     for path in sorted((ROOT / "demo" / "examples").glob("*.json")):
         example = json.loads(path.read_text())
         yield seed(json.dumps(example["program"]), example.get("inputs", {}))

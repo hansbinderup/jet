@@ -321,7 +321,7 @@ int main(int argc, char** argv) {
                 microjet_run* r;
                 ~RunEnd() { microjet_end(r); }
             } run_end{&run};
-            const std::string inputs = c["inputs"].dump();
+            const std::string inputs = c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump();
             if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
             if (s == MICROJET_OK) s = microjet_eval(&run);
             if (s == MICROJET_ERR_NO_MEMORY) {

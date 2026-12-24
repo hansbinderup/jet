@@ -210,8 +210,11 @@ Copy the JavaScript pack (the smallest) and translate it:
    sets how `true` and `false` are written (Python: `True`, `False`). A slot that starts an indented template line is indented as a
    block, so a pack can splice `ops` into a function body (the Python pack
    does this to keep its ops private).
-4. **A conformance runner** under `conformance/` that loads every case and
-   compares outputs (numbers by value). Add it to CI.
+   * offer everything in the table under "Runtime API" in SPEC.md, and add
+     its names there
+4. **A conformance runner** under `conformance/` that loads every case,
+   compares outputs (numbers by value) and checks the API, as listed in
+   [conformance/README.md](conformance/README.md#what-a-runner-checks). Add it to CI.
 5. **An entry in `scripts/coverage.py`** that measures the runner's coverage.
 6. **A fuzz harness** under `fuzz/<lang>/` that checks the shared contract
    (see [fuzz/README.md](fuzz/README.md)), and a case for it in

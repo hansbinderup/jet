@@ -70,6 +70,21 @@ fun checkProblems(suite: Json, problems: List<JetProblem>): String? {
     return if (problems.isEmpty()) null else "expected no problems, got $problems"
 }
 
+/** A JetException must carry the same problems as validate(), and be the first of them. */
+fun checkError(e: JetException, problems: List<JetProblem>): String? {
+    val want = problems.firstOrNull() ?: return "JetException: ${e.message}"
+    if (listOf(e.code, e.path, e.line, e.column, e.hint) != listOf(want.code, want.path, want.line, want.column, want.hint) || !e.message.endsWith(want.message))
+        return "expected the first problem, $want, got ${e.code}: ${e.message}"
+    return if (e.problems == problems) null else "expected the problems $problems, got ${e.problems}"
+}
+
+/** The names a program gives must be the ones it declares, in order. */
+fun checkNames(program: JetProgram, rules: Json): String? {
+    val want = obj(rules["inputs"] ?: emptyMap<String, Any?>()).keys.toList() to rules["outputs"]
+    val got = program.inputNames to program.outputNames
+    return if (got == want) null else "expected the names $want, got $got"
+}
+
 var passed = 0
 val failures = ArrayList<String>()
 
@@ -96,17 +111,19 @@ fun runSuite(file: String, suite: Json) {
     val functions = (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) }
     // "source": raw text, for invalid JSON
     val source = suite["source"] as String? ?: JetJson.stringify(suite["program"])
-    val wrong = checkProblems(suite, JetProgram.validate(source, functions))
+    val problems = JetProgram.validate(source, functions)
+    val wrong = checkProblems(suite, problems)
+        ?: if ("source" in suite) null else checkProblems(suite, JetProgram.validate(obj(suite["program"]), functions))
     if (wrong != null) return check("$file: validate", wrong)
-    if ("problems" in suite) return check(file, null)
 
-    val compileError = suite["compile_error"] as String?
     val program = try {
         JetProgram(source, functions)
     } catch (e: JetException) {
-        return check("$file: load", if (compileError != null && compileError in e.message) null else "JetException: ${e.message}")
+        return check("$file: load", checkError(e, problems))
     }
-    if (compileError != null) return check(file, "expected load error containing '$compileError'")
+    if (problems.isNotEmpty()) return check(file, "expected a load error, ${problems[0].message}")
+    check("$file: names", checkNames(program, obj(suite["program"])))
+    if (obj(suite["program"])["jet"] != JetProgram.VERSION) check(file, "VERSION is ${JetProgram.VERSION}")
     bytecodeDir?.let { writeBytecode(it, file, source, functions) }
     // A program that is already parsed loads the same.
     if ("source" !in suite) JetProgram(obj(suite["program"]), functions)
@@ -114,10 +131,11 @@ fun runSuite(file: String, suite: Json) {
     for (c in suite["cases"] as List<*>) {
         val case = obj(c)
         val wantError = case["error"] == true
-        // Each case runs twice: with inputs as parsed values and as JSON text.
-        for ((how, run) in listOf(
-            "values" to { program.evaluate(obj(case["inputs"])) },
-            "text" to { program.evaluate(JetJson.stringify(case["inputs"])) },
+        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+        val text = case["inputs_text"] as String?
+        for ((how, run) in listOfNotNull(
+            if (text == null) "values" to { program.evaluate(obj(case["inputs"])) } else null,
+            "text" to { program.evaluate(text ?: JetJson.stringify(case["inputs"])) },
         )) {
             val problem = try {
                 val out = run()

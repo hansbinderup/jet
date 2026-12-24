@@ -9,7 +9,8 @@ Every runtime must pass every case in `cases/`. A case file is:
   "program": { ...Jet program... },
   "cases": [
     { "name": "...", "inputs": { ... }, "outputs": { ... } },
-    { "name": "...", "inputs": { ... }, "error": true }
+    { "name": "...", "inputs": { ... }, "error": true },
+    { "name": "...", "inputs_text": "{\"a\": 1", "error": true }
   ]
 }
 ```
@@ -30,5 +31,27 @@ loading the program. Every runner implements these test functions:
 | `boom` | `int -> int` | throws an error |
 | `fetch` | `string -> json` | for `"https://api.example/items"` returns `{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}`, otherwise `{"error": "not found"}` |
 | `count_keys` | `json -> int` | number of members (object) or elements (array) |
+
+## What a runner checks
+
+A runner also checks that the runtime has the whole API in
+[SPEC.md](../SPEC.md#11-runtime-api). For every case file, not only the ones
+named `api-*`:
+
+1. `validate` gives the problems the file expects, or none, for the program's text
+   and for parsed JSON.
+2. Loading fails exactly when `validate` gave problems. The error is the first of
+   them (`code`, `path`, `line`, `column`, `hint` and the message) and carries
+   all of them in the same order.
+3. The program loads from its text and from parsed JSON. When the file has
+   `source` instead of `program`, there is only text.
+4. The input names are the keys of `inputs` and the output names are `outputs`,
+   both in the order they are written, and the runtime's language version is the
+   program's `jet`.
+5. Every case gives the same result with its inputs as values and as JSON text.
+   A case with `inputs_text` instead of `inputs` has only the text, which need
+   not be valid JSON.
+
+micro-jet has a C API of its own, so its runner only runs the programs and cases.
 
 Runners: `run-js.mjs` (JavaScript), `cpp/` (C++), `run-py.py` (Python), `csharp/` (C#), `rust/` (Rust), `kotlin/` (Kotlin), `swift/` (Swift).

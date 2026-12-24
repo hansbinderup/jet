@@ -71,6 +71,20 @@ func checkProblems(_ suite: JetObject, _ problems: [JetProblem]) -> String? {
     return problems.isEmpty ? nil : "expected no problems, got \(problems)"
 }
 
+/// A JetError must carry the same problems as validate(), and be the first of them.
+func checkError(_ e: JetError, _ problems: [JetProblem]) -> String? {
+    guard let want = problems.first else { return "JetError: \(e.message)" }
+    if e.problems != problems { return "expected the problems \(problems), got \(e.problems)" }
+    return e.code == want.code && e.message.hasSuffix(want.message) ? nil : "expected the first problem, \(want), got \(e.message)"
+}
+
+/// The names a program gives must be the ones it declares, in order.
+func checkNames(_ program: JetProgram, _ rules: JetObject) -> String? {
+    let inputs = (rules["inputs"]?.objectValue ?? [:]).map(\.key), outputs = rules["outputs"]!.listValue!.map { $0.stringValue! }
+    if program.inputNames == inputs && program.outputNames == outputs { return nil }
+    return "expected the names \(inputs) and \(outputs), got \(program.inputNames) and \(program.outputNames)"
+}
+
 struct Runner {
     var filter: String?
     var bytecodeDir: URL?
@@ -119,26 +133,32 @@ struct Runner {
         let functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
         // "source": raw text, for invalid JSON
         let source = suite["source"]?.stringValue ?? suite["program"]!.json
-        if let wrong = checkProblems(suite, JetProgram.validate(source, functions: functions)) { return check("\(file): validate", wrong) }
-        if suite["problems"] != nil { return check(file, nil) }
+        let problems = JetProgram.validate(source, functions: functions)
+        if let wrong = checkProblems(suite, problems) { return check("\(file): validate", wrong) }
+        if let parsed = suite["program"]?.objectValue, let wrong = checkProblems(suite, JetProgram.validate(parsed, functions: functions)) {
+            return check("\(file): validate parsed", wrong)
+        }
 
-        let compileError = suite["compile_error"]?.stringValue
         let program: JetProgram
         do {
             program = try JetProgram(source, functions: functions)
         } catch let e as JetError {
-            return check("\(file): load", compileError.map(e.message.contains) == true ? nil : "JetError: \(e.message)")
+            return check("\(file): load", checkError(e, problems))
         }
-        if let compileError { return check(file, "expected load error containing '\(compileError)'") }
+        if let problem = problems.first { return check(file, "expected a load error, \(problem.message)") }
+        check("\(file): names", checkNames(program, suite["program"]!.objectValue!))
+        if suite["program"]!["jet"]?.stringValue != JetProgram.version { check(file, "version is \(JetProgram.version)") }
         if let bytecodeDir { try writeBytecode(bytecodeDir, file, source, functions) }
         // A program that is already parsed loads the same.
         if let parsed = suite["program"]?.objectValue { _ = try JetProgram(parsed, functions: functions) }
 
         for c in suite["cases"]!.listValue! {
-            let inputs = c["inputs"]!.objectValue!
+            let inputs = c["inputs"]?.objectValue, text = c["inputs_text"]?.stringValue ?? inputs!.json
             let wantError = c["error"] == true
-            // Each case runs twice: with inputs as values and as JSON text.
-            for (how, run) in [("values", { try program.evaluate(inputs) }), ("text", { try program.evaluate(json: inputs.json) })] {
+            // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+            var runs = [("text", { try program.evaluate(json: text) })]
+            if let inputs { runs.append(("values", { try program.evaluate(inputs) })) }
+            for (how, run) in runs {
                 var problem: String?
                 do {
                     let out = try run()

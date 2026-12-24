@@ -73,35 +73,37 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
     string source = suite["source"] is JsonNode raw ? (string)raw! : suite["program"]!.ToJsonString();
 
     // Validate() must agree with loading: no problems for a good program, the listed ones otherwise.
-    string? vproblem = CheckProblems(suite, JetProgram.Validate(source, functions));
+    var problems = JetProgram.Validate(source, functions);
+    string? vproblem = CheckProblems(suite, problems);
+    if (suite["program"] is JsonNode node) vproblem ??= CheckProblems(suite, JetProgram.Validate(node, functions));
     if (vproblem != null)
     {
         failures.Add($"{file}: validate: {vproblem}");
         continue;
     }
-    if (suite.ContainsKey("problems"))
-    {
-        passed++;
-        continue;
-    }
 
-    string? compileError = (string?)suite["compile_error"];
+    // Load from text and, unless the case is about the text, from the parsed program.
     JetProgram program;
     try
     {
         program = new JetProgram(source, functions);
+        if (suite["program"] is JsonNode parsed) program = new JetProgram(parsed, functions);
     }
     catch (JetException e)
     {
-        if (compileError != null && e.Message.Contains(compileError)) passed++;
-        else failures.Add($"{file}: load: JetException: {e.Message}");
+        string? why = CheckError(e, problems);
+        if (why == null) passed++;
+        else failures.Add($"{file}: load: {why}");
         continue;
     }
-    if (compileError != null)
+    if (problems.Count > 0)
     {
-        failures.Add($"{file}: expected load error containing '{compileError}'");
+        failures.Add($"{file}: expected a load error, {problems[0].Message}");
         continue;
     }
+    string? names = CheckNames(program, suite["program"]!.AsObject());
+    if (names != null) failures.Add($"{file}: {names}");
+    if ((string)suite["program"]!["jet"]! != JetProgram.Version) failures.Add($"{file}: Version is {JetProgram.Version}");
     if (writeDir != null)
     {
         // The program's text with nothing escaped that needn't be, as the other runtimes' runners write it.
@@ -117,14 +119,18 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
             else failures.Add($"{file}: ToBytecode: {e.Code}: {e.Message}");
         }
     }
-    foreach (var c in suite["cases"]!.AsArray())
+    // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+    var runs = suite["cases"]!.AsArray().SelectMany(c => c!["inputs_text"] != null ? new[] { (c, true) } : new[] { (c, false), (c, true) });
+    foreach (var (c, asText) in runs)
     {
-        string where = $"{file} [{(string)c!["name"]!}]";
+        string where = $"{file} [{(string)c["name"]!}] ({(asText ? "text" : "values")})";
         bool wantError = c["error"] is JsonNode err && (bool)err;
         JsonObject output;
         try
         {
-            output = program.Evaluate(c["inputs"]!.DeepClone());
+            output = asText
+                ? program.Evaluate((string?)c["inputs_text"] ?? c["inputs"]!.ToJsonString())
+                : program.Evaluate(c["inputs"]!.DeepClone());
         }
         catch (JetRuntimeException e)
         {
@@ -206,6 +212,28 @@ static string? CheckProblems(JsonObject suite, IReadOnlyList<Problem> problems)
         return hit ? null : $"expected a problem containing '{text}', got {show}";
     }
     return problems.Count > 0 ? $"expected no problems, got {show}" : null;
+}
+
+// A JetException must carry the same problems as Validate(), and be the first of them.
+static string? CheckError(JetException e, IReadOnlyList<Problem> problems)
+{
+    if (problems.Count == 0) return $"JetException: {e.Message}";
+    var want = problems[0];
+    if ((e.Code, e.Path, e.Line, e.Column, e.Hint) != (want.Code, want.Path, want.Line, want.Column, want.Hint) || !e.Message.EndsWith(want.Message))
+        return $"expected the first problem, {want}, got {e.Code}: {e.Message}";
+    return e.Problems.Select(p => (p.Path, p.Code)).SequenceEqual(problems.Select(p => ((string?)p.Path, p.Code)))
+        ? null
+        : $"expected the problems {string.Join(", ", problems)}, got {string.Join(", ", e.Problems.Select(p => p.Message))}";
+}
+
+// The names a program gives must be the ones it declares, in order.
+static string? CheckNames(JetProgram program, JsonObject rules)
+{
+    var inputs = (rules["inputs"]?.AsObject() ?? new JsonObject()).Select(p => p.Key);
+    var outputs = rules["outputs"]!.AsArray().Select(o => (string)o!);
+    return program.InputNames.SequenceEqual(inputs) && program.OutputNames.SequenceEqual(outputs)
+        ? null
+        : $"expected the names {string.Join(", ", inputs)} and {string.Join(", ", outputs)}, got {string.Join(", ", program.InputNames)} and {string.Join(", ", program.OutputNames)}";
 }
 
 static string? Str(JsonNode? n) => n is null ? null : (string)n!;

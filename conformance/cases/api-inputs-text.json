@@ -1,0 +1,75 @@
+{
+  "name": "Inputs given as JSON text",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "qty": "int",
+      "price": "double = 2.5"
+    },
+    "steps": {
+      "total": "qty * price"
+    },
+    "outputs": [
+      "total",
+      "qty"
+    ]
+  },
+  "cases": [
+    {
+      "name": "object",
+      "inputs_text": "{\"qty\": 2, \"price\": 1.5}",
+      "outputs": {
+        "total": 3,
+        "qty": 2
+      }
+    },
+    {
+      "name": "whitespace, a default and an extra key",
+      "inputs_text": " {\n  \"qty\": 4,\n  \"note\": null }\n",
+      "outputs": {
+        "total": 10,
+        "qty": 4
+      }
+    },
+    {
+      "name": "wrong type",
+      "inputs_text": "{\"qty\": \"2\"}",
+      "error": true
+    },
+    {
+      "name": "missing input",
+      "inputs_text": "{}",
+      "error": true
+    },
+    {
+      "name": "cut off",
+      "inputs_text": "{\"qty\": 2",
+      "error": true
+    },
+    {
+      "name": "empty",
+      "inputs_text": "",
+      "error": true
+    },
+    {
+      "name": "text after the object",
+      "inputs_text": "{\"qty\": 2} x",
+      "error": true
+    },
+    {
+      "name": "not a JSON number",
+      "inputs_text": "{\"qty\": 2, \"price\": NaN}",
+      "error": true
+    },
+    {
+      "name": "a list",
+      "inputs_text": "[2]",
+      "error": true
+    },
+    {
+      "name": "null",
+      "inputs_text": "null",
+      "error": true
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "name": "Input and output names keep the order they are written in",
+  "program": {
+    "jet": "0.1",
+    "outputs": [
+      "m",
+      "b",
+      "z"
+    ],
+    "steps": {
+      "z": "zeta + alpha",
+      "m": "mid * 2"
+    },
+    "inputs": {
+      "zeta": "int",
+      "mid": "int = 3",
+      "alpha": "int = 1",
+      "b": "int = 0"
+    }
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "zeta": 1
+      },
+      "outputs": {
+        "m": 6,
+        "b": 0,
+        "z": 2
+      }
+    }
+  ]
+}

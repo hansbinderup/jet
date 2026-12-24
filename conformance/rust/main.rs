@@ -5,7 +5,7 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
-use jet_lang_runtime::{to_bytecode_with, validate, BytecodeOptions, Target, Functions, HostResult, JetError, Problem, Program};
+use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Target, Functions, HostResult, JetError, Problem, Program, VERSION};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
@@ -106,6 +106,24 @@ fn check_problems(suite: &Value, problems: &[Problem]) -> Option<String> {
     if problems.is_empty() { None } else { Some(format!("expected no problems, got {shown}")) }
 }
 
+/// A JetError must carry the same problems as validate(), and be the first of them.
+fn check_error(e: &JetError, problems: &[Problem]) -> Option<String> {
+    let Some(want) = problems.first() else { return Some(format!("JetError: {e}")) };
+    let first = (&e.code, e.path.as_ref(), e.line, e.column, &e.hint) == (&want.code, Some(&want.path), want.line, want.column, &want.hint);
+    if !first || !e.message.ends_with(&want.message) {
+        return Some(format!("expected the first problem, {want:?}, got {e:?}"));
+    }
+    if e.problems == problems { None } else { Some(format!("expected the problems {}, got {}", show(problems), show(&e.problems))) }
+}
+
+/// The names a program gives must be the ones it declares, in order.
+fn check_names(program: &Program, rules: &Value) -> Option<String> {
+    let inputs: Vec<&str> = rules.get("inputs").and_then(Value::as_object).into_iter().flat_map(|o| o.keys().map(String::as_str)).collect();
+    let outputs: Vec<&str> = rules["outputs"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
+    let got = (program.input_names(), program.output_names());
+    if got == (inputs.clone(), outputs.clone()) { None } else { Some(format!("expected the names {inputs:?} and {outputs:?}, got {got:?}")) }
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -157,38 +175,49 @@ fn main() {
         };
 
         // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
-        match validate(&source, &functions) {
+        let problems = match validate(&source, &functions) {
             Ok(problems) => {
                 if let Some(p) = check_problems(&suite, &problems) {
                     failures.push(format!("{file}: validate: {p}"));
                     continue;
                 }
+                problems
             }
             Err(e) => {
                 failures.push(format!("{file}: validate: {e}"));
                 continue;
             }
-        }
-        if suite.get("problems").is_some() {
-            passed += 1;
-            continue;
+        };
+        if let Some(parsed) = suite.get("program") {
+            if validate_value(parsed, &functions).as_ref() != Ok(&problems) {
+                failures.push(format!("{file}: validate_value differs from validate"));
+            }
         }
 
-        let compile_error = suite.get("compile_error").and_then(Value::as_str);
-        let program = match Program::with_functions(&source, &functions) {
+        // Load from text and, unless the case is about the text, from the parsed program.
+        let loaded = Program::with_functions(&source, &functions).and_then(|p| match suite.get("program") {
+            Some(parsed) => Program::from_value(parsed, &functions),
+            None => Ok(p),
+        });
+        let program = match loaded {
             Ok(p) => p,
-            Err(JetError { message, .. }) => {
-                if compile_error.is_some_and(|c| message.contains(c)) {
-                    passed += 1;
-                } else {
-                    failures.push(format!("{file}: load: JetError: {message}"));
+            Err(e) => {
+                match check_error(&e, &problems) {
+                    None => passed += 1,
+                    Some(why) => failures.push(format!("{file}: load: {why}")),
                 }
                 continue;
             }
         };
-        if let Some(c) = compile_error {
-            failures.push(format!("{file}: expected load error containing '{c}'"));
+        if let Some(p) = problems.first() {
+            failures.push(format!("{file}: expected a load error, {}", p.message));
             continue;
+        }
+        if let Some(why) = check_names(&program, &suite["program"]) {
+            failures.push(format!("{file}: {why}"));
+        }
+        if suite["program"]["jet"] != VERSION {
+            failures.push(format!("{file}: VERSION is {VERSION}"));
         }
         if let Some(d) = &write_dir {
             match to_bytecode_with(&source, &BytecodeOptions { functions: Some(&functions), target }) {
@@ -200,10 +229,19 @@ fn main() {
                 Err(e) => failures.push(format!("{file}: to_bytecode: {}: {}", e.code, e.message)),
             }
         }
-        for case in suite["cases"].as_array().unwrap() {
-            let at = format!("{file} [{}]", case["name"].as_str().unwrap());
+        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+        let runs = suite["cases"].as_array().unwrap().iter().flat_map(|c| match c.get("inputs_text").and_then(Value::as_str) {
+            Some(text) => vec![(c, Some(text.to_string()))],
+            None => vec![(c, None), (c, Some(c["inputs"].to_string()))],
+        });
+        for (case, text) in runs {
+            let at = format!("{file} [{}] ({})", case["name"].as_str().unwrap(), if text.is_some() { "text" } else { "values" });
             let want_error = case.get("error").and_then(Value::as_bool).unwrap_or(false);
-            match program.evaluate(&case["inputs"]) {
+            let result = match &text {
+                Some(text) => program.evaluate_str(text),
+                None => program.evaluate(&case["inputs"]),
+            };
+            match result {
                 Err(e) => {
                     if want_error {
                         passed += 1;

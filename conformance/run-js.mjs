@@ -18,7 +18,7 @@ const writeDir = flag("--write-bytecode");
 const targetName = flag("--target") ?? "full";
 const runtime = resolve(args[0] ?? join(root, "dist/js/jet.js"));
 const filter = args[1];
-const { Program, JetError, JetRuntimeError, validate } = await import(pathToFileURL(runtime).href);
+const { Program, JetError, JetRuntimeError, validate, VERSION } = await import(pathToFileURL(runtime).href);
 const { toBytecode, Target } = await import(pathToFileURL(join(runtime, "../bytecode.js")).href);
 const target = Target[targetName];
 if (!target) throw new Error(`--target: expected full, numeric or minimal, got ${targetName}`);
@@ -80,6 +80,26 @@ function checkProblems(suite, problems) {
   return problems.length ? `expected no problems, got ${show}` : undefined;
 }
 
+/** A JetError must carry the same problems as validate(), and be the first of them. */
+function checkError(e, problems) {
+  if (!(e instanceof JetError)) return `threw ${e.name}: ${e.message}`;
+  const shape = ({ code, message, path, line, column, hint }) => ({ code, path, line, column, hint, message });
+  const first = shape(e), want = shape(problems[0]);
+  if (!first.message.endsWith(want.message)) return `threw '${first.message}', expected the first problem, '${want.message}'`;
+  if (JSON.stringify({ ...first, message: "" }) !== JSON.stringify({ ...want, message: "" })) {
+    return `threw ${JSON.stringify(first)}, expected the first problem, ${JSON.stringify(want)}`;
+  }
+  const all = e.problems.map((p) => `${p.path} ${p.code}`).join(), wanted = problems.map((p) => `${p.path} ${p.code}`).join();
+  return all === wanted ? undefined : `threw the problems ${all}, expected ${wanted}`;
+}
+
+/** The names a program gives must be the ones it declares, in order. */
+function checkNames(program, rules) {
+  const got = JSON.stringify([program.inputNames, program.outputNames]);
+  const want = JSON.stringify([Object.keys(rules.inputs ?? {}), rules.outputs]);
+  return got === want ? undefined : `expected the names ${want}, got ${got}`;
+}
+
 let passed = 0;
 const failures = [];
 const dir = join(root, "conformance/cases");
@@ -89,29 +109,31 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
   const source = suite.source ?? suite.program;  // "source": raw text, for invalid JSON
 
   // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
-  const problems = validate(source, { functions });
-  const vproblem = checkProblems(suite, problems);
+  const problems = validate(typeof source === "string" ? source : JSON.stringify(source), { functions });
+  const vproblem = checkProblems(suite, problems) ?? checkProblems(suite, validate(source, { functions }));
   if (vproblem) {
     failures.push(`${file}: validate: ${vproblem}`);
     continue;
   }
-  if (suite.problems) {
-    passed++;
-    continue;
-  }
 
+  // Load from text and, unless the case is about the text, from the parsed program.
   let program;
   try {
-    program = new Program(source, { functions });
+    program = new Program(typeof source === "string" ? source : JSON.stringify(source), { functions });
+    if (typeof source !== "string") program = new Program(source, { functions });
   } catch (e) {
-    if (suite.compile_error && e instanceof JetError && e.message.includes(suite.compile_error)) passed++;
-    else failures.push(`${file}: load: ${e.name}: ${e.message}`);
+    const why = problems.length ? checkError(e, problems) : `threw ${e.name}: ${e.message}`;
+    if (why) failures.push(`${file}: load: ${why}`);
+    else passed++;
     continue;
   }
-  if (suite.compile_error) {
-    failures.push(`${file}: expected load error containing '${suite.compile_error}'`);
+  if (problems.length) {
+    failures.push(`${file}: expected a load error, ${problems[0].message}`);
     continue;
   }
+  const names = checkNames(program, suite.program);
+  if (names) failures.push(`${file}: ${names}`);
+  if (suite.program.jet !== VERSION) failures.push(`${file}: VERSION is ${VERSION}, the program says ${suite.program.jet}`);
   if (writeDir) {
     try {
       writeFileSync(join(writeDir, file.replace(/\.json$/, ".jetb")), toBytecode(source, { functions, target }));
@@ -121,11 +143,15 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
       else failures.push(`${file}: toBytecode: ${e.code ?? e.name}: ${e.message}`);
     }
   }
-  for (const c of suite.cases) {
-    const where = `${file} [${c.name}]`;
+  // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+  const runs = suite.cases.flatMap((c) => (c.inputs_text !== undefined
+    ? [[c, "text", c.inputs_text]]
+    : [[c, "values", structuredClone(c.inputs)], [c, "text", JSON.stringify(c.inputs)]]));
+  for (const [c, how, inputs] of runs) {
+    const where = `${file} [${c.name}] (${how})`;
     let out;
     try {
-      out = program.evaluate(structuredClone(c.inputs));
+      out = program.evaluate(inputs);
     } catch (e) {
       if (c.error && e instanceof JetRuntimeError) passed++;
       else failures.push(`${where}: threw ${e.name}: ${e.message}`);
