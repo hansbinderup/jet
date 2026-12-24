@@ -6,7 +6,21 @@
   "extra_outputs": { "csharp/JetBytecode.cs": "JetBytecode.cs.in" },
   "comment": "//",
   "line_directive": "#line {line} \"../../{file}\"",
+  "unused_messages": {
+    "unsupported_expression": "The compiler handles every kind of expression."
+  },
   "formats": {
+    "messages": {
+      "ref": "Msg.",
+      "string": "object? {name}",
+      "int": "long {name}",
+      "text": "$\"{body}\"",
+      "text_string": "{{{name}}}",
+      "text_int": "{{{name}}}",
+      "escapes": {"{": "{{", "}": "}}"},
+      "load": "internal static LoadMessage {id}({params}) => new({code}, {text});",
+      "plain": "internal static string {id}({params}) => {text};"
+    },
     "bytecode": {
       "header": "const byte {Camel} = {value};",
       "types": "const uint T{Camel} = {value};",

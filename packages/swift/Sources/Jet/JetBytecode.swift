@@ -67,11 +67,23 @@ public enum JetBytecode {
     }
 }
 
+/// Why micro-jet can't run a rule, from spec/messages.json.
+private enum BytecodeMsg {
+    static func unsupported_op(_ name: Any) -> String { "micro-jet does not support '\(name)'" }
+    static func unsupported_type(_ name: Any) -> String { "micro-jet does not support the type '\(name)'" }
+    static func unsupported_expression() -> String { "micro-jet does not support this expression" }
+    static func missing_feature(_ feature: Any, _ flag: Any) -> String { "the target has no \(feature) (MICROJET_\(flag)), which this rule needs" }
+    static func missing_host_functions(_ name: Any) -> String { "the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '\(name)'" }
+    static func code_too_large() -> String { "micro-jet does not support rules this large" }
+    static func record_too_large() -> String { "micro-jet does not support records this large" }
+    static func tables_too_large() -> String { "this rule is too large for bytecode" }
+}
+
 /// micro-jet can't run the rule.
 private struct Unsupported: Error {
     let message: String
     init(_ message: String) { self.message = message }
-    static let tooLarge = Unsupported("micro-jet does not support rules this large")
+    static let tooLarge = Unsupported(BytecodeMsg.code_too_large())
 }
 
 /// One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs.
@@ -381,7 +393,7 @@ private struct BytecodeWriter {
         case "double": base = MicroType.double.number
         case "string": base = MicroType.string.number
         default:
-            guard let i = recordNames.firstIndex(of: t) else { throw Unsupported("micro-jet does not support the type '\(t)'") }
+            guard let i = recordNames.firstIndex(of: t) else { throw Unsupported(BytecodeMsg.unsupported_type(t)) }
             base = MicroType.firstRecord + i
         }
         return MicroType(lists * MicroType.list1 + base)
@@ -392,7 +404,7 @@ private struct BytecodeWriter {
         let features = [(Feature.doubles, "doubles", "DOUBLES", target.doubles), (Feature.strings, "strings", "STRINGS", target.strings),
                         (Feature.lists, "lists", "LISTS", target.lists), (Feature.dates, "dates", "DATES", target.dates)]
         for (bit, name, macro, has) in features where needs & bit != 0 && !has {
-            throw Unsupported("the target has no \(name) (MICROJET_\(macro)), which this rule needs")
+            throw Unsupported(BytecodeMsg.missing_feature(name, macro))
         }
     }
 
@@ -434,7 +446,7 @@ private struct BytecodeWriter {
                 } else {
                     layouts[r].cells.append(t)
                 }
-                if layouts[r].cells.count > 0xFFFF { throw Unsupported("micro-jet does not support records this large") }
+                if layouts[r].cells.count > 0xFFFF { throw Unsupported(BytecodeMsg.record_too_large()) }
             }
         }
         for r in layouts.indices { try size(r, &layouts) }
@@ -531,7 +543,7 @@ private struct BytecodeWriter {
         case let n as CondNode: try cond(n, t)
         case let n as OpNode: try op(n, t)
         case let n as HostNode: try host(n)
-        default: throw Unsupported("micro-jet does not support this expression")
+        default: throw Unsupported(BytecodeMsg.unsupported_expression())
         }
         return t
     }
@@ -578,7 +590,7 @@ private struct BytecodeWriter {
             patch(toEnd)
             return
         }
-        guard let micro = microOps[n.op] else { throw Unsupported("micro-jet does not support '\(n.op)'") }
+        guard let micro = microOps[n.op] else { throw Unsupported(BytecodeMsg.unsupported_op(n.op)) }
         try need(micro.features)
         if n.args.count > 1, let lambda = n.args[1] as? LambdaNode { return try loop(n, lambda) }
         try args(n.args, n.args.indices.map { micro.joins ? t : try paramType(micro.signature, $0) })
@@ -588,7 +600,7 @@ private struct BytecodeWriter {
 
     /// A lambda call is a loop over the list (SPEC.md, Bytecode).
     private mutating func loop(_ n: OpNode, _ lambda: LambdaNode) throws {
-        guard let kind = iterKinds[n.op] else { throw Unsupported("micro-jet does not support '\(n.op)'") }
+        guard let kind = iterKinds[n.op] else { throw Unsupported(BytecodeMsg.unsupported_op(n.op)) }
         _ = try expr(n.args[0])
         put(.iterBegin, kind)
         grow(2)
@@ -607,7 +619,7 @@ private struct BytecodeWriter {
 
     private mutating func host(_ n: HostNode) throws {
         if !target.hostFunctions {
-            throw Unsupported("the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '\(n.name)'")
+            throw Unsupported(BytecodeMsg.missing_host_functions(n.name))
         }
         let index = try hosts.firstIndex { $0.name == n.name } ?? register(n)
         try args(n.args, hosts[index].params)
@@ -669,7 +681,7 @@ private struct BytecodeWriter {
         put(.ret)
         if code.count > 0xFFFF { throw Unsupported.tooLarge }
         let counts = [layouts.count, program.inputs.count, program.outputs.count, firstLambda + lambdas, maxHeight]
-        if counts.contains(where: { $0 > 0xFFFF }) { throw Unsupported("this rule is too large for bytecode") }
+        if counts.contains(where: { $0 > 0xFFFF }) { throw Unsupported(BytecodeMsg.tables_too_large()) }
 
         var out = Bytes()
         out.put(bytes: "JETB".utf8)

@@ -6,7 +6,21 @@
   "extra_outputs": { "kotlin/JetBytecode.kt": "JetBytecode.kt.in" },
   "comment": "//",
   "string_escapes": { "$": "\\$" },
+  "unused_messages": {
+    "unsupported_literal": "A checked literal is always a bool, int, double or string.",
+    "unknown_list_type": "Loading already refuses such a step."
+  },
   "formats": {
+    "messages": {
+      "ref": "Msg.",
+      "string": "{name}: Any?",
+      "int": "{name}: Number",
+      "text": "\"{body}\"",
+      "text_string": "${{{name}}}",
+      "text_int": "${{{name}}}",
+      "load": "fun {id}({params}) = LoadMessage({code}, {text})",
+      "plain": "fun {id}({params}) = {text}"
+    },
     "bytecode": {
       "header": "private const val {ID} = {value}",
       "types": "private const val T_{ID} = {value}",

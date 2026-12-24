@@ -103,6 +103,13 @@ mod bc {
 
     type B<T> = Result<T, String>;
 
+    /// Why micro-jet can't run a rule, from spec/messages.json.
+    mod msg {
+        use std::fmt::Display;
+
+        @@BYTECODE_MESSAGES@@
+    }
+
     const FEATURES: &[(&str, u8)] = &[
         @@BYTECODE:features.table@@
     ];
@@ -123,7 +130,7 @@ mod bc {
     /// Err naming the first feature in `needs` the target leaves out.
     fn need(have: u8, needs: u8) -> B<()> {
         match FEATURES.iter().find(|(_, bit)| needs & !have & bit != 0) {
-            Some((name, _)) => Err(format!("the target has no {name} (MICROJET_{}), which this rule needs", name.to_uppercase())),
+            Some((name, _)) => Err(msg::missing_feature(name, name.to_uppercase())),
             None => Ok(()),
         }
     }
@@ -188,10 +195,10 @@ mod bc {
                 "int" => T_INT,
                 "double" => T_DOUBLE,
                 "string" => T_STRING,
-                "json" => return Err("micro-jet does not support the type 'json'".into()),
+                "json" => return Err(msg::unsupported_type("json")),
                 name => match self.names.iter().position(|n| n == name) {
                     Some(i) => FIRST_RECORD + i as u32,
-                    None => return Err(format!("micro-jet does not support the type '{name}'")),
+                    None => return Err(msg::unsupported_type(name)),
                 },
             };
             Ok(b + lists * LIST1)
@@ -245,7 +252,7 @@ mod bc {
                     }
                 }
                 if flat.len() > 0xFFFF {
-                    return Err("micro-jet does not support records this large".into());
+                    return Err(msg::record_too_large());
                 }
                 let r = &mut types.recs[k];
                 r.size = flat.len() as u32;
@@ -324,7 +331,7 @@ mod bc {
         }
         fn u16(&mut self, ins: u8, v: usize) -> B<()> {
             if v > 0xFFFF {
-                return Err("micro-jet does not support rules this large".into());
+                return Err(msg::code_too_large());
             }
             self.put(&[ins, v as u8, (v >> 8) as u8]);
             Ok(())
@@ -345,7 +352,7 @@ mod bc {
             let blob = (self.code.len() + 5 + 7) & !7;
             let next = blob + 8 + s.len() + 1;
             if next > 0xFFFF {
-                return Err("micro-jet does not support rules this large".into());
+                return Err(msg::code_too_large());
             }
             self.put(&[I_CONST_S, blob as u8, (blob >> 8) as u8, next as u8, (next >> 8) as u8]);
             self.code.resize(blob, 0);
@@ -372,7 +379,7 @@ mod bc {
                             self.put(&d.to_le_bytes());
                         }
                         V::Str(s) => self.string(s)?,
-                        _ => return Err("micro-jet does not support this literal".into()),
+                        _ => return Err(msg::unsupported_literal()),
                     }
                     self.grow(1);
                 }
@@ -448,14 +455,14 @@ mod bc {
                 return Ok(());
             }
             let Some(&(_, id, sig, join, needs)) = MICRO_OPS.iter().find(|e| e.0 == op) else {
-                return Err(format!("micro-jet does not support '{op:?}'"));
+                return Err(msg::unsupported_op(format!("{op:?}")));
             };
             need(self.have, needs)?;
             if let Some(N::Lambda(slot, body)) = args.get(1).map(|a| &a.k) {
                 // A lambda call is a loop over the list (SPEC.md, Bytecode).
                 let it = match op {
                     @@BYTECODE:loops@@
-                    _ => return Err(format!("micro-jet does not support '{op:?}'")),
+                    _ => return Err(msg::unsupported_op(format!("{op:?}"))),
                 };
                 self.expr(&args[0])?;
                 self.put(&[I_ITER_BEGIN, it]);
@@ -494,10 +501,7 @@ mod bc {
 
         fn host(&mut self, call: &CustomCall) -> B<()> {
             if !self.host_functions {
-                return Err(format!(
-                    "the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{}'",
-                    call.name
-                ));
+                return Err(msg::missing_host_functions(&call.name));
             }
             let index = match self.hosts.iter().position(|h| h.0 == call.name) {
                 Some(i) => i,
@@ -583,7 +587,7 @@ mod bc {
         for (j, s) in program.steps.iter().enumerate() {
             let t = g.expr(s)?;
             if depth(t) > 0 && base(t) == 0 {
-                return Err("cannot infer the element type of '[]' here".into());
+                return Err(msg::unknown_list_type());
             }
             // A step that ends in a bool, int or double holds no memory, so what it made on the
             // way can go; one that ends in a string or a list of those is one block, moved down.
@@ -603,12 +607,12 @@ mod bc {
         }
         g.put(&[I_RET]);
         if g.code.len() > 0xFFFF {
-            return Err("micro-jet does not support rules this large".into());
+            return Err(msg::code_too_large());
         }
         let n_slots = n_inputs + n_steps + g.lambdas;
         let slot_type = |slot: usize| if slot < n_inputs { inputs[slot].1 } else { step_types[slot - n_inputs] };
         if n_slots > 0xFFFF || g.max_height > 0xFFFF || types.recs.len() > 0xFFFF || n_inputs > 0xFFFF || program.outputs.len() > 0xFFFF {
-            return Err("this rule is too large for bytecode".into());
+            return Err(msg::tables_too_large());
         }
 
         let mut w = W(Vec::new());

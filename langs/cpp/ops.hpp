@@ -34,12 +34,12 @@ constexpr std::int64_t INT_MAX64 = std::numeric_limits<std::int64_t>::max();
 constexpr std::int64_t INT_MIN64 = std::numeric_limits<std::int64_t>::min();
 
 inline std::int64_t checked_add(std::int64_t a, std::int64_t b) {
-    if ((b > 0 && a > INT_MAX64 - b) || (b < 0 && a < INT_MIN64 - b)) fail("integer overflow");
+    if ((b > 0 && a > INT_MAX64 - b) || (b < 0 && a < INT_MIN64 - b)) fail(msg::integer_overflow());
     return a + b;
 }
 
 inline std::int64_t checked_sub(std::int64_t a, std::int64_t b) {
-    if ((b < 0 && a > INT_MAX64 + b) || (b > 0 && a < INT_MIN64 + b)) fail("integer overflow");
+    if ((b < 0 && a > INT_MAX64 + b) || (b > 0 && a < INT_MIN64 + b)) fail(msg::integer_overflow());
     return a - b;
 }
 
@@ -145,9 +145,9 @@ inline double sub_double(double a, double b) { return a - b; }
 // jet:op mul_int
 inline std::int64_t mul_int(std::int64_t a, std::int64_t b) {
     if (a > 0) {
-        if (b > 0 ? a > INT_MAX64 / b : b < INT_MIN64 / a) fail("integer overflow");
+        if (b > 0 ? a > INT_MAX64 / b : b < INT_MIN64 / a) fail(msg::integer_overflow());
     } else if (a < 0) {
-        if (b > 0 ? a < INT_MIN64 / b : b < INT_MAX64 / a) fail("integer overflow");
+        if (b > 0 ? a < INT_MIN64 / b : b < INT_MAX64 / a) fail(msg::integer_overflow());
     }
     return a * b;
 }
@@ -156,8 +156,8 @@ inline double mul_double(double a, double b) { return a * b; }
 
 // jet:op div_int
 inline std::int64_t div_int(std::int64_t a, std::int64_t b) {
-    if (b == 0) fail("division by zero");
-    if (a == INT_MIN64 && b == -1) fail("integer overflow");
+    if (b == 0) fail(msg::division_by_zero());
+    if (a == INT_MIN64 && b == -1) fail(msg::integer_overflow());
     return a / b;  // truncates toward zero
 }
 // jet:op div_double
@@ -165,7 +165,7 @@ inline double div_double(double a, double b) { return a / b; }
 
 // jet:op mod_int
 inline std::int64_t mod_int(std::int64_t a, std::int64_t b) {
-    if (b == 0) fail("modulo by zero");
+    if (b == 0) fail(msg::modulo_by_zero());
     if (b == -1) return 0;
     return a % b;  // sign of a
 }
@@ -182,7 +182,7 @@ inline double neg_double(double a) { return -a; }
 // jet:op index
 inline Value index(const List& xs, std::int64_t i) {
     if (i < 0 || static_cast<std::uint64_t>(i) >= xs.size())
-        fail("index " + std::to_string(i) + " out of range for list of size " + std::to_string(xs.size()));
+        fail(msg::index_out_of_range(i, static_cast<std::int64_t>(xs.size())));
     return xs[static_cast<std::size_t>(i)];
 }
 
@@ -240,12 +240,12 @@ bool any(const List& xs, F f) {
 // ---------------------------------------------------------------- list helpers
 
 inline const List& non_empty(const List& xs, const char* what) {
-    if (xs.empty()) fail(std::string(what) + ": empty list");
+    if (xs.empty()) fail(msg::empty_list(what));
     return xs;
 }
 
 inline std::size_t count_arg(std::int64_t n, const char* what) {
-    if (n < 0) fail(std::string(what) + ": negative count " + std::to_string(n));
+    if (n < 0) fail(msg::negative_count(what, n));
     return static_cast<std::size_t>(n);
 }
 
@@ -462,8 +462,7 @@ inline std::int64_t index_of(const std::string& s, const std::string& part) {
 inline std::string substring(const std::string& s, std::int64_t start, std::int64_t end) {
     std::int64_t n = length(s);
     if (start < 0 || end > n || start > end)
-        fail("substring(" + std::to_string(start) + ", " + std::to_string(end) + ") out of range for a string of length " +
-             std::to_string(n));
+        fail(msg::substring_range(start, end, n));
     std::size_t a = byte_offset(s, start);
     return s.substr(a, byte_offset(s, end) - a);
 }
@@ -473,7 +472,7 @@ inline std::string substring_from(const std::string& s, std::int64_t start) { re
 
 // jet:op replace
 inline std::string replace(const std::string& s, const std::string& from, const std::string& to) {
-    if (from.empty()) fail("replace(): empty search string");
+    if (from.empty()) fail(msg::empty_search());
     std::string out;
     std::size_t pos = 0;
     for (std::size_t at; (at = s.find(from, pos)) != std::string::npos; pos = at + from.size()) out.append(s, pos, at - pos).append(to);
@@ -538,7 +537,7 @@ inline Civil civil_from_days(std::int64_t z) {
 
 inline Civil civil(std::int64_t t, const char* what) {
     if (t < MIN_TIME || t > MAX_TIME)
-        fail(std::string(what) + ": time " + std::to_string(t) + " is outside years 0000-9999");
+        fail(msg::time_range(what, t));
     return civil_from_days(fdiv(t, DAY));
 }
 
@@ -549,7 +548,7 @@ inline std::string pad(std::int64_t n, std::size_t width) {
 
 // jet:op time_of_string
 inline std::int64_t time_of_string(const std::string& s) {
-    auto bad = [&]() { fail("time('" + s + "'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z"); };
+    auto bad = [&]() { fail(msg::invalid_time(s)); };
     std::size_t i = 0;
     auto digits = [&](std::size_t n) -> std::int64_t {
         std::int64_t v = 0;
@@ -639,9 +638,9 @@ inline std::int64_t add_days(std::int64_t t, std::int64_t n) { return checked_ad
 // jet:op add_months
 inline std::int64_t add_months(std::int64_t t, std::int64_t n) {
     const Civil c = civil(t, "add_months()");
-    if (n < -120000 || n > 120000) fail("add_months(): result is outside years 0000-9999");
+    if (n < -120000 || n > 120000) fail(msg::add_months_range());
     const std::int64_t total = c.y * 12 + (c.m - 1) + n, ny = fdiv(total, 12), nm = fmod_int(total, 12) + 1;
-    if (ny < 0 || ny > 9999) fail("add_months(): result is outside years 0000-9999");
+    if (ny < 0 || ny > 9999) fail(msg::add_months_range());
     return days_from_civil(ny, nm, std::min(c.d, month_days(ny, nm))) * DAY + fmod_int(t, DAY);
 }
 
@@ -663,31 +662,31 @@ inline std::string kind(const json& j) {
 
 // jet:op json_at
 inline Value json_at(const json& j, std::int64_t i) {
-    if (j.is_null()) fail_missing("json [" + std::to_string(i) + "]: got null");
-    if (!j.is_array()) fail("json [" + std::to_string(i) + "]: expected an array, got " + kind(j));
+    if (j.is_null()) fail_missing(msg::json_index_null(i));
+    if (!j.is_array()) fail(msg::json_index_type(i, kind(j)));
     if (i < 0 || static_cast<std::uint64_t>(i) >= j.size())
-        fail_missing("index " + std::to_string(i) + " out of range for list of size " + std::to_string(j.size()));
+        fail_missing(msg::index_out_of_range(i, static_cast<std::int64_t>(j.size())));
     return Value(j[static_cast<std::size_t>(i)]);
 }
 
 // jet:op json_key
 inline Value json_key(const json& j, const std::string& k) {
-    if (j.is_null()) fail_missing("json ." + k + ": got null");
-    if (!j.is_object()) fail("json ." + k + ": expected an object, got " + kind(j));
+    if (j.is_null()) fail_missing(msg::json_member_null(k));
+    if (!j.is_object()) fail(msg::json_member_type(k, kind(j)));
     auto it = j.find(k);
-    if (it == j.end()) fail_missing("json has no key '" + k + "'");
+    if (it == j.end()) fail_missing(msg::json_no_key(k));
     return Value(*it);
 }
 
 // jet:op size_json
 inline std::int64_t size_json(const json& j) {
-    if (!j.is_array() && !j.is_object()) fail("json size(): expected an array or object, got " + kind(j));
+    if (!j.is_array() && !j.is_object()) fail(msg::json_size_type(kind(j)));
     return static_cast<std::int64_t>(j.size());
 }
 
 // jet:op json_get
 inline Value json_get(const json& j, const std::string& k) {
-    if (!j.is_object()) fail("json get('" + k + "'): expected an object, got " + kind(j));
+    if (!j.is_object()) fail(msg::json_get_type(k, kind(j)));
     auto it = j.find(k);
     return Value(it == j.end() ? json(nullptr) : *it);
 }
@@ -697,7 +696,7 @@ inline bool json_has(const json& j, const std::string& k) { return j.is_object()
 
 // jet:op json_keys
 inline List json_keys(const json& j) {
-    if (!j.is_object()) fail("json keys(): expected an object, got " + kind(j));
+    if (!j.is_object()) fail(msg::json_keys_type(kind(j)));
     List out;
     for (const auto& item : j.items()) out.push_back(Value(item.key()));
     return out;
@@ -708,7 +707,7 @@ inline bool json_is_null(const json& j) { return j.is_null(); }
 
 // jet:op json_as_bool
 inline bool json_as_bool(const json& j) {
-    if (!j.is_boolean()) fail("json as_bool(): got " + kind(j));
+    if (!j.is_boolean()) fail(msg::json_conversion("as_bool", kind(j)));
     return j.get<bool>();
 }
 
@@ -720,26 +719,26 @@ inline std::int64_t json_as_int(const json& j) {
         const double d = j.get<double>();
         if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
             return static_cast<std::int64_t>(d);
-        fail("json as_int(): got " + j.dump());
+        fail(msg::json_conversion("as_int", j.dump()));
     }
-    fail("json as_int(): got " + kind(j));
+    fail(msg::json_conversion("as_int", kind(j)));
 }
 
 // jet:op json_as_double
 inline double json_as_double(const json& j) {
-    if (!j.is_number()) fail("json as_double(): got " + kind(j));
+    if (!j.is_number()) fail(msg::json_conversion("as_double", kind(j)));
     return j.get<double>();
 }
 
 // jet:op json_as_string
 inline std::string json_as_string(const json& j) {
-    if (!j.is_string()) fail("json as_string(): got " + kind(j));
+    if (!j.is_string()) fail(msg::json_conversion("as_string", kind(j)));
     return j.get<std::string>();
 }
 
 // jet:op json_as_list
 inline List json_as_list(const json& j) {
-    if (!j.is_array()) fail("json as_list(): got " + kind(j));
+    if (!j.is_array()) fail(msg::json_conversion("as_list", kind(j)));
     List out;
     out.reserve(j.size());
     for (const auto& x : j) out.push_back(Value(x));
@@ -845,7 +844,7 @@ constexpr double MAX_EXACT = 9007199254740991.0;  // 2^53 - 1
 
 inline std::int64_t to_int(double d, const char* what) {
     if (!std::isfinite(d) || d > MAX_EXACT || d < -MAX_EXACT) {
-        fail(std::string(what) + ": " + number_text(d) + " is out of range for int");
+        fail(msg::int_range(what, number_text(d)));
     }
     return static_cast<std::int64_t>(d);
 }
@@ -866,12 +865,12 @@ inline double max_double(double a, double b) { return std::isnan(a) || std::isna
 
 // jet:op clamp_int
 inline std::int64_t clamp_int(std::int64_t x, std::int64_t lo, std::int64_t hi) {
-    if (lo > hi) fail("clamp: lo (" + std::to_string(lo) + ") is greater than hi (" + std::to_string(hi) + ")");
+    if (lo > hi) fail(msg::clamp_range(std::to_string(lo), std::to_string(hi)));
     return x < lo ? lo : x > hi ? hi : x;
 }
 // jet:op clamp_double
 inline double clamp_double(double x, double lo, double hi) {
-    if (lo > hi) fail("clamp: lo (" + number_text(lo) + ") is greater than hi (" + number_text(hi) + ")");
+    if (lo > hi) fail(msg::clamp_range(number_text(lo), number_text(hi)));
     return max_double(lo, min_double(x, hi));
 }
 
@@ -883,7 +882,7 @@ inline std::int64_t ceil_to_int(double x) { return to_int(std::ceil(x), "ceil");
 inline std::int64_t round_to_int(double x) { return to_int(std::round(x), "round"); }  // halves away from zero
 // jet:op round_digits
 inline double round_digits(double x, std::int64_t n) {
-    if (n < -15 || n > 15) fail("round: " + std::to_string(n) + " decimal places is out of range (-15..15)");
+    if (n < -15 || n > 15) fail(msg::round_places(n));
     const double f = std::pow(10.0, static_cast<double>(n < 0 ? -n : n));
     const double r = n >= 0 ? std::round(x * f) / f : std::round(x / f) * f;
     return r == 0 ? 0.0 : r;
@@ -891,13 +890,13 @@ inline double round_digits(double x, std::int64_t n) {
 
 // jet:op pow_int
 inline std::int64_t pow_int(std::int64_t a, std::int64_t b) {
-    if (b < 0) fail("pow: negative exponent " + std::to_string(b) + " for int; use a double, e.g. pow(" + std::to_string(a) + ".0, " + std::to_string(b) + ")");
+    if (b < 0) fail(msg::pow_exponent(b, a));
     std::int64_t r = 1;
     for (std::int64_t base = a, e = b; e > 0; e /= 2) {
         if (e % 2 == 1) r = mul_int(r, base);
         if (e > 1) base = mul_int(base, base);
     }
-    if (r > static_cast<std::int64_t>(MAX_EXACT) || r < -static_cast<std::int64_t>(MAX_EXACT)) fail("integer overflow");
+    if (r > static_cast<std::int64_t>(MAX_EXACT) || r < -static_cast<std::int64_t>(MAX_EXACT)) fail(msg::integer_overflow());
     return r;
 }
 // jet:op pow_double
@@ -905,7 +904,7 @@ inline double pow_double(double a, double b) { return std::pow(a, b); }
 
 // jet:op sqrt_double
 inline double sqrt_double(double a) {
-    if (a < 0) fail("sqrt of negative number " + number_text(a));
+    if (a < 0) fail(msg::sqrt_negative(number_text(a)));
     return std::sqrt(a);
 }
 
@@ -918,13 +917,13 @@ inline std::int64_t int_of_double(double d) { return to_int(std::trunc(d), "int"
 // jet:op int_of_string
 inline std::int64_t int_of_string(const std::string& s) {
     std::size_t i = (!s.empty() && (s[0] == '+' || s[0] == '-')) ? 1 : 0;
-    if (i == s.size()) fail("int: '" + s + "' is not an integer");
+    if (i == s.size()) fail(msg::not_an_integer(s));
     for (std::size_t j = i; j < s.size(); ++j)
-        if (s[j] < '0' || s[j] > '9') fail("int: '" + s + "' is not an integer");
+        if (s[j] < '0' || s[j] > '9') fail(msg::not_an_integer(s));
     std::int64_t v = 0;
     for (std::size_t j = i; j < s.size(); ++j) {
         v = v * 10 + (s[j] - '0');
-        if (v > static_cast<std::int64_t>(MAX_EXACT)) fail("int: '" + s + "' is out of range");
+        if (v > static_cast<std::int64_t>(MAX_EXACT)) fail(msg::integer_text_range(s));
     }
     return s[0] == '-' ? -v : v;
 }
@@ -952,12 +951,12 @@ inline double double_of_string(const std::string& s) {
         if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
         ok = digits();
     }
-    if (!ok || i != n) fail("double: '" + s + "' is not a number");
+    if (!ok || i != n) fail(msg::not_a_number(s));
     std::istringstream in(s[0] == '+' ? s.substr(1) : s);
     in.imbue(std::locale::classic());  // never a ',' decimal point, whatever the app's locale
     double v = 0;
     in >> v;
-    if (!std::isfinite(v) || in.fail()) fail("double: '" + s + "' is out of range");
+    if (!std::isfinite(v) || in.fail()) fail(msg::number_text_range(s));
     return v;
 }
 
@@ -968,7 +967,7 @@ inline std::string string_of_int(std::int64_t i) { return std::to_string(i); }
 
 // jet:op string_of_double
 inline std::string string_of_double(double d) {
-    if (!std::isfinite(d)) fail("string: cannot convert " + number_text(d) + " to string");
+    if (!std::isfinite(d)) fail(msg::string_not_finite(number_text(d)));
     return number_text(d);
 }
 // jet:op string_of_string

@@ -54,6 +54,14 @@ function distance(a, b) {
   return prev[b.length];
 }
 
+// Every error message, from spec/messages.json. A problem in a program also has its error code.
+const Msg = {
+  @@MESSAGES@@
+};
+
+/** The error for a problem in a program: a Msg with a code. */
+const loadError = (m, pos, hint) => new JetError(m.text, pos, m.code, hint);
+
 @@INCLUDE:support.js@@
 
 // Operator implementations from langs/js/ops.js, private to this module.
@@ -96,7 +104,7 @@ const listOf = (t) => {
   // Types nest at most MAX_DEPTH levels, so converting values can't exhaust the stack.
   let depth = 2;
   for (let i = 0; t.startsWith("list<", i); i += 5) depth++;
-  if (depth > MAX_DEPTH) throw new JetError(`list type is nested too deeply (more than ${MAX_DEPTH} levels)`);
+  if (depth > MAX_DEPTH) throw loadError(Msg.list_type_too_deep());
   return `list<${t}>`;
 };
 
@@ -104,9 +112,9 @@ const listOf = (t) => {
 function parseType(src, records) {
   const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|\S/g) ?? [];
   let i = 0;
-  const bad = () => new JetError(`invalid type '${src.trim()}'`);
+  const bad = () => loadError(Msg.invalid_type(src.trim()));
   const one = (depth) => {
-    if (depth > MAX_DEPTH) throw new JetError(`type '${src.trim()}' is nested too deeply (more than ${MAX_DEPTH} levels)`);
+    if (depth > MAX_DEPTH) throw loadError(Msg.type_too_deep(src.trim()));
     const name = toks[i++];
     if (name === undefined || !NAME.test(name)) throw bad();
     if (name === "list") {
@@ -116,7 +124,7 @@ function parseType(src, records) {
       return listOf(t);
     }
     if (PRIMS.has(name) || records.has(name)) return name;
-    throw new JetError(`unknown type '${name}'`, undefined, "unknown_type", suggest(name, [...PRIMS, ...records]));
+    throw loadError(Msg.unknown_type(name), undefined, suggest(name, [...PRIMS, ...records]));
   };
   const t = one(1);
   if (i !== toks.length) throw bad();
@@ -154,7 +162,6 @@ const PUNCT = [...new Set([...STRUCTURAL, ...BINARY.keys(), ...UNARY])]
   .filter((p) => !/^[A-Za-z_]/.test(p))
   .sort((a, b) => b.length - a.length);
 
-const syntaxError = (message, pos) => new JetError(message, pos, "syntax");
 
 function tokenize(src) {
   const toks = [];
@@ -181,11 +188,11 @@ function tokenize(src) {
         }
       }
       const text = src.slice(start, i);
-      if (/[A-Za-z_]/.test(src[i] ?? "")) throw syntaxError(`invalid number '${text}${src[i]}'`, start);
-      if (/^0[0-9]/.test(text)) throw syntaxError(`invalid number '${text}' (leading zero)`, start);
+      if (/[A-Za-z_]/.test(src[i] ?? "")) throw loadError(Msg.invalid_number(`${text}${src[i]}`), start);
+      if (/^0[0-9]/.test(text)) throw loadError(Msg.leading_zero(text), start);
       const v = Number(text);
-      if (dbl && !Number.isFinite(v)) throw syntaxError(`double literal out of range: ${text}`, start);
-      if (!dbl && !Number.isSafeInteger(v)) throw syntaxError(`integer literal out of range: ${text}`, start);
+      if (dbl && !Number.isFinite(v)) throw loadError(Msg.double_literal_range(text), start);
+      if (!dbl && !Number.isSafeInteger(v)) throw loadError(Msg.int_literal_range(text), start);
       toks.push({ kind: dbl ? "double" : "int", text, v, pos: start });
       continue;
     }
@@ -199,7 +206,7 @@ function tokenize(src) {
       i++;
       let s = "";
       for (;;) {
-        if (i >= src.length) throw syntaxError("unterminated string", start);
+        if (i >= src.length) throw loadError(Msg.unterminated_string(), start);
         const ch = src[i];
         if (ch === c) { i++; break; }
         if (ch !== "\\") { s += ch; i++; continue; }
@@ -212,16 +219,16 @@ function tokenize(src) {
         else if (e === "u") {
           const m = /^\{([0-9A-Fa-f]{1,6})\}/.exec(src.slice(i));
           const cp = m ? parseInt(m[1], 16) : -1;
-          if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw syntaxError("invalid \\u escape, expected \\u{XXXX}", i - 2);
+          if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw loadError(Msg.invalid_unicode_escape(), i - 2);
           s += String.fromCodePoint(cp);
           i += m[0].length;
-        } else throw syntaxError(`invalid escape '\\${e ?? ""}'`, i - 2);
+        } else throw loadError(Msg.invalid_escape(e ?? ""), i - 2);
       }
       toks.push({ kind: "string", text: src.slice(start, i), v: s, pos: start });
       continue;
     }
     const p = PUNCT.find((x) => src.startsWith(x, i));
-    if (!p) throw syntaxError(`unexpected character '${c}'`, start);
+    if (!p) throw loadError(Msg.unexpected_character(c), start);
     toks.push({ kind: "punct", text: p, pos: start });
     i += p.length;
   }
@@ -238,7 +245,7 @@ function parse(src) {
   const isOp = (t, text) => (t.kind === "punct" || t.kind === "kw") && t.text === text;
   const accept = (text) => (isOp(peek(), text) ? (i++, true) : false);
   const expect = (text) => {
-    if (!accept(text)) throw syntaxError(`expected '${text}' but found '${peek().text}'`, peek().pos);
+    if (!accept(text)) throw loadError(Msg.expected_token(text, peek().text), peek().pos);
   };
   const binInfo = (t) => (t.kind === "punct" || t.kind === "kw" ? BINARY.get(t.text) : undefined);
 
@@ -247,7 +254,7 @@ function parse(src) {
   // restoring on the way out of a normal return.
   let depth = 0;
   const deeper = (pos) => {
-    if (++depth > MAX_DEPTH) throw syntaxError(`expression is nested too deeply (more than ${MAX_DEPTH} levels)`, pos);
+    if (++depth > MAX_DEPTH) throw loadError(Msg.expression_too_deep(), pos);
   };
   const nested = (fn) => (arg) => {
     const saved = depth;
@@ -286,7 +293,7 @@ function parse(src) {
       l = { k: "binary", op: t.text, l, r, pos: t.pos };
       const next = binInfo(peek());
       if (info.nonassoc && next && next.prec === info.prec) {
-        throw syntaxError(`'${t.text}' and '${peek().text}' do not chain; use parentheses or &&`, peek().pos);
+        throw loadError(Msg.no_chaining(t.text, peek().text), peek().pos);
       }
     }
   });
@@ -308,7 +315,7 @@ function parse(src) {
       if (t.kind === "punct" && (t.text === "." || t.text === "[")) deeper(t.pos);
       if (accept(".")) {
         const name = toks[i++];
-        if (name.kind !== "ident") throw syntaxError(`expected a name after '.' but found '${name.text}'`, name.pos);
+        if (name.kind !== "ident") throw loadError(Msg.expected_member(name.text), name.pos);
         if (isOp(peek(), "(")) e = { k: "call", obj: e, name: name.text, args: callArgs(), pos: name.pos };
         else e = { k: "field", obj: e, name: name.text, pos: name.pos };
       } else if (accept("[")) {
@@ -356,15 +363,18 @@ function parse(src) {
       }
       return { k: "list", items, pos: t.pos };
     }
-    throw syntaxError(t.kind === "eof" ? "unexpected end of expression" : `unexpected '${t.text}'`, t.pos);
+    throw loadError(t.kind === "eof" ? Msg.unexpected_end() : Msg.unexpected_token(t.text), t.pos);
   };
 
   const e = expr();
-  if (peek().kind !== "eof") throw syntaxError(`unexpected '${peek().text}'`, peek().pos);
+  if (peek().kind !== "eof") throw loadError(Msg.unexpected_token(peek().text), peek().pos);
   return e;
 }
 
 // ------------------------------------------------------------------ checker: AST -> typed nodes
+
+/** The types a method is called with, for a message: "int with (string)". */
+const callTypes = (types) => types[0] + (types.length > 1 ? ` with (${types.slice(1).join(", ")})` : "");
 
 class Checker {
   constructor(records, globals, customs) {
@@ -384,19 +394,19 @@ class Checker {
         let t = "?";
         items.forEach((x, n) => {
           const j = join(t, x.t);
-          if (!j) throw new JetError(`list items have different types: ${t} and ${x.t}`, a.items[n].pos, "type_mismatch");
+          if (!j) throw loadError(Msg.list_items_differ(t, x.t), a.items[n].pos);
           t = j;
         });
         return { k: "list", items, t: listOf(t) };
       }
       case "name": {
-        if (this.constant) throw new JetError(`a default value must be a literal, but uses '${a.name}'`, a.pos, "not_constant");
+        if (this.constant) throw loadError(Msg.not_constant(a.name), a.pos);
         const local = scope.get(a.name);
         if (local) return { k: "local", slot: local.slot, t: local.type };
         const g = this.globals.get(a.name);
         if (g && g.type === FAILED) throw new Skipped(`'${a.name}' is invalid`, a.pos);
         if (g) return { k: "global", slot: g.slot, t: g.type };
-        throw new JetError(`unknown name '${a.name}'`, a.pos, "unknown_name", suggest(a.name, [...scope.keys(), ...this.values]));
+        throw loadError(Msg.unknown_name(a.name), a.pos, suggest(a.name, [...scope.keys(), ...this.values]));
       }
       case "field": {
         const obj = this.check(a.obj, scope);
@@ -408,16 +418,16 @@ class Checker {
         const f = this.records.get(obj.t)?.find((x) => x.name === a.name);
         if (!f) {
           const fields = this.records.get(obj.t)?.map((x) => x.name) ?? [];
-          throw new JetError(`${obj.t} has no field '${a.name}'`, a.pos, "unknown_field", suggest(a.name, fields));
+          throw loadError(Msg.unknown_field(obj.t, a.name), a.pos, suggest(a.name, fields));
         }
         return { k: "field", obj, name: a.name, t: f.type };
       }
       case "cond": {
         const c = this.check(a.c, scope);
-        if (c.t !== "bool") throw new JetError(`condition must be bool, got ${c.t}`, a.c.pos, "type_mismatch");
+        if (c.t !== "bool") throw loadError(Msg.condition_not_bool(c.t), a.c.pos);
         const x = this.check(a.a, scope), y = this.check(a.b, scope);
         const t = join(x.t, y.t);
-        if (!t) throw new JetError(`'then' and 'else' have different types: ${x.t} and ${y.t}`, a.pos, "type_mismatch");
+        if (!t) throw loadError(Msg.branches_differ(x.t, y.t), a.pos);
         return { k: "cond", c, a: x, b: y, t };
       }
       case "binary": return this.resolve("binary", a.op, [a.l, a.r], scope, a.pos);
@@ -425,25 +435,24 @@ class Checker {
       case "index": return this.resolve("index", "[]", [a.obj, a.index], scope, a.pos);
       case "call": {
         const args = a.obj ? [a.obj, ...a.args] : a.args;
-        if (args.length === 0) throw new JetError(`'${a.name}' needs at least one argument`, a.pos, "invalid_call");
+        if (args.length === 0) throw loadError(Msg.no_arguments(a.name), a.pos);
         return this.resolve("method", a.name, args, scope, a.pos);
       }
     }
-    throw new JetError(`unexpected ${a.k}`, a.pos, "syntax");
+    throw loadError(Msg.unexpected_lambda(), a.pos);
   }
 
   /** A call to a function registered by the host: arguments must fit its declared signature. */
   custom(name, custom, argAsts, scope, pos) {
     const lambda = argAsts.find((x) => x.k === "lambda");
-    if (lambda) throw new JetError(`'${name}' is a host function and cannot take a lambda`, lambda.pos, "invalid_call");
+    if (lambda) throw loadError(Msg.host_lambda(name), lambda.pos);
     const args = argAsts.map((x) => this.check(x, scope));
     // Any value can be handed to a json parameter.
     const ok = args.length === custom.params.length &&
       args.every((x, i) => custom.params[i] === "json" || assignable(x.t, custom.params[i]));
     if (!ok) {
-      const got = args.map((x) => x.t);
-      throw new JetError(`no '${name}' method for ${got[0]}${got.length > 1 ? ` with (${got.slice(1).join(", ")})` : ""}; ` +
-        `expected ${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`, pos, "type_mismatch");
+      const signature = `${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`;
+      throw loadError(Msg.no_host_method(name, callTypes(args.map((x) => x.t)), signature), pos);
     }
     return { k: "custom", name, fn: custom.fn, records: this.records, args, t: custom.ret };
   }
@@ -452,30 +461,30 @@ class Checker {
   resolve(kind, token, argAsts, scope, pos) {
     if (kind === "method" && !METHODS.has(token)) {
       const custom = this.customs.get(token);
-      if (!custom) throw new JetError(`unknown method '${token}'`, pos, "unknown_method", suggest(token, [...METHODS, ...this.customs.keys()]));
+      if (!custom) throw loadError(Msg.unknown_method(token), pos, suggest(token, [...METHODS, ...this.customs.keys()]));
       return this.custom(token, custom, argAsts, scope, pos);
     }
     const args = argAsts.map((x) => (x.k === "lambda" ? x : this.check(x, scope)));
     const types = args.map((x) => (x.k === "lambda" ? "fn" : x.t));
     const hit = RESOLVE.get(`${kind}:${token}(${types.map((t) => (t === "fn" ? t : shape(t))).join(",")})`);
     const noMatch = () => kind === "method"
-      ? new JetError(`no '${token}' method for ${types[0]}${types.length > 1 ? ` with (${types.slice(1).join(", ")})` : ""}`, pos, "type_mismatch")
-      : new JetError(`cannot apply '${token}' to ${types.join(" and ")}`, pos, "type_mismatch");
+      ? loadError(Msg.no_method(token, callTypes(types)), pos)
+      : loadError(Msg.no_operator(token, types.join(" and ")), pos);
     if (!hit) throw noMatch();
 
     let fnType;
     const out = args.map((x) => {
       if (x.k !== "lambda") return x;
       const param = el(types[0]);
-      if (param.includes("?")) throw new JetError("cannot infer the element type of '[]' here", pos, "type_mismatch");
+      if (param.includes("?")) throw loadError(Msg.unknown_item_type(), pos);
       if (scope.has(x.param) || this.globals.has(x.param)) {
-        throw new JetError(`lambda parameter '${x.param}' shadows an existing name`, x.pos, "shadowing");
+        throw loadError(Msg.shadowing(x.param), x.pos);
       }
       const slot = this.locals++;
       const body = this.check(x.body, new Map(scope).set(x.param, { slot, type: param }));
       const wanted = hit.fnret ? hit.fnret.split("|") : [];  // e.g. "int|double|string": any of them
       if (wanted.length && !wanted.some((w) => assignable(body.t, w))) {
-        throw new JetError(`'${token}' needs a lambda returning ${wanted.join(" or ")}, got ${body.t}`, x.body.pos ?? x.pos, "type_mismatch");
+        throw loadError(Msg.wrong_lambda_result(token, wanted.join(" or "), body.t), x.body.pos ?? x.pos);
       }
       fnType = body.t;
       return { k: "lambda", slot, body };
@@ -499,9 +508,10 @@ class Checker {
 /** Parse a host function signature such as "string, string -> bool". */
 function parseCustomSig(name, sig, records) {
   const where = `function '${name}'`;
-  if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`${where}: invalid name`);
-  if (METHODS.has(name)) throw new JetError(`${where}: '${name}' is a built-in method and cannot be replaced`);
-  if (typeof sig !== "string" || !sig.includes("->")) throw new JetError(`${where}: expected a signature like "string, string -> bool"`);
+  const bad = (m) => new JetError(`${where}: ${m.text}`, undefined, m.code);
+  if (!NAME.test(name) || KEYWORDS.has(name)) throw bad(Msg.function_name());
+  if (METHODS.has(name)) throw bad(Msg.function_builtin(name));
+  if (typeof sig !== "string" || !sig.includes("->")) throw bad(Msg.function_signature());
   const arrow = sig.lastIndexOf("->");
   const ps = [];
   let depth = 0, cur = "";
@@ -513,7 +523,7 @@ function parseCustomSig(name, sig, records) {
   ps.push(cur);
   try {
     const params = ps.filter((p) => p.trim() !== "").map((p) => parseType(p, records));
-    if (params.length === 0) throw new JetError("needs at least one parameter (the value it is called on)");
+    if (params.length === 0) throw loadError(Msg.function_parameters());
     return { params, ret: parseType(sig.slice(arrow + 2), records) };
   } catch (e) {
     if (e instanceof JetError) e.message = `${where}: ${e.message}`;
@@ -531,7 +541,7 @@ function callCustom(n, env, locals) {
     result = n.fn(args);
   } catch (e) {
     if (e instanceof JetRuntimeError) throw e;
-    fail(`${n.name}() failed: ${e instanceof Error ? e.message : String(e)}`);
+    fail(Msg.function_failed(n.name, e instanceof Error ? e.message : String(e)));
   }
   return checkValue(n.t, result, `${n.name}() result`, n.records);
 }
@@ -572,22 +582,22 @@ function evOp(n, env, locals) {
 
 function checkValue(t, v, path, records, depth = 1) {
   switch (t) {
-    case "bool": if (typeof v !== "boolean") fail(`${path}: expected bool`); return v;
-    case "int": if (!Number.isSafeInteger(v)) fail(`${path}: expected int`); return v;
-    case "double": if (typeof v !== "number") fail(`${path}: expected double`); return v;
-    case "string": if (typeof v !== "string") fail(`${path}: expected string`); return v;
+    case "bool": if (typeof v !== "boolean") fail(`${path}: ${Msg.expected_value("bool")}`); return v;
+    case "int": if (!Number.isSafeInteger(v)) fail(`${path}: ${Msg.expected_value("int")}`); return v;
+    case "double": if (typeof v !== "number") fail(`${path}: ${Msg.expected_value("double")}`); return v;
+    case "string": if (typeof v !== "string") fail(`${path}: ${Msg.expected_value("string")}`); return v;
     case "json": return v;
   }
   // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-  if (depth > MAX_DEPTH) fail(`${path}: nested too deeply (more than ${MAX_DEPTH} levels)`);
+  if (depth > MAX_DEPTH) fail(`${path}: ${Msg.value_too_deep(MAX_DEPTH)}`);
   if (isList(t)) {
-    if (!Array.isArray(v)) fail(`${path}: expected list`);
+    if (!Array.isArray(v)) fail(`${path}: ${Msg.expected_value("list")}`);
     return v.map((x, i) => checkValue(el(t), x, `${path}[${i}]`, records, depth + 1));
   }
-  if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: expected ${t}`);
+  if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${path}: ${Msg.expected_value(t)}`);
   const out = {};
   for (const f of records.get(t)) {
-    if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: missing field '${f.name}'`);
+    if (!Object.prototype.hasOwnProperty.call(v, f.name)) fail(`${path}: ${Msg.missing_field(f.name)}`);
     out[f.name] = checkValue(f.type, v[f.name], `${path}.${f.name}`, records, depth + 1);
   }
   return out;
@@ -609,10 +619,10 @@ function converter(t, records, cache) {
   if (cache.has(t)) return cache.get(t);
   let conv;
   switch (t) {
-    case "bool": conv = (v, parent, key) => (typeof v === "boolean" ? v : fail(`${showPath(parent, key)}: expected bool`)); break;
-    case "int": conv = (v, parent, key) => (Number.isSafeInteger(v) ? v : fail(`${showPath(parent, key)}: expected int`)); break;
-    case "double": conv = (v, parent, key) => (typeof v === "number" ? v : fail(`${showPath(parent, key)}: expected double`)); break;
-    case "string": conv = (v, parent, key) => (typeof v === "string" ? v : fail(`${showPath(parent, key)}: expected string`)); break;
+    case "bool": conv = (v, parent, key) => (typeof v === "boolean" ? v : fail(`${showPath(parent, key)}: ${Msg.expected_value("bool")}`)); break;
+    case "int": conv = (v, parent, key) => (Number.isSafeInteger(v) ? v : fail(`${showPath(parent, key)}: ${Msg.expected_value("int")}`)); break;
+    case "double": conv = (v, parent, key) => (typeof v === "number" ? v : fail(`${showPath(parent, key)}: ${Msg.expected_value("double")}`)); break;
+    case "string": conv = (v, parent, key) => (typeof v === "string" ? v : fail(`${showPath(parent, key)}: ${Msg.expected_value("string")}`)); break;
     case "json": conv = (v) => v; break;
     default: {
       // Filled in after this converter is cached, so a record that contains a list of itself finds it.
@@ -621,19 +631,19 @@ function converter(t, records, cache) {
       const list = isList(t);
       conv = (v, parent, key, depth) => {
         // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-        if (depth > MAX_DEPTH) fail(`${showPath(parent, key)}: nested too deeply (more than ${MAX_DEPTH} levels)`);
+        if (depth > MAX_DEPTH) fail(`${showPath(parent, key)}: ${Msg.value_too_deep(MAX_DEPTH)}`);
         const here = [parent, key];
         if (list) {
-          if (!Array.isArray(v)) fail(`${showPath(parent, key)}: expected list`);
+          if (!Array.isArray(v)) fail(`${showPath(parent, key)}: ${Msg.expected_value("list")}`);
           const out = new Array(v.length);
           for (let i = 0; i < v.length; i++) out[i] = elem(v[i], here, i, depth + 1);
           return out;
         }
-        if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${showPath(parent, key)}: expected ${t}`);
+        if (typeof v !== "object" || v === null || Array.isArray(v)) fail(`${showPath(parent, key)}: ${Msg.expected_value(t)}`);
         const out = {};
         for (let i = 0; i < names.length; i++) {
           const name = names[i];
-          if (!Object.prototype.hasOwnProperty.call(v, name)) fail(`${showPath(parent, key)}: missing field '${name}'`);
+          if (!Object.prototype.hasOwnProperty.call(v, name)) fail(`${showPath(parent, key)}: ${Msg.missing_field(name)}`);
           out[name] = convs[i](v[name], here, name, depth + 1);
         }
         return out;
@@ -697,7 +707,7 @@ function load(source, options) {
     try {
       p = JSON.parse(source);
     } catch (e) {
-      const err = new JetError(`not valid JSON: ${e.message}`, undefined, "invalid_json");
+      const err = loadError(Msg.not_json(e.message));
       err.path = "program";
       err.bare = err.message;
       err.message = `program: ${err.message}`;
@@ -734,19 +744,19 @@ function load(source, options) {
   const done = () => ({ problems });
 
   if (failed(at("program", () => {
-    if (!isObject(p)) throw new JetError("expected an object");
-    for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw new JetError(`unknown key '${k}'`, undefined, "invalid_program", suggest(k, TOP_KEYS));
-    if (p.jet !== VERSION) throw new JetError(`expected "jet": "${VERSION}"`);
+    if (!isObject(p)) throw loadError(Msg.expected_object());
+    for (const k of Object.keys(p)) if (!TOP_KEYS.has(k)) throw loadError(Msg.unknown_key(k), undefined, suggest(k, TOP_KEYS));
+    if (p.jet !== VERSION) throw loadError(Msg.wrong_version());
   }))) return done();
 
   const names = new Set();
   const declare = (name, where) => !failed(at(where, () => {
-    if (!NAME.test(name) || KEYWORDS.has(name)) throw new JetError(`invalid name '${name}'`);
-    if (names.has(name)) throw new JetError(`'${name}' is declared more than once`);
+    if (!NAME.test(name) || KEYWORDS.has(name)) throw loadError(Msg.invalid_name(name));
+    if (names.has(name)) throw loadError(Msg.duplicate_name(name));
     names.add(name);
   }));
   const obj = (v, where) => at(where, () => {
-    if (!isObject(v)) throw new JetError("expected an object");
+    if (!isObject(v)) throw loadError(Msg.expected_object());
     return v;
   });
 
@@ -757,7 +767,7 @@ function load(source, options) {
   const recordNames = new Set(Object.keys(types));
   for (const name of recordNames) {
     at(`types.${name}`, () => {
-      if (PRIMS.has(name) || name === "list") throw new JetError(`'${name}' is a built-in type`);
+      if (PRIMS.has(name) || name === "list") throw loadError(Msg.builtin_type(name));
     });
     declare(name, `types.${name}`);
   }
@@ -766,19 +776,19 @@ function load(source, options) {
     const fs = obj(fields, `types.${name}`);
     if (failed(fs)) continue;
     records.set(name, Object.entries(fs).map(([f, ts]) => at(`types.${name}.${f}`, () => {
-      if (!NAME.test(f) || KEYWORDS.has(f)) throw new JetError(`invalid field name '${f}'`);
-      if (typeof ts !== "string") throw new JetError("expected a type string");
+      if (!NAME.test(f) || KEYWORDS.has(f)) throw loadError(Msg.invalid_field_name(f));
+      if (typeof ts !== "string") throw loadError(Msg.expected_field_type());
       return { name: f, type: parseType(ts, recordNames) };
     })));
   }
   if (problems.length > before) return done();
   // visit returns how deeply the record nests other records (1 for none).
   const state = new Map(), heights = new Map();
-  const tooDeep = () => new JetError(`records are nested too deeply (more than ${MAX_DEPTH} levels)`);
+  const tooDeep = () => loadError(Msg.records_too_deep());
   const visit = (name, path) => {
     if (state.get(name) === 2) return heights.get(name);
     if (state.get(name) === 1) {
-      throw new JetError(`record cycle: ${[...path, name].join(" -> ")}`, undefined, "cycle");
+      throw loadError(Msg.record_cycle([...path, name].join(" -> ")));
     }
     if (path.length >= MAX_DEPTH) throw tooDeep();
     state.set(name, 1);
@@ -818,7 +828,7 @@ function load(source, options) {
     if (!declare(name, where)) continue;
     checker.values.add(name);
     const input = at(where, () => {
-      if (typeof spec !== "string") throw new JetError('expected a type string, e.g. "int" or "bool = false"');
+      if (typeof spec !== "string") throw loadError(Msg.expected_input_type());
       const eq = spec.indexOf("=");
       const type = parseType(eq < 0 ? spec : spec.slice(0, eq), recordNames);
       let fallback;
@@ -833,7 +843,7 @@ function load(source, options) {
           checker.constant = false;
         }
         if (!assignable(fallback.t, type)) {
-          throw new JetError(`expected ${type} but got ${fallback.t}`, eq + 1, "type_mismatch");
+          throw loadError(Msg.wrong_default_type(type, fallback.t), eq + 1);
         }
       }
       return { name, type, fallback };
@@ -852,7 +862,7 @@ function load(source, options) {
     checker.values.add(name);
     sources.set(name, typeof src === "string" ? src : "");
     asts.set(name, at(`steps.${name}`, () => {
-      if (typeof src !== "string") throw new JetError("expected an expression string");
+      if (typeof src !== "string") throw loadError(Msg.expected_expression());
       return parse(src);
     }, src));
   }
@@ -870,7 +880,7 @@ function load(source, options) {
     if (stepState.get(name) === 1) {
       const members = path.slice(path.indexOf(name));
       at(`steps.${name}`, () => {
-        throw new JetError(`circular reference: ${[...members, name].join(" -> ")}`, undefined, "cycle");
+        throw loadError(Msg.circular_reference([...members, name].join(" -> ")));
       });
       for (const m of members) inCycle.add(m);
       return;
@@ -880,7 +890,7 @@ function load(source, options) {
     if (!failed(ast)) for (const d of [...refs(ast, new Set())].sort()) addStep(d, [...path, name]);
     const node = failed(ast) || inCycle.has(name) ? FAILED_RESULT : at(`steps.${name}`, () => {
       const n = checker.check(ast, new Map());
-      if (n.t.includes("?")) throw new JetError("cannot infer the element type of '[]' here", 0, "type_mismatch");
+      if (n.t.includes("?")) throw loadError(Msg.unknown_item_type(), 0);
       return n;
     }, sources.get(name));
     globals.set(name, { slot: globals.size, type: failed(node) ? FAILED : node.t });
@@ -891,14 +901,14 @@ function load(source, options) {
 
   // Outputs
   const outputs = at("outputs", () => {
-    if (!Array.isArray(p.outputs)) throw new JetError("expected a list of names");
+    if (!Array.isArray(p.outputs)) throw loadError(Msg.expected_names());
     const seen = new Set();
     return p.outputs.map((o, i) => at(`outputs[${i}]`, () => {
-      if (typeof o !== "string") throw new JetError("expected a name");
-      if (seen.has(o)) throw new JetError(`'${o}' is listed twice`);
+      if (typeof o !== "string") throw loadError(Msg.expected_name());
+      if (seen.has(o)) throw loadError(Msg.duplicate_output(o));
       seen.add(o);
       const g = globals.get(o);
-      if (!g) throw new JetError(`unknown name '${o}'`, undefined, "unknown_name", suggest(o, globals.keys()));
+      if (!g) throw loadError(Msg.unknown_name(o), undefined, suggest(o, globals.keys()));
       return { name: o, slot: g.slot, type: g.type };
     }));
   });
@@ -929,7 +939,7 @@ export class Program {
 
   /** Evaluate with an inputs object. Returns the outputs object. Throws JetRuntimeError. */
   evaluate(inputs) {
-    if (!isObject(inputs)) fail("inputs must be an object");
+    if (!isObject(inputs)) fail(Msg.inputs_not_object());
     const env = [];
     const locals = new Array(this.localCount);
     for (let i = 0; i < this.inputs.length; i++) {
@@ -937,7 +947,7 @@ export class Program {
       const v = Object.prototype.hasOwnProperty.call(inputs, inp.name) ? inputs[inp.name] : undefined;
       if (v !== undefined) env.push(this.convs[i](v, null, inp.name, 1));
       else if (inp.fallback) env.push(ev(inp.fallback, env, locals));
-      else fail(`missing input '${inp.name}'`);
+      else fail(Msg.missing_input(inp.name));
     }
     for (const s of this.steps) env.push(ev(s, env, locals));
     const out = {};

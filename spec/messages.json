@@ -1,0 +1,141 @@
+{
+  "$comment": "Every error message a runtime gives, once. The generator writes a function per message into each runtime (the @@MESSAGES@@ and @@BYTECODE_MESSAGES@@ slots), called as Msg.unknown_name(...) or msg::unknown_name(...). {name} is a string parameter and {size:int} an integer one, in the order they first appear; {max_depth} and {version} are filled in from jet.spec.json. Where a problem is (\"steps.total, column 7: \", \"orders[3].price: \") and hints are added by the runtime. micro-jet has its own, shorter messages.",
+  "load": {
+    "$comment": "Problems found while loading a program, by error code (SPEC.md, Validation).",
+    "invalid_json": {
+      "not_json": "not valid JSON: {reason}"
+    },
+    "invalid_program": {
+      "expected_object": "expected an object",
+      "unknown_key": "unknown key '{key}'",
+      "wrong_version": "expected \"jet\": \"{version}\"",
+      "invalid_name": "invalid name '{name}'",
+      "duplicate_name": "'{name}' is declared more than once",
+      "builtin_type": "'{name}' is a built-in type",
+      "invalid_field_name": "invalid field name '{name}'",
+      "expected_field_type": "expected a type string",
+      "expected_input_type": "expected a type string, e.g. \"int\" or \"bool = false\"",
+      "expected_expression": "expected an expression string",
+      "expected_names": "expected a list of names",
+      "expected_name": "expected a name",
+      "duplicate_output": "'{name}' is listed twice",
+      "invalid_type": "invalid type '{text}'",
+      "type_too_deep": "type '{text}' is nested too deeply (more than {max_depth} levels)",
+      "list_type_too_deep": "list type is nested too deeply (more than {max_depth} levels)",
+      "records_too_deep": "records are nested too deeply (more than {max_depth} levels)"
+    },
+    "syntax": {
+      "invalid_number": "invalid number '{text}'",
+      "leading_zero": "invalid number '{text}' (leading zero)",
+      "double_literal_range": "double literal out of range: {text}",
+      "int_literal_range": "integer literal out of range: {text}",
+      "unterminated_string": "unterminated string",
+      "invalid_unicode_escape": "invalid \\u escape, expected \\u{{XXXX}}",
+      "invalid_escape": "invalid escape '\\{character}'",
+      "unexpected_character": "unexpected character '{character}'",
+      "expression_too_deep": "expression is nested too deeply (more than {max_depth} levels)",
+      "expected_token": "expected '{token}' but found '{found}'",
+      "expected_member": "expected a name after '.' but found '{found}'",
+      "unexpected_token": "unexpected '{found}'",
+      "unexpected_end": "unexpected end of expression",
+      "unexpected_lambda": "unexpected lambda",
+      "no_chaining": "'{first}' and '{second}' do not chain; use parentheses or &&"
+    },
+    "type_mismatch": {
+      "list_items_differ": "list items have different types: {first} and {second}",
+      "branches_differ": "'then' and 'else' have different types: {first} and {second}",
+      "condition_not_bool": "condition must be bool, got {actual}",
+      "unknown_item_type": "cannot infer the element type of '[]' here",
+      "no_method": "no '{name}' method for {actual}",
+      "no_host_method": "no '{name}' method for {actual}; expected {signature}",
+      "no_operator": "cannot apply '{token}' to {actual}",
+      "wrong_lambda_result": "'{name}' needs a lambda returning {expected}, got {actual}",
+      "wrong_default_type": "expected {expected} but got {actual}"
+    },
+    "unknown_name": {
+      "unknown_name": "unknown name '{name}'"
+    },
+    "unknown_type": {
+      "unknown_type": "unknown type '{name}'"
+    },
+    "unknown_method": {
+      "unknown_method": "unknown method '{name}'"
+    },
+    "unknown_field": {
+      "unknown_field": "{record} has no field '{name}'"
+    },
+    "not_constant": {
+      "not_constant": "a default value must be a literal, but uses '{name}'"
+    },
+    "shadowing": {
+      "shadowing": "lambda parameter '{name}' shadows an existing name"
+    },
+    "invalid_call": {
+      "no_arguments": "'{name}' needs at least one argument",
+      "host_lambda": "'{name}' is a host function and cannot take a lambda"
+    },
+    "cycle": {
+      "circular_reference": "circular reference: {path}",
+      "record_cycle": "record cycle: {path}"
+    },
+    "invalid_function": {
+      "function_name": "invalid name",
+      "function_builtin": "'{name}' is a built-in method and cannot be replaced",
+      "function_signature": "expected a signature like \"string, string -> bool\"",
+      "function_parameters": "needs at least one parameter (the value it is called on)"
+    }
+  },
+  "runtime": {
+    "$comment": "Failures while evaluating.",
+    "inputs_not_object": "inputs must be an object",
+    "inputs_not_json": "inputs: not valid JSON: {reason}",
+    "missing_input": "missing input '{name}'",
+    "expected_value": "expected {expected}",
+    "missing_field": "missing field '{name}'",
+    "value_too_deep": "nested too deeply (more than {levels:int} levels)",
+    "function_failed": "{name}() failed: {reason}",
+    "integer_overflow": "integer overflow",
+    "division_by_zero": "division by zero",
+    "modulo_by_zero": "modulo by zero",
+    "index_out_of_range": "index {index:int} out of range for list of size {size:int}",
+    "empty_list": "{what}: empty list",
+    "negative_count": "{what}: negative count {count:int}",
+    "substring_range": "substring({start:int}, {end:int}) out of range for a string of length {length:int}",
+    "empty_search": "replace(): empty search string",
+    "time_range": "{what}: time {time:int} is outside years 0000-9999",
+    "invalid_time": "time('{text}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z",
+    "add_months_range": "add_months(): result is outside years 0000-9999",
+    "json_index_null": "json [{index:int}]: got null",
+    "json_index_type": "json [{index:int}]: expected an array, got {kind}",
+    "json_member_null": "json .{key}: got null",
+    "json_member_type": "json .{key}: expected an object, got {kind}",
+    "json_no_key": "json has no key '{key}'",
+    "json_size_type": "json size(): expected an array or object, got {kind}",
+    "json_get_type": "json get('{key}'): expected an object, got {kind}",
+    "json_keys_type": "json keys(): expected an object, got {kind}",
+    "json_conversion": "json {method}(): got {actual}",
+    "int_range": "{what}: {value} is out of range for int",
+    "clamp_range": "clamp: lo ({lo}) is greater than hi ({hi})",
+    "round_places": "round: {places:int} decimal places is out of range (-15..15)",
+    "pow_exponent": "pow: negative exponent {exponent:int} for int; use a double, e.g. pow({number:int}.0, {exponent:int})",
+    "sqrt_negative": "sqrt of negative number {value}",
+    "not_an_integer": "int: '{text}' is not an integer",
+    "integer_text_range": "int: '{text}' is out of range",
+    "not_a_number": "double: '{text}' is not a number",
+    "number_text_range": "double: '{text}' is out of range",
+    "string_not_finite": "string: cannot convert {value} to string"
+  },
+  "bytecode": {
+    "$comment": "Why a program can't be compiled to micro-jet bytecode: the code is always \"unsupported\".",
+    "unsupported_op": "micro-jet does not support '{name}'",
+    "unsupported_type": "micro-jet does not support the type '{name}'",
+    "unsupported_literal": "micro-jet does not support this literal",
+    "unsupported_expression": "micro-jet does not support this expression",
+    "missing_feature": "the target has no {feature} (MICROJET_{flag}), which this rule needs",
+    "missing_host_functions": "the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '{name}'",
+    "unknown_list_type": "cannot infer the element type of '[]' here",
+    "code_too_large": "micro-jet does not support rules this large",
+    "record_too_large": "micro-jet does not support records this large",
+    "tables_too_large": "this rule is too large for bytecode"
+  }
+}

@@ -41,6 +41,8 @@ public class JetException : Exception
         Hint = hint;
     }
 
+    internal JetException(LoadMessage m, int? pos = null, string? hint = null) : this(m.Text, pos, m.Code, hint) { }
+
     /// <summary>The message, starting with the location once known: "steps.total, column 7: unknown name 'x'".</summary>
     public override string Message => _message;
     /// <summary>Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").</summary>
@@ -140,7 +142,7 @@ public sealed class JetProgram
     /// <summary>Evaluate with an inputs object. Returns the outputs object. Throws <see cref="JetRuntimeException"/>.</summary>
     public JsonObject Evaluate(JsonNode? inputs)
     {
-        if (inputs is not JsonObject given) throw Error("inputs must be an object");
+        if (inputs is not JsonObject given) throw Error(Msg.inputs_not_object());
         var env = new List<object?>(_p.Inputs.Count + _p.Steps.Count);
         var lc = new object?[_p.LocalCount];
         for (int i = 0; i < _p.Inputs.Count; i++)
@@ -148,7 +150,7 @@ public sealed class JetProgram
             var inp = _p.Inputs[i];
             if (given.TryGetPropertyValue(inp.Name, out var v)) env.Add(Data.Convert(_convs[i], v, null, inp.Name, 0, 1));
             else if (inp.Fallback != null) env.Add(Ops.Ev(inp.Fallback, env, lc));
-            else Fail($"missing input '{inp.Name}'");
+            else Fail(Msg.missing_input(inp.Name));
         }
         return Finish(env, lc);
     }
@@ -157,20 +159,20 @@ public sealed class JetProgram
     public JsonObject Evaluate(string inputsJson)
     {
         var inputs = Data.Parse(inputsJson, out var error);
-        if (error != null) Fail($"inputs: not valid JSON: {error}");
+        if (error != null) Fail(Msg.inputs_not_json(error));
         return Run(inputs);
     }
 
     private JsonObject Run(object? data)
     {
-        if (data is not Dictionary<string, object?> inputs) throw Error("inputs must be an object");
+        if (data is not Dictionary<string, object?> inputs) throw Error(Msg.inputs_not_object());
         var env = new List<object?>(_p.Inputs.Count + _p.Steps.Count);
         var lc = new object?[_p.LocalCount];
         foreach (var inp in _p.Inputs)
         {
             if (inputs.TryGetValue(inp.Name, out var v)) env.Add(Data.Check(inp.Type, v, inp.Name, _p.Records));
             else if (inp.Fallback != null) env.Add(Ops.Ev(inp.Fallback, env, lc));
-            else Fail($"missing input '{inp.Name}'");
+            else Fail(Msg.missing_input(inp.Name));
         }
         return Finish(env, lc);
     }
@@ -195,6 +197,15 @@ public sealed class JetProgram
             .ThenBy(p => p.Line ?? 0)
             .ThenBy(p => p.Column ?? 0)
             .ToList();
+}
+
+/// <summary>What is wrong with a program, and its error code.</summary>
+internal readonly record struct LoadMessage(string Code, string Text);
+
+/// <summary>Every error message, from spec/messages.json.</summary>
+internal static class Msg
+{
+    @@MESSAGES@@
 }
 
 @@INCLUDE:Support.cs@@
@@ -341,7 +352,7 @@ internal static class Ops
         }
         catch (Exception e)
         {
-            throw new JetRuntimeException($"{n.Name}() failed: {e.Message}", e);
+            throw new JetRuntimeException(Msg.function_failed(n.Name, e.Message), e);
         }
         return Data.Check(n.T, Data.FromNode(result), $"{n.Name}() result", n.Records!);
     }
@@ -540,8 +551,8 @@ internal static class Data
             case Conv.Kind.List:
             {
                 // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: nested too deeply (more than {Lang.MaxDepth} levels)");
-                if (node is not JsonArray a) throw Error($"{InputPath.Show(parent, field, index)}: expected list");
+                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: {Msg.value_too_deep(Lang.MaxDepth)}");
+                if (node is not JsonArray a) throw Error($"{InputPath.Show(parent, field, index)}: {Msg.expected_value("list")}");
                 var here = new InputPath(parent, field, index);
                 var xs = new List<object?>(a.Count);
                 for (int i = 0; i < a.Count; i++) xs.Add(Convert(c.Elem!, a[i], here, null, i, depth + 1));
@@ -549,13 +560,13 @@ internal static class Data
             }
             case Conv.Kind.Record:
             {
-                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: nested too deeply (more than {Lang.MaxDepth} levels)");
-                if (node is not JsonObject o) throw Error($"{InputPath.Show(parent, field, index)}: expected {c.Type}");
+                if (depth > Lang.MaxDepth) Fail($"{InputPath.Show(parent, field, index)}: {Msg.value_too_deep(Lang.MaxDepth)}");
+                if (node is not JsonObject o) throw Error($"{InputPath.Show(parent, field, index)}: {Msg.expected_value(c.Type)}");
                 var here = new InputPath(parent, field, index);
                 var rec = new Dictionary<string, object?>(c.Fields.Length);
                 foreach (var (name, fc) in c.Fields)
                 {
-                    if (!o.TryGetPropertyValue(name, out var fv)) Fail($"{InputPath.Show(parent, field, index)}: missing field '{name}'");
+                    if (!o.TryGetPropertyValue(name, out var fv)) Fail($"{InputPath.Show(parent, field, index)}: {Msg.missing_field(name)}");
                     rec[name] = Convert(fc, fv, here, name, 0, depth + 1);
                 }
                 return rec;
@@ -565,13 +576,13 @@ internal static class Data
         var v = FromNode(node);
         switch (c.K)
         {
-            case Conv.Kind.Bool: if (v is not bool) Fail($"{InputPath.Show(parent, field, index)}: expected bool"); return v;
+            case Conv.Kind.Bool: if (v is not bool) Fail($"{InputPath.Show(parent, field, index)}: {Msg.expected_value("bool")}"); return v;
             case Conv.Kind.Int:
                 if (v is long) return v;
                 if (v is double d && WholeInt(d)) return (long)d;
-                throw Error($"{InputPath.Show(parent, field, index)}: expected int");
-            case Conv.Kind.Double: if (v is not (long or double)) Fail($"{InputPath.Show(parent, field, index)}: expected double"); return v is double ? v : Ops.D(v);
-            default: if (v is not string) Fail($"{InputPath.Show(parent, field, index)}: expected string"); return v;
+                throw Error($"{InputPath.Show(parent, field, index)}: {Msg.expected_value("int")}");
+            case Conv.Kind.Double: if (v is not (long or double)) Fail($"{InputPath.Show(parent, field, index)}: {Msg.expected_value("double")}"); return v is double ? v : Ops.D(v);
+            default: if (v is not string) Fail($"{InputPath.Show(parent, field, index)}: {Msg.expected_value("string")}"); return v;
         }
     }
 
@@ -580,30 +591,30 @@ internal static class Data
     {
         switch (t)
         {
-            case "bool": if (v is not bool) Fail($"{path}: expected bool"); return v;
+            case "bool": if (v is not bool) Fail($"{path}: {Msg.expected_value("bool")}"); return v;
             case "int":
                 if (v is long) return v;
                 if (v is double d && WholeInt(d)) return (long)d;
-                throw Error($"{path}: expected int");
-            case "double": if (v is not (long or double)) Fail($"{path}: expected double"); return Ops.D(v);
-            case "string": if (v is not string) Fail($"{path}: expected string"); return v;
+                throw Error($"{path}: {Msg.expected_value("int")}");
+            case "double": if (v is not (long or double)) Fail($"{path}: {Msg.expected_value("double")}"); return Ops.D(v);
+            case "string": if (v is not string) Fail($"{path}: {Msg.expected_value("string")}"); return v;
             case "json": return v;
         }
         // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-        if (depth > Lang.MaxDepth) Fail($"{path}: nested too deeply (more than {Lang.MaxDepth} levels)");
+        if (depth > Lang.MaxDepth) Fail($"{path}: {Msg.value_too_deep(Lang.MaxDepth)}");
         if (Lang.IsList(t))
         {
-            if (v is not List<object?> xs) throw Error($"{path}: expected list");
+            if (v is not List<object?> xs) throw Error($"{path}: {Msg.expected_value("list")}");
             string e = Lang.El(t);
             var out_ = new List<object?>(xs.Count);
             for (int i = 0; i < xs.Count; i++) out_.Add(Check(e, xs[i], $"{path}[{i}]", records, depth + 1));
             return out_;
         }
-        if (v is not Dictionary<string, object?> o) throw Error($"{path}: expected {t}");
+        if (v is not Dictionary<string, object?> o) throw Error($"{path}: {Msg.expected_value(t)}");
         var rec = new Dictionary<string, object?>();
         foreach (var f in records[t])
         {
-            if (!o.TryGetValue(f.Name, out var fv)) Fail($"{path}: missing field '{f.Name}'");
+            if (!o.TryGetValue(f.Name, out var fv)) Fail($"{path}: {Msg.missing_field(f.Name)}");
             rec[f.Name] = Check(f.Type, fv, $"{path}.{f.Name}", records, depth + 1);
         }
         return rec;
@@ -649,7 +660,7 @@ internal static class Lang
         // Types nest at most MaxDepth levels, so converting values can't exhaust the stack.
         int depth = 2;
         for (int i = 0; string.CompareOrdinal(t, i, "list<", 0, 5) == 0; i += 5) depth++;
-        if (depth > MaxDepth) throw new JetException($"list type is nested too deeply (more than {MaxDepth} levels)");
+        if (depth > MaxDepth) throw new JetException(Msg.list_type_too_deep());
         return $"list<{t}>";
     }
 
@@ -660,10 +671,10 @@ internal static class Lang
     {
         var toks = TypeToken.Matches(src).Select(m => m.Value).ToList();
         int i = 0;
-        JetException Bad() => new($"invalid type '{src.Trim()}'");
+        JetException Bad() => new(Msg.invalid_type(src.Trim()));
         string One(int depth)
         {
-            if (depth > MaxDepth) throw new JetException($"type '{src.Trim()}' is nested too deeply (more than {MaxDepth} levels)");
+            if (depth > MaxDepth) throw new JetException(Msg.type_too_deep(src.Trim()));
             string? name = i < toks.Count ? toks[i++] : null;
             if (name == null || !IsName(name)) throw Bad();
             if (name == "list")
@@ -674,7 +685,7 @@ internal static class Lang
                 return ListOf(t);
             }
             if (Prims.Contains(name) || records.Contains(name)) return name;
-            throw new JetException($"unknown type '{name}'", null, "unknown_type", Suggest(name, PrimOrder.Concat(records)));
+            throw new JetException(Msg.unknown_type(name), null, Suggest(name, PrimOrder.Concat(records)));
         }
         string result = One(1);
         if (i != toks.Count) throw Bad();
@@ -754,7 +765,6 @@ internal static class Lang
         .Where(p => !(char.IsAsciiLetter(p[0]) || p[0] == '_'))
         .OrderByDescending(p => p.Length).ToArray();
 
-    internal static JetException SyntaxError(string message, int pos) => new(message, pos, "syntax");
 
     static bool Digit(char c) => c >= '0' && c <= '9';
     static bool IdentStart(char c) => c == '_' || char.IsAsciiLetter(c);
@@ -794,18 +804,18 @@ internal static class Lang
                     }
                 }
                 string text = src.Substring(start, i - start);
-                if (IdentStart(At(i))) throw SyntaxError($"invalid number '{text}{At(i)}'", start);
-                if (text.Length > 1 && text[0] == '0' && Digit(text[1])) throw SyntaxError($"invalid number '{text}' (leading zero)", start);
+                if (IdentStart(At(i))) throw new JetException(Msg.invalid_number($"{text}{At(i)}"), start);
+                if (text.Length > 1 && text[0] == '0' && Digit(text[1])) throw new JetException(Msg.leading_zero(text), start);
                 if (dbl)
                 {
                     double v = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-                    if (!double.IsFinite(v)) throw SyntaxError($"double literal out of range: {text}", start);
+                    if (!double.IsFinite(v)) throw new JetException(Msg.double_literal_range(text), start);
                     toks.Add(new Tok("double", text, start, v));
                 }
                 else
                 {
                     if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long v) || v > MaxExact)
-                        throw SyntaxError($"integer literal out of range: {text}", start);
+                        throw new JetException(Msg.int_literal_range(text), start);
                     toks.Add(new Tok("int", text, start, v));
                 }
                 continue;
@@ -823,7 +833,7 @@ internal static class Lang
                 var s = new StringBuilder();
                 for (;;)
                 {
-                    if (i >= n) throw SyntaxError("unterminated string", start);
+                    if (i >= n) throw new JetException(Msg.unterminated_string(), start);
                     char ch = src[i];
                     if (ch == c) { i++; break; }
                     if (ch != '\\') { s.Append(ch); i++; continue; }
@@ -838,11 +848,11 @@ internal static class Lang
                         var m = i <= n ? UEscape.Match(src, Math.Min(i, n)) : Match.Empty;
                         int cp = m.Success ? int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : -1;
                         if (!m.Success || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-                            throw SyntaxError("invalid \\u escape, expected \\u{XXXX}", i - 2);
+                            throw new JetException(Msg.invalid_unicode_escape(), i - 2);
                         s.Append(char.ConvertFromUtf32(cp));
                         i += m.Length;
                     }
-                    else throw SyntaxError($"invalid escape '\\{(e == '\0' ? "" : e.ToString())}'", i - 2);
+                    else throw new JetException(Msg.invalid_escape(e == '\0' ? "" : e.ToString()), i - 2);
                 }
                 toks.Add(new Tok("string", src.Substring(start, i - start), start, s.ToString()));
                 continue;
@@ -850,7 +860,7 @@ internal static class Lang
             string? p = null;
             foreach (var x in Punct)
                 if (i + x.Length <= n && string.CompareOrdinal(src, i, x, 0, x.Length) == 0) { p = x; break; }
-            if (p == null) throw SyntaxError($"unexpected character '{c}'", start);
+            if (p == null) throw new JetException(Msg.unexpected_character(c), start);
             toks.Add(new Tok("punct", p, start));
             i += p.Length;
         }
@@ -885,7 +895,7 @@ internal static class Lang
         void Deeper(int pos)
         {
             if (++_depth > Lang.MaxDepth)
-                throw SyntaxError($"expression is nested too deeply (more than {Lang.MaxDepth} levels)", pos);
+                throw new JetException(Msg.expression_too_deep(), pos);
         }
         Ast Nested(Func<Ast> parse)
         {
@@ -907,7 +917,7 @@ internal static class Lang
         }
         void Expect(string text)
         {
-            if (!Accept(text)) throw SyntaxError($"expected '{text}' but found '{Peek().Text}'", Peek().Pos);
+            if (!Accept(text)) throw new JetException(Msg.expected_token(text, Peek().Text), Peek().Pos);
         }
         static (int Prec, bool Nonassoc)? BinInfo(Tok t) =>
             (t.Kind == "punct" || t.Kind == "kw") && Binary.TryGetValue(t.Text, out var info) ? info : null;
@@ -915,7 +925,7 @@ internal static class Lang
         public Ast Run()
         {
             var e = Expr();
-            if (Peek().Kind != "eof") throw SyntaxError($"unexpected '{Peek().Text}'", Peek().Pos);
+            if (Peek().Kind != "eof") throw new JetException(Msg.unexpected_token(Peek().Text), Peek().Pos);
             return e;
         }
 
@@ -959,7 +969,7 @@ internal static class Lang
                 l = new Ast { K = "binary", Op = t.Text, L = l, R = r, Pos = t.Pos };
                 var next = BinInfo(Peek());
                 if (info.Value.Nonassoc && next != null && next.Value.Prec == info.Value.Prec)
-                    throw SyntaxError($"'{t.Text}' and '{Peek().Text}' do not chain; use parentheses or &&", Peek().Pos);
+                    throw new JetException(Msg.no_chaining(t.Text, Peek().Text), Peek().Pos);
             }
         }
 
@@ -989,7 +999,7 @@ internal static class Lang
                 if (Accept("."))
                 {
                     var name = _toks[_i++];
-                    if (name.Kind != "ident") throw SyntaxError($"expected a name after '.' but found '{name.Text}'", name.Pos);
+                    if (name.Kind != "ident") throw new JetException(Msg.expected_member(name.Text), name.Pos);
                     if (IsOp(Peek(), "(")) e = new Ast { K = "call", Obj = e, Name = name.Text, Args = CallArgs(), Pos = name.Pos };
                     else e = new Ast { K = "field", Obj = e, Name = name.Text, Pos = name.Pos };
                 }
@@ -1049,7 +1059,7 @@ internal static class Lang
                 }
                 return new Ast { K = "list", Items = items, Pos = t.Pos };
             }
-            throw SyntaxError(t.Kind == "eof" ? "unexpected end of expression" : $"unexpected '{t.Text}'", t.Pos);
+            throw new JetException(t.Kind == "eof" ? Msg.unexpected_end() : Msg.unexpected_token(t.Text), t.Pos);
         }
     }
 }
@@ -1088,7 +1098,7 @@ internal sealed class Checker
                 {
                     var n = Check(x, scope);
                     var j = Lang.Join(t, n.T);
-                    if (j == null) throw new JetException($"list items have different types: {t} and {n.T}", x.Pos, "type_mismatch");
+                    if (j == null) throw new JetException(Msg.list_items_differ(t, n.T), x.Pos);
                     t = j;
                     items.Add(n);
                 }
@@ -1096,14 +1106,14 @@ internal sealed class Checker
             }
             case "name":
             {
-                if (Constant) throw new JetException($"a default value must be a literal, but uses '{a.Name}'", a.Pos, "not_constant");
+                if (Constant) throw new JetException(Msg.not_constant(a.Name), a.Pos);
                 if (scope.TryGetValue(a.Name!, out var local)) return new TNode { K = NodeKind.Local, Slot = local.Slot, T = local.Type };
                 if (_globals.TryGetValue(a.Name!, out var g))
                 {
                     if (g.Type == Failed) throw new Skipped($"'{a.Name}' is invalid", a.Pos);
                     return new TNode { K = NodeKind.Global, Slot = g.Slot, T = g.Type };
                 }
-                throw new JetException($"unknown name '{a.Name}'", a.Pos, "unknown_name", Lang.Suggest(a.Name!, scope.Keys.Concat(Values)));
+                throw new JetException(Msg.unknown_name(a.Name), a.Pos, Lang.Suggest(a.Name!, scope.Keys.Concat(Values)));
             }
             case "field":
             {
@@ -1122,19 +1132,18 @@ internal sealed class Checker
                 var f = fields?.Find(x => x.Name == a.Name);
                 if (f == null)
                 {
-                    throw new JetException($"{obj.T} has no field '{a.Name}'", a.Pos, "unknown_field",
-                        Lang.Suggest(a.Name!, fields?.Select(x => x.Name) ?? Enumerable.Empty<string>()));
+                    throw new JetException(Msg.unknown_field(obj.T, a.Name), a.Pos, Lang.Suggest(a.Name!, fields?.Select(x => x.Name) ?? Enumerable.Empty<string>()));
                 }
                 return new TNode { K = NodeKind.Field, Obj = obj, Name = a.Name, T = f.Type };
             }
             case "cond":
             {
                 var c = Check(a.C!, scope);
-                if (c.T != "bool") throw new JetException($"condition must be bool, got {c.T}", a.C!.Pos, "type_mismatch");
+                if (c.T != "bool") throw new JetException(Msg.condition_not_bool(c.T), a.C!.Pos);
                 var x = Check(a.A!, scope);
                 var y = Check(a.B!, scope);
                 var t = Lang.Join(x.T, y.T);
-                if (t == null) throw new JetException($"'then' and 'else' have different types: {x.T} and {y.T}", a.Pos, "type_mismatch");
+                if (t == null) throw new JetException(Msg.branches_differ(x.T, y.T), a.Pos);
                 return new TNode { K = NodeKind.Cond, C = c, A = x, B = y, T = t };
             }
             case "binary": return Resolve("binary", a.Op!, new List<Lang.Ast> { a.L!, a.R! }, scope, a.Pos);
@@ -1143,29 +1152,30 @@ internal sealed class Checker
             case "call":
             {
                 var args = a.Obj != null ? new List<Lang.Ast> { a.Obj }.Concat(a.Args!).ToList() : a.Args!;
-                if (args.Count == 0) throw new JetException($"'{a.Name}' needs at least one argument", a.Pos, "invalid_call");
+                if (args.Count == 0) throw new JetException(Msg.no_arguments(a.Name), a.Pos);
                 return Resolve("method", a.Name!, args, scope, a.Pos);
             }
         }
-        throw new JetException($"unexpected {a.K}", a.Pos, "syntax");
+        throw new JetException(Msg.unexpected_lambda(), a.Pos);
     }
 
-    static string Describe(string name, List<string> types) =>
-        $"no '{name}' method for {types[0]}{(types.Count > 1 ? $" with ({string.Join(", ", types.Skip(1))})" : "")}";
+    /// <summary>The types a method is called with, for a message: "int with (string)".</summary>
+    static string CallTypes(List<string> types) =>
+        types[0] + (types.Count > 1 ? $" with ({string.Join(", ", types.Skip(1))})" : "");
 
     /// <summary>A call to a function registered by the host: arguments must fit its declared signature.</summary>
     TNode Custom(string name, CustomFn custom, List<Lang.Ast> argAsts, Dictionary<string, (int Slot, string Type)> scope, int pos)
     {
         var lambda = argAsts.Find(x => x.K == "lambda");
-        if (lambda != null) throw new JetException($"'{name}' is a host function and cannot take a lambda", lambda.Pos, "invalid_call");
+        if (lambda != null) throw new JetException(Msg.host_lambda(name), lambda.Pos);
         var args = argAsts.Select(x => Check(x, scope)).ToList();
         // Any value can be handed to a json parameter.
         bool ok = args.Count == custom.Params.Count &&
                   args.Select((x, i) => custom.Params[i] == "json" || Lang.Assignable(x.T, custom.Params[i])).All(b => b);
         if (!ok)
         {
-            throw new JetException($"{Describe(name, args.Select(x => x.T).ToList())}; " +
-                $"expected {custom.Params[0]}.{name}({string.Join(", ", custom.Params.Skip(1))})", pos, "type_mismatch");
+            throw new JetException(Msg.no_host_method(name, CallTypes(args.Select(x => x.T).ToList()),
+                $"{custom.Params[0]}.{name}({string.Join(", ", custom.Params.Skip(1))})"), pos);
         }
         return new TNode { K = NodeKind.Custom, Name = name, Fn = custom.Fn, ParamTypes = custom.Params, Records = _records, Args = args, T = custom.Ret };
     }
@@ -1176,15 +1186,15 @@ internal sealed class Checker
         if (kind == "method" && !Lang.Methods.Contains(token))
         {
             if (!_customs.TryGetValue(token, out var custom))
-                throw new JetException($"unknown method '{token}'", pos, "unknown_method", Lang.Suggest(token, Lang.Methods.Concat(_customs.Keys)));
+                throw new JetException(Msg.unknown_method(token), pos, Lang.Suggest(token, Lang.Methods.Concat(_customs.Keys)));
             return Custom(token, custom, argAsts, scope, pos);
         }
         var checkedArgs = argAsts.Select(x => x.K == "lambda" ? null : Check(x, scope)).ToList();
         var types = checkedArgs.Select(x => x == null ? "fn" : x.T).ToList();
         string key = $"{kind}:{token}({string.Join(",", types.Select(t => t == "fn" ? t : Lang.Shape(t)))})";
         JetException NoMatch() => kind == "method"
-            ? new JetException(Describe(token, types), pos, "type_mismatch")
-            : new JetException($"cannot apply '{token}' to {string.Join(" and ", types)}", pos, "type_mismatch");
+            ? new JetException(Msg.no_method(token, CallTypes(types)), pos)
+            : new JetException(Msg.no_operator(token, string.Join(" and ", types)), pos);
         if (!Lang.Resolve.TryGetValue(key, out var hit)) throw NoMatch();
 
         string? fnType = null;
@@ -1198,15 +1208,15 @@ internal sealed class Checker
             }
             var x = argAsts[i];
             string param = Lang.El(types[0]);
-            if (param.Contains('?')) throw new JetException("cannot infer the element type of '[]' here", pos, "type_mismatch");
+            if (param.Contains('?')) throw new JetException(Msg.unknown_item_type(), pos);
             if (scope.ContainsKey(x.Param!) || _globals.ContainsKey(x.Param!))
-                throw new JetException($"lambda parameter '{x.Param}' shadows an existing name", x.Pos, "shadowing");
+                throw new JetException(Msg.shadowing(x.Param), x.Pos);
             int slot = Locals++;
             var inner = new Dictionary<string, (int Slot, string Type)>(scope) { [x.Param!] = (slot, param) };
             var body = Check(x.Body!, inner);
             var wanted = hit.Fnret.Length > 0 ? hit.Fnret.Split('|') : Array.Empty<string>();  // e.g. "int|double|string": any of them
             if (wanted.Length > 0 && !wanted.Any(w => Lang.Assignable(body.T, w)))
-                throw new JetException($"'{token}' needs a lambda returning {string.Join(" or ", wanted)}, got {body.T}", x.Body!.Pos, "type_mismatch");
+                throw new JetException(Msg.wrong_lambda_result(token, string.Join(" or ", wanted), body.T), x.Body!.Pos);
             fnType = body.T;
             out_.Add(new TNode { K = NodeKind.Lambda, Slot = slot, Body = body });
         }
@@ -1234,9 +1244,9 @@ internal static class Loader
     internal static (List<string> Params, string Ret) ParseCustomSig(string name, string? sig, ICollection<string> records)
     {
         string where = $"function '{name}'";
-        if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"{where}: invalid name");
-        if (Lang.Methods.Contains(name)) throw new JetException($"{where}: '{name}' is a built-in method and cannot be replaced");
-        if (sig == null || !sig.Contains("->")) throw new JetException($"{where}: expected a signature like \"string, string -> bool\"");
+        if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"{where}: {Msg.function_name().Text}");
+        if (Lang.Methods.Contains(name)) throw new JetException($"{where}: {Msg.function_builtin(name).Text}");
+        if (sig == null || !sig.Contains("->")) throw new JetException($"{where}: {Msg.function_signature().Text}");
         int arrow = sig.LastIndexOf("->", StringComparison.Ordinal);
         var ps = new List<string>();
         int depth = 0;
@@ -1252,7 +1262,7 @@ internal static class Loader
         try
         {
             var parameters = ps.Where(p => p.Trim().Length > 0).Select(p => Lang.ParseType(p, records)).ToList();
-            if (parameters.Count == 0) throw new JetException("needs at least one parameter (the value it is called on)");
+            if (parameters.Count == 0) throw new JetException(Msg.function_parameters());
             return (parameters, Lang.ParseType(sig.Substring(arrow + 2), records));
         }
         catch (JetException e)
@@ -1271,7 +1281,7 @@ internal static class Loader
         var problems = new List<JetException>();
         if (jsonError != null)
         {
-            var err = new JetException($"not valid JSON: {jsonError}", null, "invalid_json") { Path = "program" };
+            var err = new JetException(Msg.not_json(jsonError)) { Path = "program" };
             err.Bare = err.Message;
             err.SetMessage($"program: {err.Message}");
             problems.Add(err);
@@ -1313,11 +1323,11 @@ internal static class Loader
 
         if (!Do("program", () =>
             {
-                if (p is not Dictionary<string, object?> top) throw new JetException("expected an object");
+                if (p is not Dictionary<string, object?> top) throw new JetException(Msg.expected_object());
                 foreach (var k in top.Keys)
-                    if (!TopKeys.Contains(k)) throw new JetException($"unknown key '{k}'", null, "invalid_program", Lang.Suggest(k, TopKeys));
+                    if (!TopKeys.Contains(k)) throw new JetException(Msg.unknown_key(k), null, Lang.Suggest(k, TopKeys));
                 if (!(top.TryGetValue("jet", out var v) && v is string s && s == JetProgram.Version))
-                    throw new JetException($"expected \"jet\": \"{JetProgram.Version}\"");
+                    throw new JetException(Msg.wrong_version());
             }))
             return (null, Done());
         var prog = (Dictionary<string, object?>)p!;
@@ -1325,11 +1335,11 @@ internal static class Loader
         var names = new HashSet<string>();
         bool Declare(string name, string where) => Do(where, () =>
         {
-            if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"invalid name '{name}'");
-            if (!names.Add(name)) throw new JetException($"'{name}' is declared more than once");
+            if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException(Msg.invalid_name(name));
+            if (!names.Add(name)) throw new JetException(Msg.duplicate_name(name));
         });
         bool Obj(object? v, string where, out Dictionary<string, object?> o) => At(where, () =>
-            v as Dictionary<string, object?> ?? throw new JetException("expected an object"), out o);
+            v as Dictionary<string, object?> ?? throw new JetException(Msg.expected_object()), out o);
 
         // Records. Problems here make every later check unreliable, so they end the check.
         int before = problems.Count;
@@ -1340,7 +1350,7 @@ internal static class Loader
         {
             Do($"types.{name}", () =>
             {
-                if (Lang.Prims.Contains(name) || name == "list") throw new JetException($"'{name}' is a built-in type");
+                if (Lang.Prims.Contains(name) || name == "list") throw new JetException(Msg.builtin_type(name));
             });
             Declare(name, $"types.{name}");
         }
@@ -1353,8 +1363,8 @@ internal static class Loader
             {
                 if (At($"types.{name}.{f}", () =>
                     {
-                        if (!Lang.IsName(f) || Lang.Keywords.Contains(f)) throw new JetException($"invalid field name '{f}'");
-                        if (ts is not string tstr) throw new JetException("expected a type string");
+                        if (!Lang.IsName(f) || Lang.Keywords.Contains(f)) throw new JetException(Msg.invalid_field_name(f));
+                        if (ts is not string tstr) throw new JetException(Msg.expected_field_type());
                         return new Field(f, Lang.ParseType(tstr, recordNames));
                     }, out var field))
                     fields.Add(field);
@@ -1365,12 +1375,12 @@ internal static class Loader
         // Visit returns how deeply the record nests other records (1 for none).
         var state = new Dictionary<string, int>();
         var heights = new Dictionary<string, int>();
-        JetException TooDeep() => new($"records are nested too deeply (more than {Lang.MaxDepth} levels)");
+        JetException TooDeep() => new(Msg.records_too_deep());
         int Visit(string name, List<string> path)
         {
             state.TryGetValue(name, out int st);
             if (st == 2) return heights[name];
-            if (st == 1) throw new JetException($"record cycle: {string.Join(" -> ", path.Append(name))}", null, "cycle");
+            if (st == 1) throw new JetException(Msg.record_cycle(string.Join(" -> ", path.Append(name))));
             if (path.Count >= Lang.MaxDepth) throw TooDeep();
             state[name] = 1;
             int height = 1;
@@ -1419,7 +1429,7 @@ internal static class Loader
             string specText = specValue as string ?? "";
             bool ok = At(where, () =>
             {
-                if (specValue is not string spec) throw new JetException("expected a type string, e.g. \"int\" or \"bool = false\"");
+                if (specValue is not string spec) throw new JetException(Msg.expected_input_type());
                 int eq = spec.IndexOf('=');
                 string type = Lang.ParseType(eq < 0 ? spec : spec.Substring(0, eq), recordNames);
                 TNode? fallback = null;
@@ -1440,7 +1450,7 @@ internal static class Loader
                         checker.Constant = false;
                     }
                     if (!Lang.Assignable(fallback.T, type))
-                        throw new JetException($"expected {type} but got {fallback.T}", eq + 1, "type_mismatch");
+                        throw new JetException(Msg.wrong_default_type(type, fallback.T), eq + 1);
                 }
                 return new Input(name, type, fallback);
             }, out var input, specText);
@@ -1461,7 +1471,7 @@ internal static class Loader
             sources[name] = src as string ?? "";
             asts[name] = At($"steps.{name}", () =>
             {
-                if (src is not string text) throw new JetException("expected an expression string");
+                if (src is not string text) throw new JetException(Msg.expected_expression());
                 return Lang.Parse(text);
             }, out var ast, src as string) ? ast : null;
         }
@@ -1485,7 +1495,7 @@ internal static class Loader
             {
                 var members = path.Skip(path.IndexOf(name)).ToList();
                 Do($"steps.{name}", () =>
-                    throw new JetException($"circular reference: {string.Join(" -> ", members.Append(name))}", null, "cycle"));
+                    throw new JetException(Msg.circular_reference(string.Join(" -> ", members.Append(name)))));
                 foreach (var m in members) inCycle.Add(m);
                 return;
             }
@@ -1498,7 +1508,7 @@ internal static class Loader
             bool ok = ast != null && !inCycle.Contains(name) && At($"steps.{name}", () =>
             {
                 var n = checker.Check(ast!, new());
-                if (n.T.Contains('?')) throw new JetException("cannot infer the element type of '[]' here", 0, "type_mismatch");
+                if (n.T.Contains('?')) throw new JetException(Msg.unknown_item_type(), 0);
                 return n;
             }, out node, sources[name]);
             globals[name] = (globals.Count, ok ? node!.T : Checker.Failed);
@@ -1512,17 +1522,17 @@ internal static class Loader
         Do("outputs", () =>
         {
             prog.TryGetValue("outputs", out var outputsValue);
-            if (outputsValue is not List<object?> list) throw new JetException("expected a list of names");
+            if (outputsValue is not List<object?> list) throw new JetException(Msg.expected_names());
             var seen = new HashSet<string>();
             for (int i = 0; i < list.Count; i++)
             {
                 var o = list[i];
                 if (At($"outputs[{i}]", () =>
                     {
-                        if (o is not string name) throw new JetException("expected a name");
-                        if (!seen.Add(name)) throw new JetException($"'{name}' is listed twice");
+                        if (o is not string name) throw new JetException(Msg.expected_name());
+                        if (!seen.Add(name)) throw new JetException(Msg.duplicate_output(name));
                         if (!globals.TryGetValue(name, out var g))
-                            throw new JetException($"unknown name '{name}'", null, "unknown_name", Lang.Suggest(name, globals.Keys));
+                            throw new JetException(Msg.unknown_name(name), null, Lang.Suggest(name, globals.Keys));
                         return new Output(name, g.Slot, g.Type);
                     }, out var output))
                     outputs.Add(output);

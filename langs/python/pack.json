@@ -6,7 +6,22 @@
   "extra_outputs": { "python/jet_bytecode.py": "bytecode.py.in" },
   "comment": "#",
   "bools": ["True", "False"],
+  "unused_messages": {
+    "inputs_not_json": "Inputs are parsed by the app, never by the runtime.",
+    "unsupported_expression": "The compiler handles every kind of expression."
+  },
   "formats": {
+    "messages": {
+      "ref": "_Msg.",
+      "string": "{name}",
+      "int": "{name}",
+      "text": "f\"{body}\"",
+      "text_string": "{{{name}}}",
+      "text_int": "{{{name}}}",
+      "escapes": {"{": "{{", "}": "}}"},
+      "load": "@staticmethod\ndef {id}({params}):\n    return {code}, {text}\n",
+      "plain": "@staticmethod\ndef {id}({params}):\n    return {text}\n"
+    },
     "bytecode": {
       "header": "_{ID} = {value}",
       "types": "_T_{ID} = {value}",

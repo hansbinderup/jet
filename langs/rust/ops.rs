@@ -31,7 +31,7 @@ const MAX_EXACT: i64 = (1i64 << 53) - 1; // ints are exact only up to 2^53 on ev
 fn checked(r: Option<i64>) -> R<i64> {
     match r {
         Some(v) => Ok(v),
-        None => fail("integer overflow"),
+        None => fail(msg::integer_overflow()),
     }
 }
 
@@ -224,7 +224,7 @@ pub(super) fn mul_double(a: f64, b: f64) -> f64 {
 // jet:op div_int
 pub(super) fn div_int(a: i64, b: i64) -> R<i64> {
     if b == 0 {
-        return fail("division by zero");
+        return fail(msg::division_by_zero());
     }
     checked(a.checked_div(b)) // Rust division truncates toward zero, as Jet's does
 }
@@ -237,7 +237,7 @@ pub(super) fn div_double(a: f64, b: f64) -> f64 {
 // jet:op mod_int
 pub(super) fn mod_int(a: i64, b: i64) -> R<i64> {
     if b == 0 {
-        return fail("modulo by zero");
+        return fail(msg::modulo_by_zero());
     }
     Ok(if b == -1 { 0 } else { a % b }) // sign follows a; i64::MIN % -1 would overflow
 }
@@ -261,7 +261,7 @@ pub(super) fn neg_double(a: f64) -> f64 {
 // jet:op index
 pub(super) fn index(xs: List, i: i64) -> R<V> {
     if i < 0 || i >= xs.len() as i64 {
-        return fail(format!("index {i} out of range for list of size {}", xs.len()));
+        return fail(msg::index_out_of_range(i, xs.len()));
     }
     Ok(xs[i as usize].clone())
 }
@@ -329,14 +329,14 @@ pub(super) fn any(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
 
 fn non_empty(xs: &List, what: &str) -> R<()> {
     if xs.is_empty() {
-        return fail(format!("{what}: empty list"));
+        return fail(msg::empty_list(what));
     }
     Ok(())
 }
 
 fn count_ok(n: i64, what: &str) -> R<usize> {
     if n < 0 {
-        return fail(format!("{what}: negative count {n}"));
+        return fail(msg::negative_count(what, n));
     }
     Ok(usize::try_from(n).unwrap_or(usize::MAX))
 }
@@ -572,7 +572,7 @@ pub(super) fn substring_from(text: Str, start: i64) -> R<Str> {
 pub(super) fn substring(text: Str, start: i64, end: i64) -> R<Str> {
     let n = text.chars().count() as i64;
     if start < 0 || end > n || start > end {
-        return fail(format!("substring({start}, {end}) out of range for a string of length {n}"));
+        return fail(msg::substring_range(start, end, n));
     }
     Ok(s(text.chars().skip(start as usize).take((end - start) as usize).collect::<String>()))
 }
@@ -580,7 +580,7 @@ pub(super) fn substring(text: Str, start: i64, end: i64) -> R<Str> {
 // jet:op replace
 pub(super) fn replace(text: Str, from: Str, to: Str) -> R<Str> {
     if from.is_empty() {
-        return fail("replace(): empty search string");
+        return fail(msg::empty_search());
     }
     Ok(s(text.replace(&*from, &to)))
 }
@@ -633,7 +633,7 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 
 fn civil(t: i64, what: &str) -> R<(i64, i64, i64)> {
     if !(MIN_TIME..=MAX_TIME).contains(&t) {
-        return fail(format!("{what}: time {t} is outside years 0000-9999"));
+        return fail(msg::time_range(what, t));
     }
     Ok(civil_from_days(t.div_euclid(DAY)))
 }
@@ -712,7 +712,7 @@ fn pad(n: i64, w: usize) -> String {
 
 // jet:op time_of_string
 pub(super) fn time_of_string(text: Str) -> R<i64> {
-    let bad = || fail(format!("time('{text}'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z"));
+    let bad = || fail(msg::invalid_time(&text));
     let Some(([y, mo, d, h, mi, sec], zone)) = parse_iso(&text) else { return bad() };
     if !(1..=12).contains(&mo) || d < 1 || d > month_days(y, mo) || h > 23 || mi > 59 || sec > 59 {
         return bad();
@@ -776,7 +776,7 @@ pub(super) fn add_days(t: i64, n: i64) -> R<i64> {
 // jet:op add_months
 pub(super) fn add_months(t: i64, n: i64) -> R<i64> {
     let (y, m, d) = civil(t, "add_months()")?;
-    let out_of_range = || fail("add_months(): result is outside years 0000-9999");
+    let out_of_range = || fail(msg::add_months_range());
     let Some(total) = (y * 12 + (m - 1)).checked_add(n) else { return out_of_range() };
     let (ny, nm) = (total.div_euclid(12), total.rem_euclid(12) + 1);
     if !(0..=9999).contains(&ny) {
@@ -810,24 +810,24 @@ fn lookup<'a>(o: &'a [(Str, V)], k: &str) -> Option<&'a V> {
 // jet:op json_at
 pub(super) fn json_at(j: V, i: i64) -> R<V> {
     match &j {
-        V::Null => fail_missing(format!("json [{i}]: got null")),
+        V::Null => fail_missing(msg::json_index_null(i)),
         V::List(xs) if i < 0 || i >= xs.len() as i64 => {
-            fail_missing(format!("index {i} out of range for list of size {}", xs.len()))
+            fail_missing(msg::index_out_of_range(i, xs.len()))
         }
         V::List(xs) => Ok(xs[i as usize].clone()),
-        _ => fail(format!("json [{i}]: expected an array, got {}", kind(&j))),
+        _ => fail(msg::json_index_type(i, kind(&j))),
     }
 }
 
 // jet:op json_key
 pub(super) fn json_key(j: V, k: Str) -> R<V> {
     match &j {
-        V::Null => fail_missing(format!("json .{k}: got null")),
+        V::Null => fail_missing(msg::json_member_null(k)),
         V::Obj(o) => match lookup(o, &k) {
             Some(v) => Ok(v.clone()),
-            None => fail_missing(format!("json has no key '{k}'")),
+            None => fail_missing(msg::json_no_key(k)),
         },
-        _ => fail(format!("json .{k}: expected an object, got {}", kind(&j))),
+        _ => fail(msg::json_member_type(k, kind(&j))),
     }
 }
 
@@ -836,7 +836,7 @@ pub(super) fn size_json(j: V) -> R<i64> {
     match &j {
         V::List(xs) => Ok(xs.len() as i64),
         V::Obj(o) => Ok(o.len() as i64),
-        _ => fail(format!("json size(): expected an array or object, got {}", kind(&j))),
+        _ => fail(msg::json_size_type(kind(&j))),
     }
 }
 
@@ -844,7 +844,7 @@ pub(super) fn size_json(j: V) -> R<i64> {
 pub(super) fn json_get(j: V, k: Str) -> R<V> {
     match &j {
         V::Obj(o) => Ok(lookup(o, &k).cloned().unwrap_or(V::Null)),
-        _ => fail(format!("json get('{k}'): expected an object, got {}", kind(&j))),
+        _ => fail(msg::json_get_type(k, kind(&j))),
     }
 }
 
@@ -861,7 +861,7 @@ pub(super) fn json_keys(j: V) -> R<List> {
             keys.sort();
             Ok(list(keys.into_iter().map(V::Str).collect()))
         }
-        _ => fail(format!("json keys(): expected an object, got {}", kind(&j))),
+        _ => fail(msg::json_keys_type(kind(&j))),
     }
 }
 
@@ -874,7 +874,7 @@ pub(super) fn json_is_null(j: V) -> bool {
 pub(super) fn json_as_bool(j: V) -> R<bool> {
     match j {
         V::Bool(b) => Ok(b),
-        _ => fail(format!("json as_bool(): got {}", kind(&j))),
+        _ => fail(msg::json_conversion("as_bool", kind(&j))),
     }
 }
 
@@ -883,8 +883,8 @@ pub(super) fn json_as_int(j: V) -> R<i64> {
     match j {
         V::Int(i) => Ok(i),
         V::Double(d) if whole_int(d) => Ok(d as i64), // whole numbers such as 3.0
-        V::Double(d) => fail(format!("json as_int(): got {}", string_of_number(d))),
-        _ => fail(format!("json as_int(): got {}", kind(&j))),
+        V::Double(d) => fail(msg::json_conversion("as_int", string_of_number(d))),
+        _ => fail(msg::json_conversion("as_int", kind(&j))),
     }
 }
 
@@ -892,7 +892,7 @@ pub(super) fn json_as_int(j: V) -> R<i64> {
 pub(super) fn json_as_double(j: V) -> R<f64> {
     match j {
         V::Int(_) | V::Double(_) => Ok(j.num()),
-        _ => fail(format!("json as_double(): got {}", kind(&j))),
+        _ => fail(msg::json_conversion("as_double", kind(&j))),
     }
 }
 
@@ -900,7 +900,7 @@ pub(super) fn json_as_double(j: V) -> R<f64> {
 pub(super) fn json_as_string(j: V) -> R<Str> {
     match j {
         V::Str(text) => Ok(text),
-        _ => fail(format!("json as_string(): got {}", kind(&j))),
+        _ => fail(msg::json_conversion("as_string", kind(&j))),
     }
 }
 
@@ -908,7 +908,7 @@ pub(super) fn json_as_string(j: V) -> R<Str> {
 pub(super) fn json_as_list(j: V) -> R<List> {
     match j {
         V::List(xs) => Ok(xs),
-        _ => fail(format!("json as_list(): got {}", kind(&j))),
+        _ => fail(msg::json_conversion("as_list", kind(&j))),
     }
 }
 
@@ -965,7 +965,7 @@ pub(super) fn coalesce_string(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<Str
 /// A double that must become an int: finite and within the exact int range.
 fn to_int(d: f64, what: &str) -> R<i64> {
     if !d.is_finite() || d.abs() > MAX_EXACT as f64 {
-        return fail(format!("{what}: {} is out of range for int", string_of_number(d)));
+        return fail(msg::int_range(what, string_of_number(d)));
     }
     Ok(d as i64)
 }
@@ -1024,7 +1024,7 @@ pub(super) fn max_double(a: f64, b: f64) -> f64 {
 // jet:op clamp_int
 pub(super) fn clamp_int(x: i64, lo: i64, hi: i64) -> R<i64> {
     if lo > hi {
-        return fail(format!("clamp: lo ({lo}) is greater than hi ({hi})"));
+        return fail(msg::clamp_range(lo, hi));
     }
     Ok(x.max(lo).min(hi))
 }
@@ -1032,7 +1032,7 @@ pub(super) fn clamp_int(x: i64, lo: i64, hi: i64) -> R<i64> {
 // jet:op clamp_double
 pub(super) fn clamp_double(x: f64, lo: f64, hi: f64) -> R<f64> {
     if lo > hi {
-        return fail(format!("clamp: lo ({}) is greater than hi ({})", string_of_number(lo), string_of_number(hi)));
+        return fail(msg::clamp_range(string_of_number(lo), string_of_number(hi)));
     }
     Ok(min2(max2(x, lo), hi))
 }
@@ -1053,7 +1053,7 @@ pub(super) fn round_to_int(x: f64) -> R<i64> {
 // jet:op round_digits
 pub(super) fn round_digits(x: f64, n: i64) -> R<f64> {
     if !(-15..=15).contains(&n) {
-        return fail(format!("round: {n} decimal places is out of range (-15..15)"));
+        return fail(msg::round_places(n));
     }
     let f = 10f64.powi(n.abs() as i32);
     let r = if n >= 0 { round_half_away(x * f) / f } else { round_half_away(x / f) * f };
@@ -1063,7 +1063,7 @@ pub(super) fn round_digits(x: f64, n: i64) -> R<f64> {
 // jet:op pow_int
 pub(super) fn pow_int(a: i64, b: i64) -> R<i64> {
     if b < 0 {
-        return fail(format!("pow: negative exponent {b} for int; use a double, e.g. pow({a}.0, {b})"));
+        return fail(msg::pow_exponent(b, a));
     }
     let (mut r, mut base, mut e) = (1i64, a, b);
     while e > 0 {
@@ -1090,7 +1090,7 @@ pub(super) fn pow_double(a: f64, b: f64) -> f64 {
 // jet:op sqrt_double
 pub(super) fn sqrt_double(a: f64) -> R<f64> {
     if a < 0.0 {
-        return fail(format!("sqrt of negative number {}", string_of_number(a)));
+        return fail(msg::sqrt_negative(string_of_number(a)));
     }
     Ok(a.sqrt())
 }
@@ -1129,11 +1129,11 @@ pub(super) fn int_of_double(d: f64) -> R<i64> {
 // jet:op int_of_string
 pub(super) fn int_of_string(text: Str) -> R<i64> {
     if !int_text(&text) {
-        return fail(format!("int: '{text}' is not an integer"));
+        return fail(msg::not_an_integer(text));
     }
     match text.parse::<i64>() {
         Ok(v) if v.abs() <= MAX_EXACT => Ok(v),
-        _ => fail(format!("int: '{text}' is out of range")),
+        _ => fail(msg::integer_text_range(text)),
     }
 }
 
@@ -1145,11 +1145,11 @@ pub(super) fn double_of_double(d: f64) -> f64 {
 // jet:op double_of_string
 pub(super) fn double_of_string(text: Str) -> R<f64> {
     if !double_text(&text) {
-        return fail(format!("double: '{text}' is not a number"));
+        return fail(msg::not_a_number(text));
     }
     match text.parse::<f64>() {
         Ok(v) if v.is_finite() => Ok(v),
-        _ => fail(format!("double: '{text}' is out of range")),
+        _ => fail(msg::number_text_range(text)),
     }
 }
 
@@ -1165,7 +1165,7 @@ pub(super) fn string_of_int(i: i64) -> Str {
 // jet:op string_of_double
 pub(super) fn string_of_double(d: f64) -> R<Str> {
     if !d.is_finite() {
-        return fail(format!("string: cannot convert {} to string", string_of_number(d)));
+        return fail(msg::string_not_finite(string_of_number(d)));
     }
     Ok(s(string_of_number(d)))
 }

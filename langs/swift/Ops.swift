@@ -33,7 +33,7 @@ private static let maxExact: Int64 = (1 << 53) - 1  // ints are exact only up to
 /// The result of a ...ReportingOverflow method, or an error.
 @inline(__always)
 private static func checked(_ r: (partialValue: Int64, overflow: Bool)) throws -> Int64 {
-    if r.overflow { throw fail("integer overflow") }
+    if r.overflow { throw fail(Msg.integer_overflow()) }
     return r.partialValue
 }
 
@@ -126,7 +126,7 @@ static func mul_double(_ a: Double, _ b: Double) -> Double { a * b }
 
 // jet:op div_int
 static func div_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-    if b == 0 { throw fail("division by zero") }
+    if b == 0 { throw fail(Msg.division_by_zero()) }
     return try checked(a.dividedReportingOverflow(by: b))  // truncates toward zero
 }
 // jet:op div_double
@@ -134,7 +134,7 @@ static func div_double(_ a: Double, _ b: Double) -> Double { a / b }  // IEEE: x
 
 // jet:op mod_int
 static func mod_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-    if b == 0 { throw fail("modulo by zero") }
+    if b == 0 { throw fail(Msg.modulo_by_zero()) }
     return b == -1 ? 0 : a % b  // sign follows a; Int64.min % -1 traps
 }
 // jet:op mod_double
@@ -149,7 +149,7 @@ static func neg_double(_ a: Double) -> Double { -a }
 
 // jet:op index
 static func index(_ xs: [Value], _ i: Int64) throws -> Value {
-    if i < 0 || i >= xs.count { throw fail("index \(i) out of range for list of size \(xs.count)") }
+    if i < 0 || i >= xs.count { throw fail(Msg.index_out_of_range(i, xs.count)) }
     return xs[Int(i)]
 }
 
@@ -182,12 +182,12 @@ static func any(_ xs: [Value], _ f: Fn) throws -> Bool { try xs.contains { try f
 // ---------------------------------------------------------------- list helpers
 
 private static func nonEmpty(_ xs: [Value], _ what: String) throws -> [Value] {
-    if xs.isEmpty { throw fail("\(what): empty list") }
+    if xs.isEmpty { throw fail(Msg.empty_list(what)) }
     return xs
 }
 
 private static func countOk(_ n: Int64, _ what: String) throws -> Int {
-    if n < 0 { throw fail("\(what): negative count \(n)") }
+    if n < 0 { throw fail(Msg.negative_count(what, n)) }
     return Int(clamping: n)
 }
 
@@ -354,7 +354,7 @@ static func substring_from(_ s: String, _ start: Int64) throws -> String { try s
 // jet:op substring
 static func substring(_ s: String, _ start: Int64, _ end: Int64) throws -> String {
     let n = length(s)
-    if start < 0 || end > n || start > end { throw fail("substring(\(start), \(end)) out of range for a string of length \(n)") }
+    if start < 0 || end > n || start > end { throw fail(Msg.substring_range(start, end, n)) }
     let scalars = s.unicodeScalars
     let from = scalars.index(scalars.startIndex, offsetBy: Int(start))
     return String(scalars[from..<scalars.index(from, offsetBy: Int(end - start))])
@@ -362,7 +362,7 @@ static func substring(_ s: String, _ start: Int64, _ end: Int64) throws -> Strin
 
 // jet:op replace
 static func replace(_ s: String, _ from: String, _ to: String) throws -> String {
-    if from.isEmpty { throw fail("replace(): empty search string") }
+    if from.isEmpty { throw fail(Msg.empty_search()) }
     return pieces(s, from).joined(separator: to)
 }
 
@@ -403,7 +403,7 @@ private static func daysFromCivil(_ year: Int64, _ m: Int64, _ d: Int64) -> Int6
 }
 
 private static func civil(_ t: Int64, _ what: String) throws -> (y: Int64, m: Int64, d: Int64) {
-    if t < minTime || t > maxTime { throw fail("\(what): time \(t) is outside years 0000-9999") }
+    if t < minTime || t > maxTime { throw fail(Msg.time_range(what, t)) }
     let z = floorDiv(t, dayLength) + 719468
     let era = floorDiv(z, 146097)
     let doe = z - era * 146097
@@ -460,7 +460,7 @@ private static func isoTime(_ s: String) -> Int64? {
 // jet:op time_of_string
 static func time_of_string(_ s: String) throws -> Int64 {
     guard let t = isoTime(s) else {
-        throw fail("time('\(s)'): not an ISO 8601 date such as 2026-12-18 or 2026-12-18T09:30:00Z")
+        throw fail(Msg.invalid_time(s))
     }
     return t
 }
@@ -500,7 +500,7 @@ static func add_months(_ t: Int64, _ n: Int64) throws -> Int64 {
     let total = (-120000...120000).contains(n) ? c.y * 12 + (c.m - 1) + n : -1
     let y = floorDiv(total, 12)
     let m = floorMod(total, 12) + 1
-    if y < 0 || y > 9999 { throw fail("add_months(): result is outside years 0000-9999") }
+    if y < 0 || y > 9999 { throw fail(Msg.add_months_range()) }
     return daysFromCivil(y, m, min(c.d, monthDays(y, m))) * dayLength + floorMod(t, dayLength)
 }
 
@@ -522,17 +522,17 @@ private static func kind(_ j: JetValue) -> String {
 
 // jet:op json_at
 static func json_at(_ j: JetValue, _ i: Int64) throws -> JetValue {
-    if case .null = j { throw Missing(message: "json [\(i)]: got null") }
-    guard case .list(let xs) = j else { throw fail("json [\(i)]: expected an array, got \(kind(j))") }
-    if i < 0 || i >= xs.count { throw Missing(message: "index \(i) out of range for list of size \(xs.count)") }
+    if case .null = j { throw Missing(message: Msg.json_index_null(i)) }
+    guard case .list(let xs) = j else { throw fail(Msg.json_index_type(i, kind(j))) }
+    if i < 0 || i >= xs.count { throw Missing(message: Msg.index_out_of_range(i, xs.count)) }
     return xs[Int(i)]
 }
 
 // jet:op json_key
 static func json_key(_ j: JetValue, _ k: String) throws -> JetValue {
-    if case .null = j { throw Missing(message: "json .\(k): got null") }
-    guard case .object(let o) = j else { throw fail("json .\(k): expected an object, got \(kind(j))") }
-    guard let v = o[k] else { throw Missing(message: "json has no key '\(k)'") }
+    if case .null = j { throw Missing(message: Msg.json_member_null(k)) }
+    guard case .object(let o) = j else { throw fail(Msg.json_member_type(k, kind(j))) }
+    guard let v = o[k] else { throw Missing(message: Msg.json_no_key(k)) }
     return v
 }
 
@@ -541,13 +541,13 @@ static func size_json(_ j: JetValue) throws -> Int64 {
     switch j {
     case .list(let xs): return Int64(xs.count)
     case .object(let o): return Int64(o.count)
-    default: throw fail("json size(): expected an array or object, got \(kind(j))")
+    default: throw fail(Msg.json_size_type(kind(j)))
     }
 }
 
 // jet:op json_get
 static func json_get(_ j: JetValue, _ k: String) throws -> JetValue {
-    guard case .object(let o) = j else { throw fail("json get('\(k)'): expected an object, got \(kind(j))") }
+    guard case .object(let o) = j else { throw fail(Msg.json_get_type(k, kind(j))) }
     return o[k] ?? .null
 }
 
@@ -556,7 +556,7 @@ static func json_has(_ j: JetValue, _ k: String) -> Bool { j[k] != nil }
 
 // jet:op json_keys
 static func json_keys(_ j: JetValue) throws -> [Value] {
-    guard case .object(let o) = j else { throw fail("json keys(): expected an object, got \(kind(j))") }
+    guard case .object(let o) = j else { throw fail(Msg.json_keys_type(kind(j))) }
     return o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) }
 }
 
@@ -568,7 +568,7 @@ static func json_is_null(_ j: JetValue) -> Bool {
 
 // jet:op json_as_bool
 static func json_as_bool(_ j: JetValue) throws -> Bool {
-    guard case .bool(let b) = j else { throw fail("json as_bool(): got \(kind(j))") }
+    guard case .bool(let b) = j else { throw fail(Msg.json_conversion("as_bool", kind(j))) }
     return b
 }
 
@@ -577,26 +577,26 @@ static func json_as_int(_ j: JetValue) throws -> Int64 {
     switch j {
     case .int(let i): return i
     case .double(let d) where isWholeInt(d): return Int64(d)  // whole numbers such as 3.0
-    case .double(let d): throw fail("json as_int(): got \(numberText(d))")
-    default: throw fail("json as_int(): got \(kind(j))")
+    case .double(let d): throw fail(Msg.json_conversion("as_int", numberText(d)))
+    default: throw fail(Msg.json_conversion("as_int", kind(j)))
     }
 }
 
 // jet:op json_as_double
 static func json_as_double(_ j: JetValue) throws -> Double {
-    guard let d = j.doubleValue else { throw fail("json as_double(): got \(kind(j))") }
+    guard let d = j.doubleValue else { throw fail(Msg.json_conversion("as_double", kind(j))) }
     return d
 }
 
 // jet:op json_as_string
 static func json_as_string(_ j: JetValue) throws -> String {
-    guard case .string(let s) = j else { throw fail("json as_string(): got \(kind(j))") }
+    guard case .string(let s) = j else { throw fail(Msg.json_conversion("as_string", kind(j))) }
     return s
 }
 
 // jet:op json_as_list
 static func json_as_list(_ j: JetValue) throws -> [Value] {
-    guard case .list(let xs) = j else { throw fail("json as_list(): got \(kind(j))") }
+    guard case .list(let xs) = j else { throw fail(Msg.json_conversion("as_list", kind(j))) }
     return xs.map { .json($0) }
 }
 
@@ -627,7 +627,7 @@ static func coalesce_string(_ left: () throws -> JetValue, _ right: () throws ->
 
 /// A double that must become an int: finite and within the exact int range.
 private static func toInt(_ d: Double, _ what: String) throws -> Int64 {
-    if !d.isFinite || abs(d) > Double(maxExact) { throw fail("\(what): \(numberText(d)) is out of range for int") }
+    if !d.isFinite || abs(d) > Double(maxExact) { throw fail(Msg.int_range(what, numberText(d))) }
     return Int64(d)
 }
 
@@ -653,13 +653,13 @@ static func max_double(_ a: Double, _ b: Double) -> Double { max2(a, b) }
 
 // jet:op clamp_int
 static func clamp_int(_ x: Int64, _ lo: Int64, _ hi: Int64) throws -> Int64 {
-    if lo > hi { throw fail("clamp: lo (\(lo)) is greater than hi (\(hi))") }
+    if lo > hi { throw fail(Msg.clamp_range(lo, hi)) }
     return min(max(x, lo), hi)
 }
 
 // jet:op clamp_double
 static func clamp_double(_ x: Double, _ lo: Double, _ hi: Double) throws -> Double {
-    if lo > hi { throw fail("clamp: lo (\(numberText(lo))) is greater than hi (\(numberText(hi)))") }
+    if lo > hi { throw fail(Msg.clamp_range(numberText(lo), numberText(hi))) }
     return min2(max2(x, lo), hi)
 }
 
@@ -674,7 +674,7 @@ private static let powersOfTen: [Double] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1
 
 // jet:op round_digits
 static func round_digits(_ x: Double, _ n: Int64) throws -> Double {
-    if n < -15 || n > 15 { throw fail("round: \(n) decimal places is out of range (-15..15)") }
+    if n < -15 || n > 15 { throw fail(Msg.round_places(n)) }
     let f = powersOfTen[Int(abs(n))]
     let r = n >= 0 ? roundHalfAway(x * f) / f : roundHalfAway(x / f) * f
     return r == 0 ? 0 : r
@@ -682,7 +682,7 @@ static func round_digits(_ x: Double, _ n: Int64) throws -> Double {
 
 // jet:op pow_int
 static func pow_int(_ a: Int64, _ b: Int64) throws -> Int64 {
-    if b < 0 { throw fail("pow: negative exponent \(b) for int; use a double, e.g. pow(\(a).0, \(b))") }
+    if b < 0 { throw fail(Msg.pow_exponent(b, a)) }
     var r: Int64 = 1
     var square = a
     var e = b
@@ -702,7 +702,7 @@ static func pow_double(_ a: Double, _ b: Double) -> Double {
 
 // jet:op sqrt_double
 static func sqrt_double(_ a: Double) throws -> Double {
-    if a < 0 { throw fail("sqrt of negative number \(numberText(a))") }
+    if a < 0 { throw fail(Msg.sqrt_negative(numberText(a))) }
     return a.squareRoot()
 }
 
@@ -740,8 +740,8 @@ static func int_of_double(_ d: Double) throws -> Int64 { try toInt(d.rounded(.to
 // jet:op int_of_string
 static func int_of_string(_ s: String) throws -> Int64 {
     let digits = s.utf8.first == UInt8(ascii: "-") || s.utf8.first == UInt8(ascii: "+") ? s.utf8.dropFirst() : s.utf8[...]
-    if digits.isEmpty || !digits.allSatisfy({ (0x30...0x39).contains($0) }) { throw fail("int: '\(s)' is not an integer") }
-    guard let v = Int64(s), (-maxExact...maxExact).contains(v) else { throw fail("int: '\(s)' is out of range") }
+    if digits.isEmpty || !digits.allSatisfy({ (0x30...0x39).contains($0) }) { throw fail(Msg.not_an_integer(s)) }
+    guard let v = Int64(s), (-maxExact...maxExact).contains(v) else { throw fail(Msg.integer_text_range(s)) }
     return v
 }
 
@@ -750,8 +750,8 @@ static func double_of_double(_ d: Double) -> Double { d }
 
 // jet:op double_of_string
 static func double_of_string(_ s: String) throws -> Double {
-    guard isNumber(s), let v = Double(s) else { throw fail("double: '\(s)' is not a number") }
-    if !v.isFinite { throw fail("double: '\(s)' is out of range") }
+    guard isNumber(s), let v = Double(s) else { throw fail(Msg.not_a_number(s)) }
+    if !v.isFinite { throw fail(Msg.number_text_range(s)) }
     return v
 }
 
@@ -762,7 +762,7 @@ static func string_of_int(_ i: Int64) -> String { String(i) }
 
 // jet:op string_of_double
 static func string_of_double(_ d: Double) throws -> String {
-    if !d.isFinite { throw fail("string: cannot convert \(numberText(d)) to string") }
+    if !d.isFinite { throw fail(Msg.string_not_finite(numberText(d))) }
     return numberText(d)
 }
 

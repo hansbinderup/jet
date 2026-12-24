@@ -29,6 +29,21 @@
 #include <nlohmann/json.hpp>
 
 @@INCLUDE:value.hpp@@
+namespace jet::detail {
+
+/** What is wrong with a program, and its error code. */
+struct LoadMessage {
+    std::string code;
+    std::string text;
+};
+
+// Every error message, from spec/messages.json.
+namespace msg {
+@@MESSAGES@@
+}  // namespace msg
+
+}  // namespace jet::detail
+
 @@OPS@@
 namespace jet {
 
@@ -74,6 +89,7 @@ public:
         problem.message = message;
         problem.hint = std::move(hint);
     }
+    explicit Error(const detail::LoadMessage& m, int pos_ = -1, std::string hint = "") : Error(m.text, pos_, m.code, std::move(hint)) {}
     int pos;                        // 0-based offset in the expression, or -1
     Problem problem;                // path, line and column are set once the error is located
     std::vector<Problem> problems;  // every problem, when thrown by Program's constructor
@@ -130,7 +146,7 @@ inline Ty list_of(const Ty& t) {
     int depth = 2;
     for (std::size_t i = 0; t.compare(i, 5, "list<") == 0; i += 5) ++depth;
     if (depth > @@MAX_DEPTH@@)
-        throw Error("list type is nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+        throw Error(msg::list_type_too_deep());
     return "list<" + t + ">";
 }
 inline bool has_unknown(const Ty& t) { return t.find('?') != Ty::npos; }
@@ -188,11 +204,11 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
     std::string trimmed = src;
     while (!trimmed.empty() && is_space(trimmed.back())) trimmed.pop_back();
     while (!trimmed.empty() && is_space(trimmed.front())) trimmed.erase(0, 1);
-    auto bad = [&]() { return Error("invalid type '" + trimmed + "'"); };
+    auto bad = [&]() { return Error(msg::invalid_type(trimmed)); };
     auto next = [&]() -> std::string { return i < toks.size() ? toks[i++] : std::string(); };
     std::function<Ty(int)> one = [&](int depth) -> Ty {
         if (depth > @@MAX_DEPTH@@)
-            throw Error("type '" + trimmed + "' is nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+            throw Error(msg::type_too_deep(trimmed));
         std::string name = next();
         if (!valid_name(name)) throw bad();
         if (name == "list") {
@@ -204,7 +220,7 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
         if (is_prim(name) || records.count(name)) return name;
         std::vector<std::string> known = {"bool", "int", "double", "string", "json"};
         known.insert(known.end(), records.begin(), records.end());
-        throw Error("unknown type '" + name + "'", -1, "unknown_type", suggest(name, known));
+        throw Error(msg::unknown_type(name), -1, suggest(name, known));
     };
     Ty t = one(1);
     if (i != toks.size()) throw bad();
@@ -323,8 +339,6 @@ inline void append_utf8(std::string& out, std::uint32_t cp) {
     }
 }
 
-inline Error syntax_error(const std::string& message, int pos) { return Error(message, pos, "syntax"); }
-
 inline std::vector<Token> tokenize(const std::string& src) {
     std::vector<Token> toks;
     const std::size_t n = src.size();
@@ -352,8 +366,8 @@ inline std::vector<Token> tokenize(const std::string& src) {
                 }
             }
             std::string text = src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start));
-            if (is_name_start(at(i))) throw syntax_error("invalid number '" + text + at(i) + "'", start);
-            if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw syntax_error("invalid number '" + text + "' (leading zero)", start);
+            if (is_name_start(at(i))) throw Error(msg::invalid_number(text + at(i)), start);
+            if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw Error(msg::leading_zero(text), start);
             Token t{dbl ? Token::Double : Token::Int, text, start};
             if (dbl) {
                 // nlohmann's number parser is locale-independent.
@@ -363,13 +377,13 @@ inline std::vector<Token> tokenize(const std::string& src) {
                 } catch (const json::out_of_range&) {
                     t.d = HUGE_VAL;
                 }
-                if (!std::isfinite(t.d)) throw syntax_error("double literal out of range: " + text, start);
+                if (!std::isfinite(t.d)) throw Error(msg::double_literal_range(text), start);
             } else {
                 constexpr std::int64_t max_literal = (std::int64_t{1} << 53) - 1;
                 std::int64_t v = 0;
                 for (char ch : text) {
                     v = v * 10 + (ch - '0');
-                    if (v > max_literal) throw syntax_error("integer literal out of range: " + text, start);
+                    if (v > max_literal) throw Error(msg::int_literal_range(text), start);
                 }
                 t.i = v;
             }
@@ -386,7 +400,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
             ++i;
             std::string s;
             for (;;) {
-                if (i >= n) throw syntax_error("unterminated string", start);
+                if (i >= n) throw Error(msg::unterminated_string(), start);
                 char ch = src[i];
                 if (ch == c) { ++i; break; }
                 if (ch != '\\') { s += ch; ++i; continue; }
@@ -411,11 +425,11 @@ inline std::vector<Token> tokenize(const std::string& src) {
                         }
                         ok = digits >= 1 && digits <= 6 && at(j) == '}' && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
                     }
-                    if (!ok) throw syntax_error("invalid \\u escape, expected \\u{XXXX}", epos);
+                    if (!ok) throw Error(msg::invalid_unicode_escape(), epos);
                     append_utf8(s, cp);
                     i = j + 1;
                 } else {
-                    throw syntax_error(std::string("invalid escape '\\") + (e ? std::string(1, e) : std::string()) + "'", epos);
+                    throw Error(msg::invalid_escape(e ? std::string(1, e) : std::string()), epos);
                 }
             }
             Token t{Token::Str, src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start)), start};
@@ -432,7 +446,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
                 break;
             }
         }
-        if (!found) throw syntax_error(std::string("unexpected character '") + c + "'", start);
+        if (!found) throw Error(msg::unexpected_character(std::string(1, c)), start);
     }
     toks.push_back(Token{Token::Eof, "end of expression", static_cast<int>(n)});
     return toks;
@@ -455,7 +469,7 @@ public:
 
     Ast parse_all() {
         Ast e = expr();
-        if (peek().kind != Token::Eof) throw syntax_error("unexpected '" + peek().text + "'", peek().pos);
+        if (peek().kind != Token::Eof) throw Error(msg::unexpected_token(peek().text), peek().pos);
         return e;
     }
 
@@ -477,7 +491,7 @@ private:
     };
     void deeper(int pos) {
         if (++depth_ > max_depth)
-            throw syntax_error("expression is nested too deeply (more than " + std::to_string(max_depth) + " levels)", pos);
+            throw Error(msg::expression_too_deep(), pos);
     }
 
     const Token& peek(std::size_t off = 0) const { return toks_[std::min(i_ + off, toks_.size() - 1)]; }
@@ -490,7 +504,7 @@ private:
         return true;
     }
     void expect(const std::string& text) {
-        if (!accept(text)) throw syntax_error("expected '" + text + "' but found '" + peek().text + "'", peek().pos);
+        if (!accept(text)) throw Error(msg::expected_token(text, peek().text), peek().pos);
     }
     static const BinaryOp* binary_info(const Token& t) {
         if (t.kind != Token::Punct && t.kind != Token::Keyword) return nullptr;
@@ -541,7 +555,7 @@ private:
             l = node(Ast::Binary, t.pos, t.text, {std::move(l), std::move(r)});
             const BinaryOp* next = binary_info(peek());
             if (info->nonassoc && next && next->prec == info->prec)
-                throw syntax_error("'" + t.text + "' and '" + peek().text + "' do not chain; use parentheses or &&", peek().pos);
+                throw Error(msg::no_chaining(t.text, peek().text), peek().pos);
         }
     }
 
@@ -565,7 +579,7 @@ private:
             if (accept(".")) {
                 const Token name = toks_[i_++];
                 if (name.kind != Token::Ident)
-                    throw syntax_error("expected a name after '.' but found '" + name.text + "'", name.pos);
+                    throw Error(msg::expected_member(name.text), name.pos);
                 if (is_op(peek(), "(")) {
                     std::vector<Ast> kids;
                     kids.push_back(std::move(e));
@@ -611,7 +625,7 @@ private:
                 // f(a, b) is the same call as a.f(b).
                 std::vector<Ast> kids;
                 call_args(kids);
-                if (kids.empty()) throw Error("'" + t.text + "' needs at least one argument", t.pos, "invalid_call");
+                if (kids.empty()) throw Error(msg::no_arguments(t.text), t.pos);
                 return node(Ast::Call, t.pos, t.text, std::move(kids));
             }
             return node(Ast::Name, t.pos, t.text);
@@ -640,7 +654,7 @@ private:
             break;
         default: break;
         }
-        throw syntax_error(t.kind == Token::Eof ? "unexpected end of expression" : "unexpected '" + t.text + "'", t.pos);
+        throw Error(t.kind == Token::Eof ? msg::unexpected_end() : msg::unexpected_token(t.text), t.pos);
     }
 };
 
@@ -733,14 +747,14 @@ public:
             for (const auto& item : a.kids) {
                 n.args.push_back(check(item, scope));
                 Ty j = join(t, n.args.back().t);
-                if (j.empty()) throw Error("list items have different types: " + t + " and " + n.args.back().t, item.pos, "type_mismatch");
+                if (j.empty()) throw Error(msg::list_items_differ(t, n.args.back().t), item.pos);
                 t = j;
             }
             n.t = list_of(t);
             return n;
         }
         case Ast::Name: {
-            if (constant) throw Error("a default value must be a literal, but uses '" + a.name + "'", a.pos, "not_constant");
+            if (constant) throw Error(msg::not_constant(a.name), a.pos);
             if (auto it = scope.find(a.name); it != scope.end()) return Node(Node::Local, it->second.type, Value(), it->second.slot);
             if (auto it = globals_.find(a.name); it != globals_.end()) {
                 if (it->second.type == FAILED) throw Error("'" + a.name + "' is invalid", a.pos, SKIPPED);
@@ -749,7 +763,7 @@ public:
             std::vector<std::string> known;
             for (const auto& kv : scope) known.push_back(kv.first);
             known.insert(known.end(), values.begin(), values.end());
-            throw Error("unknown name '" + a.name + "'", a.pos, "unknown_name", suggest(a.name, known));
+            throw Error(msg::unknown_name(a.name), a.pos, suggest(a.name, known));
         }
         case Ast::Field: {
             Node obj = check(a.kids[0], scope);
@@ -773,15 +787,15 @@ public:
             std::vector<std::string> fields;
             if (auto rec = records_.find(obj.t); rec != records_.end())
                 for (const auto& f : rec->second) fields.push_back(f.name);
-            throw Error(obj.t + " has no field '" + a.name + "'", a.pos, "unknown_field", suggest(a.name, fields));
+            throw Error(msg::unknown_field(obj.t, a.name), a.pos, suggest(a.name, fields));
         }
         case Ast::Cond: {
             Node c = check(a.kids[0], scope);
-            if (c.t != "bool") throw Error("condition must be bool, got " + c.t, a.kids[0].pos, "type_mismatch");
+            if (c.t != "bool") throw Error(msg::condition_not_bool(c.t), a.kids[0].pos);
             Node x = check(a.kids[1], scope);
             Node y = check(a.kids[2], scope);
             Ty t = join(x.t, y.t);
-            if (t.empty()) throw Error("'then' and 'else' have different types: " + x.t + " and " + y.t, a.pos, "type_mismatch");
+            if (t.empty()) throw Error(msg::branches_differ(x.t, y.t), a.pos);
             Node n(Node::Cond, t);
             n.args.push_back(std::move(c));
             n.args.push_back(std::move(x));
@@ -794,7 +808,7 @@ public:
         case Ast::Call: return resolve("method", a.name, a.kids, scope, a.pos);
         case Ast::Lambda: break;
         }
-        throw Error("unexpected lambda", a.pos, "syntax");
+        throw Error(msg::unexpected_lambda(), a.pos);
     }
 
 private:
@@ -802,12 +816,23 @@ private:
     const std::map<std::string, Local>& globals_;
     const std::vector<HostFn>& hosts_;
 
+    /** The types a method is called with, for a message: "int with (string)". */
+    static std::string call_types(const std::vector<Ty>& types) {
+        std::string out = types[0];
+        if (types.size() > 1) {
+            out += " with (";
+            for (std::size_t i = 1; i < types.size(); ++i) out += (i > 1 ? ", " : "") + types[i];
+            out += ")";
+        }
+        return out;
+    }
+
     /** A call to a function registered by the host: arguments must fit its declared signature. */
     Node host(const HostFn& h, std::size_t index, const std::vector<Ast>& asts, const Scope& scope, int pos) {
         Node out(Node::Host, h.ret, Value(), index);
         std::vector<Ty> got;
         for (const auto& a : asts) {
-            if (a.k == Ast::Lambda) throw Error("'" + h.name + "' is a host function and cannot take a lambda", a.pos, "invalid_call");
+            if (a.k == Ast::Lambda) throw Error(msg::host_lambda(h.name), a.pos);
             out.args.push_back(check(a, scope));
             got.push_back(out.args.back().t);
         }
@@ -815,15 +840,9 @@ private:
         // Any value can be handed to a json parameter.
         for (std::size_t i = 0; ok && i < got.size(); ++i) ok = h.params[i] == "json" || assignable(got[i], h.params[i]);
         if (!ok) {
-            std::string msg = "no '" + h.name + "' method for " + got[0];
-            if (got.size() > 1) {
-                msg += " with (";
-                for (std::size_t i = 1; i < got.size(); ++i) msg += (i > 1 ? ", " : "") + got[i];
-                msg += ")";
-            }
-            msg += "; expected " + h.params[0] + "." + h.name + "(";
-            for (std::size_t i = 1; i < h.params.size(); ++i) msg += (i > 1 ? ", " : "") + h.params[i];
-            throw Error(msg + ")", pos, "type_mismatch");
+            std::string signature = h.params[0] + "." + h.name + "(";
+            for (std::size_t i = 1; i < h.params.size(); ++i) signature += (i > 1 ? ", " : "") + h.params[i];
+            throw Error(msg::no_host_method(h.name, call_types(got), signature + ")"), pos);
         }
         return out;
     }
@@ -835,7 +854,7 @@ private:
                 if (hosts_[i].name == token) return host(hosts_[i], i, asts, scope, pos);
             std::vector<std::string> known(methods().begin(), methods().end());
             for (const auto& h : hosts_) known.push_back(h.name);
-            throw Error("unknown method '" + token + "'", pos, "unknown_method", suggest(token, known));
+            throw Error(msg::unknown_method(token), pos, suggest(token, known));
         }
 
         std::vector<std::optional<Node>> args;
@@ -854,18 +873,10 @@ private:
         key += ")";
 
         auto no_match = [&]() {
-            if (kind == "method") {
-                std::string msg = "no '" + token + "' method for " + types[0];
-                if (types.size() > 1) {
-                    msg += " with (";
-                    for (std::size_t i = 1; i < types.size(); ++i) msg += (i > 1 ? ", " : "") + types[i];
-                    msg += ")";
-                }
-                return Error(msg, pos, "type_mismatch");
-            }
-            std::string msg = "cannot apply '" + token + "' to " + types[0];
-            for (std::size_t i = 1; i < types.size(); ++i) msg += " and " + types[i];
-            return Error(msg, pos, "type_mismatch");
+            if (kind == "method") return Error(msg::no_method(token, call_types(types)), pos);
+            std::string operands = types[0];
+            for (std::size_t i = 1; i < types.size(); ++i) operands += " and " + types[i];
+            return Error(msg::no_operator(token, operands), pos);
         };
         auto hit = resolve_table().find(key);
         if (hit == resolve_table().end()) throw no_match();
@@ -880,15 +891,15 @@ private:
             }
             const Ast& lam = asts[i];
             Ty param = el(types[0]);
-            if (has_unknown(param)) throw Error("cannot infer the element type of '[]' here", pos, "type_mismatch");
+            if (has_unknown(param)) throw Error(msg::unknown_item_type(), pos);
             if (scope.count(lam.name) || globals_.count(lam.name))
-                throw Error("lambda parameter '" + lam.name + "' shadows an existing name", lam.pos, "shadowing");
+                throw Error(msg::shadowing(lam.name), lam.pos);
             std::size_t slot = locals++;
             Scope inner = scope;
             inner[lam.name] = Local{slot, param};
             Node body = check(lam.kids[0], inner);
             if (*r.fnret && !returns_one_of(body.t, r.fnret))
-                throw Error("'" + token + "' needs a lambda returning " + or_list(r.fnret) + ", got " + body.t, lam.kids[0].pos, "type_mismatch");
+                throw Error(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
             fn_type = body.t;
             Node l(Node::Lambda, "", Value(), slot);
             l.args.push_back(std::move(body));
@@ -999,7 +1010,7 @@ inline Value eval(const Node& n, Context& c) {
         } catch (const RuntimeError&) {
             throw;
         } catch (const std::exception& e) {
-            fail(h.name + "() failed: " + e.what());
+            fail(msg::function_failed(h.name, e.what()));
         }
         const std::string where = h.name + "() result";
         return from_json(*h.ret_conv, result, Path{&where});
@@ -1015,7 +1026,7 @@ inline Value from_json(const Conv& t, const json& v, const Path& at, int depth) 
     const auto path = [&] { return at.str(); };
     switch (t.k) {
     case Conv::Bool:
-        if (!v.is_boolean()) fail(path() + ": expected bool");
+        if (!v.is_boolean()) fail(path() + ": " + msg::expected_value("bool"));
         return Value(v.get<bool>());
     case Conv::Int:
         if (v.is_number_integer()) {
@@ -1026,32 +1037,32 @@ inline Value from_json(const Conv& t, const json& v, const Path& at, int depth) 
             if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
                 return Value(static_cast<std::int64_t>(d));
         }
-        fail(path() + ": expected int");
+        fail(path() + ": " + msg::expected_value("int"));
     case Conv::Double:
-        if (!v.is_number()) fail(path() + ": expected double");
+        if (!v.is_number()) fail(path() + ": " + msg::expected_value("double"));
         return Value(v.get<double>());
     case Conv::String:
-        if (!v.is_string()) fail(path() + ": expected string");
+        if (!v.is_string()) fail(path() + ": " + msg::expected_value("string"));
         return Value(v.get<std::string>());
     case Conv::Json: return Value(v);
     case Conv::List:
     case Conv::Record: break;
     }
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-    if (depth > @@MAX_DEPTH@@) fail(path() + ": nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+    if (depth > @@MAX_DEPTH@@) fail(path() + ": " + msg::value_too_deep(@@MAX_DEPTH@@));
     if (t.k == Conv::List) {
-        if (!v.is_array()) fail(path() + ": expected list");
+        if (!v.is_array()) fail(path() + ": " + msg::expected_value("list"));
         List out;
         out.reserve(v.size());
         for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(*t.elem, v[i], Path{nullptr, &at, nullptr, i}, depth + 1));
         return Value(std::move(out));
     }
-    if (!v.is_object()) fail(path() + ": expected " + t.type);
+    if (!v.is_object()) fail(path() + ": " + msg::expected_value(t.type));
     List out;
     out.reserve(t.fields.size());
     for (const auto& [name, conv] : t.fields) {
         auto it = v.find(name);
-        if (it == v.end()) fail(path() + ": missing field '" + name + "'");
+        if (it == v.end()) fail(path() + ": " + msg::missing_field(name));
         out.push_back(from_json(*conv, *it, Path{nullptr, &at, &name}, depth + 1));
     }
     return Value(std::move(out));
@@ -1139,7 +1150,7 @@ public:
     /** Evaluate with an inputs object. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
     json evaluate(const json& inputs) const {
         using namespace detail;
-        if (!inputs.is_object()) fail("inputs must be an object");
+        if (!inputs.is_object()) fail(msg::inputs_not_object());
         std::vector<Value> env;
         env.reserve(inputs_.size() + steps_.size());
         std::vector<const Value*> locals(local_count_);
@@ -1147,9 +1158,9 @@ public:
         for (const auto& in : inputs_) {
             auto it = inputs.find(in.name);
             if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(*in.conv, *it, Path{&in.name}));
-            else if (it != inputs.end()) fail(in.name + ": expected " + (is_list(in.type) ? "list" : in.type));
+            else if (it != inputs.end()) fail(in.name + ": " + msg::expected_value(is_list(in.type) ? "list" : in.type));
             else if (in.fallback) env.push_back(eval(*in.fallback, c));
-            else fail("missing input '" + in.name + "'");
+            else fail(msg::missing_input(in.name));
         }
         for (const auto& s : steps_) env.push_back(eval(s, c));
         json out = json::object();
@@ -1181,11 +1192,11 @@ private:
     static detail::HostFn host_fn(const Functions::Entry& f, const std::set<std::string>& records) {
         using namespace detail;
         const std::string where = "function '" + f.name + "': ";
-        if (!valid_name(f.name) || keywords().count(f.name)) throw Error(where + "invalid name", -1, "invalid_function");
-        if (methods().count(f.name)) throw Error(where + "'" + f.name + "' is a built-in method and cannot be replaced", -1, "invalid_function");
+        if (!valid_name(f.name) || keywords().count(f.name)) throw Error(where + msg::function_name().text, -1, "invalid_function");
+        if (methods().count(f.name)) throw Error(where + msg::function_builtin(f.name).text, -1, "invalid_function");
         if (!f.fn) throw Error(where + "no function given", -1, "invalid_function");
         const auto arrow = f.signature.rfind("->");
-        if (arrow == std::string::npos) throw Error(where + "expected a signature like \"string, string -> bool\"", -1, "invalid_function");
+        if (arrow == std::string::npos) throw Error(where + msg::function_signature().text, -1, "invalid_function");
         HostFn h{f.name, {}, {}, f.fn};
         try {
             int depth = 0;
@@ -1202,7 +1213,7 @@ private:
                 else cur += ch;
             }
             flush();
-            if (h.params.empty()) throw Error("needs at least one parameter (the value it is called on)");
+            if (h.params.empty()) throw Error(msg::function_parameters());
             h.ret = parse_type(f.signature.substr(arrow + 2), records);
         } catch (const Error& e) {
             throw Error(where + e.what(), -1, "invalid_function");
@@ -1272,26 +1283,26 @@ private:
         };
 
         if (!at("program", [&] {
-                if (!p.is_object()) throw Error("expected an object");
+                if (!p.is_object()) throw Error(msg::expected_object());
                 static const std::set<std::string> top = {"jet", "description", "types", "inputs", "steps", "outputs"};
                 for (const auto& item : p.items())
-                    if (!top.count(item.key())) throw Error("unknown key '" + item.key() + "'", -1, "invalid_program", suggest(item.key(), top));
-                if (!p.contains("jet") || p["jet"] != VERSION) throw Error(std::string("expected \"jet\": \"") + VERSION + "\"");
+                    if (!top.count(item.key())) throw Error(msg::unknown_key(item.key()), -1, suggest(item.key(), top));
+                if (!p.contains("jet") || p["jet"] != VERSION) throw Error(msg::wrong_version());
             }))
             return;
 
         std::set<std::string> names;
         auto declare = [&](const std::string& name, const std::string& where) {
             return at(where, [&] {
-                if (!valid_name(name) || keywords().count(name)) throw Error("invalid name '" + name + "'");
-                if (!names.insert(name).second) throw Error("'" + name + "' is declared more than once");
+                if (!valid_name(name) || keywords().count(name)) throw Error(msg::invalid_name(name));
+                if (!names.insert(name).second) throw Error(msg::duplicate_name(name));
             });
         };
         static const json empty = json::object();
         // The object at p[key], or nullptr (and a problem) if it is not an object.
         auto object = [&](const json& v, const std::string& where) -> const json* {
             return at(where, [&] {
-                       if (!v.is_object()) throw Error("expected an object");
+                       if (!v.is_object()) throw Error(msg::expected_object());
                    })
                        ? &v
                        : nullptr;
@@ -1305,7 +1316,7 @@ private:
         for (const auto& item : types->items()) {
             const std::string name = item.key();
             at("types." + name, [&] {
-                if (is_prim(name) || name == "list") throw Error("'" + name + "' is a built-in type");
+                if (is_prim(name) || name == "list") throw Error(msg::builtin_type(name));
             });
             declare(name, "types." + name);
             record_names.insert(name);
@@ -1319,8 +1330,8 @@ private:
                 const std::string f = field.key();
                 const json& ts = field.value();
                 at("types." + name + "." + f, [&] {
-                    if (!valid_name(f) || keywords().count(f)) throw Error("invalid field name '" + f + "'");
-                    if (!ts.is_string()) throw Error("expected a type string");
+                    if (!valid_name(f) || keywords().count(f)) throw Error(msg::invalid_field_name(f));
+                    if (!ts.is_string()) throw Error(msg::expected_field_type());
                     out.push_back(FieldDef{f, parse_type(ts.template get<std::string>(), record_names)});
                 });
             }
@@ -1329,14 +1340,14 @@ private:
         // visit returns how deeply the record nests other records (1 for none).
         std::map<std::string, int> state, heights;
         const auto too_deep = [] {
-            return Error("records are nested too deeply (more than " + std::to_string(@@MAX_DEPTH@@) + " levels)");
+            return Error(msg::records_too_deep());
         };
         std::function<int(const std::string&, std::vector<std::string>)> visit = [&](const std::string& name, std::vector<std::string> path) {
             if (state[name] == 2) return heights[name];
             if (state[name] == 1) {
                 std::string cycle;
                 for (const auto& x : path) cycle += x + " -> ";
-                throw Error("record cycle: " + cycle + name, -1, "cycle");
+                throw Error(msg::record_cycle(cycle + name));
             }
             if (path.size() >= @@MAX_DEPTH@@) throw too_deep();
             state[name] = 1;
@@ -1368,7 +1379,7 @@ private:
             checker.values.insert(name);
             const std::string text = spec.is_string() ? spec.template get<std::string>() : std::string();
             std::optional<Input> input = at(where, [&] {
-                if (!spec.is_string()) throw Error("expected a type string, e.g. \"int\" or \"bool = false\"");
+                if (!spec.is_string()) throw Error(msg::expected_input_type());
                 auto eq = text.find('=');
                 Input in{name, parse_type(eq == std::string::npos ? text : text.substr(0, eq), record_names), std::nullopt};
                 if (eq != std::string::npos) {
@@ -1383,7 +1394,7 @@ private:
                         throw moved;
                     }
                     if (!assignable(in.fallback->t, in.type))
-                        throw Error("expected " + in.type + " but got " + in.fallback->t, offset, "type_mismatch");
+                        throw Error(msg::wrong_default_type(in.type, in.fallback->t), offset);
                 }
                 return in;
             }, text);
@@ -1394,7 +1405,7 @@ private:
         // Steps: parse all of them, then check and evaluate in dependency order.
         // (JSON objects are unordered, so declaration order means nothing.)
         const json* step_specs = p.contains("steps") ? object(p["steps"], "steps") : nullptr;
-        if (!p.contains("steps")) at("steps", [] { throw Error("expected an object"); });
+        if (!p.contains("steps")) at("steps", [] { throw Error(msg::expected_object()); });
         std::map<std::string, std::optional<Ast>> asts;
         std::map<std::string, std::string> sources;
         for (const auto& item : (step_specs ? *step_specs : empty).items()) {
@@ -1404,7 +1415,7 @@ private:
             checker.values.insert(name);
             sources[name] = src.is_string() ? src.template get<std::string>() : std::string();
             asts.emplace(name, at("steps." + name, [&] {
-                if (!src.is_string()) throw Error("expected an expression string");
+                if (!src.is_string()) throw Error(msg::expected_expression());
                 return Parser(sources[name]).parse_all();
             }, sources[name]));
         }
@@ -1426,7 +1437,7 @@ private:
                         in_cycle.insert(x);
                     }
                 }
-                at("steps." + name, [&] { throw Error("circular reference: " + cycle + name, -1, "cycle"); });
+                at("steps." + name, [&] { throw Error(msg::circular_reference(cycle + name)); });
                 return;
             }
             step_state[name] = 1;
@@ -1442,7 +1453,7 @@ private:
             if (ast && !in_cycle.count(name)) {
                 n = at("steps." + name, [&] {
                     Node node = checker.check(*ast, {});
-                    if (has_unknown(node.t)) throw Error("cannot infer the element type of '[]' here", 0, "type_mismatch");
+                    if (has_unknown(node.t)) throw Error(msg::unknown_item_type(), 0);
                     return node;
                 }, sources[name]);
             }
@@ -1457,20 +1468,20 @@ private:
 
         // Outputs
         if (at("outputs", [&] {
-                if (!p.contains("outputs") || !p["outputs"].is_array()) throw Error("expected a list of names");
+                if (!p.contains("outputs") || !p["outputs"].is_array()) throw Error(msg::expected_names());
             })) {
             std::set<std::string> seen;
             std::size_t i = 0;
             for (const auto& o : p["outputs"]) {
                 at("outputs[" + std::to_string(i++) + "]", [&] {
-                    if (!o.is_string()) throw Error("expected a name");
+                    if (!o.is_string()) throw Error(msg::expected_name());
                     std::string name = o.template get<std::string>();
-                    if (!seen.insert(name).second) throw Error("'" + name + "' is listed twice");
+                    if (!seen.insert(name).second) throw Error(msg::duplicate_output(name));
                     auto it = globals.find(name);
                     if (it == globals.end()) {
                         std::vector<std::string> known;
                         for (const auto& kv : globals) known.push_back(kv.first);
-                        throw Error("unknown name '" + name + "'", -1, "unknown_name", suggest(name, known));
+                        throw Error(msg::unknown_name(name), -1, suggest(name, known));
                     }
                     outputs_.push_back(Output{name, it->second.slot, it->second.type});
                 });
@@ -1521,7 +1532,8 @@ inline std::vector<Problem> validate_text(const std::string& text, const Functio
     try {
         p = json::parse(text);
     } catch (const json::exception& e) {
-        return {Problem{"invalid_json", std::string("not valid JSON: ") + e.what(), "program", 0, 0, ""}};
+        const auto m = detail::msg::not_json(e.what());
+        return {Problem{m.code, m.text, "program", 0, 0, ""}};
     }
     return validate(p, functions);
 }

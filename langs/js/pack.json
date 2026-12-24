@@ -5,7 +5,22 @@
   "output": "js/jet.js",
   "extra_outputs": { "js/bytecode.js": "bytecode.js.in" },
   "comment": "//",
+  "unused_messages": {
+    "inputs_not_json": "Inputs are parsed by the app, never by the runtime.",
+    "unsupported_expression": "The compiler handles every kind of expression."
+  },
   "formats": {
+    "messages": {
+      "ref": "Msg.",
+      "string": "{name}",
+      "int": "{name}",
+      "text": "`{body}`",
+      "text_string": "${{{name}}}",
+      "text_int": "${{{name}}}",
+      "escapes": {"`": "\\`", "${": "\\${"},
+      "load": "{id}: ({params}) => ({{ code: {code}, text: {text} }}),",
+      "plain": "{id}: ({params}) => {text},"
+    },
     "bytecode": {
       "header": "{ID}: {value},",
       "types": "T_{ID}: {value},",

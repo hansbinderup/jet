@@ -42,6 +42,11 @@ inline constexpr Target Target::minimal{false, false, false, false, false};
 
 namespace detail {
 
+// Why micro-jet can't run a rule, from spec/messages.json.
+namespace msg {
+@@BYTECODE_MESSAGES@@
+}  // namespace msg
+
 namespace bc {
 
 struct MicroOp {
@@ -136,7 +141,7 @@ inline void need(int have, int needs) {
         if (!(needs & ~have & bit)) continue;
         std::string flag = name;
         for (char& c : flag) c = static_cast<char>(c - 'a' + 'A');
-        throw Unsupported(std::string("the target has no ") + name + " (MICROJET_" + flag + "), which this rule needs");
+        throw Unsupported(msg::missing_feature(name, flag));
     }
 }
 
@@ -168,7 +173,7 @@ struct Types {
         else if (s == "string") b = T_STRING;
         else {
             auto it = std::find(names.begin(), names.end(), s);
-            if (it == names.end()) throw Unsupported("micro-jet does not support the type '" + s + "'");
+            if (it == names.end()) throw Unsupported(msg::unsupported_type(s));
             b = FIRST_RECORD + static_cast<std::uint32_t>(it - names.begin());
         }
         return b + lists * LIST1;
@@ -227,7 +232,7 @@ public:
         for (std::size_t b : bytes) code.push_back(static_cast<std::uint8_t>(b & 0xFF));
     }
     void u16(std::uint8_t ins, std::size_t v) {
-        if (v > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        if (v > 0xFFFF) throw Unsupported(msg::code_too_large());
         put({ins, v, v >> 8});
     }
     void patch(std::size_t at, std::size_t v) {
@@ -254,7 +259,7 @@ public:
     void string(const std::string& s) {
         const std::size_t blob = (code.size() + 5 + 7) & ~static_cast<std::size_t>(7);
         const std::size_t next = blob + 8 + s.size() + 1;
-        if (next > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        if (next > 0xFFFF) throw Unsupported(msg::code_too_large());
         put({I_CONST_S, blob, blob >> 8, next, next >> 8});
         code.resize(blob, 0);
         le64(s.size());
@@ -279,7 +284,7 @@ public:
                 put({I_CONST_D});
                 le64(bits);
             } else if (n.t == "string") string(n.lit.as_string());
-            else throw Unsupported("micro-jet does not support this literal");
+            else throw Unsupported(msg::unsupported_literal());
             grow(1);
             break;
         case Node::ListLit: {
@@ -337,7 +342,7 @@ public:
         }
         case Node::Op: op(static_cast<Op>(n.index), n.args, t); break;
         case Node::Host: host(n); break;
-        default: throw Unsupported("micro-jet does not support this expression");
+        default: throw Unsupported(msg::unsupported_expression());
         }
         return t;
     }
@@ -364,14 +369,14 @@ private:
             return;
         }
         auto it = micro_ops().find(op);
-        if (it == micro_ops().end()) throw Unsupported("micro-jet does not support '" + op_name(op) + "'");
+        if (it == micro_ops().end()) throw Unsupported(msg::unsupported_op(op_name(op)));
         const MicroOp& micro = it->second;
         need(have_, micro.features);
         if (args.size() > 1 && args[1].k == Node::Lambda) {
             // A lambda call is a loop over the list (SPEC.md, Bytecode).
             const Node& lambda = args[1];
             const int kind = iter_kind(op);
-            if (kind < 0) throw Unsupported("micro-jet does not support '" + op_name(op) + "'");
+            if (kind < 0) throw Unsupported(msg::unsupported_op(op_name(op)));
             const auto it_ = static_cast<std::size_t>(kind);
             expr(args[0]);
             put({I_ITER_BEGIN, it_});
@@ -400,7 +405,7 @@ private:
     void host(const Node& n) {
         const HostFn& h = hosts_[n.index];
         if (!target_.host_functions)
-            throw Unsupported("the target has no host functions (MICROJET_HOST_FUNCTIONS), which this rule needs for '" + h.name + "'");
+            throw Unsupported(msg::missing_host_functions(h.name));
         std::size_t index = 0;
         while (index < used.size() && used[index].name != h.name) ++index;
         if (index == used.size()) {
@@ -490,7 +495,7 @@ struct BytecodeAccess {
         std::vector<std::uint32_t> step_types;
         for (std::size_t j = 0; j < n_steps; ++j) {
             const std::uint32_t t = g.expr(program.steps_[j]);
-            if (depth(t) > 0 && base(t) == 0) throw Unsupported("cannot infer the element type of '[]' here");
+            if (depth(t) > 0 && base(t) == 0) throw Unsupported(msg::unknown_list_type());
             // A step that ends in a bool, int or double holds no memory, so what it made on the
             // way can go; one that ends in a string or a list of those is one block, moved down.
             const std::uint32_t kind = depth(t) == 1 ? base(t - LIST1) : base(t);
@@ -505,10 +510,10 @@ struct BytecodeAccess {
             step_types.push_back(t);
         }
         g.put({I_RET});
-        if (g.code.size() > 0xFFFF) throw Unsupported("micro-jet does not support rules this large");
+        if (g.code.size() > 0xFFFF) throw Unsupported(msg::code_too_large());
         const std::size_t n_slots = n_inputs + n_steps + g.lambdas;
         if (n_slots > 0xFFFF || g.max_height > 0xFFFF || types.recs.size() > 0xFFFF || n_inputs > 0xFFFF || program.outputs_.size() > 0xFFFF)
-            throw Unsupported("this rule is too large for bytecode");
+            throw Unsupported(msg::tables_too_large());
 
         std::vector<std::uint8_t> out;
         auto u = [&](std::uint64_t v, int n) {
@@ -597,7 +602,7 @@ private:
                         r.flat.insert(r.flat.end(), inner.begin(), inner.end());
                     } else r.flat.push_back(f.second);
                 }
-                if (r.flat.size() > 0xFFFF) throw Unsupported("micro-jet does not support records this large");
+                if (r.flat.size() > 0xFFFF) throw Unsupported(msg::record_too_large());
                 r.size = static_cast<std::uint32_t>(r.flat.size());
                 done[k] = progress = true;
             }

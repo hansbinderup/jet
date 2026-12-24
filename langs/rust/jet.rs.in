@@ -170,19 +170,19 @@ impl Program {
     pub fn evaluate_str(&self, inputs: &str) -> Result<Map<String, Value>, JetRuntimeError> {
         match serde_json::from_str::<Value>(inputs) {
             Ok(v) => self.evaluate(&v),
-            Err(e) => Err(JetRuntimeError::new(format!("inputs: not valid JSON: {e}"))),
+            Err(e) => Err(JetRuntimeError::new(msg::inputs_not_json(e))),
         }
     }
 
     fn run(&self, inputs: &Value) -> R<Map<String, Value>> {
-        let Value::Object(given) = inputs else { return fail("inputs must be an object") };
+        let Value::Object(given) = inputs else { return fail(msg::inputs_not_object()) };
         let mut env: Vec<V> = Vec::with_capacity(self.inputs.len() + self.steps.len());
         for inp in &self.inputs {
             let v = match given.get(&inp.name) {
                 Some(v) => convert(&self.convs, inp.conv, v, &Path::Root(&inp.name), 1)?,
                 None => match &inp.fallback {
                     Some(f) => ev(f, &env, None)?,
-                    None => return fail(format!("missing input '{}'", inp.name)),
+                    None => return fail(msg::missing_input(&inp.name)),
                 },
             };
             env.push(v);
@@ -233,9 +233,10 @@ fn section(path: &str) -> i32 {
 }
 
 fn json_problem(e: &serde_json::Error) -> Problem {
+    let m = msg::not_json(e);
     Problem {
-        code: "invalid_json".into(),
-        message: format!("not valid JSON: {e}"),
+        code: m.code.into(),
+        message: m.text,
         path: "program".into(),
         line: None,
         column: None,
@@ -267,6 +268,20 @@ fn located(p: &Problem) -> String {
     format!("{}{}: {}", p.path, loc, p.message)
 }
 
+/// What is wrong with a program, and its error code.
+struct LoadMessage {
+    code: &'static str,
+    text: String,
+}
+
+/// Every error message, from spec/messages.json.
+mod msg {
+    use super::LoadMessage;
+    use std::fmt::Display;
+
+    @@MESSAGES@@
+}
+
 @@INCLUDE:support.rs@@
 
 // ------------------------------------------------------------------ load errors
@@ -284,16 +299,16 @@ struct LErr {
 
 type L<T> = Result<T, LErr>;
 
-fn err(msg: impl Into<String>) -> LErr {
-    LErr { msg: msg.into(), pos: None, code: "invalid_program", hint: None, skipped: false }
+fn err(m: LoadMessage) -> LErr {
+    err_hint(m, None, None)
 }
 
-fn err_at(msg: impl Into<String>, pos: Option<usize>, code: &'static str) -> LErr {
-    LErr { msg: msg.into(), pos, code, hint: None, skipped: false }
+fn err_at(m: LoadMessage, pos: Option<usize>) -> LErr {
+    err_hint(m, pos, None)
 }
 
-fn err_hint(msg: impl Into<String>, pos: Option<usize>, code: &'static str, hint: Option<String>) -> LErr {
-    LErr { msg: msg.into(), pos, code, hint, skipped: false }
+fn err_hint(m: LoadMessage, pos: Option<usize>, hint: Option<String>) -> LErr {
+    LErr { msg: m.text, pos, code: m.code, hint, skipped: false }
 }
 
 /// The closest candidate to `name` for a "did you mean" hint: edit distance at most
@@ -402,7 +417,7 @@ fn nested_list_of(t: &str) -> L<String> {
         rest = inner;
     }
     if depth > MAX_DEPTH {
-        return Err(err(format!("list type is nested too deeply (more than {MAX_DEPTH} levels)")));
+        return Err(err(msg::list_type_too_deep()));
     }
     Ok(list_of(t))
 }
@@ -427,10 +442,10 @@ fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
             i += 1;
         }
     }
-    let bad = || err(format!("invalid type '{}'", src.trim()));
+    let bad = || err(msg::invalid_type(src.trim()));
     fn one(src: &str, depth: usize, toks: &[String], i: &mut usize, records: &HashSet<String>, bad: &dyn Fn() -> LErr) -> L<String> {
         if depth > MAX_DEPTH {
-            return Err(err(format!("type '{}' is nested too deeply (more than {MAX_DEPTH} levels)", src.trim())));
+            return Err(err(msg::type_too_deep(src.trim())));
         }
         let name = toks.get(*i).ok_or_else(bad)?.clone();
         *i += 1;
@@ -453,7 +468,7 @@ fn parse_type(src: &str, records: &HashSet<String>) -> L<String> {
             return Ok(name);
         }
         let hint = suggest(&name, PRIMS.iter().copied().chain(records.iter().map(String::as_str)));
-        Err(err_hint(format!("unknown type '{name}'"), None, "unknown_type", hint))
+        Err(err_hint(msg::unknown_type(name), None, hint))
     }
     let mut i = 0;
     let t = one(src, 1, &toks, &mut i, records, &bad)?;
@@ -515,10 +530,6 @@ struct Tok {
     text: String,
     pos: usize,
     v: V,
-}
-
-fn syntax_error(msg: impl Into<String>, pos: usize) -> LErr {
-    err_at(msg, Some(pos), "syntax")
 }
 
 fn punctuation() -> &'static Vec<&'static str> {
@@ -583,21 +594,21 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
             }
             let text = text_of(start, i);
             if ident_start(at(i)) {
-                return Err(syntax_error(format!("invalid number '{}{}'", text, at(i)), start));
+                return Err(err_at(msg::invalid_number(format!("{}{}", text, at(i))), Some(start)));
             }
             let b = text.as_bytes();
             if b.len() > 1 && b[0] == b'0' && b[1].is_ascii_digit() {
-                return Err(syntax_error(format!("invalid number '{text}' (leading zero)"), start));
+                return Err(err_at(msg::leading_zero(text), Some(start)));
             }
             if dbl {
                 match text.parse::<f64>() {
                     Ok(v) if v.is_finite() => toks.push(Tok { kind: TK::Double, text, pos: start, v: V::Double(v) }),
-                    _ => return Err(syntax_error(format!("double literal out of range: {text}"), start)),
+                    _ => return Err(err_at(msg::double_literal_range(text), Some(start))),
                 }
             } else {
                 match text.parse::<i64>() {
                     Ok(v) if v <= MAX_EXACT_INT => toks.push(Tok { kind: TK::Int, text, pos: start, v: V::Int(v) }),
-                    _ => return Err(syntax_error(format!("integer literal out of range: {text}"), start)),
+                    _ => return Err(err_at(msg::int_literal_range(text), Some(start))),
                 }
             }
             continue;
@@ -616,7 +627,7 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
             let mut s = String::new();
             loop {
                 if i >= n {
-                    return Err(syntax_error("unterminated string", start));
+                    return Err(err_at(msg::unterminated_string(), Some(start)));
                 }
                 let ch = cs[i];
                 if ch == c {
@@ -655,12 +666,12 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
                                 s.push(ch);
                                 i = j;
                             }
-                            None => return Err(syntax_error("invalid \\u escape, expected \\u{XXXX}", i - 2)),
+                            None => return Err(err_at(msg::invalid_unicode_escape(), Some(i - 2))),
                         }
                     }
                     _ => {
                         let shown = if e == '\0' { String::new() } else { e.to_string() };
-                        return Err(syntax_error(format!("invalid escape '\\{shown}'"), i - 2));
+                        return Err(err_at(msg::invalid_escape(shown), Some(i - 2)));
                     }
                 }
             }
@@ -676,7 +687,7 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
                 toks.push(Tok { kind: TK::Punct, text: p.to_string(), pos: start, v: V::Null });
                 i += p.chars().count();
             }
-            None => return Err(syntax_error(format!("unexpected character '{c}'"), start)),
+            None => return Err(err_at(msg::unexpected_character(c), Some(start))),
         }
     }
     toks.push(Tok { kind: TK::Eof, text: "end of expression".into(), pos: n, v: V::Null });
@@ -711,7 +722,7 @@ fn parse(src: &str) -> L<Ast> {
     let mut p = Parser { toks: tokenize(src)?, i: 0, depth: 0 };
     let e = p.expr()?;
     if p.peek().kind != TK::Eof {
-        return Err(syntax_error(format!("unexpected '{}'", p.peek().text), p.peek().pos));
+        return Err(err_at(msg::unexpected_token(&p.peek().text), Some(p.peek().pos)));
     }
     Ok(e)
 }
@@ -753,7 +764,7 @@ impl Parser {
 
     fn expect(&mut self, text: &str) -> L<()> {
         if !self.accept(text) {
-            return Err(syntax_error(format!("expected '{}' but found '{}'", text, self.peek().text), self.peek().pos));
+            return Err(err_at(msg::expected_token(text, &self.peek().text), Some(self.peek().pos)));
         }
         Ok(())
     }
@@ -761,7 +772,7 @@ impl Parser {
     fn deeper(&mut self, pos: usize) -> L<()> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
-            return Err(syntax_error(format!("expression is nested too deeply (more than {MAX_DEPTH} levels)"), pos));
+            return Err(err_at(msg::expression_too_deep(), Some(pos)));
         }
         Ok(())
     }
@@ -817,8 +828,7 @@ impl Parser {
             l = Ast { k: A::Binary(t.text.clone(), Box::new(l), Box::new(r)), pos: t.pos };
             if let Some((next, _)) = bin_info(self.peek()) {
                 if nonassoc && next == prec {
-                    let msg = format!("'{}' and '{}' do not chain; use parentheses or &&", t.text, self.peek().text);
-                    return Err(syntax_error(msg, self.peek().pos));
+                    return Err(err_at(msg::no_chaining(t.text, &self.peek().text), Some(self.peek().pos)));
                 }
             }
         }
@@ -854,7 +864,7 @@ impl Parser {
                 let name = self.toks[self.i].clone();
                 self.i += 1;
                 if name.kind != TK::Ident {
-                    return Err(syntax_error(format!("expected a name after '.' but found '{}'", name.text), name.pos));
+                    return Err(err_at(msg::expected_member(&name.text), Some(name.pos)));
                 }
                 if is_op(self.peek(), "(") {
                     let args = self.call_args()?;
@@ -933,8 +943,8 @@ impl Parser {
             }
             return Ok(Ast { k: A::List(items), pos: t.pos });
         }
-        let msg = if t.kind == TK::Eof { "unexpected end of expression".to_string() } else { format!("unexpected '{}'", t.text) };
-        Err(syntax_error(msg, t.pos))
+        let msg = if t.kind == TK::Eof { msg::unexpected_end() } else { msg::unexpected_token(&t.text) };
+        Err(err_at(msg, Some(t.pos)))
     }
 }
 
@@ -1011,9 +1021,12 @@ struct Checker {
     values: Vec<String>, // every input and step name, checked or not, for hints
 }
 
-fn describe(name: &str, types: &[String]) -> String {
-    let rest = if types.len() > 1 { format!(" with ({})", types[1..].join(", ")) } else { String::new() };
-    format!("no '{}' method for {}{}", name, types[0], rest)
+/// The types a method is called with, for a message: "int with (string)".
+fn call_types(types: &[String]) -> String {
+    match types {
+        [one] => one.clone(),
+        _ => format!("{} with ({})", types[0], types[1..].join(", ")),
+    }
 }
 
 impl Checker {
@@ -1028,8 +1041,7 @@ impl Checker {
                     match join_types(&t, &n.t) {
                         Some(j) => t = j,
                         None => {
-                            let msg = format!("list items have different types: {} and {}", t, n.t);
-                            return Err(err_at(msg, Some(x.pos), "type_mismatch"));
+                            return Err(err_at(msg::list_items_differ(&t, &n.t), Some(x.pos)));
                         }
                     }
                     items.push(n);
@@ -1038,22 +1050,25 @@ impl Checker {
             }
             A::Name(name) => {
                 if self.constant {
-                    let msg = format!("a default value must be a literal, but uses '{name}'");
-                    return Err(err_at(msg, Some(a.pos), "not_constant"));
+                    return Err(err_at(msg::not_constant(name), Some(a.pos)));
                 }
                 if let Some((slot, t)) = scope.get(name) {
                     return Ok(TNode { k: N::Local(*slot), t: t.clone() });
                 }
                 if let Some((slot, t)) = self.globals.get(name) {
                     if t == FAILED {
-                        let mut e = err_at(format!("'{name}' is invalid"), Some(a.pos), "invalid_program");
-                        e.skipped = true;
-                        return Err(e);
+                        return Err(LErr {
+                            msg: format!("'{name}' is invalid"),
+                            pos: Some(a.pos),
+                            code: "invalid_program",
+                            hint: None,
+                            skipped: true,
+                        });
                     }
                     return Ok(TNode { k: N::Global(*slot), t: t.clone() });
                 }
                 let hint = suggest(name, scope.keys().map(String::as_str).chain(self.values.iter().map(String::as_str)));
-                Err(err_hint(format!("unknown name '{name}'"), Some(a.pos), "unknown_name", hint))
+                Err(err_hint(msg::unknown_name(name), Some(a.pos), hint))
             }
             A::Field(obj, name) => {
                 let obj = self.check(obj, scope)?;
@@ -1071,22 +1086,21 @@ impl Checker {
                     }
                     None => {
                         let hint = suggest(name, fields.iter().map(|f| f.name.as_str()));
-                        Err(err_hint(format!("{} has no field '{}'", obj.t, name), Some(a.pos), "unknown_field", hint))
+                        Err(err_hint(msg::unknown_field(&obj.t, name), Some(a.pos), hint))
                     }
                 }
             }
             A::Cond(c, x, y) => {
                 let cn = self.check(c, scope)?;
                 if cn.t != "bool" {
-                    return Err(err_at(format!("condition must be bool, got {}", cn.t), Some(c.pos), "type_mismatch"));
+                    return Err(err_at(msg::condition_not_bool(&cn.t), Some(c.pos)));
                 }
                 let xn = self.check(x, scope)?;
                 let yn = self.check(y, scope)?;
                 match join_types(&xn.t, &yn.t) {
                     Some(t) => Ok(TNode { k: N::Cond(Box::new(cn), Box::new(xn), Box::new(yn)), t }),
                     None => {
-                        let msg = format!("'then' and 'else' have different types: {} and {}", xn.t, yn.t);
-                        Err(err_at(msg, Some(a.pos), "type_mismatch"))
+                        Err(err_at(msg::branches_differ(&xn.t, &yn.t), Some(a.pos)))
                     }
                 }
             }
@@ -1096,19 +1110,18 @@ impl Checker {
             A::Call(obj, name, args) => {
                 let all: Vec<&Ast> = obj.iter().map(|o| &**o).chain(args.iter()).collect();
                 if all.is_empty() {
-                    return Err(err_at(format!("'{name}' needs at least one argument"), Some(a.pos), "invalid_call"));
+                    return Err(err_at(msg::no_arguments(name), Some(a.pos)));
                 }
                 self.resolve("method", name, &all, scope, a.pos)
             }
-            A::Lambda(..) => Err(syntax_error("unexpected lambda", a.pos)),
+            A::Lambda(..) => Err(err_at(msg::unexpected_lambda(), Some(a.pos))),
         }
     }
 
     /// A call to a function registered by the host: arguments must fit its declared signature.
     fn custom(&mut self, name: &str, arg_asts: &[&Ast], scope: &Scope, pos: usize) -> L<TNode> {
         if let Some(l) = arg_asts.iter().find(|x| matches!(x.k, A::Lambda(..))) {
-            let msg = format!("'{name}' is a host function and cannot take a lambda");
-            return Err(err_at(msg, Some(l.pos), "invalid_call"));
+            return Err(err_at(msg::host_lambda(name), Some(l.pos)));
         }
         let args = arg_asts.iter().map(|x| self.check(x, scope)).collect::<L<Vec<TNode>>>()?;
         let custom = &self.customs[name];
@@ -1117,14 +1130,8 @@ impl Checker {
             && args.iter().zip(&custom.params).all(|(x, p)| p == "json" || assignable(&x.t, p));
         if !ok {
             let got: Vec<String> = args.iter().map(|x| x.t.clone()).collect();
-            let msg = format!(
-                "{}; expected {}.{}({})",
-                describe(name, &got),
-                custom.params[0],
-                name,
-                custom.params[1..].join(", ")
-            );
-            return Err(err_at(msg, Some(pos), "type_mismatch"));
+            let signature = format!("{}.{}({})", custom.params[0], name, custom.params[1..].join(", "));
+            return Err(err_at(msg::no_host_method(name, call_types(&got), signature), Some(pos)));
         }
         let call = CustomCall {
             name: name.to_string(),
@@ -1142,7 +1149,7 @@ impl Checker {
         if kind == "method" && !METHODS.contains(&token) {
             if !self.customs.contains_key(token) {
                 let hint = suggest(token, METHODS.iter().copied().chain(self.customs.keys().map(String::as_str)));
-                return Err(err_hint(format!("unknown method '{token}'"), Some(pos), "unknown_method", hint));
+                return Err(err_hint(msg::unknown_method(token), Some(pos), hint));
             }
             return self.custom(token, arg_asts, scope, pos);
         }
@@ -1155,9 +1162,9 @@ impl Checker {
         let key = format!("{}:{}({})", kind, token, shapes.join(","));
         let no_match = || {
             if kind == "method" {
-                err_at(describe(token, &types), Some(pos), "type_mismatch")
+                err_at(msg::no_method(token, call_types(&types)), Some(pos))
             } else {
-                err_at(format!("cannot apply '{}' to {}", token, types.join(" and ")), Some(pos), "type_mismatch")
+                err_at(msg::no_operator(token, types.join(" and ")), Some(pos))
             }
         };
         let Some(&(op, rule, fnret)) = resolve_table().get(key.as_str()) else { return Err(no_match()) };
@@ -1172,11 +1179,10 @@ impl Checker {
             let A::Lambda(param, body) = &x.k else { unreachable!() };
             let elem = el(&types[0]).to_string();
             if elem.contains('?') {
-                return Err(err_at("cannot infer the element type of '[]' here", Some(pos), "type_mismatch"));
+                return Err(err_at(msg::unknown_item_type(), Some(pos)));
             }
             if scope.contains_key(param) || self.globals.contains_key(param) {
-                let msg = format!("lambda parameter '{param}' shadows an existing name");
-                return Err(err_at(msg, Some(x.pos), "shadowing"));
+                return Err(err_at(msg::shadowing(param), Some(x.pos)));
             }
             let slot = self.locals;
             self.locals += 1;
@@ -1185,8 +1191,7 @@ impl Checker {
             let body_node = self.check(body, &inner)?;
             let wanted: Vec<&str> = if fnret.is_empty() { Vec::new() } else { fnret.split('|').collect() }; // e.g. "int|double|string": any of them
             if !wanted.is_empty() && !wanted.iter().any(|w| assignable(&body_node.t, w)) {
-                let msg = format!("'{}' needs a lambda returning {}, got {}", token, wanted.join(" or "), body_node.t);
-                return Err(err_at(msg, Some(body.pos), "type_mismatch"));
+                return Err(err_at(msg::wrong_lambda_result(token, wanted.join(" or "), body_node.t), Some(body.pos)));
             }
             fn_type = Some(body_node.t.clone());
             out.push(TNode { k: N::Lambda(slot, Box::new(body_node)), t: "fn".into() });
@@ -1293,7 +1298,7 @@ fn call_custom(c: &CustomCall, env: &[V], lc: Locals) -> R<V> {
         Err(e) => {
             return match e.downcast::<JetRuntimeError>() {
                 Ok(jet) => fail(jet.message),
-                Err(e) => fail(format!("{}() failed: {}", c.name, e)),
+                Err(e) => fail(msg::function_failed(&c.name, e)),
             }
         }
     };
@@ -1405,27 +1410,27 @@ fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<
     match &convs[c] {
         Conv::Bool => match v {
             Value::Bool(b) => Ok(V::Bool(*b)),
-            _ => fail(format!("{path}: expected bool")),
+            _ => fail(format!("{path}: {}", msg::expected_value("bool"))),
         },
         Conv::Int => match from_json(v) {
             V::Int(i) => Ok(V::Int(i)),
             V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
-            _ => fail(format!("{path}: expected int")),
+            _ => fail(format!("{path}: {}", msg::expected_value("int"))),
         },
         Conv::Double => match v {
             Value::Number(n) => Ok(V::Double(n.as_f64().unwrap_or(f64::NAN))),
-            _ => fail(format!("{path}: expected double")),
+            _ => fail(format!("{path}: {}", msg::expected_value("double"))),
         },
         Conv::Str => match v {
             Value::String(s) => Ok(V::Str(s.as_str().into())),
-            _ => fail(format!("{path}: expected string")),
+            _ => fail(format!("{path}: {}", msg::expected_value("string"))),
         },
         Conv::Json => Ok(from_json(v)),
         Conv::List(e) => {
             if depth > MAX_DEPTH {
-                return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+                return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
             }
-            let Value::Array(xs) = v else { return fail(format!("{path}: expected list")) };
+            let Value::Array(xs) = v else { return fail(format!("{path}: {}", msg::expected_value("list"))) };
             let mut out = Vec::with_capacity(xs.len());
             for (i, x) in xs.iter().enumerate() {
                 out.push(convert(convs, *e, x, &Path::Index(path, i), depth + 1)?);
@@ -1434,9 +1439,9 @@ fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<
         }
         Conv::Record(t, fields) => {
             if depth > MAX_DEPTH {
-                return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+                return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
             }
-            let Value::Object(o) = v else { return fail(format!("{path}: expected {t}")) };
+            let Value::Object(o) = v else { return fail(format!("{path}: {}", msg::expected_value(t))) };
             // Collecting a mapped slice iterator allocates the record once, at its final size; the
             // first failure is kept aside and returned once the loop is done.
             let mut failed = None;
@@ -1450,7 +1455,7 @@ fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<
                             V::Null
                         }),
                         None => {
-                            failed = Some(Fail { msg: format!("{path}: missing field '{name}'"), missing: false });
+                            failed = Some(Fail { msg: format!("{path}: {}", msg::missing_field(name)), missing: false });
                             V::Null
                         }
                     };
@@ -1501,31 +1506,31 @@ impl std::fmt::Display for Path<'_> {
 
 fn check_nested(t: &str, v: V, path: &Path, records: &Records, depth: usize) -> R<V> {
     match t {
-        "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: expected bool")) },
+        "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: {}", msg::expected_value("bool"))) },
         "int" => {
             return match v {
                 V::Int(_) => Ok(v),
                 V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
-                _ => fail(format!("{path}: expected int")),
+                _ => fail(format!("{path}: {}", msg::expected_value("int"))),
             }
         }
         "double" => {
             return match v {
                 V::Int(i) => Ok(V::Double(i as f64)),
                 V::Double(_) => Ok(v),
-                _ => fail(format!("{path}: expected double")),
+                _ => fail(format!("{path}: {}", msg::expected_value("double"))),
             }
         }
-        "string" => return if matches!(v, V::Str(_)) { Ok(v) } else { fail(format!("{path}: expected string")) },
+        "string" => return if matches!(v, V::Str(_)) { Ok(v) } else { fail(format!("{path}: {}", msg::expected_value("string"))) },
         "json" => return Ok(v),
         _ => {}
     }
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
     if depth > MAX_DEPTH {
-        return fail(format!("{path}: nested too deeply (more than {MAX_DEPTH} levels)"));
+        return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
     }
     if is_list(t) {
-        let V::List(xs) = v else { return fail(format!("{path}: expected list")) };
+        let V::List(xs) = v else { return fail(format!("{path}: {}", msg::expected_value("list"))) };
         let e = el(t);
         let mut out = Vec::with_capacity(xs.len());
         for (i, x) in xs.iter().enumerate() {
@@ -1533,12 +1538,12 @@ fn check_nested(t: &str, v: V, path: &Path, records: &Records, depth: usize) -> 
         }
         return Ok(V::List(Arc::new(out)));
     }
-    let V::Obj(o) = v else { return fail(format!("{path}: expected {t}")) };
+    let V::Obj(o) = v else { return fail(format!("{path}: {}", msg::expected_value(t))) };
     let fields = &records[t];
     let mut rec = Vec::with_capacity(fields.len());
     for f in fields {
         let Some((_, fv)) = o.iter().rev().find(|(k, _)| **k == *f.name) else {
-            return fail(format!("{path}: missing field '{}'", f.name));
+            return fail(format!("{path}: {}", msg::missing_field(&f.name)));
         };
         rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &Path::Field(path, &f.name), records, depth + 1)?));
     }
@@ -1551,15 +1556,15 @@ const TOP_KEYS: &[&str] = &["jet", "description", "types", "inputs", "steps", "o
 
 /// Parse a host function signature such as "string, string -> bool".
 fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<String>) -> L<(Vec<String>, String)> {
-    let where_ = format!("function '{name}'");
+    let at = |m: LoadMessage| err(LoadMessage { text: format!("function '{name}': {}", m.text), ..m });
     if !is_name(name) || is_keyword(name) {
-        return Err(err(format!("{where_}: invalid name")));
+        return Err(at(msg::function_name()));
     }
     if METHODS.contains(&name) {
-        return Err(err(format!("{where_}: '{name}' is a built-in method and cannot be replaced")));
+        return Err(at(msg::function_builtin(name)));
     }
     let Some(arrow) = sig.rfind("->") else {
-        return Err(err(format!("{where_}: expected a signature like \"string, string -> bool\"")));
+        return Err(at(msg::function_signature()));
     };
     let mut ps = Vec::new();
     let mut depth = 0;
@@ -1581,12 +1586,12 @@ fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<String>) -> L<(Vec<
     let parsed = (|| {
         let params = ps.iter().filter(|p| !p.trim().is_empty()).map(|p| parse_type(p, records)).collect::<L<Vec<String>>>()?;
         if params.is_empty() {
-            return Err(err("needs at least one parameter (the value it is called on)"));
+            return Err(err(msg::function_parameters()));
         }
         Ok((params, parse_type(&sig[arrow + 2..], records)?))
     })();
     parsed.map_err(|mut e| {
-        e.msg = format!("{where_}: {}", e.msg);
+        e.msg = format!("function '{name}': {}", e.msg);
         e
     })
 }
@@ -1627,7 +1632,7 @@ impl Problems {
 }
 
 fn object(v: &Value) -> L<&Map<String, Value>> {
-    v.as_object().ok_or_else(|| err("expected an object"))
+    v.as_object().ok_or_else(|| err(msg::expected_object()))
 }
 
 /// Load and check a program. Err for a badly registered host function (a bug in the app, not in
@@ -1644,11 +1649,11 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         let top = object(p)?;
         for k in top.keys() {
             if !TOP_KEYS.contains(&k.as_str()) {
-                return Err(err_hint(format!("unknown key '{k}'"), None, "invalid_program", suggest(k, TOP_KEYS.iter().copied())));
+                return Err(err_hint(msg::unknown_key(k), None, suggest(k, TOP_KEYS.iter().copied())));
             }
         }
         if top.get("jet").and_then(Value::as_str) != Some(VERSION) {
-            return Err(err(format!("expected \"jet\": \"{VERSION}\"")));
+            return Err(err(msg::wrong_version()));
         }
         Ok(top)
     })());
@@ -1657,9 +1662,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     let mut names: HashSet<String> = HashSet::new();
     let mut declare = |pr: &mut Problems, name: &str, where_: &str| -> bool {
         let r = if !is_name(name) || is_keyword(name) {
-            Err(err(format!("invalid name '{name}'")))
+            Err(err(msg::invalid_name(name)))
         } else if !names.insert(name.to_string()) {
-            Err(err(format!("'{name}' is declared more than once")))
+            Err(err(msg::duplicate_name(name)))
         } else {
             Ok(())
         };
@@ -1678,7 +1683,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     let record_names: HashSet<String> = types.keys().cloned().collect();
     for name in types.keys() {
         let where_ = format!("types.{name}");
-        let builtin = if is_prim(name) || name == "list" { Err(err(format!("'{name}' is a built-in type"))) } else { Ok(()) };
+        let builtin = if is_prim(name) || name == "list" { Err(err(msg::builtin_type(name))) } else { Ok(()) };
         pr.at(&where_, "", builtin);
         declare(&mut pr, name, &where_);
     }
@@ -1690,9 +1695,9 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         for (f, ts) in fs {
             let r = (|| {
                 if !is_name(f) || is_keyword(f) {
-                    return Err(err(format!("invalid field name '{f}'")));
+                    return Err(err(msg::invalid_field_name(f)));
                 }
-                let Some(ts) = ts.as_str() else { return Err(err("expected a type string")) };
+                let Some(ts) = ts.as_str() else { return Err(err(msg::expected_field_type())) };
                 Ok(Field { name: f.clone(), ty: parse_type(ts, &record_names)? })
             })();
             if let Some(field) = pr.at(&format!("types.{name}.{f}"), "", r) {
@@ -1707,12 +1712,12 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     /// Returns how deeply the record nests other records (1 for none); state holds 1 while a
     /// record is being visited and its height plus one once done.
     fn visit(name: &str, path: &mut Vec<String>, state: &mut HashMap<String, usize>, records: &Records) -> L<usize> {
-        let too_deep = || err(format!("records are nested too deeply (more than {MAX_DEPTH} levels)"));
+        let too_deep = || err(msg::records_too_deep());
         match state.get(name) {
             Some(&done) if done > 1 => return Ok(done - 1),
             Some(1) => {
                 let cycle = path.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(" -> ");
-                return Err(err_at(format!("record cycle: {cycle}"), None, "cycle"));
+                return Err(err(msg::record_cycle(cycle)));
             }
             _ => {}
         }
@@ -1781,7 +1786,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         let text = spec.as_str().unwrap_or("");
         let r = (|| {
             let Some(spec) = spec.as_str() else {
-                return Err(err("expected a type string, e.g. \"int\" or \"bool = false\""));
+                return Err(err(msg::expected_input_type()));
             };
             let (type_text, default) = match spec.find('=') {
                 Some(eq) => (&spec[..eq], Some((&spec[eq + 1..], spec[..eq].chars().count() + 1))),
@@ -1798,7 +1803,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
                     e
                 })?;
                 if !assignable(&f.t, &ty) {
-                    return Err(err_at(format!("expected {} but got {}", ty, f.t), Some(offset), "type_mismatch"));
+                    return Err(err_at(msg::wrong_default_type(ty, &f.t), Some(offset)));
                 }
                 fallback = Some(f);
             }
@@ -1823,7 +1828,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     let step_specs = match top.get("steps") {
         Some(v) => pr.at("steps", "", object(v)).unwrap_or(&empty),
         None => {
-            pr.at::<()>("steps", "", Err(err("expected an object")));
+            pr.at::<()>("steps", "", Err(err(msg::expected_object())));
             &empty
         }
     };
@@ -1837,7 +1842,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
         sources.insert(name.clone(), text.to_string());
         let r = match src.as_str() {
             Some(s) => parse(s),
-            None => Err(err("expected an expression string")),
+            None => Err(err(msg::expected_expression())),
         };
         let ast = pr.at(&where_, text, r);
         asts.insert(name.clone(), ast);
@@ -1893,7 +1898,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
                 let start = path.iter().position(|p| p == name).unwrap_or(0);
                 let members: Vec<String> = path[start..].to_vec();
                 let cycle = members.iter().map(String::as_str).chain([name]).collect::<Vec<_>>().join(" -> ");
-                pr.at::<()>(&format!("steps.{name}"), "", Err(err_at(format!("circular reference: {cycle}"), None, "cycle")));
+                pr.at::<()>(&format!("steps.{name}"), "", Err(err(msg::circular_reference(cycle))));
                 s.in_cycle.extend(members);
                 return;
             }
@@ -1917,7 +1922,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
             Some(ast) if !s.in_cycle.contains(name) => {
                 let r = checker.check(ast, &HashMap::new()).and_then(|n| {
                     if n.t.contains('?') {
-                        Err(err_at("cannot infer the element type of '[]' here", Some(0), "type_mismatch"))
+                        Err(err_at(msg::unknown_item_type(), Some(0)))
                     } else {
                         Ok(n)
                     }
@@ -1947,21 +1952,21 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     let mut outputs = Vec::new();
     match top.get("outputs").and_then(Value::as_array) {
         None => {
-            pr.at::<()>("outputs", "", Err(err("expected a list of names")));
+            pr.at::<()>("outputs", "", Err(err(msg::expected_names())));
         }
         Some(list) => {
             let mut seen = HashSet::new();
             for (i, o) in list.iter().enumerate() {
                 let r = (|| {
-                    let Some(name) = o.as_str() else { return Err(err("expected a name")) };
+                    let Some(name) = o.as_str() else { return Err(err(msg::expected_name())) };
                     if !seen.insert(name.to_string()) {
-                        return Err(err(format!("'{name}' is listed twice")));
+                        return Err(err(msg::duplicate_output(name)));
                     }
                     match checker.globals.get(name) {
                         Some((slot, ty)) => Ok(Output { name: name.to_string(), slot: *slot, ty: ty.clone() }),
                         None => {
                             let hint = suggest(name, checker.globals.keys().map(String::as_str));
-                            Err(err_hint(format!("unknown name '{name}'"), None, "unknown_name", hint))
+                            Err(err_hint(msg::unknown_name(name), None, hint))
                         }
                     }
                 })();
