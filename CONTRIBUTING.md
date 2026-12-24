@@ -53,8 +53,8 @@ Its optional features (`MICROJET_DOUBLES`, `MICROJET_STRINGS`, `MICROJET_LISTS`,
 `MICROJET_DATES`) are declared in `langs/c-micro/pack.json`: the generator puts
 every overload whose signature needs one, and its resolve table row, inside
 `#if`. Helpers in `ops.c` that only those overloads use need their own `#if`;
-CI builds every feature off on its own and each preset with `-Werror`, so an
-unused helper shows up there.
+`scripts/test-micro.sh` (CI runs it) builds every feature off on its own and
+each preset with `-Werror`, so an unused helper shows up there.
 
 `scripts/micro-size.sh` prints how much flash each preset takes on a few
 microcontrollers (CI adds the table to the job summary); keep an eye on it when
@@ -69,7 +69,7 @@ scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift; 
 ```
 
 `scripts/coverage.py` measures how much of each generated runtime the tests
-run. CI puts the table in the job summary of every pull request.
+run. CI puts the table in the job summary of every pull request (the `packages` job).
 
 ```sh
 pip install coverage gcovr && rustup component add llvm-tools
@@ -214,12 +214,15 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 
 1. On each push to `main` it opens or updates a PR named **chore: release X.Y.Z**
    with the next version and the changelog so far.
-2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
+2. Its checks also run the suites that most PRs skip: Swift on macOS and iOS
+   (`apple.yml`) and `jet-cli` on every system (`cli.yml`). They run because
+   the PR changes `version.txt`.
+3. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
    them to npm, PyPI, NuGet, crates.io and Maven Central. Next to it,
    `.github/workflows/cli.yml` builds and tests `jet-cli` on Linux, macOS and
-   Windows, as it does on every PR, and attaches it to the same release.
+   Windows, and attaches it to the same release.
 
 Every language and `jet-cli` are released together with one version, since they
 all implement the same spec: `jet-cli` 0.8 goes with the 0.8 runtimes. The version lives in `version.txt`,

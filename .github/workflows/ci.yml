@@ -2,31 +2,28 @@ name: CI
 
 # Runs on pull requests only: main is protected, so everything on it has
 # already passed here.
+#
+# Setting up a runner often takes longer than a suite, so languages share a job where
+# they can. Checks that need other systems have their own workflows, which only run when
+# they matter: apple.yml (macOS and iOS) and cli.yml (jet-cli on every system).
 on:
   pull_request:
 
+# A new push to a pull request stops the runs for the one before it.
+concurrency:
+  group: ci-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
-  # Releases are built from commit messages (see release.yml), and PRs are
-  # rebase-merged, so every commit in a PR needs a conventional commit subject.
-  commits:
+  js-python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Check commit messages
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: scripts/check-commits.sh "$BASE..$HEAD"
-
-  js:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
+          fetch-depth: 0   # for the commit messages
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.x"
+          python-version: "3.13"
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -34,10 +31,12 @@ jobs:
       - name: Bytecode from JavaScript, run by micro-jet
         run: |
           node conformance/run-js.mjs --write-bytecode build/js-bytecode
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/js-bytecode
+          scripts/run-bytecode.sh build/js-bytecode
+      - run: npm run test:python
+      - name: Bytecode from Python, the same as JavaScript's
+        run: |
+          python conformance/run-py.py --write-bytecode build/py-bytecode
+          diff -r build/py-bytecode build/js-bytecode
       - name: Run the sandbox's runtime examples (JavaScript and Python)
         run: npm run test:runtime-examples
       - run: npm run demo
@@ -45,116 +44,59 @@ jobs:
         with:
           name: jet-sandbox
           path: dist/demo/jet-sandbox.html
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: The oldest Python the package supports
+        run: npm run test:python
+      # Releases are built from commit messages (see release.yml), and PRs are
+      # rebase-merged, so every commit in a PR needs a conventional commit subject.
+      - name: Check commit messages
+        if: ${{ !cancelled() }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/check-commits.sh "$BASE..$HEAD"
 
+  # g++, then clang++ with AddressSanitizer and UndefinedBehaviorSanitizer. scripts/fuzz.sh cpp
+  # (fuzz.yml) uses the same sanitizers on random input.
   cpp:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, cxx: g++ }
-          - { os: ubuntu-latest, cxx: clang++ }
-    runs-on: ${{ matrix.os }}
-    env:
-      CXX: ${{ matrix.cxx }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
       - run: npm run test:cpp
-      - name: Bytecode from C++, the same as JavaScript's and run by micro-jet
-        if: matrix.cxx == 'g++'
+        env:
+          CXX: g++
+      - name: The suite with clang++ and sanitizers
+        env:
+          CXX: clang++
+        run: |
+          cmake -S conformance/cpp -B build/cpp-sanitize -DJET_SANITIZE=ON
+          cmake --build build/cpp-sanitize
+          ctest --test-dir build/cpp-sanitize --output-on-failure
+      - name: Bytecode from C++, the same as JavaScript's
         run: |
           build/cpp/run-cpp conformance/cases --write-bytecode build/cpp-bytecode
           python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
           diff -r build/cpp-bytecode build/js-bytecode
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/cpp-bytecode
       - name: Run the sandbox's runtime examples (C++)
         run: node demo/check-runtimes.mjs cpp
 
-  # The conformance suite under AddressSanitizer and UndefinedBehaviorSanitizer.
-  # scripts/fuzz.sh cpp (fuzz.yml) uses the same sanitizers on random input.
-  cpp-sanitizers:
+  # micro-jet, the C runtime for microcontrollers.
+  micro:
     runs-on: ubuntu-latest
-    env:
-      CXX: clang++
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - run: python3 generator/generate.py cpp --line-directives
-      - run: cmake -S conformance/cpp -B build/cpp -DJET_SANITIZE=ON
-      - run: cmake --build build/cpp
-      - run: ctest --test-dir build/cpp --output-on-failure
-
-  # micro-jet, the C runtime for microcontrollers: gcc and clang with -Werror, then the suite
-  # under AddressSanitizer and UndefinedBehaviorSanitizer.
-  c-micro:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { cc: gcc, cxx: g++, sanitize: "OFF" }
-          - { cc: clang, cxx: clang++, sanitize: "OFF" }
-          - { cc: clang, cxx: clang++, sanitize: "ON" }
-    runs-on: ubuntu-latest
-    env:
-      CC: ${{ matrix.cc }}
-      CXX: ${{ matrix.cxx }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - run: python3 generator/generate.py c-micro --line-directives
-      - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=${{ matrix.sanitize }}
-      - run: cmake --build build/c-micro
-      - run: ctest --test-dir build/c-micro --output-on-failure
-      - name: Build without error strings
-        run: $CC -std=c99 -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
+      - name: Every compiler, feature and preset
+        run: scripts/test-micro.sh
       - name: Code size on microcontrollers
-        if: matrix.cc == 'clang' && matrix.sanitize == 'OFF'
         run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
-
-  # micro-jet with features left out (MICROJET_DOUBLES=0, ...) and with each preset: the shared
-  # suite must still pass, and every case that needs a missing feature must load as unsupported.
-  c-micro-features:
-    strategy:
-      fail-fast: false
-      matrix:
-        flags:
-          - -DMICROJET_DOUBLES=0
-          - -DMICROJET_STRINGS=0
-          - -DMICROJET_LISTS=0
-          - -DMICROJET_DATES=0
-          - -DMICROJET_HOST_FUNCTIONS=0
-          - -DMICROJET_ALLOCATOR=0
-          - -DMICROJET_BYTECODE=0
-          - -DMICROJET_VERIFY=1
-          - -DMICROJET_PRESET=MICROJET_PRESET_NUMERIC
-          - -DMICROJET_PRESET=MICROJET_PRESET_MINIMAL
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - run: python3 generator/generate.py c-micro --line-directives
-      - run: cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON -DCMAKE_C_FLAGS="${{ matrix.flags }}" -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
-      - run: cmake --build build/c-micro --target run-c-micro
-      # The API and wrapper tests use every feature, so only the shared suite runs here.
-      - run: build/c-micro/run-c-micro conformance/cases
-      - name: The suite again, with memory from an allocator
-        if: ${{ !contains(matrix.flags, 'ALLOCATOR=0') && !contains(matrix.flags, 'MINIMAL') }}
-        run: build/c-micro/run-c-micro conformance/cases --alloc
-      - name: Build with clang, with and without error strings
-        run: |
-          clang -std=c99 ${{ matrix.flags }} -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
-          clang -std=c99 ${{ matrix.flags }} -DMICROJET_ERROR_STRINGS=0 -Wall -Wextra -Wpedantic -Wshadow -Werror -c -I dist/c-micro conformance/c-micro/impl.c -o /tmp/impl.o
 
   # micro-jet as a Zephyr module (zephyr/): the tests with each preset and the sample, on native_sim
   # and on a Cortex-M3 without an FPU in QEMU, and the site's micro-jet programs as Zephyr apps.
@@ -187,30 +129,7 @@ jobs:
       - name: The site's micro-jet programs, in C and C++
         run: node jet/demo/check-micro.mjs
 
-  python:
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.10", "3.13"]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python }}
-      - run: python generator/generate.py python && python conformance/run-py.py
-      - name: Bytecode from Python, the same as JavaScript's and run by micro-jet
-        if: matrix.python == '3.13'
-        run: |
-          python conformance/run-py.py --write-bytecode build/py-bytecode
-          python generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
-          diff -r build/py-bytecode build/js-bytecode
-          python generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/py-bytecode
-
-  csharp:
+  csharp-kotlin:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -220,27 +139,31 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
       - run: npm run test:csharp
-      - name: Bytecode from C#, the same as JavaScript's and run by micro-jet
+      - run: npm run test:kotlin
+      - name: Bytecode from C# and Kotlin, the same as JavaScript's
         run: |
           dotnet run --no-build --project conformance/csharp -- --write-bytecode build/cs-bytecode
+          gradle --quiet --project-dir conformance/kotlin run "--args=--write-bytecode build/kt-bytecode"
           python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
+          diff -r build/kt-bytecode build/js-bytecode
           # the same but for the source hash (bytes 12 to 19) and the CRC after it: System.Text.Json
           # escapes some characters the other runtimes' runners write as they are, so the text differs
           python3 scripts/compare-bytecode.py build/cs-bytecode build/js-bytecode --ignore-source-hash
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/cs-bytecode
-      - name: Run the sandbox's runtime examples (C#)
-        run: node demo/check-runtimes.mjs csharp
+          scripts/run-bytecode.sh build/cs-bytecode
+      - name: Run the sandbox's runtime examples (C# and Kotlin)
+        run: |
+          node demo/check-runtimes.mjs csharp
+          node demo/check-runtimes.mjs kotlin
 
   rust:
-    strategy:
-      fail-fast: false
-      matrix:
-        # stable, and the oldest Rust the crate supports (rust-version in packages/rust/Cargo.toml)
-        toolchain: [stable, "1.70"]
     runs-on: ubuntu-latest
     env:
       # Pick dependency versions that still build on the oldest supported Rust.
@@ -250,19 +173,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.x"
-      - run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal --component clippy
-      - run: python3 generator/generate.py rust
-      # The lock file is made by the newest cargo, which knows about rust-version; old ones don't.
-      - run: cargo generate-lockfile --manifest-path conformance/rust/Cargo.toml
-      - run: cargo +${{ matrix.toolchain }} run --quiet --manifest-path conformance/rust/Cargo.toml
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - run: npm run test:rust
       - name: Clippy
-        if: matrix.toolchain == 'stable'
         run: cargo clippy --quiet --manifest-path conformance/rust/Cargo.toml --lib -- -D warnings
+      # rust-version in packages/rust/Cargo.toml. The lock file is already there, made by the newest
+      # cargo, which knows about rust-version; old ones don't.
+      - name: The oldest Rust the crate supports
+        run: |
+          rustup toolchain install 1.70 --profile minimal
+          cargo +1.70 run --quiet --manifest-path conformance/rust/Cargo.toml --target-dir build/rust-1.70
       - name: Run the sandbox's runtime examples (Rust)
-        if: matrix.toolchain == 'stable'
         run: node demo/check-runtimes.mjs rust
       - name: The jet-cli CLI
-        if: matrix.toolchain == 'stable'
         run: |
           cargo clippy --quiet --manifest-path tools/jet-cli/Cargo.toml --all-targets -- -D warnings
           cargo test --quiet --manifest-path tools/jet-cli/Cargo.toml
@@ -275,46 +198,12 @@ jobs:
           cc -std=c99 -Wall -Werror -I dist/c-micro -I examples/build -DMICROJET_CONFIG_HEADER='"jet_config.h"' -c conformance/c-micro/impl.c -o build/impl.o
           grep -q "MICROJET_LOAD_JSON 0" examples/build/jet_config.h
       - name: Bytecode from Rust, run by micro-jet
-        if: matrix.toolchain == 'stable'
         run: |
           cargo run --quiet --manifest-path conformance/rust/Cargo.toml -- --write-bytecode build/rust-bytecode
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
-          # and with the verifier, which must accept everything the compiler writes
-          cmake -S conformance/c-micro -B build/c-micro-verify -DJET_SANITIZE=ON -DCMAKE_C_FLAGS=-DMICROJET_VERIFY=1 -DCMAKE_CXX_FLAGS=-DMICROJET_VERIFY=1
-          cmake --build build/c-micro-verify --target run-c-micro
-          build/c-micro-verify/run-c-micro conformance/cases --bytecode-dir build/rust-bytecode
+          scripts/run-bytecode.sh build/rust-bytecode
+          scripts/run-bytecode.sh build/rust-bytecode --verify
 
-  kotlin:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.14.3"
-      - run: npm run test:kotlin
-      - name: Bytecode from Kotlin, the same as JavaScript's and run by micro-jet
-        run: |
-          gradle --quiet --project-dir conformance/kotlin run "--args=--write-bytecode build/kt-bytecode"
-          python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
-          diff -r build/kt-bytecode build/js-bytecode
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/kt-bytecode
-      - name: Run the sandbox's runtime examples (Kotlin)
-        run: node demo/check-runtimes.mjs kotlin
-
-  # The runner has a recent Swift. The macOS job below covers Apple's platforms.
+  # The runner has a recent Swift. apple.yml covers Apple's platforms.
   swift:
     runs-on: ubuntu-latest
     steps:
@@ -325,50 +214,17 @@ jobs:
       - run: npm run test:swift
       - name: The generated files in packages/swift are up to date (npm run generate:swift)
         run: git diff --exit-code packages/swift
-      - name: Bytecode from Swift, the same as JavaScript's and run by micro-jet
+      - name: Bytecode from Swift, the same as JavaScript's
         run: |
           build/swift/debug/run-swift --write-bytecode build/swift-bytecode
           python3 generator/generate.py js && node conformance/run-js.mjs --write-bytecode build/js-bytecode
           diff -r build/swift-bytecode build/js-bytecode
-          python3 generator/generate.py c-micro
-          cmake -S conformance/c-micro -B build/c-micro -DJET_SANITIZE=ON
-          cmake --build build/c-micro --target run-c-micro
-          build/c-micro/run-c-micro conformance/cases --bytecode-dir build/swift-bytecode
       - name: Run the sandbox's runtime examples (Swift)
         run: node demo/check-runtimes.mjs swift
       - name: Swift 6 language mode, optimized
         run: swift build -c release -Xswiftc -swift-version -Xswiftc 6 -Xswiftc -warnings-as-errors --scratch-path build/swift-6
-
-  # The oldest Swift the package supports.
-  swift-oldest:
-    runs-on: ubuntu-latest
-    container: swift:5.9
-    steps:
-      - uses: actions/checkout@v4
-      - run: swift run --package-path conformance/swift
-
-  swift-apple:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: The suite on macOS
-        run: swift run --package-path conformance/swift
-      - name: The suite in an iOS simulator
-        run: |
-          swift build --package-path conformance/swift --scratch-path build/swift-ios \
-            --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" --triple arm64-apple-ios16.0-simulator
-          device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[]][0].udid')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device"
-          xcrun simctl spawn "$device" "$PWD/build/swift-ios/arm64-apple-ios-simulator/debug/run-swift" --root "$PWD"
-      - name: Compile for the oldest version of every platform
-        run: |
-          check() { echo "$2" && xcrun --sdk "$1" swiftc -target "$2" -typecheck -warnings-as-errors packages/swift/Sources/Jet/*.swift; }
-          check iphoneos arm64-apple-ios13.0
-          check macosx x86_64-apple-macos10.15
-          check appletvos arm64-apple-tvos13.0
-          check watchos arm64_32-apple-watchos6.0
-          check xros arm64-apple-xros1.0
+      - name: The oldest Swift the package supports
+        run: docker run --rm -v "$PWD:/jet" -w /jet swift:5.9 swift run --package-path conformance/swift --scratch-path /tmp/swift
 
   packages:
     runs-on: ubuntu-latest
@@ -395,3 +251,11 @@ jobs:
         run: npm run test:packages
       - name: Install the vcpkg port and build the C++ example with it
         run: scripts/test-vcpkg.sh
+      # The numbers in the README's statistics card come from the same script, in pages.yml.
+      - name: Line coverage of every runtime under its own suite
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          rustup component add llvm-tools
+          pip install coverage gcovr
+          python3 scripts/coverage.py | tee -a "$GITHUB_STEP_SUMMARY"
