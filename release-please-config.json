@@ -81,6 +81,7 @@
         "packages/kotlin/build.gradle.kts",
         "packages/kotlin/README.md",
         "docs/languages/kotlin.md",
+        "docs/languages/swift.md",
         "packages/cpp/CMakeLists.txt",
         "packages/c-micro/CMakeLists.txt",
         "docs/languages/cpp.md",

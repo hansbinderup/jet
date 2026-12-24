@@ -36,11 +36,15 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/JetBytecode.kt        Kotlin: the optional compiler to micro-jet bytecode (next to Jet.kt)
     dist/release/jet-lang-runtime-<v>.jar, jet-lang-runtime-<v>-sources.jar
                                        Kotlin, Java and Android: the Maven package
+    dist/release/Jet.swift             Swift: the single source file, for copying by hand
+    dist/release/JetBytecode.swift     Swift: the optional compiler to micro-jet bytecode (next to Jet.swift)
 
 Building the Python package needs `pip install build`, the NuGet package the .NET SDK (8+),
 the crate cargo, and the Maven package Gradle with a JDK (17+).
 
-Each package is its folder under packages/ plus the generated runtime.
+Each package is its folder under packages/ plus the generated runtime. The Swift package is the
+repository itself (Package.swift), so there is nothing to build: this only checks that the
+generated files committed in packages/swift/Sources are up to date.
 """
 from __future__ import annotations
 
@@ -225,6 +229,14 @@ def main() -> int:
     subprocess.run(["gradle", "--project-dir", str(kt), "--quiet", "build", "publish"], check=True)
     for suffix in ("", "-sources"):
         shutil.copy2(kt / "build" / "libs" / f"jet-lang-runtime-{version}{suffix}.jar", release)
+
+    # Swift: installed from the repository's tag, so the committed files must be the generated ones
+    for source in ("Jet.swift", "JetBytecode.swift"):
+        generated = DIST / "swift" / source
+        if generated.read_bytes() != (ROOT / "packages" / "swift" / "Sources" / "Jet" / source).read_bytes():
+            print(f"error: packages/swift/Sources/Jet/{source} is out of date: run npm run generate:swift", file=sys.stderr)
+            return 1
+        shutil.copy2(generated, release / source)
 
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")
