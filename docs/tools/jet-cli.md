@@ -68,10 +68,18 @@ that needs nothing else installed, so put it in any folder on your `PATH`:
 | macOS, Intel | [jet-cli-macos-x64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-macos-x64.tar.gz) |
 | Windows | [jet-cli-windows-x64.zip](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-windows-x64.zip) |
 
-The downloads aren't signed, so macOS and Windows may warn about one you got
-with a browser; the install scripts avoid that. On macOS, clear the warning with
-`xattr -d com.apple.quarantine jet-cli`. On Windows, choose **More info** and
-then **Run anyway**.
+The install scripts check the download against the release's
+`jet-cli-sha256.txt`. GitHub also signs a record of which commit and build each
+file came from. To check it, with the [GitHub CLI](https://cli.github.com):
+
+```sh
+gh attestation verify jet-cli-linux-x64.tar.gz --repo hansbinderup/jet
+```
+
+The downloads have no Apple or Microsoft signature, so macOS and Windows may
+warn about one you got with a browser; the install scripts avoid that. On
+macOS, clear the warning with `xattr -d com.apple.quarantine jet-cli`. On
+Windows, choose **More info** and then **Run anyway**.
 
 You can also build it with Cargo (it needs Rust and Python 3):
 

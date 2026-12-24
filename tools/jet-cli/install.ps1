@@ -25,6 +25,11 @@ param([string]$Version = 'latest')
     # curl.exe comes with Windows 10 and later.
     curl.exe -fsSL "$url/jet-cli-windows-x64.zip" -o $zip
     if ($LASTEXITCODE -ne 0) { throw "cannot download $url/jet-cli-windows-x64.zip" }
+    $sums = curl.exe -fsSL "$url/jet-cli-sha256.txt"
+    if ($LASTEXITCODE -ne 0) { throw "cannot download $url/jet-cli-sha256.txt" }
+    if ($sums -notcontains "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  jet-cli-windows-x64.zip") {
+      throw "jet-cli-windows-x64.zip doesn't match its checksum, so nothing was installed"
+    }
     Expand-Archive $zip $tmp
     Copy-Item (Join-Path $tmp 'jet-cli.exe') $dir -Force
   } finally {

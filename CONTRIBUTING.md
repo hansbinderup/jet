@@ -254,6 +254,7 @@ Release assets:
 | `jet-lang-runtime-X.Y.Z.jar`, `jet-lang-runtime-X.Y.Z-sources.jar` | the Maven package, as published |
 | `Jet.swift` | Swift single source file |
 | `jet-cli-linux-x64.tar.gz`, `jet-cli-linux-arm64.tar.gz`, `jet-cli-macos-arm64.tar.gz`, `jet-cli-macos-x64.tar.gz`, `jet-cli-windows-x64.zip` | [`jet-cli`](docs/tools/jet-cli.md#install), without a version in the name so that `releases/latest/download/` links keep working |
+| `jet-cli-sha256.txt` | the checksums of the `jet-cli` files, which the install scripts check. The files and this one also have a signed [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
