@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin> [seconds, default 60]
+# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift> [seconds, default 60]
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
 # harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin> [seconds]}
+lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift> [seconds]}
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
@@ -82,6 +82,13 @@ case "$lang" in
     java -cp "build/fuzz-kotlin/lib/*" com.code_intelligence.jazzer.Jazzer --target_class=Fuzz \
       --instrumentation_includes='io.github.hansbinderup.jet.**' --reproducer_path="$out/crashes" \
       "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  swift)
+    # The Swift toolchain for Linux brings its own libFuzzer; Xcode's doesn't.
+    mkdir -p build/fuzz-swift
+    swiftc -O -parse-as-library -sanitize=fuzzer,address -module-name JetFuzz dist/swift/*.swift fuzz/swift/fuzz.swift \
+      -o build/fuzz-swift/fuzz-swift
+    build/fuzz-swift/fuzz-swift "${flags[@]}" "$corpus" "$out/seeds"
     ;;
   *)
     echo "unknown runtime '$lang'" >&2
