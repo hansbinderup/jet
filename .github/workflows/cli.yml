@@ -64,6 +64,13 @@ jobs:
         run: |
           mkdir -p releases/latest/download "releases/download/v$(tr -d '\r' < version.txt)"
           for dir in releases/latest/download releases/download/v*; do cp dist/release/* "$dir"; done
+          # As sha256sum writes it in release.yml. Every system here has openssl.
+          for dir in releases/latest/download releases/download/v*; do
+            (cd "$dir" && openssl dgst -sha256 -r jet-cli-* | sed 's/ \*/  /' > sums && mv sums jet-cli-sha256.txt)
+          done
+          # A release whose files aren't the ones in its checksums.
+          cp -r releases/latest/download releases/download/v0.0.2
+          for file in releases/download/v0.0.2/jet-cli-*[pz]; do echo changed >> "$file"; done
       - name: Install it with install.sh
         if: runner.os != 'Windows'
         run: |
@@ -71,6 +78,8 @@ jobs:
           sh < tools/jet-cli/install.sh
           sh -s "$(cat version.txt)" < tools/jet-cli/install.sh   # over the first
           if sh -s 0.0.1 < tools/jet-cli/install.sh; then exit 1; fi
+          if sh -s 0.0.2 < tools/jet-cli/install.sh 2> error.txt; then exit 1; fi
+          grep "match its checksum" error.txt
           installed/jet-cli --version
       - name: Install it with install.ps1 (Windows PowerShell)
         if: runner.os == 'Windows'
@@ -82,6 +91,9 @@ jobs:
           $failed = $false
           try { & ([scriptblock]::Create((Get-Content -Raw tools/jet-cli/install.ps1))) 0.0.1 } catch { $failed = $true }
           if (-not $failed) { throw 'installed a release that does not exist' }
+          $failed = ''
+          try { & ([scriptblock]::Create((Get-Content -Raw tools/jet-cli/install.ps1))) 0.0.2 } catch { $failed = "$_" }
+          if ($failed -notlike '*match its checksum*') { throw "installed a changed file: $failed" }
           $path = [Environment]::GetEnvironmentVariable('Path', 'User') -split ';'
           if (@($path -eq "$env:LOCALAPPDATA\Programs\jet-cli").Count -ne 1) { throw "not on the PATH once: $path" }
           & "$env:LOCALAPPDATA\Programs\jet-cli\jet-cli.exe" --version

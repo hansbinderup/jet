@@ -40,6 +40,10 @@ main() {
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
   curl -fsSL "$url/$file" -o "$tmp/$file" || fail "cannot download $url/$file"
+  curl -fsSL "$url/jet-cli-sha256.txt" -o "$tmp/sums" || fail "cannot download $url/jet-cli-sha256.txt"
+  want=$(awk -v file="$file" '$2 == file { print $1 }' "$tmp/sums")
+  got=$(sha256 "$tmp/$file")
+  [ -n "$want" ] && [ "$got" = "$want" ] || fail "$file doesn't match its checksum, so nothing was installed"
   tar xzf "$tmp/$file" -C "$tmp" jet-cli
   mkdir -p "$dir"
   # Moved into place, so an update also works while the old one is running.
@@ -51,6 +55,11 @@ main() {
     *":$dir:"*) ;;
     *) echo "$dir is not on your PATH. Add this to your shell's profile: export PATH=\"$dir:\$PATH\"" ;;
   esac
+}
+
+# macOS has shasum, Linux has sha256sum.
+sha256() {
+  if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1
 }
 
 fail() {
