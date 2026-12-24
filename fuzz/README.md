@@ -41,6 +41,8 @@ and inputs, is bytecode the harness also evaluates when it loads: the loader
 verifies the code (`MICROJET_VERIFY`), so damaged bytecode that loads must run
 without a crash, a hang or a read outside its buffers. Its seeds are the shared
 ones plus each compiled to bytecode with its inputs.
+The Kotlin harness also compiles every rule that loads to bytecode, which may only
+fail with `unsupported`.
 Every harness registers the same host functions (`limit`, `count_keys`,
 `bad_result`, `boom`), so rules that call them load everywhere.
 
@@ -78,6 +80,7 @@ regression before it starts mutating.
 | JavaScript | `js/fuzz.js` | [Jazzer.js](https://github.com/CodeIntelligenceTesting/jazzer.js) | Node.js 20+ (installed by the script) |
 | Python | `python/fuzz.py` | [Atheris](https://github.com/google/atheris) | `pip install atheris` |
 | C# | `csharp/Program.cs` | [SharpFuzz](https://github.com/Metalnem/sharpfuzz) and libfuzzer-dotnet | .NET 8 SDK, clang (the script installs SharpFuzz and builds libfuzzer-dotnet) |
+| Kotlin | `kotlin/src/Fuzz.kt` | [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer) | Gradle and JDK 17+ (Gradle downloads Jazzer) |
 | Rust | `rust/fuzz_targets/jet.rs` | [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), ASan | nightly Rust, `cargo install cargo-fuzz` |
 
 The corpus each fuzzer grows is kept in `build/fuzz/corpus-<lang>`; CI
