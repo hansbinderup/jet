@@ -78,7 +78,7 @@ scripts/coverage.py          # or name runtimes: scripts/coverage.py cpp js
 
 Every build of the docs site publishes that and the total amount of fuzzing
 (`scripts/fuzz-totals.py`, which adds up the Fuzz workflow's logs) under
-`stats/`, where the README's badges read them.
+`stats/`, with the README's statistics card (`scripts/stats-card.py`).
 
 ## Add an operator or method
 
