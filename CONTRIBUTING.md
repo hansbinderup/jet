@@ -1,7 +1,7 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`).
+`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`).
 This repository is how they are made:
 
 ```
@@ -23,14 +23,15 @@ flowchart LR
   gen --> cs["Jet.cs"]
   gen --> rs["jet.rs"]
   gen --> kt["Jet.kt"]
+  gen --> sw["Jet.swift"]
   gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt & sw
 ```
 
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, and Gradle 8 with JDK 17 or newer.
+Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, Gradle 8 with JDK 17 or newer, and Swift 5.9 or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
@@ -39,6 +40,7 @@ npm run test:python # generate jet_runtime.py and run the suite
 npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
 npm run test:kotlin # generate Jet.kt and run the suite
+npm run test:swift  # generate Jet.swift and run the suite
 npm run test:c-micro # generate microjet.h (micro-jet, for microcontrollers) and run the suite
 ```
 
@@ -63,7 +65,7 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 [fuzz/README.md](fuzz/README.md).
 
 ```sh
-scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin; the number is seconds
+scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift; the number is seconds
 ```
 
 ## Add an operator or method
@@ -124,8 +126,9 @@ understands them. Anything between `jet:ide-only:begin` and
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust` and `npm run test:kotlin`.** If a language is missing
-the implementation, the generator stops and names it:
+**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust`, `npm run test:kotlin` and `npm run test:swift`.** If a language is missing
+the implementation, the generator stops and names it. Commit the files that `test:swift` updates in
+`packages/swift/Sources`:
 
 ```
 error: langs/js/ops.js: no implementation tagged for max_double
@@ -209,8 +212,8 @@ implement the same spec. The version lives in `version.txt`,
 `packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
 (and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
-snippet in `docs/languages/cpp.md` and the Gradle ones in
-`docs/languages/kotlin.md` and `packages/kotlin/README.md`; release-please updates all of them, so
+snippet in `docs/languages/cpp.md`, the Gradle ones in
+`docs/languages/kotlin.md` and `packages/kotlin/README.md` and the one in `docs/languages/swift.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
 
@@ -231,6 +234,7 @@ Release assets:
 | `jet-lang-runtime-X.Y.Z.crate` | the crates.io crate, as published |
 | `Jet.kt` | Kotlin single source file |
 | `jet-lang-runtime-X.Y.Z.jar`, `jet-lang-runtime-X.Y.Z-sources.jar` | the Maven package, as published |
+| `Jet.swift` | Swift single source file |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
@@ -238,6 +242,13 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
 Python package needs `pip install build`, the NuGet package the .NET SDK,
 the crate cargo, and the Maven package Gradle. The Maven build also checks the compiled runtime
 against Android 5's API, so it can't use something old phones don't have.
+
+The Swift package is different: Swift installs packages from a repository's
+tag, so `Package.swift` is in the root and the generated files in
+`packages/swift/Sources` are committed. `npm run generate:swift` updates them,
+and CI fails if they are out of date. Merging a release PR is all it takes to
+publish.
+
 `scripts/test-vcpkg.sh` then installs the vcpkg port (with the tarball you just
 built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
 

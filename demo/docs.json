@@ -31,7 +31,8 @@
         { "id": "cpp", "file": "docs/languages/cpp.md", "label": "C++" },
         { "id": "dotnet", "file": "docs/languages/csharp.md", "label": ".NET" },
         { "id": "rust", "file": "docs/languages/rust.md", "label": "Rust" },
-        { "id": "kotlin", "file": "docs/languages/kotlin.md", "label": "Kotlin and Android" }
+        { "id": "kotlin", "file": "docs/languages/kotlin.md", "label": "Kotlin and Android" },
+        { "id": "swift", "file": "docs/languages/swift.md", "label": "Swift and iOS" }
       ]
     },
     {

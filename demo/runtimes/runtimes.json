@@ -66,6 +66,18 @@
         "}"
       ],
       "installNote": "One package for Android 5+ and JVM 8+, from Kotlin or Java, with no dependencies. Inputs and outputs are plain maps, lists and values."
+    },
+    {
+      "id": "swift",
+      "name": "Swift",
+      "ext": "swift",
+      "guide": "docs/languages/swift.md",
+      "install": [
+        "dependencies: [",
+        "    .package(url: \"https://github.com/hansbinderup/jet\", from: \"{version}\"),",
+        "]"
+      ],
+      "installNote": "One Swift package for iOS 13+, macOS 10.15+, tvOS, watchOS, visionOS and Linux, with no dependencies. In Xcode, use File > Add Package Dependencies and the same address."
     }
   ],
   "scenarios": [
@@ -101,6 +113,10 @@
         "kotlin": [
           "{\"fee\":39,\"total\":271.0}",
           "{\"fee\":0,\"total\":271.0}"
+        ],
+        "swift": [
+          "{\"fee\":39,\"total\":271.0}",
+          "{\"fee\":0,\"total\":271.0}"
         ]
       },
       "throws": "Loading throws a load error if the rule is broken, and every evaluate throws a runtime error if the inputs are bad. Catch both in your app."
@@ -134,6 +150,10 @@
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ],
         "kotlin": [
+          "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
+          "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
+        ],
+        "swift": [
           "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
@@ -178,6 +198,11 @@
           "rejected: steps.fee, column 4: unknown name 'totl'",
           "{\"share\":25}",
           "failed: division by zero"
+        ],
+        "swift": [
+          "rejected: steps.fee, column 4: unknown name 'totl'",
+          "{\"share\":25}",
+          "failed: division by zero"
         ]
       }
     },
@@ -210,6 +235,10 @@
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ],
         "kotlin": [
+          "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
+          "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
+        ],
+        "swift": [
           "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ]
@@ -245,6 +274,10 @@
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "kotlin": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "swift": [
           "shipping.jetb: 372 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ]

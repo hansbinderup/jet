@@ -24,7 +24,7 @@ Jet (JSON Expression Transpiler) is a small, typed expression language that
 lives inside JSON. Rules stay readable for the people who write them, and
 every runtime loads the JSON directly: no compile step, no build server.
 Jet runs everywhere: in the browser, on servers in JavaScript, Python, C++,
-.NET, Rust, Kotlin and Java, in Android apps, and on microcontrollers with [micro-jet](#micro-jet-jet-on-microcontrollers),
+.NET, Rust, Kotlin, Java and Swift, in Android and iOS apps, and on microcontrollers with [micro-jet](#micro-jet-jet-on-microcontrollers),
 which needs no malloc. The same rule gives the same answer in all of them.
 And it's [blazingly fast](#performance): a rule over 10,000 orders runs in
 about 4 ms in C++, and in about 20 ms even in Python.
@@ -65,6 +65,7 @@ about 4 ms in C++, and in about 20 ms even in Python.
 | ![.NET](https://img.shields.io/badge/.NET%208%2B-512BD4?logo=dotnet&logoColor=white) | [JetLang.Runtime](https://www.nuget.org/packages/JetLang.Runtime) | `dotnet add package JetLang.Runtime` | [.NET guide](docs/languages/csharp.md) |
 | ![Rust](https://img.shields.io/badge/Rust%201.70%2B-000000?logo=rust&logoColor=white) | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust guide](docs/languages/rust.md) |
 | ![Kotlin](https://img.shields.io/badge/Kotlin%20%7C%20Android%205%2B-7F52FF?logo=kotlin&logoColor=white) | [jet-lang-runtime](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime) | `implementation("io.github.hansbinderup:jet-lang-runtime:<version>")` | [Kotlin guide](docs/languages/kotlin.md) |
+| ![Swift](https://img.shields.io/badge/Swift%20%7C%20iOS%2013%2B-F05138?logo=swift&logoColor=white) | [Jet](Package.swift) | `.package(url: "https://github.com/hansbinderup/jet", from: "<version>")` | [Swift guide](docs/languages/swift.md) |
 | ![C](https://img.shields.io/badge/C99%20%2F%20C%2B%2B17-A8B9CC?logo=c&logoColor=black) | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | micro-jet for microcontrollers: a Zephyr module (`west.yml`, `CONFIG_JET_MICRO`), CMake package `microjet::microjet`, or copy `microjet.h` | [micro-jet guide](docs/languages/micro.md) |
 | ![Command line](https://img.shields.io/badge/Command%20line-334155?logo=gnubash&logoColor=white) | [jet-cli](tools/jet-cli) | checks rules and compiles them for micro-jet: `cargo install --git https://github.com/hansbinderup/jet jet-cli`, or `nix run github:hansbinderup/jet` | [jet-cli guide](docs/tools/jet-cli.md) |
 
@@ -155,7 +156,7 @@ a server.
 
 | | Jet runtimes | micro-jet |
 |---|---|---|
-| **Runs on** | browsers and servers: C++, JavaScript, Python, .NET, Rust, Kotlin (and Android apps) | microcontrollers: C99, with a C++17 layer |
+| **Runs on** | browsers and servers: C++, JavaScript, Python, .NET, Rust, Kotlin and Swift (and Android and iOS apps) | microcontrollers: C99, with a C++17 layer |
 | **Memory** | the language's own heap | no malloc: one buffer you own, or a pool you choose |
 | **Language** | all of Jet | all of Jet except the `json` type; leave out more to save flash |
 | **Inputs and outputs** | JSON | JSON, or typed setters and getters with no parsing at all |

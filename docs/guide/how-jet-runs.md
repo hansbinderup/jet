@@ -106,7 +106,7 @@ Jet.
 ## Threads
 
 A loaded program never changes, so one instance can evaluate on many threads
-at once in C++, .NET, Rust and Kotlin. The cache above only needs a lock around the
+at once in C++, .NET, Rust, Kotlin and Swift. The cache above only needs a lock around the
 map, never around `evaluate`. JavaScript and Python apps load once per worker
 or process.
 
