@@ -30,8 +30,35 @@ build script as it is.
 
 ## Install
 
-Every [release](https://github.com/hansbinderup/jet/releases/latest) has
-`jet-cli` ready to run. It's one file that needs nothing else installed:
+On Linux and macOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1 | iex
+```
+
+That installs the latest release; run it again to update. For another release,
+add its version:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.sh | sh -s 0.8.0
+```
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/install.ps1))) 0.8.0
+```
+
+`jet-cli` goes to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\jet-cli` on
+Windows. Set `JET_CLI_DIR` for another folder.
+
+Or download it from the latest
+[release](https://github.com/hansbinderup/jet/releases/latest). It's one file
+that needs nothing else installed, so put it in any folder on your `PATH`:
 
 | System | Download |
 |---|---|
@@ -41,17 +68,8 @@ Every [release](https://github.com/hansbinderup/jet/releases/latest) has
 | macOS, Intel | [jet-cli-macos-x64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-macos-x64.tar.gz) |
 | Windows | [jet-cli-windows-x64.zip](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-windows-x64.zip) |
 
-On Linux and macOS, one line puts it on your `PATH`. Use the name for your
-system from the table:
-
-```sh
-curl -fsSL https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-linux-x64.tar.gz | sudo tar xz -C /usr/local/bin jet-cli
-```
-
-On Windows, unzip it and put `jet-cli.exe` in a folder on your `PATH`.
-
 The downloads aren't signed, so macOS and Windows may warn about one you got
-with a browser. On macOS, `curl` avoids that, or clear the warning with
+with a browser; the install scripts avoid that. On macOS, clear the warning with
 `xattr -d com.apple.quarantine jet-cli`. On Windows, choose **More info** and
 then **Run anyway**.
 
