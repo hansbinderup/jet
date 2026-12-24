@@ -7,6 +7,9 @@ bin/
 obj/
 .gradle/
 .kotlin/
+.build/
+.swiftpm/
+Package.resolved
 target/
 Cargo.lock
 _site/

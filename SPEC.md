@@ -436,8 +436,8 @@ is no way back from bytecode to JSON. Compiling is optional: a runtime that
 offers it does so behind an option (`to_bytecode` in Rust, with the crate's
 `bytecode` feature, and `jet-cli compile`, built on it; `toBytecode` in
 JavaScript and `to_bytecode` in Python, each in its own module;
-`jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#
-and `JetBytecode.toBytecode` in Kotlin, each in its own file; micro-jet's own `microjet_compile`).
+`jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#,
+`JetBytecode.toBytecode` in Kotlin and `JetBytecode.compile` in Swift, each in its own file; micro-jet's own `microjet_compile`).
 
 A compiler must produce bytecode that micro-jet loads and that gives the same
 outputs as the JSON program, for every conformance case. It need not produce

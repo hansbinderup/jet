@@ -1,0 +1,34 @@
+{
+  "$comment": "Swift language pack (Swift 5.9+, iOS 13+, macOS and Linux; Foundation only). Operators live in Ops.swift as ordinary tagged functions; Support.swift and Jet.swift.in hold the rest.",
+  "template": "Jet.swift.in",
+  "ops": "Ops.swift",
+  "output": "swift/Jet.swift",
+  "extra_outputs": { "swift/JetBytecode.swift": "JetBytecode.swift.in" },
+  "comment": "//",
+  "formats": {
+    "binary": "        {token}: BinaryOp(prec: {prec}, nonassoc: {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "method_sep": ", ",
+    "op_enum": "    case {id}",
+    "op_ref": ".{id}",
+    "resolve": "        t[{key}] = Overload(op: {op}, rule: {rule}, fnret: {fnret})",
+    "eval_case": "        case {op}: return {{ n, f in try .of(Ops.{result}) }}",
+    "arg_bind": "",
+    "arg_ref": "n.arg({i}, f)",
+    "arg_lazy": "n.arg({i}, f)",
+    "arg_lambda": "{{ x in try n.call({i}, x, f) }}",
+    "call": "{id}({args})",
+    "thunk": "{{ try {expr} }}",
+    "micro_op": "    t[.{id}] = MicroOp(id: {micro}, signature: {sig}, joins: {join}, features: {features})"
+  },
+  "extract": {
+    "bool": "{v}.bool",
+    "int": "{v}.int",
+    "double": "{v}.num",
+    "string": "{v}.string",
+    "list": "{v}.list",
+    "any": "{v}",
+    "json": "{v}.json"
+  }
+}
