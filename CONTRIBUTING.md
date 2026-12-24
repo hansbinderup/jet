@@ -217,16 +217,18 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 2. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
-   them to npm, PyPI, NuGet, crates.io and Maven Central.
+   them to npm, PyPI, NuGet, crates.io and Maven Central. Next to it,
+   `.github/workflows/cli.yml` builds and tests `jet-cli` on Linux, macOS and
+   Windows, as it does on every PR, and attaches it to the same release.
 
-Every language is released together with one version, since they all
-implement the same spec. The version lives in `version.txt`,
+Every language and `jet-cli` are released together with one version, since they
+all implement the same spec: `jet-cli` 0.8 goes with the 0.8 runtimes. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
 `packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
 (and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`, the Gradle ones in
-`docs/languages/kotlin.md` and `packages/kotlin/README.md` and the one in `docs/languages/swift.md`; release-please updates all of them, so
+`docs/languages/kotlin.md` and `packages/kotlin/README.md` and the ones in `docs/languages/swift.md` and `docs/tools/jet-cli.md`; release-please updates all of them, so
 don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
 footer to a commit.
 
@@ -248,6 +250,7 @@ Release assets:
 | `Jet.kt` | Kotlin single source file |
 | `jet-lang-runtime-X.Y.Z.jar`, `jet-lang-runtime-X.Y.Z-sources.jar` | the Maven package, as published |
 | `Jet.swift` | Swift single source file |
+| `jet-cli-linux-x64.tar.gz`, `jet-cli-linux-arm64.tar.gz`, `jet-cli-macos-arm64.tar.gz`, `jet-cli-macos-x64.tar.gz`, `jet-cli-windows-x64.zip` | [`jet-cli`](docs/tools/jet-cli.md#install), without a version in the name so that `releases/latest/download/` links keep working |
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in

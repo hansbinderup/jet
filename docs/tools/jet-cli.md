@@ -30,7 +30,32 @@ build script as it is.
 
 ## Install
 
-With Cargo (it needs Rust and Python 3 to build):
+Every [release](https://github.com/hansbinderup/jet/releases/latest) has
+`jet-cli` ready to run. It's one file that needs nothing else installed:
+
+| System | Download |
+|---|---|
+| Linux, Intel and AMD | [jet-cli-linux-x64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-linux-x64.tar.gz) |
+| Linux, ARM | [jet-cli-linux-arm64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-linux-arm64.tar.gz) |
+| macOS, Apple silicon | [jet-cli-macos-arm64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-macos-arm64.tar.gz) |
+| macOS, Intel | [jet-cli-macos-x64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-macos-x64.tar.gz) |
+| Windows | [jet-cli-windows-x64.zip](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-windows-x64.zip) |
+
+On Linux and macOS, one line puts it on your `PATH`. Use the name for your
+system from the table:
+
+```sh
+curl -fsSL https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-linux-x64.tar.gz | sudo tar xz -C /usr/local/bin jet-cli
+```
+
+On Windows, unzip it and put `jet-cli.exe` in a folder on your `PATH`.
+
+The downloads aren't signed, so macOS and Windows may warn about one you got
+with a browser. On macOS, `curl` avoids that, or clear the warning with
+`xattr -d com.apple.quarantine jet-cli`. On Windows, choose **More info** and
+then **Run anyway**.
+
+You can also build it with Cargo (it needs Rust and Python 3):
 
 ```sh
 cargo install --git https://github.com/hansbinderup/jet jet-cli
@@ -43,8 +68,9 @@ nix run github:hansbinderup/jet -- compile shipping.jet.json   # run it once
 nix profile install github:hansbinderup/jet                     # put jet-cli on your PATH
 ```
 
-`jet-cli --version` prints the Jet version it compiles for. Bytecode is tied to
-a micro-jet release, so use the `jet-cli` from the release your devices run.
+`jet-cli` has the same version as the runtimes, and `jet-cli --version` prints
+it: `jet-cli` 0.8 goes with the 0.8 runtimes. Bytecode is tied to a micro-jet
+release, so use the `jet-cli` from the release your devices run.
 
 ## Run a rule
 
@@ -252,10 +278,11 @@ on with the same preset and features.
 ## In CI
 
 Check and test the rules on every change, and build the bytecode for the firmware or
-for your server to send. Pin `jet-cli` to the release your devices run, with
-`--tag` and that release's tag:
+for your server to send. Pin `jet-cli` to the release your devices run:
 
 ```yaml
-- run: cargo install --git https://github.com/hansbinderup/jet jet-cli
+- run: curl -fsSL "https://github.com/hansbinderup/jet/releases/download/v$JET_VERSION/jet-cli-linux-x64.tar.gz" | sudo tar xz -C /usr/local/bin jet-cli
+  env:
+    JET_VERSION: 0.7.0  # x-release-please-version
 - run: jet-cli validate && jet-cli test && jet-cli build
 ```

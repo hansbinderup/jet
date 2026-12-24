@@ -25,10 +25,10 @@ There are three places to compile, and all of them write the same bytes:
 ## Compile on the command line
 
 [`jet-cli`](../tools/jet-cli.md) checks a rule with the Rust runtime and
-writes its bytecode:
+writes its bytecode. [Download it](../tools/jet-cli.md#install) for Linux, macOS
+or Windows, then:
 
 ```sh
-cargo install --git https://github.com/hansbinderup/jet jet-cli
 jet-cli compile shipping.jet.json        # writes shipping.jetb
 ```
 
