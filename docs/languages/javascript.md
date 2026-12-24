@@ -31,6 +31,9 @@ const out = rules.evaluate({ orders: [], country: "DK" });   // { fee: 39, total
 > `new Program` throws `JetError` if the rule is broken, and `evaluate` throws
 > `JetRuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
+`evaluate` also takes the inputs as a JSON string. `rules.inputNames` and
+`rules.outputNames` list what the program expects and returns.
+
 ## Errors
 
 Loading and evaluating are the only calls that can fail. The examples on this

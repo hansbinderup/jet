@@ -964,6 +964,15 @@ def _reject_constant(name):
     raise ValueError(f"{name} is not valid JSON")
 
 
+def _parse_json(text):
+    """JSON text to Python values. Raises ValueError if it isn't JSON."""
+    try:
+        return json.loads(text, parse_constant=_reject_constant)
+    except RecursionError:
+        # Python's json module recurses, so very deeply nested text raises RecursionError.
+        raise ValueError("nested too deeply") from None
+
+
 def _load(source, functions):
     """Load and check a program, collecting problems in _location_key order.
     Returns (program or None, problems)."""
@@ -971,11 +980,9 @@ def _load(source, functions):
     p = source
     if isinstance(source, (str, bytes, bytearray)):
         try:
-            p = json.loads(source, parse_constant=_reject_constant)
-        except (ValueError, RecursionError) as e:
-            # Python's json module recurses, so very deeply nested text raises RecursionError.
-            reason = "nested too deeply" if isinstance(e, RecursionError) else e
-            err = _load_error(_Msg.not_json(reason))
+            p = _parse_json(source)
+        except ValueError as e:
+            err = _load_error(_Msg.not_json(e))
             err.path = "program"
             err.bare = err.message
             err.message = f"program: {err.message}"
@@ -1274,8 +1281,13 @@ class Program:
         """Names of the outputs, in the order the program lists them."""
         return [name for name, _, _ in self._outputs]
 
-    def evaluate(self, inputs: Mapping[str, Any]) -> Dict[str, Any]:
-        """Evaluate with an inputs dict. Returns the outputs dict. Raises JetRuntimeError."""
+    def evaluate(self, inputs: Union[str, bytes, Mapping[str, Any]]) -> Dict[str, Any]:
+        """Evaluate with an inputs dict, or its JSON text. Returns the outputs dict. Raises JetRuntimeError."""
+        if isinstance(inputs, (str, bytes, bytearray)):
+            try:
+                inputs = _parse_json(inputs)
+            except ValueError as e:
+                fail(_Msg.inputs_not_json(e))
         if not isinstance(inputs, Mapping):
             fail(_Msg.inputs_not_object())
         env = []

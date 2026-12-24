@@ -9,9 +9,6 @@
   "string_escapes": {
     "?": "\\?"
   },
-  "unused_messages": {
-    "inputs_not_json": "Inputs are parsed by the app, never by the runtime."
-  },
   "formats": {
     "messages": {
       "ref": "msg::",

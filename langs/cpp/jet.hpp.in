@@ -1156,11 +1156,28 @@ public:
             for (const auto& e : problems) first.problems.push_back(e.problem);
             throw first;
         }
+        for (const auto& in : inputs_) input_names_.push_back(in.name);
     }
 
     /** Load a Jet program from JSON text. */
     static Program parse(const std::string& text, const Functions& functions = {}) {
-        return Program(parse_json(text), functions);
+        std::vector<std::string> declared;
+        Program program(parse_json(text, declared), functions);
+        program.input_names_ = std::move(declared);
+        return program;
+    }
+
+    /**
+     * Names of the declared inputs, in declaration order. A program loaded from parsed JSON gives them in
+     * alphabetical order instead, since nlohmann::json doesn't keep the order of an object's keys.
+     */
+    const std::vector<std::string>& input_names() const { return input_names_; }
+
+    /** Names of the outputs, in the order the program lists them. */
+    std::vector<std::string> output_names() const {
+        std::vector<std::string> names;
+        for (const auto& o : outputs_) names.push_back(o.name);
+        return names;
     }
 
     /** Evaluate with an inputs object. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
@@ -1184,6 +1201,17 @@ public:
         return out;
     }
 
+    /** Evaluate with inputs given as JSON text. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
+    json evaluate_text(const std::string& inputs) const {
+        json parsed;
+        try {
+            parsed = json::parse(inputs);
+        } catch (const json::exception& e) {
+            detail::fail(detail::msg::inputs_not_json(e.what()));
+        }
+        return evaluate(parsed);
+    }
+
 private:
     struct Input {
         std::string name;
@@ -1200,6 +1228,7 @@ private:
     std::vector<Input> inputs_;
     std::vector<detail::Node> steps_;
     std::vector<Output> outputs_;
+    std::vector<std::string> input_names_;  // as declared; inputs_ is in name order
     std::size_t local_count_ = 0;
     std::vector<detail::HostFn> hosts_;
     std::shared_ptr<detail::Convs> convs_ = std::make_shared<detail::Convs>();
@@ -1242,9 +1271,21 @@ private:
 
     Program() = default;  // for validate()
 
-    static json parse_json(const std::string& text) {
+    /** Parses a program's JSON text, and sets `declared` to its inputs' names in the order they are written. */
+    static json parse_json(const std::string& text, std::vector<std::string>& declared) {
+        bool in_inputs = false;
+        const auto note_key = [&](int depth, json::parse_event_t event, json& key) {
+            if (event != json::parse_event_t::key || depth > 2) return true;
+            if (depth == 1) {
+                in_inputs = key == "inputs";
+                if (in_inputs) declared.clear();  // a repeated key replaces the first
+            } else if (in_inputs && std::find(declared.begin(), declared.end(), key) == declared.end()) {
+                declared.push_back(key.get<std::string>());
+            }
+            return true;
+        };
         try {
-            return json::parse(text);
+            return json::parse(text, note_key);
         } catch (const json::exception& e) {
             const std::string message = std::string("not valid JSON: ") + e.what();
             Error err("program: " + message, -1, "invalid_json");

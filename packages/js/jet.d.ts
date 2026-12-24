@@ -60,8 +60,12 @@ export class JetRuntimeError extends Error {
 export class Program {
   /** Parses and checks the rules. Throws JetError if they are invalid. */
   constructor(source: ProgramSource, options?: Options);
-  /** Evaluates with an inputs object and returns the outputs object. Throws JetRuntimeError. */
-  evaluate(inputs: Record<string, JsonValue>): Record<string, JsonValue>;
+  /** Names of the declared inputs, in declaration order. */
+  readonly inputNames: string[];
+  /** Names of the outputs, in the order the program lists them. */
+  readonly outputNames: string[];
+  /** Evaluates with an inputs object, or its JSON text, and returns the outputs object. Throws JetRuntimeError. */
+  evaluate(inputs: Record<string, JsonValue> | string): Record<string, JsonValue>;
 }
 
 /** Checks a program and returns every problem instead of throwing. Empty when the rules load. */

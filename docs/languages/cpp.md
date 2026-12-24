@@ -79,6 +79,12 @@ nlohmann::json out = rules.evaluate(inputs);            // {"fee": 39, "total": 
 > `jet::Program` throws `jet::Error` if the rule is broken, and `evaluate` throws
 > `jet::RuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
+`rules.evaluate_text(inputs_text)` takes the inputs as JSON text.
+`rules.input_names()` and `rules.output_names()` list what the program expects
+and returns. Load with `parse` if the order of the inputs matters:
+`nlohmann::json` sorts an object's keys, so a program loaded from one gives its
+input names in alphabetical order.
+
 A `Program` is immutable after loading, so one instance can be shared between
 threads.
 

@@ -6,7 +6,6 @@
   "extra_outputs": { "js/bytecode.js": "bytecode.js.in" },
   "comment": "//",
   "unused_messages": {
-    "inputs_not_json": "Inputs are parsed by the app, never by the runtime.",
     "unsupported_expression": "The compiler handles every kind of expression."
   },
   "formats": {

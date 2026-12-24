@@ -11,6 +11,10 @@ const rules = new Program({
 const out = rules.evaluate({ total: 120 });
 if (out.fee !== 39) throw new Error(`expected fee 39, got ${JSON.stringify(out)}`);
 
+const names: string[] = [...rules.inputNames, ...rules.outputNames];
+if (names.join() !== "total,is_member,fee") throw new Error(`unexpected names ${names}`);
+if (rules.evaluate('{"total": 500}').fee !== 0) throw new Error("expected fee 0 from JSON text");
+
 const problems: Problem[] = validate({ jet: VERSION, steps: { a: "b + 1" }, outputs: ["a"] });
 if (problems[0]?.code !== "unknown_name") throw new Error(`unexpected problems ${JSON.stringify(problems)}`);
 
