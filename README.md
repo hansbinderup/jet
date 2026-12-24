@@ -215,8 +215,9 @@ Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24.
 
 ## Command line: jet-cli
 
-`jet-cli` checks rules and compiles them to bytecode for micro-jet, with the
-same problems, lines and columns as every runtime. Describe a device once in
+`jet-cli` runs rules, tests them against saved examples in CI, and checks them
+with the same problems, lines and columns as every runtime. It also compiles
+them to bytecode for micro-jet. Describe a device once in
 `jet.target.json` (its preset, features and host functions), and it checks
 every rule against that device, builds them all, and writes the device's
 configuration, so the firmware and the compiler can't disagree.
@@ -224,6 +225,8 @@ configuration, so the firmware and the compiler can't disagree.
 ```sh
 cargo install --git https://github.com/hansbinderup/jet jet-cli   # or: nix profile install github:hansbinderup/jet
 
+jet-cli run shipping.jet.json in.json  # one rule: prints its outputs
+jet-cli test                           # every rule, against its saved examples
 jet-cli compile shipping.jet.json      # one rule: writes shipping.jetb
 jet-cli validate                       # every rule in jet.target.json, for that device
 jet-cli build                          # every rule in jet.target.json, to bytecode

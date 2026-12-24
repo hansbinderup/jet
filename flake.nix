@@ -1,5 +1,5 @@
 {
-  description = "Jet: readable logic in JSON. jet-cli compiles rules to micro-jet bytecode.";
+  description = "Jet: readable logic in JSON. jet-cli runs and tests rules, and compiles them to micro-jet bytecode.";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -20,7 +20,7 @@
           # build.rs generates the Rust runtime from the spec and langs/rust.
           nativeBuildInputs = [ pkgs.python3 ];
           meta = {
-            description = "The Jet command line tool: compile Jet rules to micro-jet bytecode";
+            description = "The Jet command line tool: run, test and check Jet rules, and compile them to micro-jet bytecode";
             homepage = "https://github.com/hansbinderup/jet";
             license = nixpkgs.lib.licenses.mit;
             mainProgram = "jet-cli";
