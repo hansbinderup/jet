@@ -4,8 +4,9 @@
 # release and keeps a release PR open with the next version and its changelog
 # (feat: bumps the minor version, fix: the patch; before 1.0 a breaking change
 # bumps the minor). Merging that PR tags vX.Y.Z, creates the GitHub release, and
-# runs the publish job below:
+# runs the jobs below:
 #   * attaches jet.hpp, jet.js, jet_runtime.py, Jet.cs, jet.rs, Jet.kt, Jet.swift, microjet.h, microjet.hpp and the C++, micro-jet, npm, PyPI, NuGet, crates.io and Maven packages
+#   * attaches jet-cli for Linux, macOS and Windows (the cli jobs; cli.yml builds it)
 #   * publishes @jet-lang/runtime to npm, once the repository variable NPM_PUBLISH is "true"
 #     (npm trusted publishing, or the NPM_TOKEN secret; see CONTRIBUTING.md "Releasing")
 #   * publishes jet-lang-runtime to PyPI, once the repository variable PYPI_PUBLISH is "true"
@@ -18,7 +19,7 @@
 #     MAVEN_PUBLISH is "true" (a Central Portal token and a signing key; see CONTRIBUTING.md "Releasing")
 #   * the Swift package needs no publishing: the tag is the release
 #
-# Every language is released together with one version, since they all
+# Every language and jet-cli are released together with one version, since they all
 # implement the same spec.
 name: Release
 
@@ -46,6 +47,31 @@ jobs:
     steps:
       - id: rp
         uses: googleapis/release-please-action@v5
+
+  cli:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    uses: ./.github/workflows/cli.yml
+    with:
+      ref: ${{ needs.release-please.outputs.tag }}
+
+  # Apart from publish, so that a problem on one system's runner doesn't hold back the packages.
+  attach-cli:
+    needs: [release-please, cli]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # upload release assets
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: jet-cli-*
+          path: jet-cli
+          merge-multiple: true
+      - name: Attach jet-cli to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: gh release upload "$TAG" jet-cli/* --clobber --repo "$GITHUB_REPOSITORY"
 
   publish:
     needs: release-please

@@ -1,0 +1,77 @@
+name: CLI
+
+# Builds jet-cli for Linux, macOS and Windows, tests each build on that system, and packs it as
+# jet-cli-<system>.tar.gz (.zip on Windows). The Release workflow calls this for a new release's
+# tag and attaches the archives to it; on pull requests they are artifacts of the run.
+#
+# The names have no version, so releases/latest/download/jet-cli-linux-x64.tar.gz always works.
+on:
+  pull_request:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # musl: one static binary for every Linux distribution, Alpine included.
+          - { name: linux-x64, os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { name: macos-arm64, os: macos-latest, target: aarch64-apple-darwin }
+          - { name: macos-x64, os: macos-latest, target: x86_64-apple-darwin }   # tested with Rosetta
+          - { name: windows-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      # Without this the Windows build needs the Visual C++ runtime installed.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      PYTHON: python
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}   # empty on pull requests: the pull request itself
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: rustup toolchain install stable --profile minimal --target "$CARGO_BUILD_TARGET"
+      - name: Test
+        run: cargo +stable test --release --locked --manifest-path tools/jet-cli/Cargo.toml
+      - name: Build and pack
+        run: |
+          cargo +stable build --release --locked --config profile.release.strip=true --manifest-path tools/jet-cli/Cargo.toml
+          mkdir -p dist/jet-cli dist/release
+          cp LICENSE dist/jet-cli/
+          cd dist/jet-cli
+          bin=../../tools/jet-cli/target/$CARGO_BUILD_TARGET/release/jet-cli
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "$bin.exe" . && 7z a ../release/jet-cli-${{ matrix.name }}.zip jet-cli.exe LICENSE
+          else
+            cp "$bin" . && tar czf ../release/jet-cli-${{ matrix.name }}.tar.gz jet-cli LICENSE
+          fi
+      - name: Unpack and run it
+        run: |
+          mkdir unpacked
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -ounpacked dist/release/jet-cli-${{ matrix.name }}.zip
+          else
+            tar xzf dist/release/jet-cli-${{ matrix.name }}.tar.gz -C unpacked
+          fi
+          jet=$PWD/unpacked/jet-cli
+          test "$("$jet" --version | tr -d '\r')" = "jet-cli $(tr -d '\r' < version.txt)"
+          cd examples && "$jet" validate && "$jet" test && "$jet" build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jet-cli-${{ matrix.name }}
+          path: dist/release/*
+          if-no-files-found: error
