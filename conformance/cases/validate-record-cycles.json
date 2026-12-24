@@ -1,0 +1,33 @@
+{
+  "name": "Of several record cycles, the first by name is reported",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Z": {
+        "z": "Y"
+      },
+      "Y": {
+        "y": "Z"
+      },
+      "A": {
+        "z": "C",
+        "b": "B"
+      },
+      "C": {
+        "a": "A"
+      },
+      "B": {
+        "a": "A"
+      }
+    },
+    "steps": {},
+    "outputs": []
+  },
+  "problems": [
+    {
+      "code": "cycle",
+      "path": "types.A",
+      "message": "A -> B -> A"
+    }
+  ]
+}

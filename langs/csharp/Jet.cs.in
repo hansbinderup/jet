@@ -127,11 +127,11 @@ public sealed class JetProgram
     /// program itself.
     /// </summary>
     public static IReadOnlyList<Problem> Validate(string source, IReadOnlyDictionary<string, JetFunction>? functions = null) =>
-        Sorted(Loader.Load(Data.Parse(source, out var error), error, functions).Problems);
+        Reported(Loader.Load(Data.Parse(source, out var error), error, functions).Problems);
 
     /// <inheritdoc cref="Validate(string, IReadOnlyDictionary{string, JetFunction}?)"/>
     public static IReadOnlyList<Problem> Validate(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null) =>
-        Sorted(Loader.Load(Data.FromNode(source), null, functions).Problems);
+        Reported(Loader.Load(Data.FromNode(source), null, functions).Problems);
 
     /// <summary>Names of the declared inputs, in declaration order.</summary>
     public IReadOnlyList<string> InputNames => _p.Inputs.Select(i => i.Name).ToList();
@@ -185,18 +185,8 @@ public sealed class JetProgram
         return out_;
     }
 
-    // Problem order, the same in every runtime: by section in reading order (program, types,
-    // inputs, steps, outputs), then by path, then by line and column.
-    private static readonly string[] Sections = { "program", "types", "inputs", "steps", "outputs" };
-
-    private static IReadOnlyList<Problem> Sorted(List<JetException> problems) =>
-        problems
-            .Select(e => new Problem(e.Code, e.Bare ?? e.Message, e.Path!, e.Line, e.Column, e.Hint))
-            .OrderBy(p => Array.IndexOf(Sections, p.Path.Split('.', '[')[0]))
-            .ThenBy(p => p.Path, StringComparer.Ordinal)
-            .ThenBy(p => p.Line ?? 0)
-            .ThenBy(p => p.Column ?? 0)
-            .ToList();
+    private static IReadOnlyList<Problem> Reported(List<JetException> problems) =>
+        problems.Select(e => new Problem(e.Code, e.Bare ?? e.Message, e.Path!, e.Line, e.Column, e.Hint)).ToList();
 }
 
 /// <summary>What is wrong with a program, and its error code.</summary>
@@ -1274,6 +1264,18 @@ internal static class Loader
 
     sealed class FailedException : Exception { }
 
+    // Problem order, the same in every runtime: by section in reading order (program, types,
+    // inputs, steps, outputs), then by path, then by line and column.
+    static readonly string[] Sections = { "program", "types", "inputs", "steps", "outputs" };
+
+    static List<JetException> Sorted(List<JetException> problems) =>
+        problems
+            .OrderBy(e => Array.IndexOf(Sections, e.Path!.Split('.', '[')[0]))
+            .ThenBy(e => e.Path, StringComparer.Ordinal)
+            .ThenBy(e => e.Line ?? 0)
+            .ThenBy(e => e.Column ?? 0)
+            .ToList();
+
     /// <summary>Load and check a program, collecting problems.</summary>
     internal static (Loaded? Program, List<JetException> Problems) Load(object? p, string? jsonError,
                                                                        IReadOnlyDictionary<string, JetFunction>? functions)
@@ -1319,12 +1321,12 @@ internal static class Loader
             }
         }
         bool Do(string where, Action f, string? text = null) => At(where, () => { f(); return true; }, out _, text);
-        List<JetException> Done() => problems;
+        List<JetException> Done() => Sorted(problems);
 
         if (!Do("program", () =>
             {
                 if (p is not Dictionary<string, object?> top) throw new JetException(Msg.expected_object());
-                foreach (var k in top.Keys)
+                foreach (var k in top.Keys.OrderBy(k => k, StringComparer.Ordinal))
                     if (!TopKeys.Contains(k)) throw new JetException(Msg.unknown_key(k), null, Lang.Suggest(k, TopKeys));
                 if (!(top.TryGetValue("jet", out var v) && v is string s && s == JetProgram.Version))
                     throw new JetException(Msg.wrong_version());
@@ -1372,7 +1374,8 @@ internal static class Loader
             records[name] = fields;
         }
         if (problems.Count > before) return (null, Done());
-        // Visit returns how deeply the record nests other records (1 for none).
+        // Visit returns how deeply the record nests other records (1 for none). Records and fields go in
+        // name order, so which of several cycles is reported doesn't depend on how the JSON is written.
         var state = new Dictionary<string, int>();
         var heights = new Dictionary<string, int>();
         JetException TooDeep() => new(Msg.records_too_deep());
@@ -1384,7 +1387,7 @@ internal static class Loader
             if (path.Count >= Lang.MaxDepth) throw TooDeep();
             state[name] = 1;
             int height = 1;
-            foreach (var f in records[name])
+            foreach (var f in records[name].OrderBy(f => f.Name, StringComparer.Ordinal))
             {
                 // A record directly containing itself could never be built; list<Self> is fine.
                 if (records.ContainsKey(f.Type)) height = Math.Max(height, 1 + Visit(f.Type, path.Append(name).ToList()));
@@ -1394,7 +1397,7 @@ internal static class Loader
             heights[name] = height;
             return height;
         }
-        foreach (var name in recordNames)
+        foreach (var name in recordNames.OrderBy(n => n, StringComparer.Ordinal))
             if (!Do($"types.{name}", () => Visit(name, new List<string>()))) return (null, Done());
 
         // Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
@@ -1539,7 +1542,7 @@ internal static class Loader
             }
         });
 
-        if (problems.Count > 0) return (null, problems);
+        if (problems.Count > 0) return (null, Done());
         return (new Loaded(records, inputs, steps, outputs, checker.Locals), problems);
     }
 }

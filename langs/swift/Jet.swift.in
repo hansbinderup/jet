@@ -480,17 +480,9 @@ public struct JetProgram: Sendable {
         }
     }
 
-    // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
-    private static let sections = ["program", "types", "inputs", "steps", "outputs"]
-
     private static func problems(_ result: Result<Loaded, JetError>) -> [JetProblem] {
         guard case .failure(let e) = result else { return [] }
-        func section(_ p: JetProblem) -> Int { sections.firstIndex { p.path.utf8.starts(with: $0.utf8) } ?? 0 }
-        return e.problems.sorted { a, b in
-            if section(a) != section(b) { return section(a) < section(b) }
-            let byPath = compareStrings(a.path, b.path)
-            return byPath != 0 ? byPath < 0 : (a.line ?? 0, a.column ?? 0) < (b.line ?? 0, b.column ?? 0)
-        }
+        return e.problems
     }
 }
 
@@ -1963,13 +1955,23 @@ final class Loader {
     func load(_ source: JetValue) -> Result<Loaded, JetError> {
         let program = loadProgram(source)
         if let program, problems.isEmpty { return .success(program) }
-        return .failure(JetError(problems: problems))
+        return .failure(JetError(problems: problems.sorted(by: Loader.byLocation)))
+    }
+
+    // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
+    private static let sections = ["program", "types", "inputs", "steps", "outputs"]
+
+    private static func byLocation(_ a: JetProblem, _ b: JetProblem) -> Bool {
+        func section(_ p: JetProblem) -> Int { sections.firstIndex { p.path.utf8.starts(with: $0.utf8) } ?? 0 }
+        if section(a) != section(b) { return section(a) < section(b) }
+        let byPath = compareStrings(a.path, b.path)
+        return byPath != 0 ? byPath < 0 : (a.line ?? 0, a.column ?? 0) < (b.line ?? 0, b.column ?? 0)
     }
 
     private func loadProgram(_ source: JetValue) -> Loaded? {
         guard let prog = object(source, "program") else { return nil }
         let isJet: Void? = at("program") {
-            if let key = prog.keys.first(where: { !Loader.topKeys.contains($0) }) {
+            if let key = prog.keys.filter({ !Loader.topKeys.contains($0) }).min(by: { compareStrings($0, $1) < 0 }) {
                 throw Failure(Msg.unknown_key(key), hint: Lang.suggest(key, Loader.topKeys))
             }
             guard case .string(JetProgram.version)? = prog["jet"] else { throw Failure(Msg.wrong_version()) }
@@ -2016,7 +2018,8 @@ final class Loader {
         if !problems.isEmpty { return nil }
 
         let fields = Dictionary(uniqueKeysWithValues: records.map { ($0.name, $0.fields) })
-        // How deeply each record nests other records (1 for none); 0 while it is being worked out.
+        // How deeply each record nests other records (1 for none); 0 while it is being worked out. Records and
+        // fields go in name order, so which of several cycles is reported doesn't depend on how the JSON is written.
         var heights: [String: Int] = [:]
         let tooDeep = Failure(Msg.records_too_deep())
         func visit(_ name: String, _ path: [String]) throws -> Int {
@@ -2028,12 +2031,12 @@ final class Loader {
             heights[name] = 0
             var height = 1
             // A record directly containing itself could never be built; list<Self> is fine.
-            for f in fields[name]! where fields[f.type] != nil { height = max(height, 1 + (try visit(f.type, path + [name]))) }
+            for f in fields[name]!.sorted(by: { compareStrings($0.name, $1.name) < 0 }) where fields[f.type] != nil { height = max(height, 1 + (try visit(f.type, path + [name]))) }
             if height > Lang.maxDepth { throw tooDeep }
             heights[name] = height
             return height
         }
-        for r in records where at("types.\(r.name)", "", { try visit(r.name, []) }) == nil { return nil }
+        for r in records.sorted(by: { compareStrings($0.name, $1.name) < 0 }) where at("types.\(r.name)", "", { try visit(r.name, []) }) == nil { return nil }
         return records
     }
 

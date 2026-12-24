@@ -1,0 +1,17 @@
+{
+  "name": "Of several unknown keys, the first by name is reported",
+  "program": {
+    "jet": "0.1",
+    "zeta": 1,
+    "alpha": 2,
+    "steps": {},
+    "outputs": []
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "program",
+      "message": "'alpha'"
+    }
+  ]
+}

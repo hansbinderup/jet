@@ -1125,6 +1125,23 @@ private:
     std::vector<Entry> entries_;
 };
 
+namespace detail {
+
+/** Problem order, the same in every runtime: section in reading order, then path, line, column. */
+inline bool by_location(const Problem& a, const Problem& b) {
+    static const std::vector<std::string> sections = {"program", "types", "inputs", "steps", "outputs"};
+    auto section = [&](const std::string& path) {
+        const std::string head = path.substr(0, path.find_first_of(".["));
+        return std::find(sections.begin(), sections.end(), head) - sections.begin();
+    };
+    if (section(a.path) != section(b.path)) return section(a.path) < section(b.path);
+    if (a.path != b.path) return a.path < b.path;
+    if (a.line != b.line) return a.line < b.line;
+    return a.column < b.column;
+}
+
+}  // namespace detail
+
 class Program;
 inline std::vector<Problem> validate(const json& p, const Functions& functions = {});
 
@@ -1133,8 +1150,7 @@ class Program {
 public:
     /** Load a Jet program from parsed JSON. Throws jet::Error (the first problem) if it is invalid. */
     explicit Program(const json& p, const Functions& functions = {}) {
-        std::vector<Error> problems;
-        load(p, functions, problems);
+        const std::vector<Error> problems = load(p, functions);
         if (!problems.empty()) {
             Error first = problems.front();
             for (const auto& e : problems) first.problems.push_back(e.problem);
@@ -1239,8 +1255,15 @@ private:
         }
     }
 
-    /** Load and check a program, appending every problem found to `problems`. */
-    void load(const json& p, const Functions& functions, std::vector<Error>& problems) {
+    /** Load and check a program. Returns every problem found, in detail::by_location order. */
+    std::vector<Error> load(const json& p, const Functions& functions) {
+        std::vector<Error> problems;
+        find_problems(p, functions, problems);
+        std::stable_sort(problems.begin(), problems.end(), [](const Error& a, const Error& b) { return detail::by_location(a.problem, b.problem); });
+        return problems;
+    }
+
+    void find_problems(const json& p, const Functions& functions, std::vector<Error>& problems) {
         using namespace detail;
 
         // Runs f; a jet::Error becomes a located problem and the result is empty (or false).
@@ -1494,35 +1517,15 @@ private:
     }
 };
 
-namespace detail {
-
-/** Problem order, the same in every runtime: section in reading order, then path, line, column. */
-inline bool by_location(const Problem& a, const Problem& b) {
-    static const std::vector<std::string> sections = {"program", "types", "inputs", "steps", "outputs"};
-    auto section = [&](const std::string& path) {
-        const std::string head = path.substr(0, path.find_first_of(".["));
-        return std::find(sections.begin(), sections.end(), head) - sections.begin();
-    };
-    if (section(a.path) != section(b.path)) return section(a.path) < section(b.path);
-    if (a.path != b.path) return a.path < b.path;
-    if (a.line != b.line) return a.line < b.line;
-    return a.column < b.column;
-}
-
-}  // namespace detail
-
 /**
  * Check a Jet program and report every problem instead of stopping at the first. An empty list
  * means the program loads. Problems are sorted by section, path and position. Never throws for
  * problems in the program itself (a bad host function registration still throws).
  */
 inline std::vector<Problem> validate(const json& p, const Functions& functions) {
-    std::vector<Error> errors;
     Program program;
-    program.load(p, functions, errors);
     std::vector<Problem> out;
-    for (const auto& e : errors) out.push_back(e.problem);
-    std::stable_sort(out.begin(), out.end(), detail::by_location);
+    for (const auto& e : program.load(p, functions)) out.push_back(e.problem);
     return out;
 }
 

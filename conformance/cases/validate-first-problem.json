@@ -1,0 +1,47 @@
+{
+  "name": "The first problem doesn't depend on how the JSON is ordered",
+  "program": {
+    "jet": "0.1",
+    "outputs": [
+      "nope",
+      "b"
+    ],
+    "steps": {
+      "z": "1 +",
+      "b": "'a' + 1"
+    },
+    "inputs": {
+      "y": "strin",
+      "c": "bool = 1"
+    }
+  },
+  "problems": [
+    {
+      "code": "type_mismatch",
+      "path": "inputs.c",
+      "line": 1,
+      "column": 7
+    },
+    {
+      "code": "unknown_type",
+      "path": "inputs.y",
+      "hint": "did you mean 'string'?"
+    },
+    {
+      "code": "type_mismatch",
+      "path": "steps.b",
+      "line": 1,
+      "column": 5
+    },
+    {
+      "code": "syntax",
+      "path": "steps.z",
+      "line": 1,
+      "column": 4
+    },
+    {
+      "code": "unknown_name",
+      "path": "outputs[0]"
+    }
+  ]
+}

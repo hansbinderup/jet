@@ -349,8 +349,9 @@ program loads. Each problem has the same JSON shape in every runtime:
 Problems are sorted by section (program, types, inputs, steps, outputs), then
 path, then position. A step that uses a step or input that failed is not
 reported again. A problem in `types` ends the check, since everything after
-depends on the records. Loading a program throws the first problem, with
-every problem attached.
+depends on the records. Of several record cycles, or several unknown top-level
+keys, only the first by name is reported. Loading a program throws the first
+problem in this order, with every problem attached.
 
 ### Limits
 
