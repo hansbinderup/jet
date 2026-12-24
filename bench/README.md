@@ -118,7 +118,7 @@ machine.
 
 ## First results
 
-All five runtimes on a 4-core cloud container, 2026-12-18 (g++ 13 Release,
+The first five runtimes on a 4-core cloud container, 2026-12-18 (g++ 13 Release,
 Node 22, Python 3.13, Rust stable, .NET 8). Your machine will differ, but the
 ratios hold.
 
