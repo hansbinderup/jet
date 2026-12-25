@@ -1441,7 +1441,7 @@
         {
           "id": "pow_double",
           "sig": "double, double -> double",
-          "doc": "Like C pow."
+          "doc": "Like JavaScript's Math.pow: nan if b is nan, or if a is 1 or -1 and b is infinite."
         }
       ],
       "examples": [

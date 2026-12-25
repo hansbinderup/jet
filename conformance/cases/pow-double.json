@@ -1,0 +1,62 @@
+{
+  "name": "pow() of doubles works like JavaScript's Math.pow",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double"
+    },
+    "steps": {
+      "fraction": "pow(2.25, 0.5)",
+      "negative_exponent": "pow(2.0, -2.0)",
+      "one_to_nan": "pow(1.0, zero / zero) != pow(1.0, zero / zero)",
+      "one_to_infinity": "pow(1.0, 1.0 / zero) != pow(1.0, 1.0 / zero)",
+      "minus_one_to_infinity": "pow(-1.0, -1.0 / zero) != pow(-1.0, -1.0 / zero)",
+      "nan_to_zero": "pow(zero / zero, 0.0)",
+      "root_of_negative_is_nan": "pow(-8.0, 0.5) != pow(-8.0, 0.5)",
+      "overflow": "pow(10.0, 400.0) > 1e300",
+      "negative_overflow": "pow(-10.0, 401.0) < -1e300",
+      "zero_to_negative": "pow(zero, -1.0) > 1e300",
+      "minus_zero_to_odd": "pow(-zero, -1.0) < -1e300",
+      "minus_zero_to_even": "pow(-zero, -2.0) > 1e300",
+      "half_to_infinity": "pow(0.5, 1.0 / zero)"
+    },
+    "outputs": [
+      "fraction",
+      "negative_exponent",
+      "one_to_nan",
+      "one_to_infinity",
+      "minus_one_to_infinity",
+      "nan_to_zero",
+      "root_of_negative_is_nan",
+      "overflow",
+      "negative_overflow",
+      "zero_to_negative",
+      "minus_zero_to_odd",
+      "minus_zero_to_even",
+      "half_to_infinity"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "zero": 0
+      },
+      "outputs": {
+        "fraction": 1.5,
+        "negative_exponent": 0.25,
+        "one_to_nan": true,
+        "one_to_infinity": true,
+        "minus_one_to_infinity": true,
+        "nan_to_zero": 1,
+        "root_of_negative_is_nan": true,
+        "overflow": true,
+        "negative_overflow": true,
+        "zero_to_negative": true,
+        "minus_zero_to_odd": true,
+        "minus_zero_to_even": true,
+        "half_to_infinity": 0
+      }
+    }
+  ]
+}

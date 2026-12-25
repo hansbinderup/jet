@@ -188,7 +188,12 @@ static microjet__val microjet__op_pow_int(microjet__vm* vm, int64_t a, int64_t b
     return r;
 }
 // jet:op pow_double
-static microjet__val microjet__op_pow_double(microjet__vm* vm, double a, double b) { (void)vm; return MICROJET__D(pow(a, b)); }
+static microjet__val microjet__op_pow_double(microjet__vm* vm, double a, double b) {
+    (void)vm;
+    /* As in JavaScript: a nan exponent, or 1 to an infinite power, is nan (C's pow gives 1). */
+    if (isnan(b) || (fabs(a) == 1 && isinf(b))) return MICROJET__D((double)NAN);
+    return MICROJET__D(pow(a, b));
+}
 
 // jet:op sqrt_double
 static microjet__val microjet__op_sqrt_double(microjet__vm* vm, double a) {
