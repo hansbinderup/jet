@@ -1,0 +1,81 @@
+{
+  "name": "Arithmetic and comparison with nan and infinity follow IEEE",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double"
+    },
+    "steps": {
+      "nan_is_not_itself": "zero / zero != zero / zero",
+      "nan_equals": "zero / zero == zero / zero",
+      "nan_less": "zero / zero < 1.0",
+      "nan_greater_equal": "zero / zero >= 1.0",
+      "nan_in": "(zero / zero) in [zero / zero]",
+      "infinite": "1.0 / zero > 1e300",
+      "minus_infinite": "-1.0 / zero < -1e300",
+      "minus_zero_equals_zero": "-zero == zero",
+      "remainder_by_zero_is_nan": "5.5 % zero != 5.5 % zero",
+      "infinity_remainder_is_nan": "(1.0 / zero) % 2.0 != (1.0 / zero) % 2.0",
+      "remainder_by_infinity": "5.5 % (1.0 / zero)",
+      "remainder_sign": "-5.5 % 2.0",
+      "min_is_nan": "min(zero / zero, 1.0) != min(1.0, zero / zero)",
+      "list_max_is_nan": "[1.0, zero / zero, 2.0].max() != [1.0, zero / zero, 2.0].max()",
+      "sorted_last": "[zero / zero, 2.0, zero / zero, 1.0].sort().take(2)",
+      "sorted_by_last": "[1, 2, 3].sort_by(i => if i == 1 then zero / zero else double(-i))",
+      "distinct_nan": "[zero / zero, 1.0, zero / zero].distinct().size()"
+    },
+    "outputs": [
+      "nan_is_not_itself",
+      "nan_equals",
+      "nan_less",
+      "nan_greater_equal",
+      "nan_in",
+      "infinite",
+      "minus_infinite",
+      "minus_zero_equals_zero",
+      "remainder_by_zero_is_nan",
+      "infinity_remainder_is_nan",
+      "remainder_by_infinity",
+      "remainder_sign",
+      "min_is_nan",
+      "list_max_is_nan",
+      "sorted_last",
+      "sorted_by_last",
+      "distinct_nan"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "zero": 0
+      },
+      "outputs": {
+        "nan_is_not_itself": true,
+        "nan_equals": false,
+        "nan_less": false,
+        "nan_greater_equal": false,
+        "nan_in": false,
+        "infinite": true,
+        "minus_infinite": true,
+        "minus_zero_equals_zero": true,
+        "remainder_by_zero_is_nan": true,
+        "infinity_remainder_is_nan": true,
+        "remainder_by_infinity": 5.5,
+        "remainder_sign": -1.5,
+        "min_is_nan": true,
+        "list_max_is_nan": true,
+        "sorted_last": [
+          1,
+          2
+        ],
+        "sorted_by_last": [
+          3,
+          2,
+          1
+        ],
+        "distinct_nan": 2
+      }
+    }
+  ]
+}

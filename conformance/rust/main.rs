@@ -168,11 +168,25 @@ fn main() {
         for f in suite.get("functions").and_then(Value::as_array).into_iter().flatten() {
             functions = test_function(functions, f.as_str().unwrap());
         }
+        for (name, f) in suite.get("fixed_functions").and_then(Value::as_object).into_iter().flatten() {
+            let returns = f["returns"].clone();
+            functions = functions.add(name, f["sig"].as_str().unwrap(), move |_| Ok(returns.clone()));
+        }
         // "source": raw text, for invalid JSON
         let source = match suite.get("source").and_then(Value::as_str) {
             Some(raw) => raw.to_string(),
             None => suite["program"].to_string(),
         };
+
+        for f in suite.get("bad_functions").and_then(Value::as_array).into_iter().flatten() {
+            let (name, sig) = (f["name"].as_str().unwrap(), f["sig"].as_str().unwrap());
+            let want = format!("function '{name}': {}", f["error"].as_str().unwrap());
+            match Program::with_functions(&source, &Functions::new().add(name, sig, |_| Ok(Value::Null))) {
+                Err(e) if e.code == "invalid_function" && e.message.contains(&want) => passed += 1,
+                Err(e) => failures.push(format!("{file}: expected invalid_function, {want}, got {}, {}", e.code, e.message)),
+                Ok(_) => failures.push(format!("{file}: {want}: loaded")),
+            }
+        }
 
         // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
         let problems = match validate(&source, &functions) {

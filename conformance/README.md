@@ -32,6 +32,14 @@ loading the program. Every runner implements these test functions:
 | `fetch` | `string -> json` | for `"https://api.example/items"` returns `{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}`, otherwise `{"error": "not found"}` |
 | `count_keys` | `json -> int` | number of members (object) or elements (array) |
 
+`fixed_functions` (optional) registers more host functions, which always return the
+same value, whatever it is: `{"no_bool": {"sig": "int -> bool", "returns": 1}}`.
+
+`bad_functions` (optional) lists registrations that must fail:
+`{"name": "size", "sig": "int -> int", "error": "..."}`. Loading the program with only
+that function is a load error with the code `invalid_function` and a message that
+contains `function 'size': ` followed by `error`.
+
 ## What a runner checks
 
 A runner also checks that the runtime has the whole API in
@@ -52,6 +60,8 @@ named `api-*`:
    A case with `inputs_text` instead of `inputs` has only the text, which need
    not be valid JSON.
 
-micro-jet has a C API of its own, so its runner only runs the programs and cases.
+micro-jet has a C API of its own, so its runner only runs the programs and cases. It
+reports one problem per load, so a file with several problems in `steps` also loads
+once per problem, without the other bad steps.
 
 Runners: `run-js.mjs` (JavaScript), `cpp/` (C++), `run-py.py` (Python), `csharp/` (C#), `rust/` (Rust), `kotlin/` (Kotlin), `swift/` (Swift).

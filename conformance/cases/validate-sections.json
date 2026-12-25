@@ -1,0 +1,30 @@
+{
+  "name": "Sections of the wrong shape",
+  "program": {
+    "jet": "0.1",
+    "inputs": [
+      "a"
+    ],
+    "steps": [
+      "1"
+    ],
+    "outputs": "a"
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "inputs",
+      "message": "expected an object"
+    },
+    {
+      "code": "invalid_program",
+      "path": "steps",
+      "message": "expected an object"
+    },
+    {
+      "code": "invalid_program",
+      "path": "outputs",
+      "message": "expected a list of names"
+    }
+  ]
+}

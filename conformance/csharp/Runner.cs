@@ -69,8 +69,25 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
     var suite = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { MaxDepth = 512 })!.AsObject();
     var functions = (suite["functions"]?.AsArray() ?? new JsonArray())
         .Select(f => (string)f!).ToDictionary(f => f, f => testFunctions[f]);
+    foreach (var (name, f) in suite["fixed_functions"]?.AsObject() ?? new JsonObject())
+        functions[name] = new JetFunction((string)f!["sig"]!, _ => f["returns"]?.DeepClone());
     // "source": raw text, for invalid JSON
     string source = suite["source"] is JsonNode raw ? (string)raw! : suite["program"]!.ToJsonString();
+
+    foreach (var f in suite["bad_functions"]?.AsArray() ?? new JsonArray())
+    {
+        string name = (string)f!["name"]!, want = $"function '{name}': {f["error"]}";
+        try
+        {
+            _ = new JetProgram(source, new Dictionary<string, JetFunction> { [name] = new((string)f["sig"]!, _ => null) });
+            failures.Add($"{file}: {want}: loaded");
+        }
+        catch (JetException e)
+        {
+            if (e.Code == "invalid_function" && e.Message.Contains(want)) passed++;
+            else failures.Add($"{file}: expected invalid_function, {want}, got {e.Code}, {e.Message}");
+        }
+    }
 
     // Validate() must agree with loading: no problems for a good program, the listed ones otherwise.
     var problems = JetProgram.Validate(source, functions);

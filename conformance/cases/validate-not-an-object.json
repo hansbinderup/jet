@@ -1,0 +1,11 @@
+{
+  "name": "A program that is JSON but not an object",
+  "source": "[1]",
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "program",
+      "message": "expected an object"
+    }
+  ]
+}

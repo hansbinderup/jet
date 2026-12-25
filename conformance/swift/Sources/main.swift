@@ -130,9 +130,22 @@ struct Runner {
     /// Loads a suite's program and runs its cases.
     mutating func runSuite(_ file: String, _ suite: JetObject) throws {
         let names = (suite["functions"]?.listValue ?? []).map { $0.stringValue! }
-        let functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
+        var functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
+        for (name, f) in suite["fixed_functions"]?.objectValue ?? [:] {
+            let returns = f["returns"]!
+            functions[name] = JetFunction(f["sig"]!.stringValue!) { _ in returns }
+        }
         // "source": raw text, for invalid JSON
         let source = suite["source"]?.stringValue ?? suite["program"]!.json
+        for f in suite["bad_functions"]?.listValue ?? [] {
+            let name = f["name"]!.stringValue!, want = "function '\(name)': \(f["error"]!.stringValue!)"
+            do {
+                _ = try JetProgram(source, functions: [name: JetFunction(f["sig"]!.stringValue!) { _ in .null }])
+                check("\(file): \(want)", "loaded")
+            } catch let e as JetError {
+                check("\(file): \(want)", e.code == "invalid_function" && "\(e)".contains(want) ? nil : "got \(e.code), \(e)")
+            }
+        }
         let problems = JetProgram.validate(source, functions: functions)
         if let wrong = checkProblems(suite, problems) { return check("\(file): validate", wrong) }
         if let parsed = suite["program"]?.objectValue, let wrong = checkProblems(suite, JetProgram.validate(parsed, functions: functions)) {

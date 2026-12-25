@@ -86,6 +86,8 @@ static int fn_boom(void*, const char*, std::size_t, char* out, std::size_t size)
     std::snprintf(out, size, "boom");
     return 1;
 }
+/* user: the json it returns */
+static int fn_fixed(void* user, const char*, std::size_t, char* out, std::size_t size) { return reply(*static_cast<const json*>(user), out, size); }
 static int fn_unused(void*, const char*, std::size_t, char* out, std::size_t size) {
     std::snprintf(out, size, "not available in this runner");
     return 1;
@@ -145,6 +147,33 @@ static json problem_json(const microjet_problem& p) {
     }
     return problem ? "expected no problems, got " + show : "";
 }
+
+#if MICROJET_LOAD_JSON
+/** micro-jet reports one problem per load, so each step with a problem also loads without the other ones. */
+static std::string check_each_step(const json& suite, const std::vector<microjet_function>& functions, void* buf, std::size_t size) {
+    const json problems = suite.value("problems", json::array());
+    if (problems.size() < 2) return "";
+    std::vector<std::string> bad;
+    for (const auto& p : problems) {
+        const std::string path = p["path"].get<std::string>();
+        if (path.rfind("steps.", 0) != 0) return "";
+        bad.push_back(path.substr(6));
+    }
+    for (std::size_t i = 0; i < bad.size(); ++i) {
+        json one = {{"problems", {problems[i]}}, {"program", suite["program"]}};
+        for (const auto& name : bad)
+            if (name != bad[i]) one["program"]["steps"][name] = "0";
+        const std::string text = one["program"].dump();
+        microjet_program program{};
+        microjet_problem problem{};
+        const microjet_status s = microjet_load_json_with(&program, text.data(), text.size(), functions.data(),
+                                                          static_cast<int>(functions.size()), buf, size, &problem);
+        if (s == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") continue;
+        if (std::string why = check_problem(one, s == MICROJET_OK ? nullptr : &problem); !why.empty()) return why;
+    }
+    return "";
+}
+#endif
 
 #if MICROJET_ALLOCATOR
 // --alloc: programs and runs take their memory from this allocator instead of a buffer, and
@@ -228,6 +257,9 @@ int main(int argc, char** argv) {
         ++suites;
         std::vector<microjet_function> functions;
         for (const auto& name : suite.value("functions", json::array())) functions.push_back(test_functions().at(name.get<std::string>()));
+        json fixed = suite.value("fixed_functions", json::object());  // the functions point into it
+        for (auto& [name, f] : fixed.items())
+            functions.push_back({name.c_str(), f["sig"].get_ref<const std::string&>().c_str(), fn_fixed, &f["returns"]});
         const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
 
         microjet_program program{};
@@ -236,6 +268,18 @@ int main(int argc, char** argv) {
             microjet_program* p;
             ~ProgramEnd() { microjet_program_free(p); }
         } program_end{&program};
+#if MICROJET_LOAD_JSON && MICROJET_HOST_FUNCTIONS
+        for (const auto& f : suite.value("bad_functions", json::array())) {
+            const std::string name = f["name"].get<std::string>(), sig = f["sig"].get<std::string>();
+            const std::string want = "function '" + name + "': " + f["error"].get<std::string>();
+            const microjet_function bad{name.c_str(), sig.c_str(), fn_unused, nullptr};
+            const microjet_status s = microjet_load_json_with(&program, text.data(), text.size(), &bad, 1, buf, sizeof buf, &problem);
+            if (s == MICROJET_ERR_LOAD && std::string(problem.code) == "invalid_function" && std::string(problem.message).find(want) != std::string::npos) ++passed;
+            else failures.push_back(file + ": expected invalid_function, " + want + ", got " + microjet_status_name(s) + ", " + problem.message);
+        }
+        program = microjet_program{};
+        problem = microjet_problem{};
+#endif
         if (!bytecode_dir.empty()) {
 #if MICROJET_BYTECODE
             // As on a device: only the bytecode another build compiled, nothing parsed here.
@@ -281,6 +325,10 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (std::string why = check_problem(suite, loaded == MICROJET_OK ? nullptr : &problem); !why.empty()) {
+                failures.push_back(file + ": load: " + why);
+                continue;
+            }
+            if (std::string why = check_each_step(suite, functions, buf, sizeof buf); !why.empty()) {
                 failures.push_back(file + ": load: " + why);
                 continue;
             }

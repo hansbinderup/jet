@@ -108,9 +108,21 @@ fun writeBytecode(dir: File, file: String, source: String, functions: Map<String
 
 /** Loads a suite's program and runs its cases. */
 fun runSuite(file: String, suite: Json) {
-    val functions = (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) }
+    val functions = (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) } +
+        (suite["fixed_functions"]?.let { obj(it) } ?: emptyMap()).mapValues { (_, f) -> JetFunction(obj(f)["sig"] as String) { obj(f)["returns"] } }
     // "source": raw text, for invalid JSON
     val source = suite["source"] as String? ?: JetJson.stringify(suite["program"])
+    for (f in (suite["bad_functions"] as List<*>? ?: emptyList<Any>()).map { obj(it) }) {
+        val name = f["name"] as String
+        val want = "function '$name': ${f["error"]}"
+        val got = try {
+            JetProgram(source, mapOf(name to JetFunction(f["sig"] as String) { null }))
+            "loaded"
+        } catch (e: JetException) {
+            if (e.code == "invalid_function" && want in e.message) null else "got ${e.code}, ${e.message}"
+        }
+        check("$file: $want", got)
+    }
     val problems = JetProgram.validate(source, functions)
     val wrong = checkProblems(suite, problems)
         ?: if ("source" in suite) null else checkProblems(suite, JetProgram.validate(obj(suite["program"]), functions))
