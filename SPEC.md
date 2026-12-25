@@ -326,7 +326,8 @@ program loads. Each problem has the same JSON shape in every runtime:
 
 * `path` is where in the program: `program`, `types.Order`, `inputs.flag`,
   `steps.total`, `outputs[1]`.
-* `line` and `column` (1-based) point into that expression. They are left out
+* `line` and `column` (1-based) point into that expression. Columns count
+  characters (Unicode code points), like string positions. They are left out
   when the problem has no position, e.g. a missing key.
 * `hint`, when present, suggests a fix. Unknown names, fields, methods, types
   and top-level keys get "did you mean" hints, using the closest known name

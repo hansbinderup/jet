@@ -762,6 +762,9 @@ internal static class Lang
     const long MaxExact = (1L << 53) - 1;
     static readonly Regex UEscape = new(@"\G\{([0-9A-Fa-f]{1,6})\}", RegexOptions.CultureInvariant);
 
+    /// <summary>The whole character at i, for messages: src[i] can be half of one.</summary>
+    static string CharAt(string src, int i) => i >= src.Length ? "" : src.Substring(i, char.IsSurrogatePair(src, i) ? 2 : 1);
+
     static List<Tok> Tokenize(string src)
     {
         var toks = new List<Tok>();
@@ -842,7 +845,7 @@ internal static class Lang
                         s.Append(char.ConvertFromUtf32(cp));
                         i += m.Length;
                     }
-                    else throw new JetException(Msg.invalid_escape(e == '\0' ? "" : e.ToString()), i - 2);
+                    else throw new JetException(Msg.invalid_escape(CharAt(src, i - 1)), i - 2);
                 }
                 toks.Add(new Tok("string", src.Substring(start, i - start), start, s.ToString()));
                 continue;
@@ -850,7 +853,7 @@ internal static class Lang
             string? p = null;
             foreach (var x in Punct)
                 if (i + x.Length <= n && string.CompareOrdinal(src, i, x, 0, x.Length) == 0) { p = x; break; }
-            if (p == null) throw new JetException(Msg.unexpected_character(c), start);
+            if (p == null) throw new JetException(Msg.unexpected_character(CharAt(src, start)), start);
             toks.Add(new Tok("punct", p, start));
             i += p.Length;
         }
@@ -1310,7 +1313,7 @@ internal static class Loader
                     {
                         string before = (text ?? "").Substring(0, Math.Min(e.Pos.Value, (text ?? "").Length));
                         e.Line = before.Count(ch => ch == '\n') + 1;
-                        e.Column = e.Pos.Value - (before.LastIndexOf('\n') + 1) + 1;
+                        e.Column = before.Substring(before.LastIndexOf('\n') + 1).EnumerateRunes().Count() + 1;  // characters, not UTF-16 units
                         loc = $"{(e.Line > 1 ? $", line {e.Line}" : "")}, column {e.Column}";
                     }
                     e.SetMessage($"{where}{loc}: {e.Message}");

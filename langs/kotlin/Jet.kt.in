@@ -74,7 +74,7 @@ public class JetException internal constructor(
         if (pos >= 0) {
             val before = source.take(pos)
             val l = before.count { it == '\n' } + 1
-            val c = pos - (before.lastIndexOf('\n') + 1) + 1
+            val c = before.codePointCount(before.lastIndexOf('\n') + 1, before.length) + 1  // characters, not UTF-16 units
             line = l
             column = c
             at = (if (l > 1) ", line $l" else "") + ", column $c"
@@ -870,6 +870,9 @@ internal class Lexer(private val src: String) {
         return out
     }
 
+    /** The whole character at [k], for messages: src[k] can be half of one. */
+    private fun charAt(k: Int): String = if (k >= src.length) "" else String(Character.toChars(src.codePointAt(k)))
+
     private fun digits() {
         while (Lang.isDigit(at(i))) i++
     }
@@ -935,13 +938,13 @@ internal class Lexer(private val src: String) {
                     out.appendCodePoint(cp)
                     i = close + 1
                 }
-                else -> throw JetException(Msg.invalid_escape(if (i > src.length) "" else e.toString()), i - 2)
+                else -> throw JetException(Msg.invalid_escape(charAt(i - 1)), i - 2)
             }
         }
     }
 
     private fun punct(): Token {
-        val p = punctuation.firstOrNull { src.startsWith(it, i) } ?: throw JetException(Msg.unexpected_character(src[i]), i)
+        val p = punctuation.firstOrNull { src.startsWith(it, i) } ?: throw JetException(Msg.unexpected_character(charAt(i)), i)
         return Token(Tk.Punct, p, i).also { i += p.length }
     }
 
