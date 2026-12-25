@@ -228,7 +228,7 @@ argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
 | `floor(x)`, `ceil(x)` | int | error if not finite or beyond 2^53 |
 | `round(x)` | int | halves away from zero: `round(2.5) = 3`, `round(-2.5) = -3` |
 | `round(x, n)` | double | `n` decimal places (-15..15), computed as `round(x * 10^n) / 10^n` |
-| `pow(a, b)` | int or double | int version needs `b >= 0` |
+| `pow(a, b)` | int or double | int version needs `b >= 0`; doubles work like JavaScript's `Math.pow`, so `pow(1.0, b)` is nan when `b` is nan or infinite |
 | `sqrt(x)` | double | error if negative |
 | `int(x)` | int | from double (truncates) or string (`'-42'`, no spaces) |
 | `double(x)` | double | from int or string (`'3.5'`, `'1e3'`, `'.5'`) |

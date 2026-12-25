@@ -900,7 +900,11 @@ inline std::int64_t pow_int(std::int64_t a, std::int64_t b) {
     return r;
 }
 // jet:op pow_double
-inline double pow_double(double a, double b) { return std::pow(a, b); }
+inline double pow_double(double a, double b) {
+    // As in JavaScript: a nan exponent, or 1 to an infinite power, is nan (C's pow gives 1).
+    if (std::isnan(b) || (std::fabs(a) == 1 && std::isinf(b))) return std::numeric_limits<double>::quiet_NaN();
+    return std::pow(a, b);
+}
 
 // jet:op sqrt_double
 inline double sqrt_double(double a) {
