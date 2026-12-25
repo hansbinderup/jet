@@ -1112,14 +1112,15 @@ static int microjet__vfail(microjet__ld* ld, const char* code, long pos, const c
     microjet__copy(p->code, sizeof p->code, code, strlen(code)); /* p->path is kept up to date by microjet__set_where */
     p->line = p->column = 0;
     if (pos >= 0 && ld->text) {
-        size_t at = (size_t)pos < ld->text_len ? (size_t)pos : ld->text_len, k, line_start = 0;
-        p->line = 1;
+        size_t at = (size_t)pos < ld->text_len ? (size_t)pos : ld->text_len, k;
+        p->line = p->column = 1;
         for (k = 0; k < at; ++k)
             if (ld->text[k] == '\n') {
                 ++p->line;
-                line_start = k + 1;
+                p->column = 1;
+            } else if (((unsigned char)ld->text[k] & 0xC0) != 0x80) {
+                ++p->column; /* characters: only the first byte of each counts */
             }
-        p->column = (int)(at - line_start) + 1;
     }
 #if MICROJET_ERROR_STRINGS
     if (format) vsnprintf(p->message, sizeof p->message, format, args); /* NULL: microjet__say wrote it */
@@ -1337,6 +1338,14 @@ static size_t microjet__punct(const char* s, size_t n) {
     return best;
 }
 
+/* The bytes of the whole UTF-8 character at s[i], for messages; 0 at the end. */
+static int microjet__char_len(const char* s, size_t i, size_t end) {
+    size_t k = i;
+    if (i >= end) return 0;
+    while (++k < end && ((unsigned char)s[k] & 0xC0) == 0x80) {}
+    return (int)(k - i);
+}
+
 /* Kept out of the parser, its one caller: inlined there it takes more flash. */
 #if defined(__GNUC__)
 __attribute__((noinline))
@@ -1462,15 +1471,14 @@ static int microjet__lex(microjet__ld* ld, size_t start, size_t end, microjet__t
                         i = j + 1;
                         continue;
                     }
-                    if (e) return microjet__fail_at(ld, "syntax", (long)epos, "invalid escape '\\%c'", e);
-                    return microjet__fail_at(ld, "syntax", (long)epos, "invalid escape '\\'");
+                    return microjet__fail_at(ld, "syntax", (long)epos, "invalid escape '\\%.*s'", microjet__char_len(s, epos + 1, end), s + epos + 1);
                 }
             }
             MICROJET__PUSH(MICROJET__T_STR, from, i);
             continue;
         }
         p = microjet__punct(s + i, end - i);
-        if (!p) return microjet__fail_at(ld, "syntax", (long)from, "unexpected character '%c'", c);
+        if (!p) return microjet__fail_at(ld, "syntax", (long)from, "unexpected character '%.*s'", microjet__char_len(s, i, end), s + i);
         i += p;
         MICROJET__PUSH(MICROJET__T_PUNCT, from, i);
     }

@@ -1,0 +1,93 @@
+{
+  "name": "Columns count characters, whatever their size in UTF-8 or UTF-16",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "curly_quotes": "“a”",
+      "emoji": "1 + 😀",
+      "escaped_emoji": "'😀\\😀'",
+      "four_bytes": "'😀' + #",
+      "later_line": "'😀' +\n  '😀😀' + #",
+      "name_after_emoji": "'😀'.length() + nope",
+      "three_bytes": "'€' + #",
+      "times_sign": "2 × 3",
+      "two_bytes": "'é' + #"
+    },
+    "outputs": [
+      "curly_quotes",
+      "emoji",
+      "escaped_emoji",
+      "four_bytes",
+      "later_line",
+      "name_after_emoji",
+      "three_bytes",
+      "times_sign",
+      "two_bytes"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "path": "steps.curly_quotes",
+      "line": 1,
+      "column": 1,
+      "message": "unexpected character '“'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.emoji",
+      "line": 1,
+      "column": 5,
+      "message": "unexpected character '😀'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escaped_emoji",
+      "line": 1,
+      "column": 3,
+      "message": "invalid escape '\\😀'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.four_bytes",
+      "line": 1,
+      "column": 7,
+      "message": "unexpected character '#'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.later_line",
+      "line": 2,
+      "column": 10,
+      "message": "unexpected character '#'"
+    },
+    {
+      "code": "unknown_name",
+      "path": "steps.name_after_emoji",
+      "line": 1,
+      "column": 16,
+      "message": "unknown name 'nope'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.three_bytes",
+      "line": 1,
+      "column": 7,
+      "message": "unexpected character '#'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.times_sign",
+      "line": 1,
+      "column": 3,
+      "message": "unexpected character '×'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.two_bytes",
+      "line": 1,
+      "column": 7,
+      "message": "unexpected character '#'"
+    }
+  ]
+}

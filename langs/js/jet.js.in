@@ -162,6 +162,8 @@ const PUNCT = [...new Set([...STRUCTURAL, ...BINARY.keys(), ...UNARY])]
   .filter((p) => !/^[A-Za-z_]/.test(p))
   .sort((a, b) => b.length - a.length);
 
+/** The whole character at i, for messages: src[i] can be half of one. */
+const charAt = (src, i) => (i < src.length ? String.fromCodePoint(src.codePointAt(i)) : "");
 
 function tokenize(src) {
   const toks = [];
@@ -222,13 +224,13 @@ function tokenize(src) {
           if (!m || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) throw loadError(Msg.invalid_unicode_escape(), i - 2);
           s += String.fromCodePoint(cp);
           i += m[0].length;
-        } else throw loadError(Msg.invalid_escape(e ?? ""), i - 2);
+        } else throw loadError(Msg.invalid_escape(charAt(src, i - 1)), i - 2);
       }
       toks.push({ kind: "string", text: src.slice(start, i), v: s, pos: start });
       continue;
     }
     const p = PUNCT.find((x) => src.startsWith(x, i));
-    if (!p) throw loadError(Msg.unexpected_character(c), start);
+    if (!p) throw loadError(Msg.unexpected_character(charAt(src, start)), start);
     toks.push({ kind: "punct", text: p, pos: start });
     i += p.length;
   }
@@ -731,7 +733,7 @@ function load(source, options) {
         if (e.pos !== undefined) {
           const before = (text ?? "").slice(0, e.pos);
           e.line = before.split("\n").length;
-          e.column = e.pos - (before.lastIndexOf("\n") + 1) + 1;
+          e.column = [...before.slice(before.lastIndexOf("\n") + 1)].length + 1;  // characters, not UTF-16 units
           loc = `${e.line > 1 ? `, line ${e.line}` : ""}, column ${e.column}`;
         }
         e.message = `${where}${loc}: ${e.message}`;
