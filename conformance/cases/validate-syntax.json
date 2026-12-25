@@ -1,0 +1,195 @@
+{
+  "name": "Each syntax error has its own message and position",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "character": "1 # 2",
+      "double_too_large": "1.0 + 1e999",
+      "escape": "'a\\qb'",
+      "escape_at_the_end": "'a\\",
+      "escape_u_empty": "'\\u{}'",
+      "escape_u_no_braces": "'\\u0041'",
+      "escape_u_surrogate": "'\\u{D800}'",
+      "escape_u_too_large": "'\\u{110000}'",
+      "int_too_large": "9007199254740992",
+      "keyword_as_name": "then + 1",
+      "leading_zero": "1 + 007",
+      "member_not_a_name": "xs.1",
+      "missing_colon": "true ? 1",
+      "missing_else": "if true then 1",
+      "number_cut_off": "1 + 2x",
+      "operator_first": "* 3",
+      "single_and": "true & false",
+      "two_values": "1 2",
+      "unclosed_paren": "(1 + 2",
+      "unterminated": "1 + 'abc"
+    },
+    "outputs": [
+      "character",
+      "double_too_large",
+      "escape",
+      "escape_at_the_end",
+      "escape_u_empty",
+      "escape_u_no_braces",
+      "escape_u_surrogate",
+      "escape_u_too_large",
+      "int_too_large",
+      "keyword_as_name",
+      "leading_zero",
+      "member_not_a_name",
+      "missing_colon",
+      "missing_else",
+      "number_cut_off",
+      "operator_first",
+      "single_and",
+      "two_values",
+      "unclosed_paren",
+      "unterminated"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "path": "steps.character",
+      "line": 1,
+      "column": 3,
+      "message": "unexpected character '#'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.double_too_large",
+      "line": 1,
+      "column": 7,
+      "message": "double literal out of range: 1e999"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape",
+      "line": 1,
+      "column": 3,
+      "message": "invalid escape '\\q'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape_at_the_end",
+      "line": 1,
+      "column": 3,
+      "message": "invalid escape '\\'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape_u_empty",
+      "line": 1,
+      "column": 2,
+      "message": "invalid \\u escape, expected \\u{XXXX}"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape_u_no_braces",
+      "line": 1,
+      "column": 2,
+      "message": "invalid \\u escape, expected \\u{XXXX}"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape_u_surrogate",
+      "line": 1,
+      "column": 2,
+      "message": "invalid \\u escape, expected \\u{XXXX}"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.escape_u_too_large",
+      "line": 1,
+      "column": 2,
+      "message": "invalid \\u escape, expected \\u{XXXX}"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.int_too_large",
+      "line": 1,
+      "column": 1,
+      "message": "integer literal out of range: 9007199254740992"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.keyword_as_name",
+      "line": 1,
+      "column": 1,
+      "message": "unexpected 'then'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.leading_zero",
+      "line": 1,
+      "column": 5,
+      "message": "invalid number '007' (leading zero)"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.member_not_a_name",
+      "line": 1,
+      "column": 4,
+      "message": "expected a name after '.' but found '1'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.missing_colon",
+      "line": 1,
+      "column": 9,
+      "message": "expected ':' but found 'end of expression'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.missing_else",
+      "line": 1,
+      "column": 15,
+      "message": "expected 'else' but found 'end of expression'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.number_cut_off",
+      "line": 1,
+      "column": 5,
+      "message": "invalid number '2x'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.operator_first",
+      "line": 1,
+      "column": 1,
+      "message": "unexpected '*'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.single_and",
+      "line": 1,
+      "column": 6,
+      "message": "unexpected character '&'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.two_values",
+      "line": 1,
+      "column": 3,
+      "message": "unexpected '2'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.unclosed_paren",
+      "line": 1,
+      "column": 7,
+      "message": "expected ')' but found 'end of expression'"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.unterminated",
+      "line": 1,
+      "column": 5,
+      "message": "unterminated string"
+    }
+  ]
+}

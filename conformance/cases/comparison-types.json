@@ -1,0 +1,71 @@
+{
+  "name": "Every comparison for every type it takes",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "yes": "bool",
+      "no": "bool",
+      "half": "double",
+      "a": "string"
+    },
+    "steps": {
+      "bool_ne": "yes != no",
+      "bool_eq": "yes == no",
+      "double_ne": "half != 0.5",
+      "double_lt": "half < 0.75",
+      "double_le": "half <= 0.5",
+      "string_ne": "a != 'b'",
+      "string_le": "a <= 'a'",
+      "string_gt": "a > 'b'",
+      "string_ge": "a >= 'b'",
+      "bool_in": "yes in [no, yes]",
+      "bool_not_in": "yes in [no]",
+      "int_in": "3 in [1, 2, 3]",
+      "int_not_in": "4 in [1, 2, 3]",
+      "int_in_doubles": "1 in [1.0, 2.5]"
+    },
+    "outputs": [
+      "bool_ne",
+      "bool_eq",
+      "double_ne",
+      "double_lt",
+      "double_le",
+      "string_ne",
+      "string_le",
+      "string_gt",
+      "string_ge",
+      "bool_in",
+      "bool_not_in",
+      "int_in",
+      "int_not_in",
+      "int_in_doubles"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "yes": true,
+        "no": false,
+        "half": 0.5,
+        "a": "a"
+      },
+      "outputs": {
+        "bool_ne": true,
+        "bool_eq": false,
+        "double_ne": false,
+        "double_lt": true,
+        "double_le": true,
+        "string_ne": true,
+        "string_le": true,
+        "string_gt": false,
+        "string_ge": false,
+        "bool_in": true,
+        "bool_not_in": false,
+        "int_in": true,
+        "int_not_in": false,
+        "int_in_doubles": true
+      }
+    }
+  ]
+}

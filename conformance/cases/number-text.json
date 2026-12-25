@@ -1,0 +1,62 @@
+{
+  "name": "Numbers to and from text",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double"
+    },
+    "steps": {
+      "large": "string(1e21)",
+      "not_yet_large": "string(123456789012345680000.0)",
+      "small": "string(1e-7)",
+      "not_yet_small": "string(0.000001)",
+      "smallest": "string(5e-324)",
+      "largest": "string(1.7976931348623157e308)",
+      "minus_zero": "string(-zero)",
+      "of_int": "string(int('-9007199254740991'))",
+      "same_type": "string(string('x')) + string(int(3))",
+      "plus_sign": "int('+5')",
+      "double_plus_sign": "double('+1.5')",
+      "no_whole_part": "double('.5')",
+      "no_fraction": "double('2.')"
+    },
+    "outputs": [
+      "large",
+      "not_yet_large",
+      "small",
+      "not_yet_small",
+      "smallest",
+      "largest",
+      "minus_zero",
+      "of_int",
+      "same_type",
+      "plus_sign",
+      "double_plus_sign",
+      "no_whole_part",
+      "no_fraction"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "zero": 0
+      },
+      "outputs": {
+        "large": "1e+21",
+        "not_yet_large": "123456789012345680000",
+        "small": "1e-7",
+        "not_yet_small": "0.000001",
+        "smallest": "5e-324",
+        "largest": "1.7976931348623157e+308",
+        "minus_zero": "0",
+        "of_int": "-9007199254740991",
+        "same_type": "x3",
+        "plus_sign": 5,
+        "double_plus_sign": 1.5,
+        "no_whole_part": 0.5,
+        "no_fraction": 2
+      }
+    }
+  ]
+}

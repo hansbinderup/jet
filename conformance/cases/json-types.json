@@ -1,0 +1,450 @@
+{
+  "name": "Every json accessor on every kind of value",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json",
+      "read": "string"
+    },
+    "steps": {
+      "bool": "if read == 'bool' then j.as_bool() else false",
+      "int": "if read == 'int' then j.as_int() else 0",
+      "double": "if read == 'double' then j.as_double() else 0.0",
+      "string": "if read == 'string' then j.as_string() else ''",
+      "list": "if read == 'list' then j.as_list().size() else 0",
+      "size": "if read == 'size' then j.size() else 0",
+      "keys": "if read == 'keys' then j.keys().size() else 0"
+    },
+    "outputs": [
+      "bool",
+      "int",
+      "double",
+      "string",
+      "list",
+      "size",
+      "keys"
+    ]
+  },
+  "cases": [
+    {
+      "name": "bool of null",
+      "inputs": {
+        "j": null,
+        "read": "bool"
+      },
+      "error": true
+    },
+    {
+      "name": "bool of a bool",
+      "inputs": {
+        "j": true,
+        "read": "bool"
+      },
+      "outputs": {
+        "bool": true,
+        "int": 0,
+        "double": 0,
+        "string": "",
+        "list": 0,
+        "size": 0,
+        "keys": 0
+      }
+    },
+    {
+      "name": "bool of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "bool"
+      },
+      "error": true
+    },
+    {
+      "name": "bool of a string",
+      "inputs": {
+        "j": "é",
+        "read": "bool"
+      },
+      "error": true
+    },
+    {
+      "name": "bool of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "bool"
+      },
+      "error": true
+    },
+    {
+      "name": "bool of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "bool"
+      },
+      "error": true
+    },
+    {
+      "name": "int of null",
+      "inputs": {
+        "j": null,
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "int of a bool",
+      "inputs": {
+        "j": true,
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "int of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "int of a string",
+      "inputs": {
+        "j": "é",
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "int of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "int of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "int"
+      },
+      "error": true
+    },
+    {
+      "name": "double of null",
+      "inputs": {
+        "j": null,
+        "read": "double"
+      },
+      "error": true
+    },
+    {
+      "name": "double of a bool",
+      "inputs": {
+        "j": true,
+        "read": "double"
+      },
+      "error": true
+    },
+    {
+      "name": "double of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "double"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 1.5,
+        "string": "",
+        "list": 0,
+        "size": 0,
+        "keys": 0
+      }
+    },
+    {
+      "name": "double of a string",
+      "inputs": {
+        "j": "é",
+        "read": "double"
+      },
+      "error": true
+    },
+    {
+      "name": "double of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "double"
+      },
+      "error": true
+    },
+    {
+      "name": "double of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "double"
+      },
+      "error": true
+    },
+    {
+      "name": "string of null",
+      "inputs": {
+        "j": null,
+        "read": "string"
+      },
+      "error": true
+    },
+    {
+      "name": "string of a bool",
+      "inputs": {
+        "j": true,
+        "read": "string"
+      },
+      "error": true
+    },
+    {
+      "name": "string of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "string"
+      },
+      "error": true
+    },
+    {
+      "name": "string of a string",
+      "inputs": {
+        "j": "é",
+        "read": "string"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 0,
+        "string": "é",
+        "list": 0,
+        "size": 0,
+        "keys": 0
+      }
+    },
+    {
+      "name": "string of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "string"
+      },
+      "error": true
+    },
+    {
+      "name": "string of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "string"
+      },
+      "error": true
+    },
+    {
+      "name": "list of null",
+      "inputs": {
+        "j": null,
+        "read": "list"
+      },
+      "error": true
+    },
+    {
+      "name": "list of a bool",
+      "inputs": {
+        "j": true,
+        "read": "list"
+      },
+      "error": true
+    },
+    {
+      "name": "list of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "list"
+      },
+      "error": true
+    },
+    {
+      "name": "list of a string",
+      "inputs": {
+        "j": "é",
+        "read": "list"
+      },
+      "error": true
+    },
+    {
+      "name": "list of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "list"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 0,
+        "string": "",
+        "list": 1,
+        "size": 0,
+        "keys": 0
+      }
+    },
+    {
+      "name": "list of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "list"
+      },
+      "error": true
+    },
+    {
+      "name": "size of null",
+      "inputs": {
+        "j": null,
+        "read": "size"
+      },
+      "error": true
+    },
+    {
+      "name": "size of a bool",
+      "inputs": {
+        "j": true,
+        "read": "size"
+      },
+      "error": true
+    },
+    {
+      "name": "size of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "size"
+      },
+      "error": true
+    },
+    {
+      "name": "size of a string",
+      "inputs": {
+        "j": "é",
+        "read": "size"
+      },
+      "error": true
+    },
+    {
+      "name": "size of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "size"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 0,
+        "string": "",
+        "list": 0,
+        "size": 1,
+        "keys": 0
+      }
+    },
+    {
+      "name": "size of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "size"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 0,
+        "string": "",
+        "list": 0,
+        "size": 1,
+        "keys": 0
+      }
+    },
+    {
+      "name": "keys of null",
+      "inputs": {
+        "j": null,
+        "read": "keys"
+      },
+      "error": true
+    },
+    {
+      "name": "keys of a bool",
+      "inputs": {
+        "j": true,
+        "read": "keys"
+      },
+      "error": true
+    },
+    {
+      "name": "keys of a number",
+      "inputs": {
+        "j": 1.5,
+        "read": "keys"
+      },
+      "error": true
+    },
+    {
+      "name": "keys of a string",
+      "inputs": {
+        "j": "é",
+        "read": "keys"
+      },
+      "error": true
+    },
+    {
+      "name": "keys of a list",
+      "inputs": {
+        "j": [
+          1
+        ],
+        "read": "keys"
+      },
+      "error": true
+    },
+    {
+      "name": "keys of an object",
+      "inputs": {
+        "j": {
+          "a": 1
+        },
+        "read": "keys"
+      },
+      "outputs": {
+        "bool": false,
+        "int": 0,
+        "double": 0,
+        "string": "",
+        "list": 0,
+        "size": 0,
+        "keys": 1
+      }
+    }
+  ]
+}

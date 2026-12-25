@@ -1,0 +1,38 @@
+{
+  "name": "Malformed records",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Bad": {
+        "1st": "int"
+      },
+      "Item": {
+        "qty": 1
+      },
+      "NotARecord": "int"
+    },
+    "steps": {
+      "r": "1"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "types.Bad.1st",
+      "message": "invalid field name '1st'"
+    },
+    {
+      "code": "invalid_program",
+      "path": "types.Item.qty",
+      "message": "expected a type string"
+    },
+    {
+      "code": "invalid_program",
+      "path": "types.NotARecord",
+      "message": "expected an object"
+    }
+  ]
+}

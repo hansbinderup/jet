@@ -1,0 +1,30 @@
+{
+  "name": "Escapes in string literals",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "quotes": "'\\'' + \"\\\"\"",
+      "control": "'\\n\\r\\t\\\\'",
+      "one_to_four_bytes": "'\\u{41}\\u{e9}\\u{20AC}\\u{1F600}'",
+      "nul": "'\\u{0}'.length()"
+    },
+    "outputs": [
+      "quotes",
+      "control",
+      "one_to_four_bytes",
+      "nul"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {},
+      "outputs": {
+        "quotes": "'\"",
+        "control": "\n\r\t\\",
+        "one_to_four_bytes": "Aé€😀",
+        "nul": 1
+      }
+    }
+  ]
+}

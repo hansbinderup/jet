@@ -106,7 +106,19 @@ const dir = join(root, "conformance/cases");
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filter || f.includes(filter))).sort()) {
   const suite = JSON.parse(readFileSync(join(dir, file), "utf8"));
   const functions = Object.fromEntries((suite.functions ?? []).map((f) => [f, TEST_FUNCTIONS[f]]));
+  for (const [name, { sig, returns }] of Object.entries(suite.fixed_functions ?? {})) functions[name] = { sig, fn: () => structuredClone(returns) };
   const source = suite.source ?? suite.program;  // "source": raw text, for invalid JSON
+
+  for (const { name, sig, error } of suite.bad_functions ?? []) {
+    try {
+      new Program(source, { functions: { [name]: { sig, fn: () => null } } });
+      failures.push(`${file}: function '${name}', '${sig}': expected a load error`);
+    } catch (e) {
+      const want = `function '${name}': ${error}`;
+      if (e instanceof JetError && e.code === "invalid_function" && e.message.includes(want)) passed++;
+      else failures.push(`${file}: function '${name}', '${sig}': expected invalid_function, ${want}, got ${e.code ?? e.name}, ${e.message}`);
+    }
+  }
 
   // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
   const problems = validate(typeof source === "string" ? source : JSON.stringify(source), { functions });

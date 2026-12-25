@@ -141,7 +141,20 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
         continue
     suite = json.loads(path.read_text(encoding="utf-8"))
     functions = {f: TEST_FUNCTIONS[f] for f in suite.get("functions", [])}
+    for name, f in suite.get("fixed_functions", {}).items():
+        functions[name] = {"sig": f["sig"], "fn": lambda a, returns=f["returns"]: copy.deepcopy(returns)}
     source = suite["source"] if "source" in suite else suite["program"]  # "source": raw text, for invalid JSON
+
+    for f in suite.get("bad_functions", []):
+        want = f"function '{f['name']}': {f['error']}"
+        try:
+            jet.Program(source, {f["name"]: {"sig": f["sig"], "fn": lambda a: None}})
+            failures.append(f"{file}: {want}: loaded")
+        except jet.JetError as e:
+            if e.code == "invalid_function" and want in str(e):
+                passed += 1
+            else:
+                failures.append(f"{file}: expected invalid_function, {want}, got {e.code}, {e}")
 
     # validate() must agree with loading: no problems for a good program, the listed ones otherwise.
     problems = jet.validate(source if isinstance(source, str) else json.dumps(source), functions)

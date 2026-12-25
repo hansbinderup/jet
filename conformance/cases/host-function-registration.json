@@ -1,0 +1,53 @@
+{
+  "name": "A host function registered wrongly is a load error",
+  "bad_functions": [
+    {
+      "name": "not a name",
+      "sig": "int -> int",
+      "error": "invalid name"
+    },
+    {
+      "name": "size",
+      "sig": "int -> int",
+      "error": "'size' is a built-in method and cannot be replaced"
+    },
+    {
+      "name": "f",
+      "sig": "int",
+      "error": "expected a signature like \"string, string -> bool\""
+    },
+    {
+      "name": "f",
+      "sig": "-> int",
+      "error": "needs at least one parameter (the value it is called on)"
+    },
+    {
+      "name": "f",
+      "sig": "int -> Order",
+      "error": "unknown type 'Order'"
+    },
+    {
+      "name": "f",
+      "sig": "list<int -> int",
+      "error": "invalid type"
+    }
+  ],
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "cases": [
+    {
+      "name": "without them",
+      "inputs": {},
+      "outputs": {
+        "a": 1
+      }
+    }
+  ]
+}

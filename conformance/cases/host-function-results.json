@@ -1,0 +1,177 @@
+{
+  "name": "A host function's result is checked at any depth",
+  "fixed_functions": {
+    "good_items": {
+      "sig": "int -> list<Item>",
+      "returns": [
+        {
+          "qty": 1,
+          "extra": 0
+        },
+        {
+          "qty": 2.0
+        }
+      ]
+    },
+    "no_bool": {
+      "sig": "int -> bool",
+      "returns": 1
+    },
+    "no_double": {
+      "sig": "int -> double",
+      "returns": "1"
+    },
+    "no_string": {
+      "sig": "int -> string",
+      "returns": null
+    },
+    "no_list": {
+      "sig": "int -> list<int>",
+      "returns": {}
+    },
+    "bad_list_item": {
+      "sig": "int -> list<double>",
+      "returns": [
+        1,
+        "2"
+      ]
+    },
+    "no_record": {
+      "sig": "int -> Item",
+      "returns": []
+    },
+    "missing_field": {
+      "sig": "int -> Item",
+      "returns": {}
+    },
+    "bad_field": {
+      "sig": "int -> list<Item>",
+      "returns": [
+        {
+          "qty": 1
+        },
+        {
+          "qty": "2"
+        }
+      ]
+    }
+  },
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "qty": "int"
+      }
+    },
+    "inputs": {
+      "n": "int",
+      "mode": "int"
+    },
+    "steps": {
+      "good_items": "if mode == 0 then n.good_items().size() else 0",
+      "no_bool": "if mode == 1 then n.no_bool() else false",
+      "no_double": "if mode == 2 then n.no_double() else 0.0",
+      "no_string": "if mode == 3 then n.no_string() else ''",
+      "no_list": "if mode == 4 then n.no_list().size() else 0",
+      "bad_list_item": "if mode == 5 then n.bad_list_item().size() else 0",
+      "no_record": "if mode == 6 then n.no_record().qty else 0",
+      "missing_field": "if mode == 7 then n.missing_field().qty else 0",
+      "bad_field": "if mode == 8 then n.bad_field().size() else 0"
+    },
+    "outputs": [
+      "good_items",
+      "no_bool",
+      "no_double",
+      "no_string",
+      "no_list",
+      "bad_list_item",
+      "no_record",
+      "missing_field",
+      "bad_field"
+    ]
+  },
+  "cases": [
+    {
+      "name": "a good result",
+      "inputs": {
+        "n": 1,
+        "mode": 0
+      },
+      "outputs": {
+        "good_items": 2,
+        "no_bool": false,
+        "no_double": 0,
+        "no_string": "",
+        "no_list": 0,
+        "bad_list_item": 0,
+        "no_record": 0,
+        "missing_field": 0,
+        "bad_field": 0
+      }
+    },
+    {
+      "name": "no_bool",
+      "inputs": {
+        "n": 1,
+        "mode": 1
+      },
+      "error": true
+    },
+    {
+      "name": "no_double",
+      "inputs": {
+        "n": 1,
+        "mode": 2
+      },
+      "error": true
+    },
+    {
+      "name": "no_string",
+      "inputs": {
+        "n": 1,
+        "mode": 3
+      },
+      "error": true
+    },
+    {
+      "name": "no_list",
+      "inputs": {
+        "n": 1,
+        "mode": 4
+      },
+      "error": true
+    },
+    {
+      "name": "bad_list_item",
+      "inputs": {
+        "n": 1,
+        "mode": 5
+      },
+      "error": true
+    },
+    {
+      "name": "no_record",
+      "inputs": {
+        "n": 1,
+        "mode": 6
+      },
+      "error": true
+    },
+    {
+      "name": "missing_field",
+      "inputs": {
+        "n": 1,
+        "mode": 7
+      },
+      "error": true
+    },
+    {
+      "name": "bad_field",
+      "inputs": {
+        "n": 1,
+        "mode": 8
+      },
+      "error": true
+    }
+  ]
+}

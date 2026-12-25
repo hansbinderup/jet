@@ -167,7 +167,23 @@ int main(int argc, char** argv) {
         const json suite = ordered;
         // "source": raw text, for invalid JSON; otherwise the program's text in declaration order.
         const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : ordered["program"].dump();
-        const jet::Functions functions = test_functions(suite.value("functions", json::array()));
+        jet::Functions functions = test_functions(suite.value("functions", json::array()));
+        const json fixed = suite.value("fixed_functions", json::object());
+        for (const auto& [name, f] : fixed.items())
+            functions.add(name, f["sig"].get<std::string>(), [returns = f["returns"]](const json&) { return returns; });
+
+        for (const auto& f : suite.value("bad_functions", json::array())) {
+            const std::string name = f["name"].get<std::string>(), want = "function '" + name + "': " + f["error"].get<std::string>();
+            jet::Functions bad;
+            bad.add(name, f["sig"].get<std::string>(), [](const json&) { return json(); });
+            try {
+                jet::Program::parse(text, bad);
+                failures.push_back(file + ": " + want + ": loaded");
+            } catch (const jet::Error& e) {
+                if (e.problem.code == "invalid_function" && std::string(e.what()).find(want) != std::string::npos) ++passed;
+                else failures.push_back(file + ": expected invalid_function, " + want + ", got " + e.problem.code + ", " + e.what());
+            }
+        }
 
         // validate() must agree with loading: no problems for a good program, the listed ones otherwise.
         const std::vector<jet::Problem> problems = jet::validate_text(text, functions);

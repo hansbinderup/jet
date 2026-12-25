@@ -1,0 +1,32 @@
+{
+  "name": "Steps and outputs that aren't text, and an output listed twice",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "a": "1",
+      "b": 2
+    },
+    "outputs": [
+      "a",
+      3,
+      "a"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "steps.b",
+      "message": "expected an expression string"
+    },
+    {
+      "code": "invalid_program",
+      "path": "outputs[1]",
+      "message": "expected a name"
+    },
+    {
+      "code": "invalid_program",
+      "path": "outputs[2]",
+      "message": "'a' is listed twice"
+    }
+  ]
+}

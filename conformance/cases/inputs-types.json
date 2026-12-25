@@ -1,0 +1,471 @@
+{
+  "name": "Inputs of the wrong type, at any depth",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "qty": "int"
+      }
+    },
+    "inputs": {
+      "b": "bool",
+      "d": "double",
+      "s": "string",
+      "xs": "list<double>",
+      "r": "Item",
+      "rs": "list<Item>"
+    },
+    "steps": {
+      "out_b": "b",
+      "out_d": "d",
+      "out_s": "s",
+      "out_xs": "xs",
+      "out_r": "r",
+      "out_rs": "rs"
+    },
+    "outputs": [
+      "out_b",
+      "out_d",
+      "out_s",
+      "out_xs",
+      "out_r",
+      "out_rs"
+    ]
+  },
+  "cases": [
+    {
+      "name": "right types",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "outputs": {
+        "out_b": true,
+        "out_d": 1,
+        "out_s": "x",
+        "out_xs": [
+          1,
+          2.5
+        ],
+        "out_r": {
+          "qty": 1
+        },
+        "out_rs": [
+          {
+            "qty": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "b: 1",
+      "inputs": {
+        "b": 1,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "b: \"true\"",
+      "inputs": {
+        "b": "true",
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "b: null",
+      "inputs": {
+        "b": null,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "d: \"1\"",
+      "inputs": {
+        "b": true,
+        "d": "1",
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "d: true",
+      "inputs": {
+        "b": true,
+        "d": true,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "s: 1",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": 1,
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "s: null",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": null,
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "xs: 1",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": 1,
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "xs: {}",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": {},
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "xs: [\"a\"]",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          "a"
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "xs: [null]",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          null
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "r: 1",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": 1,
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "r: []",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": [],
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "r: {}",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {},
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "r: {\"qty\": null}",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": null
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "r: {\"qty\": 1.5}",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1.5
+        },
+        "rs": [
+          {
+            "qty": 2.0
+          }
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "rs: {\"qty\": 1}",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": {
+          "qty": 1
+        }
+      },
+      "error": true
+    },
+    {
+      "name": "rs: [1]",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          1
+        ]
+      },
+      "error": true
+    },
+    {
+      "name": "rs: [{\"qty\": 1}, {}]",
+      "inputs": {
+        "b": true,
+        "d": 1,
+        "s": "x",
+        "xs": [
+          1,
+          2.5
+        ],
+        "r": {
+          "qty": 1,
+          "extra": true
+        },
+        "rs": [
+          {
+            "qty": 1
+          },
+          {}
+        ]
+      },
+      "error": true
+    }
+  ]
+}

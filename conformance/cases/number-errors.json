@@ -1,0 +1,219 @@
+{
+  "name": "Numbers that have no answer are runtime errors",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double",
+      "n": "int",
+      "mode": "int"
+    },
+    "steps": {
+      "int_remainder_by_zero": "if mode == 1 then 5 % n else 0",
+      "nan_to_int": "if mode == 2 then int(zero / zero) else 0",
+      "infinity_to_int": "if mode == 3 then int(1.0 / zero) else 0",
+      "floor_nan": "if mode == 4 then floor(zero / zero) else 0",
+      "nan_to_text": "if mode == 5 then string(zero / zero) else ''",
+      "infinity_to_text": "if mode == 6 then string(1.0 / zero) else ''",
+      "clamp_doubles": "if mode == 7 then clamp(1.0, 5.0, zero) else 0.0",
+      "int_text_too_large": "if mode == 8 then int('99999999999999999999') else 0",
+      "double_text_too_large": "if mode == 9 then double('1e999') else 0.0",
+      "no_text": "if mode == 10 then double('') else 0.0",
+      "space": "if mode == 11 then double(' 1') else 0.0",
+      "hex": "if mode == 12 then double('0x10') else 0.0",
+      "text_nan": "if mode == 13 then double('NaN') else 0.0",
+      "text_infinity": "if mode == 14 then double('Infinity') else 0.0",
+      "underscore": "if mode == 15 then int('1_000') else 0",
+      "other_digits": "if mode == 16 then int('٣') else 0"
+    },
+    "outputs": [
+      "int_remainder_by_zero",
+      "nan_to_int",
+      "infinity_to_int",
+      "floor_nan",
+      "nan_to_text",
+      "infinity_to_text",
+      "clamp_doubles",
+      "int_text_too_large",
+      "double_text_too_large",
+      "no_text",
+      "space",
+      "hex",
+      "text_nan",
+      "text_infinity",
+      "underscore",
+      "other_digits"
+    ]
+  },
+  "cases": [
+    {
+      "name": "no error",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 0
+      },
+      "outputs": {
+        "int_remainder_by_zero": 0,
+        "nan_to_int": 0,
+        "infinity_to_int": 0,
+        "floor_nan": 0,
+        "nan_to_text": "",
+        "infinity_to_text": "",
+        "clamp_doubles": 0,
+        "int_text_too_large": 0,
+        "double_text_too_large": 0,
+        "no_text": 0,
+        "space": 0,
+        "hex": 0,
+        "text_nan": 0,
+        "text_infinity": 0,
+        "underscore": 0,
+        "other_digits": 0
+      }
+    },
+    {
+      "name": "int_remainder_by_zero",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 1
+      },
+      "error": true
+    },
+    {
+      "name": "nan_to_int",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 2
+      },
+      "error": true
+    },
+    {
+      "name": "infinity_to_int",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 3
+      },
+      "error": true
+    },
+    {
+      "name": "floor_nan",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 4
+      },
+      "error": true
+    },
+    {
+      "name": "nan_to_text",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 5
+      },
+      "error": true
+    },
+    {
+      "name": "infinity_to_text",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 6
+      },
+      "error": true
+    },
+    {
+      "name": "clamp_doubles",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 7
+      },
+      "error": true
+    },
+    {
+      "name": "int_text_too_large",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 8
+      },
+      "error": true
+    },
+    {
+      "name": "double_text_too_large",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 9
+      },
+      "error": true
+    },
+    {
+      "name": "no_text",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 10
+      },
+      "error": true
+    },
+    {
+      "name": "space",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 11
+      },
+      "error": true
+    },
+    {
+      "name": "hex",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 12
+      },
+      "error": true
+    },
+    {
+      "name": "text_nan",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 13
+      },
+      "error": true
+    },
+    {
+      "name": "text_infinity",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 14
+      },
+      "error": true
+    },
+    {
+      "name": "underscore",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 15
+      },
+      "error": true
+    },
+    {
+      "name": "other_digits",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 16
+      },
+      "error": true
+    }
+  ]
+}

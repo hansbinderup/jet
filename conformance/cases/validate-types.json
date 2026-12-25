@@ -1,0 +1,52 @@
+{
+  "name": "Malformed input types",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "empty": "",
+      "no_item_type": "list<>",
+      "not_a_type": "3",
+      "not_a_string": 3,
+      "two_types": "int int",
+      "unclosed": "list<int"
+    },
+    "steps": {
+      "r": "1"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "inputs.empty",
+      "message": "invalid type ''"
+    },
+    {
+      "code": "invalid_program",
+      "path": "inputs.no_item_type",
+      "message": "invalid type 'list<>'"
+    },
+    {
+      "code": "invalid_program",
+      "path": "inputs.not_a_string",
+      "message": "expected a type string, e.g. \"int\" or \"bool = false\""
+    },
+    {
+      "code": "invalid_program",
+      "path": "inputs.not_a_type",
+      "message": "invalid type '3'"
+    },
+    {
+      "code": "invalid_program",
+      "path": "inputs.two_types",
+      "message": "invalid type 'int int'"
+    },
+    {
+      "code": "invalid_program",
+      "path": "inputs.unclosed",
+      "message": "invalid type 'list<int'"
+    }
+  ]
+}
