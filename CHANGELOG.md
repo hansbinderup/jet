@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.8.0](https://github.com/hansbinderup/jet/compare/v0.7.0...v0.8.0) (2026-12-26)
+
+
+### Features
+
+* **cli:** one-line install scripts for jet-cli ([1c8b25c](https://github.com/hansbinderup/jet/commit/1c8b25c45438ad77a014da296b50964ba95ecab1))
+* **cli:** ready-made jet-cli for Linux, macOS and Windows ([a5e231d](https://github.com/hansbinderup/jet/commit/a5e231d85000bc0a93259932bf400fc06221bbe5))
+* **cli:** run and test rules with jet-cli ([cd8e667](https://github.com/hansbinderup/jet/commit/cd8e6676837f3b31126e3aa5ff8b06c5ed37a2af))
+* **cli:** signed proof of origin and checksums for the downloads ([21afb5a](https://github.com/hansbinderup/jet/commit/21afb5a5b905ca0dec87f11ced1da7a8d5de3126))
+* input and output names and inputs as JSON text in every language ([6f4e27e](https://github.com/hansbinderup/jet/commit/6f4e27e0187a42cd324c37e3c78f9cadaad0bd07))
+* **kotlin:** a Kotlin runtime for Android and the JVM ([05f9d0a](https://github.com/hansbinderup/jet/commit/05f9d0a7fcc497d400420c9ef891479f8092bf94))
+* **kotlin:** package the runtime for Maven Central ([b665c0f](https://github.com/hansbinderup/jet/commit/b665c0f48fb6f129ab6af6f443b9e1772142e36e))
+* **swift:** a Swift runtime for iOS, macOS and Linux ([2e50416](https://github.com/hansbinderup/jet/commit/2e50416088f7619cfd66f60c5bb3487336b36edd))
+
+
+### Bug fixes
+
+* a space character other than plain whitespace is an error everywhere ([1e46afd](https://github.com/hansbinderup/jet/commit/1e46afd16cacd30975430567cef606d4bb0baffc))
+* error columns count characters in every runtime ([9b92b69](https://github.com/hansbinderup/jet/commit/9b92b69a773113438820ba3480a93c600cc22ebc))
+* pow of doubles gives nan for the same arguments in C++ and micro-jet ([6250794](https://github.com/hansbinderup/jet/commit/62507944725103b2a3f41763f2ef7dd4e4694825))
+* throw the same first problem in every language ([d698b32](https://github.com/hansbinderup/jet/commit/d698b323afc2b561429bc8dab07a1310c51813c1))
+* word every error the same in C++ and Swift as in the other languages ([2933022](https://github.com/hansbinderup/jet/commit/2933022571835c37037fe3e55cef17b872a76426))
+
+
+### Documentation
+
+* **bench:** add Kotlin and Swift to the README benchmarks ([ad2ab82](https://github.com/hansbinderup/jet/commit/ad2ab822d43b07f981d97189ebf6472409c32940))
+* jet-cli and its install on the front page of the site ([f7207ef](https://github.com/hansbinderup/jet/commit/f7207efbf17cb6e4012c042750da25a036029b34))
+* **kotlin:** a guide and the examples in Use in your app ([5f85655](https://github.com/hansbinderup/jet/commit/5f856552010a53b153eabc7093dba256decd599f))
+* **micro:** bytecode loads 4 to 10 times faster than JSON ([c061380](https://github.com/hansbinderup/jet/commit/c061380abaa6ffd1a8e000a7c5c6bc36657c850c))
+* shorten the README and tidy its badges ([6ab4e03](https://github.com/hansbinderup/jet/commit/6ab4e033efb2aaf399f5248a1009ba3bf205783b))
+* show downloads, coverage and fuzzing in the README ([6a4d961](https://github.com/hansbinderup/jet/commit/6a4d961c8f3e3c4bd2d914794510a38959554939))
+* **swift:** a guide and the examples in Use in your app ([df091ce](https://github.com/hansbinderup/jet/commit/df091ce202bc40b370fed591b2bb120b6d48f614))
+
 ## [0.7.0](https://github.com/hansbinderup/jet/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 

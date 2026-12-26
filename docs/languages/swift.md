@@ -12,7 +12,7 @@ In Xcode, choose **File > Add Package Dependencies** and enter
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/hansbinderup/jet", from: "0.7.0"), // x-release-please-version
+    .package(url: "https://github.com/hansbinderup/jet", from: "0.8.0"), // x-release-please-version
 ],
 targets: [
     .target(name: "MyApp", dependencies: [.product(name: "Jet", package: "jet")]),
