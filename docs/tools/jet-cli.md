@@ -309,6 +309,6 @@ for your server to send. Pin `jet-cli` to the release your devices run:
 ```yaml
 - run: curl -fsSL "https://github.com/hansbinderup/jet/releases/download/v$JET_VERSION/jet-cli-linux-x64.tar.gz" | sudo tar xz -C /usr/local/bin jet-cli
   env:
-    JET_VERSION: 0.7.0  # x-release-please-version
+    JET_VERSION: 0.8.0  # x-release-please-version
 - run: jet-cli validate && jet-cli test && jet-cli build
 ```

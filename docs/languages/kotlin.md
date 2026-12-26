@@ -10,7 +10,7 @@ same rules with the same package. Kotlin 2.0+.
 ```kotlin
 // build.gradle.kts
 dependencies {
-    implementation("io.github.hansbinderup:jet-lang-runtime:0.7.0") // x-release-please-version
+    implementation("io.github.hansbinderup:jet-lang-runtime:0.8.0") // x-release-please-version
 }
 ```
 
