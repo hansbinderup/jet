@@ -167,9 +167,20 @@ def _list_of(t):
     return f"list<{t}>"
 
 
+# Spaces other than " ", \t, \n and \r: easy to paste in and hard to see, so an error of their own.
+_ODD_SPACE = re.compile("[\u000b\u000c\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]")
+
+
+def _odd_space(c, pos=None):
+    name = "no-break space" if c == "\u00a0" else "space character"
+    return _load_error(_Msg.unexpected_space(name, f"{ord(c):04X}"), pos)
+
+
 def _parse_type(src, records):
     """Parse and normalise a declared type string; `records` is the set of record names."""
-    toks = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\S", src)
+    if odd := _ODD_SPACE.search(src):
+        raise _odd_space(odd[0])
+    toks = re.findall(r"[A-Za-z_][A-Za-z0-9_]*|[^ \t\n\r]", src)
     i = 0
 
     def bad():
@@ -268,7 +279,7 @@ def _tokenize(src):
 
     while i < n:
         c = src[i]
-        if c.isspace():
+        if c in " \t\n\r":
             i += 1
             continue
         start = i
@@ -348,7 +359,7 @@ def _tokenize(src):
             continue
         p = next((x for x in _PUNCT if src.startswith(x, i)), None)
         if p is None:
-            raise _load_error(_Msg.unexpected_character(c), start)
+            raise _odd_space(c, start) if _ODD_SPACE.match(c) else _load_error(_Msg.unexpected_character(c), start)
         toks.append(_Tok("punct", p, start))
         i += len(p)
     toks.append(_Tok("eof", "end of expression", n))

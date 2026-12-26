@@ -33,6 +33,7 @@
       "invalid_unicode_escape": "invalid \\u escape, expected \\u{{XXXX}}",
       "invalid_escape": "invalid escape '\\{character}'",
       "unexpected_character": "unexpected character '{character}'",
+      "unexpected_space": "unexpected {name} (U+{code}); use a normal space",
       "expression_too_deep": "expression is nested too deeply (more than {max_depth} levels)",
       "expected_token": "expected '{token}' but found '{found}'",
       "expected_member": "expected a name after '.' but found '{found}'",

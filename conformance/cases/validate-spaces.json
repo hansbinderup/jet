@@ -1,0 +1,111 @@
+{
+  "name": "Only plain whitespace separates words in an expression",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "after_emoji": "'😀' + 'a'",
+      "byte_order_mark": "﻿1",
+      "em_space": "1 + 2",
+      "form_feed": "1\f+ 2",
+      "ideographic": "1 +　2",
+      "line_separator": "1 + 2",
+      "narrow_no_break": "1 000",
+      "next_line": "1",
+      "no_break": "1 + 2",
+      "ogham": "1 ",
+      "zero_width": "1 +​ 2"
+    },
+    "outputs": [
+      "after_emoji",
+      "byte_order_mark",
+      "em_space",
+      "form_feed",
+      "ideographic",
+      "line_separator",
+      "narrow_no_break",
+      "next_line",
+      "no_break",
+      "ogham",
+      "zero_width"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "path": "steps.after_emoji",
+      "line": 1,
+      "column": 6,
+      "message": "unexpected no-break space (U+00A0); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.byte_order_mark",
+      "line": 1,
+      "column": 1,
+      "message": "unexpected space character (U+FEFF); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.em_space",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+2003); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.form_feed",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+000C); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.ideographic",
+      "line": 1,
+      "column": 4,
+      "message": "unexpected space character (U+3000); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.line_separator",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+2028); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.narrow_no_break",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+202F); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.next_line",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+0085); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.no_break",
+      "line": 1,
+      "column": 4,
+      "message": "unexpected no-break space (U+00A0); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.ogham",
+      "line": 1,
+      "column": 2,
+      "message": "unexpected space character (U+1680); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.zero_width",
+      "line": 1,
+      "column": 4,
+      "message": "unexpected space character (U+200B); use a normal space"
+    }
+  ]
+}

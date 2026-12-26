@@ -654,11 +654,20 @@ internal static class Lang
         return $"list<{t}>";
     }
 
-    static readonly Regex TypeToken = new(@"[A-Za-z_][A-Za-z0-9_]*|\S", RegexOptions.CultureInvariant);
+    static readonly Regex TypeToken = new(@"[A-Za-z_][A-Za-z0-9_]*|[^ \t\n\r]", RegexOptions.CultureInvariant);
+
+    /// <summary>Spaces other than ' ', \t, \n and \r: easy to paste in and hard to see, so an error of their own.</summary>
+    static bool IsOddSpace(char c) => c is '\u000b' or '\u000c' or '\u0085' or '\u00a0' or '\u1680' or (>= '\u2000' and <= '\u200b')
+        or '\u2028' or '\u2029' or '\u202f' or '\u205f' or '\u2060' or '\u3000' or '\ufeff';
+
+    static JetException OddSpace(char c, int? pos = null) =>
+        new(Msg.unexpected_space(c == '\u00a0' ? "no-break space" : "space character", ((int)c).ToString("X4", CultureInfo.InvariantCulture)), pos);
 
     /// <summary>Parse and normalise a declared type string; records is the set of record names.</summary>
     internal static string ParseType(string src, ICollection<string> records)
     {
+        foreach (char c in src)
+            if (IsOddSpace(c)) throw OddSpace(c);
         var toks = TypeToken.Matches(src).Select(m => m.Value).ToList();
         int i = 0;
         JetException Bad() => new(Msg.invalid_type(src.Trim()));
@@ -773,7 +782,7 @@ internal static class Lang
         while (i < n)
         {
             char c = src[i];
-            if (char.IsWhiteSpace(c)) { i++; continue; }
+            if (c is ' ' or '\t' or '\n' or '\r') { i++; continue; }
             int start = i;
             if (Digit(c))
             {
@@ -850,6 +859,7 @@ internal static class Lang
                 toks.Add(new Tok("string", src.Substring(start, i - start), start, s.ToString()));
                 continue;
             }
+            if (IsOddSpace(c)) throw OddSpace(c, start);
             string? p = null;
             foreach (var x in Punct)
                 if (i + x.Length <= n && string.CompareOrdinal(src, i, x, 0, x.Length) == 0) { p = x; break; }

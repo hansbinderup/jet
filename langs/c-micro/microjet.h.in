@@ -1346,6 +1346,25 @@ static int microjet__char_len(const char* s, size_t i, size_t end) {
     return (int)(k - i);
 }
 
+/* Fails if s[i] is a space character other than ' ', \t, \n and \r. Those are easy to paste in and
+ * hard to see, so they are an error of their own. */
+static int microjet__odd_space(microjet__ld* ld, const char* s, size_t i, size_t n, long pos) {
+    const unsigned char* u = (const unsigned char*)s + i;
+    uint32_t cp = 0;
+    if (i >= n) return 0;
+    if (u[0] == 0x0B || u[0] == 0x0C) cp = u[0];
+    else if (u[0] == 0xC2 && n - i > 1 && (u[1] == 0x85 || u[1] == 0xA0)) cp = u[1];
+    else if ((u[0] & 0xF0) == 0xE0 && n - i > 2 && (u[1] & 0xC0) == 0x80 && (u[2] & 0xC0) == 0x80) {
+        cp = (uint32_t)(u[0] & 0x0F) << 12 | (uint32_t)(u[1] & 0x3F) << 6 | (uint32_t)(u[2] & 0x3F);
+        if (!(cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200B) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F ||
+              cp == 0x2060 || cp == 0x3000 || cp == 0xFEFF))
+            cp = 0;
+    }
+    if (!cp) return 0;
+    return microjet__fail_at(ld, "syntax", pos, "unexpected %s (U+%04X); use a normal space",
+                             cp == 0xA0 ? "no-break space" : "space character", (unsigned)cp);
+}
+
 /* Kept out of the parser, its one caller: inlined there it takes more flash. */
 #if defined(__GNUC__)
 __attribute__((noinline))
@@ -1477,6 +1496,7 @@ static int microjet__lex(microjet__ld* ld, size_t start, size_t end, microjet__t
             MICROJET__PUSH(MICROJET__T_STR, from, i);
             continue;
         }
+        if (microjet__odd_space(ld, s, i, end, (long)i)) return -1;
         p = microjet__punct(s + i, end - i);
         if (!p) return microjet__fail_at(ld, "syntax", (long)from, "unexpected character '%.*s'", microjet__char_len(s, i, end), s + i);
         i += p;
@@ -2694,6 +2714,8 @@ static int microjet__parse_type(microjet__ld* ld, const char* s, size_t n, int* 
     size_t name_len;
     static const char* const prims[] = {"bool", "int", "double", "string", "json"};
     /* trimmed text for messages */
+    for (a = 0; a < n; ++a)
+        if (microjet__odd_space(ld, s, a, n, -1)) return -1;
     a = 0;
     b = n;
     while (a < b && microjet__is_space(s[a])) ++a;
