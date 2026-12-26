@@ -386,6 +386,7 @@ enum Msg {
     static func invalid_unicode_escape() -> LoadMessage { LoadMessage(code: "syntax", text: "invalid \\u escape, expected \\u{XXXX}") }
     static func invalid_escape(_ character: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "invalid escape '\\\(character)'") }
     static func unexpected_character(_ character: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected character '\(character)'") }
+    static func unexpected_space(_ name: Any, _ code: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected \(name) (U+\(code)); use a normal space") }
     static func expression_too_deep() -> LoadMessage { LoadMessage(code: "syntax", text: "expression is nested too deeply (more than 100 levels)") }
     static func expected_token(_ token: Any, _ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "expected '\(token)' but found '\(found)'") }
     static func expected_member(_ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "expected a name after '.' but found '\(found)'") }
@@ -2770,14 +2771,30 @@ enum Lang {
         return "list<\(t)>"
     }
 
+    static func isSpace(_ c: Unicode.Scalar) -> Bool { c == " " || c == "\t" || c == "\n" || c == "\r" }
+
+    /// Spaces other than those: easy to paste in and hard to see, so an error of their own.
+    static func isOddSpace(_ c: Unicode.Scalar) -> Bool {
+        switch c.value {
+        case 0x0B, 0x0C, 0x85, 0xA0, 0x1680, 0x2000...0x200B, 0x2028, 0x2029, 0x202F, 0x205F, 0x2060, 0x3000, 0xFEFF: return true
+        default: return false
+        }
+    }
+
+    static func oddSpace(_ c: Unicode.Scalar) -> LoadMessage {
+        let hex = String(c.value, radix: 16, uppercase: true)
+        return Msg.unexpected_space(c.value == 0xA0 ? "no-break space" : "space character", String(repeating: "0", count: 4 - hex.count) + hex)
+    }
+
     /// Parses and normalises a declared type; `records` is the names of the records.
     static func parseType(_ source: String, _ records: [String]) throws -> String {
+        if let c = source.unicodeScalars.first(where: isOddSpace) { throw Failure(oddSpace(c)) }
         let text = trim(source)
         let src = Array(text.unicodeScalars)
         var i = 0
         func bad() -> Failure { Failure(Msg.invalid_type(text)) }
         func token() -> String {
-            while i < src.count && src[i].properties.isWhitespace { i += 1 }
+            while i < src.count && isSpace(src[i]) { i += 1 }
             let start = i
             if i < src.count { i += 1 }
             if start < src.count && isIdentStart(src[start]) { while i < src.count && isIdentPart(src[i]) { i += 1 } }
@@ -2812,8 +2829,8 @@ enum Lang {
 
     private static func trim(_ s: String) -> String {
         let scalars = Array(s.unicodeScalars)
-        guard let start = scalars.firstIndex(where: { !$0.properties.isWhitespace }),
-              let end = scalars.lastIndex(where: { !$0.properties.isWhitespace }) else { return "" }
+        guard let start = scalars.firstIndex(where: { !isSpace($0) }),
+              let end = scalars.lastIndex(where: { !isSpace($0) }) else { return "" }
         return text(scalars[start...end])
     }
 
@@ -2903,7 +2920,7 @@ struct Lexer {
     mutating func tokens() throws -> [Token] {
         var out: [Token] = []
         while true {
-            while i < src.count && src[i].properties.isWhitespace { i += 1 }
+            while i < src.count && Lang.isSpace(src[i]) { i += 1 }
             if i >= src.count { break }
             let c = src[i]
             if Lang.isDigit(c) {
@@ -2998,7 +3015,7 @@ struct Lexer {
 
     private mutating func punct() throws -> Token {
         guard let p = Lexer.punctuation.first(where: { src[i...].starts(with: $0.scalars) }) else {
-            throw Failure(Msg.unexpected_character(src[i]), i)
+            throw Failure(Lang.isOddSpace(src[i]) ? Lang.oddSpace(src[i]) : Msg.unexpected_character(src[i]), i)
         }
         defer { i += p.scalars.count }
         return Token(kind: .punct, text: p.text, pos: i)

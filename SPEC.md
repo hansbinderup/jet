@@ -114,7 +114,10 @@ Lexical rules:
   literal must not exceed 2^53 - 1 so that it is exact on every target. `DOUBLE`: digits with a fraction and/or
   exponent, e.g. `1.5`, `2e3`, `0.25`.
 * `STRING`: single or double quoted. Escapes: `\\ \' \" \n \t \r \u{XXXX}`.
-* Whitespace is insignificant. There are no comments inside expressions.
+* Whitespace is insignificant: spaces, tabs, line feeds and carriage returns. Any
+  other space character outside a string, such as a no-break space (U+00A0), is a
+  `syntax` problem that names it, also in a type. There are no comments inside
+  expressions.
 * Keywords: `if then else true false in`.
 
 `if c then a else b` and `c ? a : b` are the same construct. Comparison
@@ -339,7 +342,7 @@ program loads. Each problem has the same JSON shape in every runtime:
 | `invalid_json` | the text is not JSON |
 | `invalid_program` | wrong shape: unknown key, wrong version, bad name, duplicate, missing section |
 | `unknown_type` | a type that is neither built in nor in `types` |
-| `syntax` | the expression doesn't parse |
+| `syntax` | the expression doesn't parse, or it or a type has a space character that isn't plain whitespace |
 | `unknown_name`, `unknown_field`, `unknown_method` | the name doesn't exist |
 | `type_mismatch` | no overload for these types, a non-bool condition, different branch types, ... |
 | `invalid_call` | a call without arguments, or a lambda passed to a host function |

@@ -108,9 +108,16 @@ const listOf = (t) => {
   return `list<${t}>`;
 };
 
+/** Spaces other than " ", \t, \n and \r: easy to paste in and hard to see, so an error of their own. */
+const ODD_SPACE = /[\u000b\u000c\u0085\u00a0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u2060\u3000\ufeff]/;
+const oddSpace = (c, pos) => loadError(Msg.unexpected_space(c === "\u00a0" ? "no-break space" : "space character",
+  c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")), pos);
+
 /** Parse and normalise a declared type string; `records` is the set of record names. */
 function parseType(src, records) {
-  const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|\S/g) ?? [];
+  const odd = ODD_SPACE.exec(src);
+  if (odd) throw oddSpace(odd[0]);
+  const toks = src.match(/[A-Za-z_][A-Za-z0-9_]*|[^ \t\n\r]/g) ?? [];
   let i = 0;
   const bad = () => loadError(Msg.invalid_type(src.trim()));
   const one = (depth) => {
@@ -170,7 +177,7 @@ function tokenize(src) {
   let i = 0;
   while (i < src.length) {
     const c = src[i];
-    if (/\s/.test(c)) { i++; continue; }
+    if (/[ \t\n\r]/.test(c)) { i++; continue; }
     const start = i;
     if (/[0-9]/.test(c)) {
       while (/[0-9]/.test(src[i] ?? "")) i++;
@@ -229,6 +236,7 @@ function tokenize(src) {
       toks.push({ kind: "string", text: src.slice(start, i), v: s, pos: start });
       continue;
     }
+    if (ODD_SPACE.test(c)) throw oddSpace(c, start);
     const p = PUNCT.find((x) => src.startsWith(x, i));
     if (!p) throw loadError(Msg.unexpected_character(charAt(src, start)), start);
     toks.push({ kind: "punct", text: p, pos: start });

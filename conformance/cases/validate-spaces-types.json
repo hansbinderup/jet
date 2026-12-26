@@ -1,0 +1,42 @@
+{
+  "name": "Only plain whitespace is allowed in a type",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "a": " int",
+      "b": "list< int>",
+      "c": "int = 1",
+      "d": "int = 1"
+    },
+    "steps": {
+      "r": "1"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "path": "inputs.a",
+      "message": "unexpected no-break space (U+00A0); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "inputs.b",
+      "message": "unexpected space character (U+2003); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "inputs.c",
+      "message": "unexpected no-break space (U+00A0); use a normal space"
+    },
+    {
+      "code": "syntax",
+      "path": "inputs.d",
+      "line": 1,
+      "column": 6,
+      "message": "unexpected no-break space (U+00A0); use a normal space"
+    }
+  ]
+}

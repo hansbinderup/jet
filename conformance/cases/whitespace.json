@@ -1,0 +1,35 @@
+{
+  "name": "Plain whitespace separates words, and strings can hold any space",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": " list <\tint >\r\n"
+    },
+    "steps": {
+      "size": "\txs\r\n  .size( )\n",
+      "text": "'  '.length()",
+      "escaped": "'\\u{A0}' == ' '"
+    },
+    "outputs": [
+      "size",
+      "text",
+      "escaped"
+    ]
+  },
+  "cases": [
+    {
+      "name": "values",
+      "inputs": {
+        "xs": [
+          1,
+          2
+        ]
+      },
+      "outputs": {
+        "size": 2,
+        "text": 2,
+        "escaped": true
+      }
+    }
+  ]
+}
