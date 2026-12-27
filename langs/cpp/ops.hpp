@@ -6,20 +6,17 @@
 // signature order, already converted to C++ types:
 //
 //   bool -> bool          int -> std::int64_t     double -> double
-//   string -> const std::string&                  list<T> -> const List&
-//   json -> const nlohmann::json&
+//   string -> const std::string&                  list<T> -> const Items&
+//   json -> const Value&, holding a Json: as_json()
 //   T (type variable) -> const Value&
 //   lazy right-hand side -> a callable returning the value
 //   fn<T, R> -> a callable taking const Value& and returning Value
 //
 // The return value is wrapped in a Value. Untagged helpers are fine.
-#include <charconv>
+#include <algorithm>
 #include <cmath>
 #include <limits>
-#include <algorithm>
-#include <locale>
 #include <optional>
-#include <sstream>
 #include <string>
 // jet:ide-only:begin
 #pragma once
@@ -44,7 +41,7 @@ inline std::int64_t checked_sub(std::int64_t a, std::int64_t b) {
 }
 
 template <class Eq>
-bool contains(const List& xs, Eq eq) {
+bool contains(const Items& xs, Eq eq) {
     for (const auto& y : xs)
         if (eq(y)) return true;
     return false;
@@ -114,13 +111,13 @@ inline bool ge_double(double a, double b) { return a >= b; }
 inline bool ge_string(const std::string& a, const std::string& b) { return a.compare(b) >= 0; }
 
 // jet:op in_bool
-inline bool in_bool(bool x, const List& xs) { return contains(xs, [&](const Value& y) { return y.as_bool() == x; }); }
+inline bool in_bool(bool x, const Items& xs) { return contains(xs, [&](const Value& y) { return y.as_bool() == x; }); }
 // jet:op in_int
-inline bool in_int(std::int64_t x, const List& xs) { return contains(xs, [&](const Value& y) { return y.as_int() == x; }); }
+inline bool in_int(std::int64_t x, const Items& xs) { return contains(xs, [&](const Value& y) { return y.as_int() == x; }); }
 // jet:op in_double
-inline bool in_double(double x, const List& xs) { return contains(xs, [&](const Value& y) { return y.as_double() == x; }); }
+inline bool in_double(double x, const Items& xs) { return contains(xs, [&](const Value& y) { return y.as_double() == x; }); }
 // jet:op in_string
-inline bool in_string(const std::string& x, const List& xs) { return contains(xs, [&](const Value& y) { return y.as_string() == x; }); }
+inline bool in_string(const std::string& x, const Items& xs) { return contains(xs, [&](const Value& y) { return y.as_string() == x; }); }
 
 // ---------------------------------------------------------------- arithmetic
 
@@ -131,8 +128,10 @@ inline double add_double(double a, double b) { return a + b; }
 // jet:op concat_string
 inline std::string concat_string(const std::string& a, const std::string& b) { return a + b; }
 // jet:op concat_list
-inline List concat_list(const List& a, const List& b) {
-    List out = a;
+inline List concat_list(const Items& a, const Items& b) {
+    List out;
+    out.reserve(a.size() + b.size());
+    out.insert(out.end(), a.begin(), a.end());
     out.insert(out.end(), b.begin(), b.end());
     return out;
 }
@@ -180,24 +179,24 @@ inline double neg_double(double a) { return -a; }
 // ---------------------------------------------------------------- lists
 
 // jet:op index
-inline Value index(const List& xs, std::int64_t i) {
+inline Value index(const Items& xs, std::int64_t i) {
     if (i < 0 || static_cast<std::uint64_t>(i) >= xs.size())
         fail(msg::index_out_of_range(i, static_cast<std::int64_t>(xs.size())));
     return xs[static_cast<std::size_t>(i)];
 }
 
 // jet:op size
-inline std::int64_t size(const List& xs) { return static_cast<std::int64_t>(xs.size()); }
+inline std::int64_t size(const Items& xs) { return static_cast<std::int64_t>(xs.size()); }
 
 // jet:op sum_int
-inline std::int64_t sum_int(const List& xs) {
+inline std::int64_t sum_int(const Items& xs) {
     std::int64_t s = 0;
     for (const auto& x : xs) s = checked_add(s, x.as_int());
     return s;
 }
 
 // jet:op sum_double
-inline double sum_double(const List& xs) {
+inline double sum_double(const Items& xs) {
     double s = 0;
     for (const auto& x : xs) s += x.as_double();
     return s;
@@ -205,7 +204,7 @@ inline double sum_double(const List& xs) {
 
 // jet:op map
 template <class F>
-List map(const List& xs, F f) {
+List map(const Items& xs, F f) {
     List out;
     out.reserve(xs.size());
     for (const auto& x : xs) out.push_back(f(x));
@@ -214,7 +213,7 @@ List map(const List& xs, F f) {
 
 // jet:op filter
 template <class F>
-List filter(const List& xs, F f) {
+List filter(const Items& xs, F f) {
     List out;
     for (const auto& x : xs)
         if (f(x).as_bool()) out.push_back(x);
@@ -223,7 +222,7 @@ List filter(const List& xs, F f) {
 
 // jet:op all
 template <class F>
-bool all(const List& xs, F f) {
+bool all(const Items& xs, F f) {
     for (const auto& x : xs)
         if (!f(x).as_bool()) return false;
     return true;
@@ -231,7 +230,7 @@ bool all(const List& xs, F f) {
 
 // jet:op any
 template <class F>
-bool any(const List& xs, F f) {
+bool any(const Items& xs, F f) {
     for (const auto& x : xs)
         if (f(x).as_bool()) return true;
     return false;
@@ -239,7 +238,7 @@ bool any(const List& xs, F f) {
 
 // ---------------------------------------------------------------- list helpers
 
-inline const List& non_empty(const List& xs, const char* what) {
+inline const Items& non_empty(const Items& xs, const char* what) {
     if (xs.empty()) fail(msg::empty_list(what));
     return xs;
 }
@@ -257,14 +256,15 @@ inline bool ascending(const Value& a, const Value& b) {
     return std::isnan(y) || x < y;
 }
 
-inline List sorted(List xs) {
-    std::stable_sort(xs.begin(), xs.end(), ascending);
-    return xs;
+inline List sorted(const Items& xs) {
+    List out(xs.begin(), xs.end());
+    std::stable_sort(out.begin(), out.end(), ascending);
+    return out;
 }
 
 /** Keeps the first of each value. Equal means ==, except that NaN equals NaN. */
 template <class Eq>
-List unique(const List& xs, Eq eq) {
+List unique(const Items& xs, Eq eq) {
     List out;
     for (const auto& x : xs)
         if (std::none_of(out.begin(), out.end(), [&](const Value& y) { return eq(x, y); })) out.push_back(x);
@@ -277,7 +277,7 @@ inline bool same_double(const Value& a, const Value& b) {
 }
 
 template <class Pick>
-double extreme(const List& xs, const char* what, Pick pick) {
+double extreme(const Items& xs, const char* what, Pick pick) {
     double m = non_empty(xs, what)[0].as_double();
     for (const auto& x : xs) {
         double v = x.as_double();
@@ -287,13 +287,13 @@ double extreme(const List& xs, const char* what, Pick pick) {
 }
 
 template <class Pick>
-std::int64_t extreme_int(const List& xs, const char* what, Pick pick) {
+std::int64_t extreme_int(const Items& xs, const char* what, Pick pick) {
     std::int64_t m = non_empty(xs, what)[0].as_int();
     for (const auto& x : xs) m = pick(m, x.as_int());
     return m;
 }
 
-inline double mean(const List& xs) {
+inline double mean(const Items& xs) {
     double s = 0;
     for (const auto& x : non_empty(xs, "avg()")) s += x.as_double();
     return s / static_cast<double>(xs.size());
@@ -301,7 +301,7 @@ inline double mean(const List& xs) {
 
 // jet:op count
 template <class F>
-std::int64_t count(const List& xs, F f) {
+std::int64_t count(const Items& xs, F f) {
     std::int64_t n = 0;
     for (const auto& x : xs)
         if (f(x).as_bool()) ++n;
@@ -309,34 +309,34 @@ std::int64_t count(const List& xs, F f) {
 }
 
 // jet:op first
-inline Value first(const List& xs) { return non_empty(xs, "first()").front(); }
+inline Value first(const Items& xs) { return non_empty(xs, "first()").front(); }
 // jet:op last
-inline Value last(const List& xs) { return non_empty(xs, "last()").back(); }
+inline Value last(const Items& xs) { return non_empty(xs, "last()").back(); }
 // jet:op reverse
-inline List reverse(const List& xs) { return List(xs.rbegin(), xs.rend()); }
+inline List reverse(const Items& xs) { return List(std::make_reverse_iterator(xs.end()), std::make_reverse_iterator(xs.begin())); }
 
 // jet:op take
-inline List take(const List& xs, std::int64_t n) {
+inline List take(const Items& xs, std::int64_t n) {
     std::size_t k = std::min(count_arg(n, "take()"), xs.size());
     return List(xs.begin(), xs.begin() + static_cast<std::ptrdiff_t>(k));
 }
 
 // jet:op skip
-inline List skip(const List& xs, std::int64_t n) {
+inline List skip(const Items& xs, std::int64_t n) {
     std::size_t k = std::min(count_arg(n, "skip()"), xs.size());
     return List(xs.begin() + static_cast<std::ptrdiff_t>(k), xs.end());
 }
 
 // jet:op sort_int
-inline List sort_int(const List& xs) { return sorted(xs); }
+inline List sort_int(const Items& xs) { return sorted(xs); }
 // jet:op sort_double
-inline List sort_double(const List& xs) { return sorted(xs); }
+inline List sort_double(const Items& xs) { return sorted(xs); }
 // jet:op sort_string
-inline List sort_string(const List& xs) { return sorted(xs); }
+inline List sort_string(const Items& xs) { return sorted(xs); }
 
 // jet:op sort_by
 template <class F>
-List sort_by(const List& xs, F f) {
+List sort_by(const Items& xs, F f) {
     std::vector<std::pair<Value, std::size_t>> keyed;
     keyed.reserve(xs.size());
     for (std::size_t i = 0; i < xs.size(); ++i) keyed.emplace_back(f(xs[i]), i);
@@ -348,44 +348,44 @@ List sort_by(const List& xs, F f) {
 }
 
 // jet:op distinct_bool
-inline List distinct_bool(const List& xs) {
+inline List distinct_bool(const Items& xs) {
     return unique(xs, [](const Value& a, const Value& b) { return a.as_bool() == b.as_bool(); });
 }
 // jet:op distinct_int
-inline List distinct_int(const List& xs) {
+inline List distinct_int(const Items& xs) {
     return unique(xs, [](const Value& a, const Value& b) { return a.as_int() == b.as_int(); });
 }
 // jet:op distinct_double
-inline List distinct_double(const List& xs) { return unique(xs, same_double); }
+inline List distinct_double(const Items& xs) { return unique(xs, same_double); }
 // jet:op distinct_string
-inline List distinct_string(const List& xs) {
+inline List distinct_string(const Items& xs) {
     return unique(xs, [](const Value& a, const Value& b) { return a.as_string() == b.as_string(); });
 }
 
 // jet:op avg_int
-inline double avg_int(const List& xs) { return mean(xs); }
+inline double avg_int(const Items& xs) { return mean(xs); }
 // jet:op avg_double
-inline double avg_double(const List& xs) { return mean(xs); }
+inline double avg_double(const Items& xs) { return mean(xs); }
 
 // jet:op min_list_int
-inline std::int64_t min_list_int(const List& xs) {
+inline std::int64_t min_list_int(const Items& xs) {
     return extreme_int(xs, "min()", [](std::int64_t a, std::int64_t b) { return a < b ? a : b; });
 }
 // jet:op min_list_double
-inline double min_list_double(const List& xs) {
+inline double min_list_double(const Items& xs) {
     return extreme(xs, "min()", [](double a, double b) { return a < b ? a : b; });
 }
 // jet:op max_list_int
-inline std::int64_t max_list_int(const List& xs) {
+inline std::int64_t max_list_int(const Items& xs) {
     return extreme_int(xs, "max()", [](std::int64_t a, std::int64_t b) { return a > b ? a : b; });
 }
 // jet:op max_list_double
-inline double max_list_double(const List& xs) {
+inline double max_list_double(const Items& xs) {
     return extreme(xs, "max()", [](double a, double b) { return a > b ? a : b; });
 }
 
 // jet:op join
-inline std::string join(const List& xs, const std::string& sep) {
+inline std::string join(const Items& xs, const std::string& sep) {
     std::string out;
     for (std::size_t i = 0; i < xs.size(); ++i) {
         if (i) out += sep;
@@ -649,99 +649,95 @@ inline std::int64_t days_between(std::int64_t a, std::int64_t b) { return fdiv(b
 
 // ---------------------------------------------------------------- json
 
-inline std::string kind(const json& j) {
-    switch (j.type()) {
-    case json::value_t::null: return "null";
-    case json::value_t::boolean: return "boolean";
-    case json::value_t::string: return "string";
-    case json::value_t::array: return "array";
-    case json::value_t::object: return "object";
-    default: return "number";
-    }
-}
-
 // jet:op json_at
-inline Value json_at(const json& j, std::int64_t i) {
+inline Value json_at(const Value& v, std::int64_t i) {
+    const Json& j = v.as_json();
     if (j.is_null()) fail_missing(msg::json_index_null(i));
-    if (!j.is_array()) fail(msg::json_index_type(i, kind(j)));
+    if (!j.is_array()) fail(msg::json_index_type(i, j.type_name()));
     if (i < 0 || static_cast<std::uint64_t>(i) >= j.size())
         fail_missing(msg::index_out_of_range(i, static_cast<std::int64_t>(j.size())));
-    return Value(j[static_cast<std::size_t>(i)]);
+    return v.part(j[i]);
 }
 
 // jet:op json_key
-inline Value json_key(const json& j, const std::string& k) {
+inline Value json_key(const Value& v, const std::string& k) {
+    const Json& j = v.as_json();
     if (j.is_null()) fail_missing(msg::json_member_null(k));
-    if (!j.is_object()) fail(msg::json_member_type(k, kind(j)));
-    auto it = j.find(k);
-    if (it == j.end()) fail_missing(msg::json_no_key(k));
-    return Value(*it);
+    if (!j.is_object()) fail(msg::json_member_type(k, j.type_name()));
+    const Json* x = j.find(k);
+    if (!x) fail_missing(msg::json_no_key(k));
+    return v.part(*x);
 }
 
 // jet:op size_json
-inline std::int64_t size_json(const json& j) {
-    if (!j.is_array() && !j.is_object()) fail(msg::json_size_type(kind(j)));
+inline std::int64_t size_json(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_array() && !j.is_object()) fail(msg::json_size_type(j.type_name()));
     return static_cast<std::int64_t>(j.size());
 }
 
 // jet:op json_get
-inline Value json_get(const json& j, const std::string& k) {
-    if (!j.is_object()) fail(msg::json_get_type(k, kind(j)));
-    auto it = j.find(k);
-    return Value(it == j.end() ? json(nullptr) : *it);
+inline Value json_get(const Value& v, const std::string& k) {
+    static const Json null;
+    const Json& j = v.as_json();
+    if (!j.is_object()) fail(msg::json_get_type(k, j.type_name()));
+    const Json* x = j.find(k);
+    return x ? v.part(*x) : Value::borrow(null);
 }
 
 // jet:op json_has
-inline bool json_has(const json& j, const std::string& k) { return j.is_object() && j.contains(k); }
+inline bool json_has(const Value& v, const std::string& k) { return v.as_json().contains(k); }
 
 // jet:op json_keys
-inline List json_keys(const json& j) {
-    if (!j.is_object()) fail(msg::json_keys_type(kind(j)));
+inline List json_keys(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_object()) fail(msg::json_keys_type(j.type_name()));
     List out;
-    for (const auto& item : j.items()) out.push_back(Value(item.key()));
+    out.reserve(j.size());
+    for (const JsonMember& m : j.items()) out.push_back(Value(m.key));
+    std::sort(out.begin(), out.end(), ascending);
     return out;
 }
 
 // jet:op json_is_null
-inline bool json_is_null(const json& j) { return j.is_null(); }
+inline bool json_is_null(const Value& v) { return v.as_json().is_null(); }
 
 // jet:op json_as_bool
-inline bool json_as_bool(const json& j) {
-    if (!j.is_boolean()) fail(msg::json_conversion("as_bool", kind(j)));
+inline bool json_as_bool(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_bool()) fail(msg::json_conversion("as_bool", j.type_name()));
     return j.get<bool>();
 }
 
 // jet:op json_as_int
-inline std::int64_t json_as_int(const json& j) {
-    if (j.is_number_integer() && !(j.is_number_unsigned() && j.get<std::uint64_t>() > static_cast<std::uint64_t>(INT_MAX64)))
-        return j.get<std::int64_t>();
-    if (j.is_number_float()) {
-        const double d = j.get<double>();
-        if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
-            return static_cast<std::int64_t>(d);
-        fail(msg::json_conversion("as_int", j.dump()));
-    }
-    fail(msg::json_conversion("as_int", kind(j)));
+inline std::int64_t json_as_int(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_number()) fail(msg::json_conversion("as_int", j.type_name()));
+    if (j.is_double() && !Json::whole(j.get<double>())) fail(msg::json_conversion("as_int", j.dump()));
+    return j.get<std::int64_t>();
 }
 
 // jet:op json_as_double
-inline double json_as_double(const json& j) {
-    if (!j.is_number()) fail(msg::json_conversion("as_double", kind(j)));
+inline double json_as_double(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_number()) fail(msg::json_conversion("as_double", j.type_name()));
     return j.get<double>();
 }
 
 // jet:op json_as_string
-inline std::string json_as_string(const json& j) {
-    if (!j.is_string()) fail(msg::json_conversion("as_string", kind(j)));
-    return j.get<std::string>();
+inline std::string json_as_string(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_string()) fail(msg::json_conversion("as_string", j.type_name()));
+    return j.string();
 }
 
 // jet:op json_as_list
-inline List json_as_list(const json& j) {
-    if (!j.is_array()) fail(msg::json_conversion("as_list", kind(j)));
+inline List json_as_list(const Value& v) {
+    const Json& j = v.as_json();
+    if (!j.is_array()) fail(msg::json_conversion("as_list", j.type_name()));
     List out;
     out.reserve(j.size());
-    for (const auto& x : j) out.push_back(Value(x));
+    for (const Json& x : j) out.push_back(v.part(x));
     return out;
 }
 
@@ -749,10 +745,10 @@ inline List json_as_list(const json& j) {
 
 /** The left json value, or nothing if it is null or missing (MissingValue from a json access). */
 template <class L>
-std::optional<json> present(L left) {
+std::optional<Value> present(L left) {
     try {
-        json v = left();
-        if (!v.is_null()) return v;
+        Value v = left();
+        if (!v.as_json().is_null()) return v;
     } catch (const MissingValue&) {
     }
     return std::nullopt;
@@ -760,7 +756,7 @@ std::optional<json> present(L left) {
 
 // jet:op coalesce_json
 template <class L, class R>
-json coalesce_json(L left, R right) {
+Value coalesce_json(L left, R right) {
     auto v = present(left);
     return v ? *v : right();
 }
@@ -790,53 +786,6 @@ std::string coalesce_string(L left, R right) {
 }
 
 // ---------------------------------------------------------------- math
-
-/** Shortest round-trip digits of d, formatted like JavaScript's Number#toString. */
-inline std::string number_text(double d) {
-    if (std::isnan(d)) return "NaN";
-    if (std::isinf(d)) return d < 0 ? "-Infinity" : "Infinity";
-    if (d == 0) return "0";
-    // Shortest round-trip digits in scientific form, e.g. "1.2345e+02".
-    std::string sci;
-#if defined(__cpp_lib_to_chars) && __cpp_lib_to_chars >= 201611L
-    char buf[64];
-    auto res = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::scientific);
-    sci.assign(buf, res.ptr);
-#else
-    for (int prec = 1; prec <= 17; ++prec) {
-        std::ostringstream os;
-        os.imbue(std::locale::classic());
-        os.precision(prec - 1);
-        os << std::scientific << d;
-        double back = 0;
-        std::istringstream in(os.str());
-        in.imbue(std::locale::classic());
-        in >> back;
-        if (back == d) { sci = os.str(); break; }
-    }
-#endif
-    std::string out = d < 0 ? "-" : "";
-    std::size_t p = d < 0 ? 1 : 0;
-    const std::size_t e = sci.find('e');
-    std::string digits;
-    for (std::size_t i = p; i < e; ++i)
-        if (sci[i] != '.') digits += sci[i];
-    while (digits.size() > 1 && digits.back() == '0') digits.pop_back();
-    const int k = static_cast<int>(digits.size());
-    const int n = std::stoi(sci.substr(e + 1)) + 1;  // value = 0.digits * 10^n
-    if (k <= n && n <= 21) {
-        out += digits + std::string(static_cast<std::size_t>(n - k), '0');
-    } else if (0 < n && n <= 21) {
-        out += digits.substr(0, static_cast<std::size_t>(n)) + "." + digits.substr(static_cast<std::size_t>(n));
-    } else if (-6 < n && n <= 0) {
-        out += "0." + std::string(static_cast<std::size_t>(-n), '0') + digits;
-    } else {
-        out += digits.substr(0, 1);
-        if (k > 1) out += "." + digits.substr(1);
-        out += (n - 1 > 0 ? "e+" : "e-") + std::to_string(std::abs(n - 1));
-    }
-    return out;
-}
 
 // Ints in Jet are exact only up to 2^53 on every runtime (JS numbers are doubles), so
 // conversions from double reject anything outside that range.
@@ -956,11 +905,8 @@ inline double double_of_string(const std::string& s) {
         ok = digits();
     }
     if (!ok || i != n) fail(msg::not_a_number(s));
-    std::istringstream in(s[0] == '+' ? s.substr(1) : s);
-    in.imbue(std::locale::classic());  // never a ',' decimal point, whatever the app's locale
-    double v = 0;
-    in >> v;
-    if (!std::isfinite(v) || in.fail()) fail(msg::number_text_range(s));
+    const double v = read_double(s[0] == '+' ? s.substr(1) : s);
+    if (!std::isfinite(v)) fail(msg::number_text_range(s));
     return v;
 }
 

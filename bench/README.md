@@ -34,7 +34,7 @@ Commit the SVGs and README together. Only the parts between
 
 | Runtime | Harness | Needs |
 |---------|---------|-------|
-| C++ | [Google Benchmark](https://github.com/google/benchmark) (`bench/cpp`) | CMake; Google Benchmark and nlohmann/json from the system, or downloaded |
+| C++ | [Google Benchmark](https://github.com/google/benchmark) (`bench/cpp`) | CMake; Google Benchmark from the system, or downloaded |
 | JavaScript | [mitata](https://github.com/evanwashere/mitata) (`bench/js`) | Node 22 |
 | Python | `timeit` and `tracemalloc` (`bench/python`) | Python 3.10+ |
 | Rust | a small timer and a counting allocator (`bench/rust`) | cargo |
@@ -79,7 +79,8 @@ micro-jet has no JSON document type, so "inputs that are already parsed" means
 inputs already set on a run, which it can evaluate again and again; that is
 its `evaluate`. Its extra phase `json` is the whole round from text: start a
 run, read the inputs from JSON text, evaluate and write the outputs as JSON.
-`report.py show` lists it; the chart in the main README doesn't.
+The C++ harness measures that round too. `report.py show` lists it; the runtimes' chart
+in the main README doesn't.
 
 Before timing, every harness checks that the program gives the case's
 `outputs`, so a benchmark never measures a broken run.

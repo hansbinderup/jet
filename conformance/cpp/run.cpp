@@ -1,6 +1,6 @@
 // Runs the conformance suite against the generated C++ runtime.
 // Build: see conformance/cpp/CMakeLists.txt, or
-//   c++ -std=c++17 -I dist/cpp/include -I <nlohmann include dir> conformance/cpp/run.cpp -o run-cpp
+//   c++ -std=c++17 -I dist/cpp/include conformance/cpp/run.cpp -o run-cpp
 // Usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target full|numeric|minimal]
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
@@ -13,29 +13,13 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
-
-// Deep equality where numbers compare by value (3 == 3.0).
-static bool same(const json& a, const json& b) {
-    if (a.is_number() && b.is_number()) return a.get<double>() == b.get<double>();
-    if (a.is_array() && b.is_array()) {
-        if (a.size() != b.size()) return false;
-        for (std::size_t i = 0; i < a.size(); ++i)
-            if (!same(a[i], b[i])) return false;
-        return true;
-    }
-    if (a.is_object() && b.is_object()) {
-        if (a.size() != b.size()) return false;
-        for (const auto& [k, v] : a.items())
-            if (!b.contains(k) || !same(v, b[k])) return false;
-        return true;
-    }
-    return a == b;
-}
+using json = jet::Json;
 
 // Test host functions; see conformance/README.md.
 static jet::Functions test_functions(const json& names) {
@@ -118,10 +102,10 @@ static std::string check_error(const jet::Error& e, const std::vector<jet::Probl
 }
 
 /** The names a program gives must be the ones it declares, in order. */
-static std::string check_names(const jet::Program& program, const nlohmann::ordered_json& rules) {
+static std::string check_names(const jet::Program& program, const json& rules) {
     std::vector<std::string> inputs;
     if (rules.contains("inputs"))
-        for (const auto& item : rules["inputs"].items()) inputs.push_back(item.key());
+        for (const auto& item : rules["inputs"].items()) inputs.push_back(item.key);
     if (program.input_names() != inputs) return "expected the input names " + json(inputs).dump() + ", got " + json(program.input_names()).dump();
     const json outputs = rules["outputs"];
     return json(program.output_names()) == outputs ? "" : "expected the output names " + outputs.dump() + ", got " + json(program.output_names()).dump();
@@ -162,17 +146,18 @@ int main(int argc, char** argv) {
     std::vector<std::string> failures;
     for (const auto& path : files) {
         const std::string file = path.filename().string();
-        std::ifstream in(path);
-        const auto ordered = nlohmann::ordered_json::parse(in);
-        const json suite = ordered;
+        std::ifstream in(path, std::ios::binary);
+        const json suite = json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
         // "source": raw text, for invalid JSON; otherwise the program's text in declaration order.
-        const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : ordered["program"].dump();
-        jet::Functions functions = test_functions(suite.value("functions", json::array()));
-        const json fixed = suite.value("fixed_functions", json::object());
+        const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
+        const auto list = [&](const char* key) { return suite.contains(key) ? suite[key] : json::array(); };
+        jet::Functions functions = test_functions(list("functions"));
+        const json fixed = suite.contains("fixed_functions") ? suite["fixed_functions"] : json::object();
         for (const auto& [name, f] : fixed.items())
             functions.add(name, f["sig"].get<std::string>(), [returns = f["returns"]](const json&) { return returns; });
 
-        for (const auto& f : suite.value("bad_functions", json::array())) {
+        const json bad_functions = list("bad_functions");
+        for (const auto& f : bad_functions) {
             const std::string name = f["name"].get<std::string>(), want = "function '" + name + "': " + f["error"].get<std::string>();
             jet::Functions bad;
             bad.add(name, f["sig"].get<std::string>(), [](const json&) { return json(); });
@@ -209,7 +194,7 @@ int main(int argc, char** argv) {
             failures.push_back(file + ": expected a load error, " + problems[0].message);
             continue;
         }
-        why = check_names(*program, ordered["program"]);
+        why = check_names(*program, suite["program"]);
         if (!why.empty()) failures.push_back(file + ": " + why);
         if (suite["program"]["jet"] != jet::VERSION) failures.push_back(file + ": VERSION is " + jet::VERSION);
         if (!write_dir.empty()) {
@@ -232,7 +217,7 @@ int main(int argc, char** argv) {
         for (const auto& [case_, as_text] : runs) {
             const json& c = *case_;
             const std::string where = file + " [" + c["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + ")";
-            const bool expect_error = c.value("error", false);
+            const bool expect_error = c.contains("error") && c["error"] == true;
             json out;
             try {
                 if (!as_text) out = program->evaluate(c["inputs"]);
@@ -246,7 +231,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             if (expect_error) failures.push_back(where + ": expected an error, got " + out.dump());
-            else if (!same(out, c["outputs"])) failures.push_back(where + ": expected " + c["outputs"].dump() + ", got " + out.dump());
+            else if (out != c["outputs"]) failures.push_back(where + ": expected " + c["outputs"].dump() + ", got " + out.dump());
             else ++passed;
         }
     }

@@ -1,5 +1,5 @@
 {
-  "$comment": "C++17 language pack (nlohmann/json). Operators live in ops.hpp as ordinary tagged functions; value.hpp and jet.hpp.in hold the rest.",
+  "$comment": "C++17 language pack. Operators live in ops.hpp as ordinary tagged functions; json.hpp, value.hpp and jet.hpp.in hold the rest.",
   "template": "jet.hpp.in",
   "ops": "ops.hpp",
   "output": "cpp/include/jet/jet.hpp",
@@ -39,8 +39,8 @@
     "op_ref": "Op::{id}",
     "resolve": "        {{{key}, {{{op}, {rule}, {fnret}}}}},",
     "eval_case": "        case {op}: {{ {bind} return Value({result}); }}",
-    "arg_bind": "const Value a{i} = eval(n.args[{i}], c);",
-    "arg_ref": "a{i}",
+    "arg_bind": "const Arg a{i}(n.args[{i}], c);",
+    "arg_ref": "(*a{i})",
     "arg_lazy": "eval(n.args[{i}], c)",
     "arg_lambda": "Fn{{n.args[{i}], c}}",
     "call": "ops::{id}({args})",
@@ -54,6 +54,6 @@
     "string": "{v}.as_string()",
     "list": "{v}.as_list()",
     "any": "{v}",
-    "json": "{v}.as_json()"
+    "json": "{v}"
   }
 }

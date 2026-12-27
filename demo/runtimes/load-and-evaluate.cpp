@@ -1,21 +1,21 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <jet/jet.hpp>
 
-using nlohmann::json;
-
-json read_json(const std::filesystem::path& path) {
+std::string read_file(const std::filesystem::path& path) {
     std::ifstream file{path};
-    return json::parse(file);
+    return {std::istreambuf_iterator<char>{file}, {}};
 }
 
 int main() {
-    // Load once: parses and type-checks the rule. Takes nlohmann::json, or text via Program::parse.
-    const jet::Program rules{read_json("shipping.jet.json")};   // throws jet::Error: see Handle errors
+    // Load once: parses and type-checks the rule.
+    const auto rules = jet::Program::parse(read_file("shipping.jet.json"));   // throws jet::Error: see Handle errors
 
     // Evaluate as often as you like. Each call throws jet::RuntimeError on bad inputs.
-    const json basket = json::array({{{"price", 120.5}, {"qty", 2}}, {{"price", 30}, {"qty", 1}}});
+    const jet::Json basket = jet::Json::array({{{"price", 120.5}, {"qty", 2}}, {{"price", 30}, {"qty", 1}}});
 
     const auto sweden = rules.evaluate({{"orders", basket}, {"country", "SE"}});
     std::cout << sweden.dump() << '\n';   // {"fee":39,"total":271.0}

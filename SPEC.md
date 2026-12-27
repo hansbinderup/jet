@@ -586,8 +586,7 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 * Text and parsed JSON behave the same. Inputs that are not valid JSON, or not
   an object, are a runtime error.
 * Input names come in the order the program declares them, output names in the
-  order `outputs` lists them. A parsed object that doesn't keep the order of its
-  keys, such as C++'s `nlohmann::json`, gives input names in alphabetical order.
+  order `outputs` lists them.
 * A load error has the `code`, `path`, `line`, `column` and `hint` of the first
   problem `validate` reports, and carries all of them (see
   [Validation](#validation)). Its message starts with where the problem is.

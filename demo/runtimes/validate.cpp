@@ -1,18 +1,18 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <jet/jet.hpp>
 
-using nlohmann::json;
-
-json read_json(const std::filesystem::path& path) {
+std::string read_file(const std::filesystem::path& path) {
     std::ifstream file{path};
-    return json::parse(file);
+    return {std::istreambuf_iterator<char>{file}, {}};
 }
 
 int main() {
     // validate never throws: it returns every problem, so an editor can mark them all.
-    const auto problems = jet::validate(read_json("typo.jet.json"));
+    const auto problems = jet::validate_text(read_file("typo.jet.json"));
 
     for (const auto& p : problems) {
         std::cout << p.path << ':' << p.line << ':' << p.column << ' ' << p.code << ": "

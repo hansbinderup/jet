@@ -1,30 +1,25 @@
 # Jet for C++
 
-A single header, `jet.hpp`, for C++17. Its only dependency is
-[nlohmann/json](https://github.com/nlohmann/json) (tested with 3.12).
+A single header, `jet.hpp`, for C++17, with no dependencies. It reads and
+writes JSON itself, and works next to whichever JSON library your app uses.
 
 ## Install
 
 Each [release](https://github.com/hansbinderup/jet/releases) has a CMake
 package, `jet-cpp-X.Y.Z.tar.gz`, with one target: `jet::jet`. It brings the
-include path, C++17 and nlohmann/json with it.
+include path and C++17 with it.
 
 **FetchContent** (no package manager needed):
 
 ```cmake
 include(FetchContent)
-FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)
 set(JET_VERSION 0.7.0)  # x-release-please-version
 FetchContent_Declare(jet URL https://github.com/hansbinderup/jet/releases/download/v${JET_VERSION}/jet-cpp-${JET_VERSION}.tar.gz)
-FetchContent_MakeAvailable(json jet)
+FetchContent_MakeAvailable(jet)
 
 add_executable(app main.cpp)
 target_link_libraries(app PRIVATE jet::jet)
 ```
-
-Jet uses your `nlohmann_json::nlohmann_json` target if you already have one,
-and otherwise looks for an installed nlohmann/json (3.11 or later), so you can
-drop the `json` lines if it is installed.
 
 **Installed, with find_package**: unpack the tarball, then
 
@@ -41,7 +36,7 @@ When you ask for a version, such as `find_package(jet 0.3)`, only 0.3.x
 matches before 1.0, since a minor release may change things.
 
 **Without CMake**: download [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp),
-put it on your include path as `jet/jet.hpp`, and make nlohmann/json available.
+and put it on your include path as `jet/jet.hpp`.
 
 **vcpkg**: each release also has `jet-vcpkg-port-X.Y.Z.tar.gz`, a vcpkg
 port named `jet-lang` that installs the same tarball. Unpack it into a folder
@@ -68,25 +63,61 @@ target_link_libraries(app PRIVATE jet::jet)
 
 // Load once: parses and type-checks the rules.
 // Throws jet::Error if the rule is broken.
-jet::Program rules = jet::Program::parse(rules_text);   // or jet::Program(nlohmann::json)
+jet::Program rules = jet::Program::parse(rules_text);   // or jet::Program(jet::Json)
 
 // Evaluate as often as you like. Throws jet::RuntimeError on bad inputs.
-nlohmann::json inputs = {{"orders", nlohmann::json::array()}, {"country", "DK"}};
-nlohmann::json out = rules.evaluate(inputs);            // {"fee": 39, "total": 0}
+jet::Json inputs = {{"orders", jet::Json::array()}, {"country", "DK"}};
+jet::Json out = rules.evaluate(inputs);                 // {"fee": 39, "total": 0}
+int fee = out["fee"].get<int>();
+
+// The same with JSON text in and out.
+std::string text = rules.evaluate_text(R"({"orders": [], "country": "DK"})").dump();
 ```
 
 > [!WARNING]
 > `jet::Program` throws `jet::Error` if the rule is broken, and `evaluate` throws
 > `jet::RuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
-`rules.evaluate_text(inputs_text)` takes the inputs as JSON text.
-`rules.input_names()` and `rules.output_names()` list what the program expects
-and returns. Load with `parse` if the order of the inputs matters:
-`nlohmann::json` sorts an object's keys, so a program loaded from one gives its
-input names in alphabetical order.
+If your inputs are JSON text already, pass them to `evaluate_text` as they
+are: it reads them straight into the rule's types, which is faster than
+parsing them first. `rules.input_names()` and `rules.output_names()` list what
+the program expects and returns, in the order it declares them.
 
 A `Program` is immutable after loading, so one instance can be shared between
 threads.
+
+## JSON values
+
+`jet::Json` holds inputs and outputs. It is null, a bool, a 64-bit int, a
+double, a string, an array or an object, and an object keeps the order of its
+members.
+
+```cpp
+jet::Json order = {{"sku", "A-100"}, {"price", 19.95}};   // braces make an object
+order["qty"] = 2;                                         // adds a member
+jet::Json orders = jet::Json::array({order});
+
+double price = orders[0]["price"].get<double>();
+for (const jet::Json& o : orders)                         // an array's elements
+    for (const auto& [key, value] : o.items())            // an object's members
+        std::cout << key << " = " << value.dump() << "\n";
+
+if (const jet::Json* note = order.find("note"))           // nullptr if there is none
+    std::cout << note->string() << "\n";
+```
+
+`jet::Json::parse(text)` and `dump()` convert from and to JSON text. Reading a
+value as a type it doesn't hold, an element or member that isn't there, and
+text that isn't JSON throw `jet::JsonError`.
+
+### With your own JSON library
+
+Text works with any library: give `evaluate_text` what yours writes, and let
+it parse what `dump()` returns. With nlohmann/json, for example:
+
+```cpp
+nlohmann::json out = nlohmann::json::parse(rules.evaluate_text(inputs.dump()).dump());
+```
 
 ## Errors
 
@@ -130,7 +161,7 @@ the same for JSON text.
 std::vector<jet::Problem> problems = jet::validate(rules_json, fns);   // empty when the rules are fine
 for (const auto& p : problems)
     std::cout << p.path << ":" << p.line << ":" << p.column << " " << p.message << "\n";
-nlohmann::json report = nlohmann::json::array();
+jet::Json report = jet::Json::array();
 for (const auto& p : problems) report.push_back(p.to_json());   // same shape as every other runtime
 ```
 
@@ -149,11 +180,11 @@ Rules call them like methods (`email.matches('...')`) or like functions
 #include <regex>
 
 jet::Functions fns;
-fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> nlohmann::json {
+fns.add("matches", "string, string -> bool", [](const jet::Json& args) -> jet::Json {
     return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
 });
-fns.add("fetch", "string -> json", [](const nlohmann::json& args) -> nlohmann::json {
-    return http_get_json(args[0].get<std::string>());   // untyped data, picked apart by the rules
+fns.add("fetch", "string -> json", [](const jet::Json& args) -> jet::Json {
+    return jet::Json::parse(http_get(args[0].get<std::string>()));   // untyped data, picked apart by the rules
 });
 
 auto rules = jet::Program::parse(rules_text, fns);
