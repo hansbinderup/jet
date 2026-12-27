@@ -244,6 +244,10 @@ static List<Object?> _sorted(List<Object?> xs, List<Object?> keys) {
   return [for (final i in order) xs[i]];
 }
 
+/// The elements of a list<double> as doubles: it may hold promoted ints, which Dart would compare with
+/// doubles exactly.
+static List<double> _doubles(List<Object?> xs) => [for (final x in xs) _num(x)];
+
 /// Drops repeats, keeping the first of each. All NaNs count as one value, as do 0.0 and -0.0.
 static List<Object?> _unique(List<Object?> xs) {
   final seen = <Object?>{};
@@ -293,18 +297,24 @@ static List<Object?> skip(List<Object?> xs, int n) => xs.sublist(_countOk(n, xs,
 // jet:op sort_int
 static List<Object?> sort_int(List<Object?> xs) => [...xs]..sort(_compareKeys);
 // jet:op sort_double
-static List<Object?> sort_double(List<Object?> xs) => _sorted(xs, xs);
+static List<Object?> sort_double(List<Object?> xs) {
+  final doubles = _doubles(xs);
+  return _sorted(doubles, doubles);
+}
 // jet:op sort_string
 static List<Object?> sort_string(List<Object?> xs) => [...xs]..sort(_compareKeys);
 // jet:op sort_by
-static List<Object?> sort_by(List<Object?> xs, _Fn f) => _sorted(xs, map(xs, f)); // f once per element, in order
+static List<Object?> sort_by(List<Object?> xs, _Fn f) {
+  final keys = map(xs, f); // f once per element, in order
+  return _sorted(xs, keys.any((k) => k is double) ? _doubles(keys) : keys);
+}
 
 // jet:op distinct_bool
 static List<Object?> distinct_bool(List<Object?> xs) => _unique(xs);
 // jet:op distinct_int
 static List<Object?> distinct_int(List<Object?> xs) => _unique(xs);
 // jet:op distinct_double
-static List<Object?> distinct_double(List<Object?> xs) => _unique(xs);
+static List<Object?> distinct_double(List<Object?> xs) => _unique(_doubles(xs));
 // jet:op distinct_string
 static List<Object?> distinct_string(List<Object?> xs) => _unique(xs);
 
