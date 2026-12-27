@@ -778,7 +778,7 @@ static long int_of_double(double d) => ToInt(Math.Truncate(d), "int");
 static long int_of_string(string s)
 {
     if (!IntText.IsMatch(s)) Fail(Msg.not_an_integer(s));
-    if (!long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long v) || Math.Abs(v) > MaxExact)
+    if (!long.TryParse(s, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long v) || v < -MaxExact || v > MaxExact)
         Fail(Msg.integer_text_range(s));
     return v;
 }
