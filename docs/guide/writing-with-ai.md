@@ -6,7 +6,9 @@ teaches an AI assistant to turn a description in words into a Jet rule.
 
 It covers the program shape, the functions, the usual mistakes, and a check
 script that validates the rule, evaluates sample inputs and prints a
-playground link to try the result.
+playground link to try the result. For C++ and Rust apps it also suggests
+mapping your JSON library to Jet's values once, instead of converting at every
+call.
 
 ## Using it
 
