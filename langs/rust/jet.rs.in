@@ -1685,18 +1685,13 @@ mod ops {
 
 // ------------------------------------------------------------------ JSON in and out
 
-/// JSON cannot hold NaN and infinities: they become null.
-fn double_json(d: f64) -> Json {
-    if d.is_finite() { Json::Double(d) } else { Json::Null }
-}
-
 /// A plain value as JSON.
 fn plain_json(v: &V) -> Json {
     match v {
         V::Null => Json::Null,
         V::Bool(b) => Json::Bool(*b),
         V::Int(i) => Json::Int(*i),
-        V::Double(d) => double_json(*d),
+        V::Double(d) => Json::Double(*d),
         V::Str(_) | V::Text(_) => Json::String(v.text().to_string()),
         V::In(_) | V::List(_) | V::Const(_) => Json::Array(v.clone().into_list().iter().map(|x| plain_json(&x)).collect()),
         V::InObj(_) | V::Obj(_) => {
@@ -1710,7 +1705,7 @@ fn plain_json(v: &V) -> Json {
 /// A value of type t as JSON: doubles stay doubles even when computed from ints.
 fn to_json(t: &str, v: &V, records: &Records) -> Json {
     if t == "double" {
-        return double_json(v.num());
+        return Json::Double(v.num());
     }
     if is_prim(t) {
         return plain_json(v);

@@ -453,7 +453,15 @@ fn string_of_number(d: f64) -> String {
         return "0".into();
     }
     let sign = if d < 0.0 { "-" } else { "" };
-    let text = format!("{:e}", d.abs()); // shortest round-trip, e.g. "1.5e-7"
+    let mut text = format!("{:e}", d.abs()); // shortest round-trip, e.g. "1.5e-7"
+    // Of two shortest texts that are equally close, Rust takes the higher one and JavaScript the even one,
+    // as rounding to that many digits does.
+    if let Some(digits) = text.find('e').filter(|&e| e > 16) {
+        let even = format!("{:.*e}", digits - 2, d.abs());
+        if even.parse() == Ok(d.abs()) {
+            text = even;
+        }
+    }
     let (mantissa, exp) = text.split_once('e').unwrap_or((&text, "0"));
     let exp: i64 = exp.parse().unwrap_or(0);
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
