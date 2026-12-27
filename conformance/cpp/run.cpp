@@ -221,7 +221,7 @@ int main(int argc, char** argv) {
             json out;
             try {
                 if (!as_text) out = program->evaluate(c["inputs"]);
-                else out = program->evaluate_text(c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump());
+                else out = json::parse(program->evaluate_text(c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump()));
             } catch (const jet::RuntimeError& e) {
                 if (expect_error) ++passed;
                 else failures.push_back(where + ": threw: " + e.what());

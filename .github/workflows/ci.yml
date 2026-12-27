@@ -100,6 +100,11 @@ jobs:
           diff -r build/cpp-bytecode build/js-bytecode
       - name: Run the sandbox's runtime examples (C++)
         run: node demo/check-runtimes.mjs cpp
+      - name: The nlohmann/json example
+        run: |
+          cmake -S examples/nlohmann-json -B build/nlohmann-json
+          cmake --build build/nlohmann-json
+          ctest --test-dir build/nlohmann-json --output-on-failure
 
   # micro-jet, the C runtime for microcontrollers.
   micro:

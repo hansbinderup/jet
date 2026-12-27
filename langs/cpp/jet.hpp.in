@@ -7,7 +7,7 @@
 //   jet::Program program = jet::Program::parse(rules_text);  // throws jet::Error if invalid
 //   jet::Json outputs = program.evaluate(inputs);            // throws jet::RuntimeError
 //
-// Inputs and outputs are jet::Json values, or JSON text: evaluate_text(text).dump().
+// Inputs and outputs are jet::Json values. evaluate_text() takes and returns JSON text.
 //
 // A Program is immutable after loading and safe to evaluate from several
 // threads at once.
@@ -1384,10 +1384,10 @@ public:
     }
 
     /**
-     * Evaluate with inputs given as JSON text, which is faster than parsing them first. Returns the outputs
-     * as a JSON object; dump() makes text of it. Throws jet::RuntimeError.
+     * Evaluate with an inputs object given as JSON text, which is faster than parsing it first. Returns the
+     * outputs as JSON text too. Throws jet::RuntimeError.
      */
-    Json evaluate_text(std::string_view inputs) const {
+    std::string evaluate_text(std::string_view inputs) const {
         using namespace detail;
         Arena arena;
         std::vector<Value> given(inputs_.size());
@@ -1400,14 +1400,14 @@ public:
             next = i + 1;
             return std::pair<const Conv*, Value*>(inputs_[i].conv, &given[i]);
         });
-        if (ok) return run([&](std::size_t i, Value& slot) { slot = std::move(given[i]); });
+        if (ok) return run([&](std::size_t i, Value& slot) { slot = std::move(given[i]); }).dump();
         Json parsed;
         try {
             parsed = Json::parse(inputs);
         } catch (const JsonError& e) {
             fail(msg::inputs_not_json(e.what()));
         }
-        return evaluate(parsed);
+        return evaluate(parsed).dump();
     }
 
 private:

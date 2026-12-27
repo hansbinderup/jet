@@ -71,16 +71,17 @@ jet::Json out = rules.evaluate(inputs);                 // {"fee": 39, "total": 
 int fee = out["fee"].get<int>();
 
 // The same with JSON text in and out.
-std::string text = rules.evaluate_text(R"({"orders": [], "country": "DK"})").dump();
+std::string text = rules.evaluate_text(R"({"orders": [], "country": "DK"})");
 ```
 
 > [!WARNING]
 > `jet::Program` throws `jet::Error` if the rule is broken, and `evaluate` throws
 > `jet::RuntimeError` if the inputs are bad. [Errors](#errors) shows how to catch both.
 
-If your inputs are JSON text already, pass them to `evaluate_text` as they
-are: it reads them straight into the rule's types, which is faster than
-parsing them first. `rules.input_names()` and `rules.output_names()` list what
+Each call returns what it was given: `evaluate` takes and returns a
+`jet::Json`, `evaluate_text` JSON text. If your inputs are text already, use
+`evaluate_text`: it reads them straight into the rule's types, which is
+faster than parsing them first. `rules.input_names()` and `rules.output_names()` list what
 the program expects and returns, in the order it declares them.
 
 A `Program` is immutable after loading, so one instance can be shared between
@@ -113,11 +114,16 @@ text that isn't JSON throw `jet::JsonError`.
 ### With your own JSON library
 
 Text works with any library: give `evaluate_text` what yours writes, and let
-it parse what `dump()` returns. With nlohmann/json, for example:
+it parse what comes back. With nlohmann/json, for example:
 
 ```cpp
-nlohmann::json out = nlohmann::json::parse(rules.evaluate_text(inputs.dump()).dump());
+nlohmann::json out = nlohmann::json::parse(rules.evaluate_text(inputs.dump()));
 ```
+
+[This example](../../examples/nlohmann-json/main.cpp) does the same with structs of your own. It also has
+[a mapping](../../examples/nlohmann-json/jet_nlohmann.hpp) you can copy into your app, which
+converts the values directly instead of going through text. That is a little
+faster for small inputs. For long lists, text is the faster way.
 
 ## Errors
 

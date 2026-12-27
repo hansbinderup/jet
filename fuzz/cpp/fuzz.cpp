@@ -126,7 +126,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     const std::optional<json> inputs = parse(inputs_text);
     const auto outcome = [](const auto& evaluate) -> std::string {
         try {
-            return evaluate().dump();
+            return evaluate();
         } catch (const jet::RuntimeError& e) {
             return std::string("error: ") + e.what();
         } catch (const std::exception& e) {
@@ -138,7 +138,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         if (from_text.rfind("error: ", 0) != 0) bug("evaluate_text took text that isn't JSON", from_text);
         return 0;
     }
-    const std::string from_value = outcome([&] { return program->evaluate(*inputs); });
+    const std::string from_value = outcome([&] { return program->evaluate(*inputs).dump(); });
     if (from_text != from_value) bug("inputs as text give another result", from_text + " instead of " + from_value);
     return 0;
 }

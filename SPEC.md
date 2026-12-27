@@ -585,6 +585,8 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 
 * Text and parsed JSON behave the same. Inputs that are not valid JSON, or not
   an object, are a runtime error.
+* `evaluate_text` in C++ and Rust returns the outputs as JSON text. Every other
+  call returns them parsed.
 * Input names come in the order the program declares them, output names in the
   order `outputs` lists them.
 * A load error has the `code`, `path`, `line`, `column` and `hint` of the first

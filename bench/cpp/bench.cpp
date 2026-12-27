@@ -188,10 +188,10 @@ int main(int argc, char** argv) {
             const jet::Program p = jet::Program::parse(c.text);
             const std::string inputs = c.inputs.dump();
             for (auto _ : state) {
-                std::string out = p.evaluate_text(inputs).dump();
+                std::string out = p.evaluate_text(inputs);
                 benchmark::DoNotOptimize(out);
             }
-            measure_memory(state, [&] { benchmark::DoNotOptimize(p.evaluate_text(inputs).dump()); });
+            measure_memory(state, [&] { benchmark::DoNotOptimize(p.evaluate_text(inputs)); });
         });
     }
 
