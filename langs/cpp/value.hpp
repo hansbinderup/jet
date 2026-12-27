@@ -6,7 +6,6 @@
 // jet:ide-only:end
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <iterator>
 #include <memory>
 #include <new>
@@ -210,9 +209,15 @@ public:
         return values;
     }
 
-    /** Strings that aren't kept anywhere else, such as those read from JSON text. */
-    std::deque<std::string> strings;
-    std::deque<Json> jsons;
+    /** Makes the next block big enough for this many lists and values, so that they need only one. */
+    void expect(std::size_t lists, std::size_t values) {
+        const std::size_t n = lists * sizeof(Items) + values * sizeof(Value);
+        if (n > left_) add_block(n);
+    }
+
+    /** Keeps a string or json that isn't kept anywhere else, such as those read from JSON text. */
+    const std::string& keep(std::string s) { return keep(strings_, std::move(s)); }
+    const Json& keep(Json j) { return keep(jsons_, std::move(j)); }
 
 private:
     alignas(std::max_align_t) std::byte first_[1024];  // enough for a small evaluation
@@ -220,13 +225,29 @@ private:
     std::size_t left_ = sizeof first_;
     std::size_t next_ = 8 * 1024;
     std::vector<std::unique_ptr<std::byte[]>> blocks_;
+    // Each vector is twice as big as the one before and never grows, so what is in it stays in place.
+    std::vector<std::vector<std::string>> strings_;
+    std::vector<std::vector<Json>> jsons_;
+
+    template <class T>
+    static const T& keep(std::vector<std::vector<T>>& all, T x) {
+        if (all.empty() || all.back().size() == all.back().capacity()) {
+            const std::size_t n = all.empty() ? 8 : std::min<std::size_t>(all.back().size() * 2, 1024);
+            all.emplace_back().reserve(n);
+        }
+        return all.back().emplace_back(std::move(x));
+    }
+
+    void add_block(std::size_t size) {
+        blocks_.emplace_back(new std::byte[size]);
+        at_ = blocks_.back().get();
+        left_ = size;
+    }
 
     std::byte* take(std::size_t n) {
         if (n > left_) {
             const std::size_t size = std::max(n, next_);
-            blocks_.emplace_back(new std::byte[size]);
-            at_ = blocks_.back().get();
-            left_ = size;
+            add_block(size);
             next_ = std::min<std::size_t>(size * 2, 1024 * 1024);
         }
         std::byte* p = at_;
@@ -234,6 +255,24 @@ private:
         left_ -= n;
         return p;
     }
+};
+
+/** An array of n values whose size is known when it is made. Up to `Few` of them need no memory of their own. */
+template <class T, std::size_t Few>
+class FixedArray {
+public:
+    explicit FixedArray(std::size_t n) {
+        if (n > Few) more_.reset(new T[n]());
+        at_ = more_ ? more_.get() : few_;
+    }
+    FixedArray(const FixedArray&) = delete;
+    FixedArray& operator=(const FixedArray&) = delete;
+    T& operator[](std::size_t i) const { return at_[i]; }
+
+private:
+    T few_[Few]{};
+    std::unique_ptr<T[]> more_;
+    T* at_;
 };
 
 }  // namespace detail

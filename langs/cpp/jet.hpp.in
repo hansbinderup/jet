@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -677,6 +678,16 @@ private:
 
 // ------------------------------------------------------------------ checked nodes
 
+/** A list of constants, made once when the program loads. Every copy of the program shares it. */
+struct ConstList {
+    explicit ConstList(List l) : values(std::move(l)), items{values.data(), values.size()}, value(Value::borrow(items)) {}
+    ConstList(const ConstList&) = delete;
+    ConstList& operator=(const ConstList&) = delete;
+    List values;
+    Items items;
+    Value value;  // the list, borrowed, so evaluations on several threads can copy it
+};
+
 struct Node {
     enum Kind { Lit, ListLit, Global, Local, Field, Cond, Op, Lambda, Host } k;
     Node(Kind k_, Ty t_, Literal lit_ = Literal(), std::size_t index_ = 0) : k(k_), t(std::move(t_)), lit(std::move(lit_)), index(index_) {}
@@ -684,6 +695,9 @@ struct Node {
     Literal lit;
     std::size_t index;  // Global/Local/Lambda: slot; Field: field index; Op: evaluator case; Host: function
     std::vector<Node> args;
+    std::shared_ptr<const ConstList> constant;  // ListLit: its value, if every item is a literal
+    bool hosts = false;   // calls a host function somewhere
+    bool direct = false;  // Op: eval_direct() evaluates it without the lists or strings in between
 };
 
 struct FieldDef {
@@ -759,6 +773,14 @@ public:
     std::set<std::string> values;  // every input and step name, checked or not, for hints
 
     Node check(const Ast& a, const Scope& scope) {
+        Node n = check_kind(a, scope);
+        n.hosts = n.k == Node::Host || std::any_of(n.args.begin(), n.args.end(), [](const Node& x) { return x.hosts; });
+        n.direct = n.k == Node::Op && can_be_direct(n);
+        return n;
+    }
+
+private:
+    Node check_kind(const Ast& a, const Scope& scope) {
         switch (a.k) {
         case Ast::Lit: return Node(Node::Lit, a.lit_type, a.lit);
         case Ast::ListLit: {
@@ -771,6 +793,12 @@ public:
                 t = j;
             }
             n.t = list_of(t);
+            if (std::all_of(n.args.begin(), n.args.end(), [](const Node& x) { return x.k == Node::Lit; })) {
+                List items;
+                items.reserve(n.args.size());
+                for (const Node& x : n.args) items.push_back(x.lit);
+                n.constant = std::make_shared<const ConstList>(std::move(items));
+            }
             return n;
         }
         case Ast::Name: {
@@ -831,7 +859,32 @@ public:
         throw Error(msg::unexpected_lambda(), a.pos);
     }
 
-private:
+    static bool is_step(const Node& n) { return n.k == Node::Op && (n.index == static_cast<std::size_t>(Op::map) || n.index == static_cast<std::size_t>(Op::filter)); }
+
+    /** Whether eval_direct() can evaluate this operator. */
+    static bool can_be_direct(const Node& n) {
+        switch (static_cast<Op>(n.index)) {
+        case Op::concat_string: return true;
+        // These visit what a map or filter gives. With host functions in the way, the order of
+        // their calls would change.
+        case Op::map:
+        case Op::filter:
+        case Op::size:
+        case Op::count:
+        case Op::sum_int:
+        case Op::sum_double:
+        case Op::avg_int:
+        case Op::avg_double:
+        case Op::min_list_int:
+        case Op::min_list_double:
+        case Op::max_list_int:
+        case Op::max_list_double: return is_step(n.args[0]) && !n.hosts;
+        // The separator is evaluated first, so it has to be something that can't fail.
+        case Op::join: return is_step(n.args[0]) && !n.hosts && (n.args[1].k == Node::Lit || n.args[1].k == Node::Global || n.args[1].k == Node::Local);
+        default: return false;
+        }
+    }
+
     const Records& records_;
     const std::map<std::string, Local>& globals_;
     const std::vector<HostFn>& hosts_;
@@ -922,6 +975,7 @@ private:
                 throw Error(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
             fn_type = body.t;
             Node l(Node::Lambda, "", Literal(), slot);
+            l.hosts = body.hosts;
             l.args.push_back(std::move(body));
             out.args.push_back(std::move(l));
         }
@@ -977,6 +1031,8 @@ struct Borrowed {
         s.values = arena.list(n, s.items);
         return s;
     }
+    /** A list of n records follows, with this many fields each. */
+    void expect_records(std::size_t n, std::size_t fields) { arena.expect(n + 1, n + n * fields); }
 };
 
 /** Where from_json puts what a host function returns, which is gone after the call. */
@@ -989,12 +1045,14 @@ struct Owned {
         Value done() { return Value(std::move(values)); }
     };
     static Slots list(std::size_t n) { return Slots{List(n)}; }
+    static void expect_records(std::size_t, std::size_t) {}
 };
 
 struct Context {
-    std::vector<Value>& env;
+    /** The inputs, then the steps evaluated so far. */
+    const FixedArray<Value, 16>& env;
     /** Lambda parameters: each points at the element being visited, which outlives the lambda's body. */
-    std::vector<const Value*>& locals;
+    const FixedArray<const Value*, 8>& locals;
     const std::vector<HostFn>& hosts;
     const Convs& convs;
 };
@@ -1015,10 +1073,12 @@ struct Fn {
 inline const Value* ref(const Node& n, Context& c) {
     switch (n.k) {
     case Node::Lit: return &n.lit;
+    case Node::ListLit: return n.constant ? &n.constant->value : nullptr;
     case Node::Global: return &c.env[n.index];
     case Node::Local: return c.locals[n.index];
     case Node::Field: {
-        const Value* r = ref(n.args[0], c);
+        const Node& record = n.args[0];
+        const Value* r = record.k == Node::Local ? c.locals[record.index] : ref(record, c);  // mostly o in o => o.x
         return r ? &r->as_list()[n.index] : nullptr;
     }
     default: return nullptr;
@@ -1049,10 +1109,150 @@ inline Value eval_op(const Node& n, Context& c) {
     throw std::logic_error("jet: unknown op");
 }
 
+/**
+ * The elements that a chain of map and filter gives, one at a time instead of as a list:
+ * orders.filter(...).map(...).sum() then makes neither of its two lists.
+ *
+ * What fails, and with which message, is the same as with the lists: they are made one after the
+ * other, so a failure in an earlier step comes first, even if it is at a later element.
+ */
+class Stream {
+public:
+    /** The chain that ends in n; n itself can be any list. */
+    Stream(const Node& n, Context& c) : c_(c), from_(&n) {
+        while (count_ < max_steps && from_->k == Node::Op && (is(*from_, Op::map) || is(*from_, Op::filter))) {
+            steps_[count_++] = from_;
+            from_ = &from_->args[0];
+        }
+    }
+
+    template <class F>
+    friend void each(const Stream& s, F f) {
+        const Arg list(*s.from_, s.c_);
+        State<F> state{s, f, 0, -1};
+        std::exception_ptr error;
+        for (const Value& x : (*list).as_list()) {
+            try {
+                state.visit(s.count_, x);
+            } catch (const RuntimeError&) {
+                // The steps before the one that failed still have to see the rest of the elements.
+                error = std::current_exception();
+                state.failed = state.at;
+                if (state.failed == s.count_) break;
+            }
+        }
+        if (error) std::rethrow_exception(error);
+    }
+
+private:
+    static constexpr int max_steps = 8;  // the list before a longer chain is made
+    Context& c_;
+    const Node* from_;
+    const Node* steps_[max_steps]{};  // last one first
+    int count_ = 0;
+
+    static bool is(const Node& n, Op op) { return n.index == static_cast<std::size_t>(op); }
+
+    template <class F>
+    struct State {
+        const Stream& s;
+        F& f;
+        int at;      // how many steps come after the one that runs; 0 is f
+        int failed;  // the same for the step that failed, or -1
+
+        void visit(int step, const Value& x) {
+            if (step <= failed) return;
+            at = step;
+            if (step == 0) {
+                f(x);
+                return;
+            }
+            const Node& n = *s.steps_[step - 1];
+            const Value y = Fn{n.args[1], s.c_}(x);
+            if (!is(n, Op::filter)) visit(step - 1, y);
+            else if (y.as_bool()) visit(step - 1, x);
+        }
+    };
+};
+
+/** Appends a string expression's value to out, without a string for each of its parts. */
+inline void append(const Node& n, Context& c, std::string& out) {
+    if (n.k == Node::Op) {
+        const std::size_t start = out.size();
+        switch (static_cast<Op>(n.index)) {
+        case Op::concat_string:
+            append(n.args[0], c, out);
+            append(n.args[1], c, out);
+            return;
+        case Op::upper:
+            append(n.args[0], c, out);
+            ops::make_upper(out, start);
+            return;
+        case Op::lower:
+            append(n.args[0], c, out);
+            ops::make_lower(out, start);
+            return;
+        case Op::string_of_string: append(n.args[0], c, out); return;
+        case Op::string_of_int: {
+            const Arg a(n.args[0], c);
+            out += ops::string_of_int((*a).as_int());
+            return;
+        }
+        default: break;
+        }
+    }
+    const Arg a(n, c);
+    out += (*a).as_string();
+}
+
+/** Evaluates an operator that Checker::can_be_direct() picked. */
+inline Value eval_direct(const Node& n, Context& c) {
+    const auto collect = [&] {
+        List out;
+        each(Stream(n, c), [&](const Value& x) { out.push_back(x); });
+        return Value(std::move(out));
+    };
+    const Node& xs = n.args[0];
+    switch (static_cast<Op>(n.index)) {
+    case Op::concat_string: {
+        std::string out;
+        append(n, c, out);
+        return Value(std::move(out));
+    }
+    case Op::map:
+    case Op::filter: return collect();
+    case Op::size: return Value(ops::size(Stream(xs, c)));
+    case Op::count: return Value(ops::count(Stream(xs, c), Fn{n.args[1], c}));
+    case Op::sum_int: return Value(ops::sum_int(Stream(xs, c)));
+    case Op::sum_double: return Value(ops::sum_double(Stream(xs, c)));
+    case Op::avg_int: return Value(ops::avg_int(Stream(xs, c)));
+    case Op::avg_double: return Value(ops::avg_double(Stream(xs, c)));
+    case Op::min_list_int: return Value(ops::min_list_int(Stream(xs, c)));
+    case Op::min_list_double: return Value(ops::min_list_double(Stream(xs, c)));
+    case Op::max_list_int: return Value(ops::max_list_int(Stream(xs, c)));
+    case Op::max_list_double: return Value(ops::max_list_double(Stream(xs, c)));
+    case Op::join: {
+        const std::string& sep = ref(n.args[1], c)->as_string();
+        if (xs.index == static_cast<std::size_t>(Op::map)) {
+            // The last map makes the texts: append them where they belong.
+            const Node& text = xs.args[1];
+            return Value(ops::join_each(Stream(xs.args[0], c), sep, [&](const Value& x, std::string& out) {
+                c.locals[text.index] = &x;
+                append(text.args[0], c, out);
+            }));
+        }
+        return Value(ops::join_each(Stream(xs, c), sep, [](const Value& x, std::string& out) { out += x.as_string(); }));
+    }
+    default: break;
+    }
+    throw std::logic_error("jet: not a direct op");
+}
+
 inline Value eval(const Node& n, Context& c) {
     switch (n.k) {
     case Node::Lit: return n.lit;
     case Node::ListLit: {
+        if (n.constant) return n.constant->value;
         List out;
         out.reserve(n.args.size());
         for (const auto& x : n.args) out.push_back(eval(x, c));
@@ -1066,7 +1266,7 @@ inline Value eval(const Node& n, Context& c) {
         return eval(n.args[0], c).as_list()[n.index];
     }
     case Node::Cond: return eval(n.args[0], c).as_bool() ? eval(n.args[1], c) : eval(n.args[2], c);
-    case Node::Op: return eval_op(n, c);
+    case Node::Op: return n.direct ? eval_direct(n, c) : eval_op(n, c);
     case Node::Host: {
         const HostFn& h = c.hosts[n.index];
         Json::Array args;
@@ -1118,6 +1318,7 @@ Value from_json(const Conv& t, const Json& v, const Path& at, Into& into, int de
     if (depth > @@MAX_DEPTH@@) fail(at.str() + ": " + msg::value_too_deep(@@MAX_DEPTH@@));
     if (t.k == Conv::List) {
         if (!v.is_array()) expected("list");
+        if (t.elem->k == Conv::Record) into.expect_records(v.size(), t.elem->fields.size());
         auto out = into.list(v.size());
         std::size_t i = 0;
         for (const Json& x : v) {
@@ -1213,10 +1414,10 @@ private:
         }
         case Conv::String:
             if (c != '"') return false;
-            out = Value::borrow(arena_.strings.emplace_back(json_.string()));
+            out = Value::borrow(arena_.keep(std::string(json_.string())));
             return true;
         case Conv::Any:
-            out = Value::borrow(arena_.jsons.emplace_back(json_.value(depth + 1)));
+            out = Value::borrow(arena_.keep(json_.value(depth + 1)));
             return true;
         case Conv::List:
             return depth <= @@MAX_DEPTH@@ && json_.accept('[') && list(*t.elem, out, depth);
@@ -1390,7 +1591,8 @@ public:
     std::string evaluate_text(std::string_view inputs) const {
         using namespace detail;
         Arena arena;
-        std::vector<Value> given(inputs_.size());
+        Items* items = nullptr;
+        Value* given = arena.list(inputs_.size(), items);
         std::size_t next = 0;  // inputs are often given in the order they are declared
         const bool ok = InputReader(inputs, arena).read([&](std::string_view name) {
             std::size_t i = next;
@@ -1435,18 +1637,17 @@ private:
     template <class Give>
     Json run(Give give) const {
         using namespace detail;
-        std::vector<Value> env;
-        env.reserve(inputs_.size() + steps_.size());
-        std::vector<const Value*> locals(local_count_);
+        const FixedArray<Value, 16> env(inputs_.size() + steps_.size());
+        const FixedArray<const Value*, 8> locals(local_count_);
         Context c{env, locals, hosts_, *convs_};
         for (std::size_t i = 0; i < inputs_.size(); ++i) {
             const Input& in = inputs_[i];
-            give(i, env.emplace_back());
+            give(i, env[i]);
             if (env[i].is_set()) continue;
             if (!in.fallback) fail(msg::missing_input(in.name));
             env[i] = eval(*in.fallback, c);
         }
-        for (const auto& s : steps_) env.push_back(eval(s, c));
+        for (std::size_t i = 0; i < steps_.size(); ++i) env[inputs_.size() + i] = eval(steps_[i], c);
         Json out = Json::object();
         for (const auto& o : outputs_) out[o.name] = to_json(*o.conv, env[o.slot]);
         return out;

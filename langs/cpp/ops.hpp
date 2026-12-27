@@ -40,6 +40,13 @@ inline std::int64_t checked_sub(std::int64_t a, std::int64_t b) {
     return a - b;
 }
 
+/** Calls f with every element. Operators that visit a list once in order use this, so that they can also
+ *  take the elements of a map or filter as they are made (see Stream), without a list of them. */
+template <class F>
+void each(const Items& xs, F f) {
+    for (const auto& x : xs) f(x);
+}
+
 template <class Eq>
 bool contains(const Items& xs, Eq eq) {
     for (const auto& y : xs)
@@ -187,18 +194,26 @@ inline Value index(const Items& xs, std::int64_t i) {
 
 // jet:op size
 inline std::int64_t size(const Items& xs) { return static_cast<std::int64_t>(xs.size()); }
+template <class Xs>
+std::int64_t size(const Xs& xs) {
+    std::int64_t n = 0;
+    each(xs, [&](const Value&) { ++n; });
+    return n;
+}
 
 // jet:op sum_int
-inline std::int64_t sum_int(const Items& xs) {
+template <class Xs>
+std::int64_t sum_int(const Xs& xs) {
     std::int64_t s = 0;
-    for (const auto& x : xs) s = checked_add(s, x.as_int());
+    each(xs, [&](const Value& x) { s = checked_add(s, x.as_int()); });
     return s;
 }
 
 // jet:op sum_double
-inline double sum_double(const Items& xs) {
+template <class Xs>
+double sum_double(const Xs& xs) {
     double s = 0;
-    for (const auto& x : xs) s += x.as_double();
+    each(xs, [&](const Value& x) { s += x.as_double(); });
     return s;
 }
 
@@ -276,35 +291,63 @@ inline bool same_double(const Value& a, const Value& b) {
     return x == y || (std::isnan(x) && std::isnan(y));
 }
 
-template <class Pick>
-double extreme(const Items& xs, const char* what, Pick pick) {
-    double m = non_empty(xs, what)[0].as_double();
-    for (const auto& x : xs) {
-        double v = x.as_double();
-        m = std::isnan(m) || std::isnan(v) ? std::nan("") : pick(m, v);
-    }
+template <class Xs, class Pick>
+double extreme(const Xs& xs, const char* what, Pick pick) {
+    double m = 0;
+    bool any = false;
+    each(xs, [&](const Value& x) {
+        const double v = x.as_double();
+        m = !any ? v : std::isnan(m) || std::isnan(v) ? std::nan("") : pick(m, v);
+        any = true;
+    });
+    if (!any) fail(msg::empty_list(what));
     return m;
 }
 
-template <class Pick>
-std::int64_t extreme_int(const Items& xs, const char* what, Pick pick) {
-    std::int64_t m = non_empty(xs, what)[0].as_int();
-    for (const auto& x : xs) m = pick(m, x.as_int());
+template <class Xs, class Pick>
+std::int64_t extreme_int(const Xs& xs, const char* what, Pick pick) {
+    std::int64_t m = 0;
+    bool any = false;
+    each(xs, [&](const Value& x) {
+        m = any ? pick(m, x.as_int()) : x.as_int();
+        any = true;
+    });
+    if (!any) fail(msg::empty_list(what));
     return m;
 }
 
-inline double mean(const Items& xs) {
+template <class Xs>
+double mean(const Xs& xs) {
     double s = 0;
-    for (const auto& x : non_empty(xs, "avg()")) s += x.as_double();
-    return s / static_cast<double>(xs.size());
+    std::size_t n = 0;
+    each(xs, [&](const Value& x) {
+        s += x.as_double();
+        ++n;
+    });
+    if (n == 0) fail(msg::empty_list("avg()"));
+    return s / static_cast<double>(n);
+}
+
+/** The texts that add(x, out) appends for each element, with sep in between. */
+template <class Xs, class Add>
+std::string join_each(const Xs& xs, const std::string& sep, Add add) {
+    std::string out;
+    bool first = true;
+    each(xs, [&](const Value& x) {
+        if (!first) out += sep;
+        first = false;
+        add(x, out);
+    });
+    return out;
 }
 
 // jet:op count
-template <class F>
-std::int64_t count(const Items& xs, F f) {
+template <class Xs, class F>
+std::int64_t count(const Xs& xs, F f) {
     std::int64_t n = 0;
-    for (const auto& x : xs)
+    each(xs, [&](const Value& x) {
         if (f(x).as_bool()) ++n;
+    });
     return n;
 }
 
@@ -363,35 +406,36 @@ inline List distinct_string(const Items& xs) {
 }
 
 // jet:op avg_int
-inline double avg_int(const Items& xs) { return mean(xs); }
+template <class Xs>
+double avg_int(const Xs& xs) { return mean(xs); }
 // jet:op avg_double
-inline double avg_double(const Items& xs) { return mean(xs); }
+template <class Xs>
+double avg_double(const Xs& xs) { return mean(xs); }
 
 // jet:op min_list_int
-inline std::int64_t min_list_int(const Items& xs) {
+template <class Xs>
+std::int64_t min_list_int(const Xs& xs) {
     return extreme_int(xs, "min()", [](std::int64_t a, std::int64_t b) { return a < b ? a : b; });
 }
 // jet:op min_list_double
-inline double min_list_double(const Items& xs) {
+template <class Xs>
+double min_list_double(const Xs& xs) {
     return extreme(xs, "min()", [](double a, double b) { return a < b ? a : b; });
 }
 // jet:op max_list_int
-inline std::int64_t max_list_int(const Items& xs) {
+template <class Xs>
+std::int64_t max_list_int(const Xs& xs) {
     return extreme_int(xs, "max()", [](std::int64_t a, std::int64_t b) { return a > b ? a : b; });
 }
 // jet:op max_list_double
-inline double max_list_double(const Items& xs) {
+template <class Xs>
+double max_list_double(const Xs& xs) {
     return extreme(xs, "max()", [](double a, double b) { return a > b ? a : b; });
 }
 
 // jet:op join
 inline std::string join(const Items& xs, const std::string& sep) {
-    std::string out;
-    for (std::size_t i = 0; i < xs.size(); ++i) {
-        if (i) out += sep;
-        out += xs[i].as_string();
-    }
-    return out;
+    return join_each(xs, sep, [](const Value& x, std::string& out) { out += x.as_string(); });
 }
 
 // ---------------------------------------------------------------- strings
@@ -419,17 +463,26 @@ inline bool is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c ==
 // jet:op length
 inline std::int64_t length(const std::string& s) { return code_points(s, s.size()); }
 
+/** Upper case for s from position `from` on; ASCII letters only. */
+inline void make_upper(std::string& s, std::size_t from = 0) {
+    for (std::size_t i = from; i < s.size(); ++i)
+        if (s[i] >= 'a' && s[i] <= 'z') s[i] = static_cast<char>(s[i] - 'a' + 'A');
+}
+
+inline void make_lower(std::string& s, std::size_t from = 0) {
+    for (std::size_t i = from; i < s.size(); ++i)
+        if (s[i] >= 'A' && s[i] <= 'Z') s[i] = static_cast<char>(s[i] - 'A' + 'a');
+}
+
 // jet:op upper
 inline std::string upper(std::string s) {
-    for (auto& c : s)
-        if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    make_upper(s);
     return s;
 }
 
 // jet:op lower
 inline std::string lower(std::string s) {
-    for (auto& c : s)
-        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    make_lower(s);
     return s;
 }
 
