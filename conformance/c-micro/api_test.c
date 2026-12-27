@@ -327,6 +327,14 @@ static void test_long_lived(void) {
     n = microjet_input_index(&prog, "n");
     CHECK(microjet_begin_in(&run, &prog, arena, sizeof arena) == MICROJET_OK);
 
+    /* a whole number is an int however long it is written */
+    {
+        const char* longest = "{\"name\": \"ada\", \"n\": 3.0000000000000000000000000000000000000000000000000000000000000000000000, \"xs\": [2]}";
+        CHECK(microjet_set_inputs_json(&run, longest, strlen(longest)) == MICROJET_OK);
+        CHECK(microjet_eval(&run) == MICROJET_OK);
+        CHECK(microjet_get_outputs_json(&run, out, sizeof out, NULL) == MICROJET_OK && strcmp(out, "{\"hi\":\"ADA3\",\"ys\":[6]}") == 0);
+    }
+
     /* bool, int and double inputs, set again and again: nothing to free */
     CHECK(microjet_set_inputs_json(&run, "{\"name\": \"ada\", \"xs\": [1, 2, 3]}", 32) == MICROJET_OK);
     for (k = 0; k < 10000 && ok; ++k) {

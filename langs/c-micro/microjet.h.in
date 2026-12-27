@@ -5224,6 +5224,14 @@ microjet_status microjet_set_field_bool(microjet_run* run, int input, int field,
 microjet_status microjet_set_field_int(microjet_run* run, int input, int field, int64_t value) { return microjet__set_field(run, input, field, MICROJET_TYPE_INT, MICROJET__I(value)); }
 microjet_status microjet_set_field_double(microjet_run* run, int input, int field, double value) { return microjet__set_field(run, input, field, MICROJET_TYPE_DOUBLE, MICROJET__D(value)); }
 
+static double microjet__json_double(const char* s, size_t n) {
+    char buf[64];
+    if (n >= sizeof buf) return strtod(s, NULL); /* long numbers: read in place, they end at a delimiter */
+    memcpy(buf, s, n);
+    buf[n] = '\0';
+    return strtod(buf, NULL);
+}
+
 /* A JSON number's text as int, the way the other runtimes accept it (3 and 3.0, not 3.5). */
 static int microjet__json_int(const char* s, size_t n, int64_t* out) {
     size_t k;
@@ -5240,24 +5248,11 @@ static int microjet__json_int(const char* s, size_t n, int64_t* out) {
         *out = neg ? (int64_t)(0 - v) : (int64_t)v;
         return 1;
     } else {
-        char buf[64];
-        double d;
-        if (n >= sizeof buf) return 0;
-        memcpy(buf, s, n);
-        buf[n] = '\0';
-        d = strtod(buf, NULL);
+        const double d = microjet__json_double(s, n);
         if (!isfinite(d) || trunc(d) != d || d < -9223372036854775808.0 || d >= 9223372036854775808.0) return 0;
         *out = (int64_t)d;
         return 1;
     }
-}
-
-static double microjet__json_double(const char* s, size_t n) {
-    char buf[64];
-    if (n >= sizeof buf) return strtod(s, NULL); /* long numbers: read in place, they end at a delimiter */
-    memcpy(buf, s, n);
-    buf[n] = '\0';
-    return strtod(buf, NULL);
 }
 
 /* Compares a raw JSON key with a name, decoding escapes into `tmp` if there are any. */

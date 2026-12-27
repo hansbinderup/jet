@@ -908,6 +908,7 @@ static microjet__val microjet__op_double_of_string(microjet__vm* vm, const micro
     size_t n = MICROJET__SLEN(str), i = 0, start;
     int mantissa = 0, ok, shown = (int)(n > 64 ? 64 : n);
     char buf[64];
+    char* text = buf;
     double v;
     if (i < n && (s[i] == '+' || s[i] == '-')) ++i;
     for (start = i; i < n && s[i] >= '0' && s[i] <= '9'; ++i) {}
@@ -924,10 +925,14 @@ static microjet__val microjet__op_double_of_string(microjet__vm* vm, const micro
         ok = i > start;
     }
     if (!ok || i != n) return microjet__failf(vm, "double: '%.*s' is not a number", shown, s);
-    if (n >= sizeof buf) return microjet__failf(vm, "double: '%.*s' is out of range", shown, s);
-    memcpy(buf, s, n);
-    buf[n] = '\0';
-    v = strtod(buf[0] == '+' ? buf + 1 : buf, NULL);
+    if (n >= sizeof buf) { /* strtod needs a terminator, so a long number is copied to the arena */
+        microjet__val* copy = microjet__str_new(vm, n + 1);
+        if (!copy) return MICROJET__I(0);
+        text = (char*)(copy + 1);
+    }
+    memcpy(text, s, n);
+    text[n] = '\0';
+    v = strtod(text[0] == '+' ? text + 1 : text, NULL);
     if (!isfinite(v)) return microjet__failf(vm, "double: '%.*s' is out of range", shown, s);
     return MICROJET__D(v);
 }
