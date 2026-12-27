@@ -5,7 +5,8 @@
 // one tagged function and calls it with the arguments in signature order:
 //
 //   bool -> bool   int -> i64   double -> f64 (ints are converted first)
-//   string -> Str (use it as a &str)   list<T> -> List (iter() gives each V)
+//   string -> Str (use it as a &str)   list<T> -> List (iter() gives each V), or anything with
+//   Elements, for an operator that visits its list once, in order
 //   json, or T (any element, a record too) -> V
 //   lazy operand -> &dyn Fn() -> R<value>
 //   fn<T, R> -> Lambda, called with one element, borrowed
@@ -253,22 +254,34 @@ pub(super) fn size(xs: List) -> i64 {
     xs.len() as i64
 }
 
+/// [`size`] of elements that aren't in a list.
+pub(super) fn size_of<'a>(xs: impl Elements<'a>) -> R<i64> {
+    let mut n = 0;
+    xs.each(&mut |_| {
+        n += 1;
+        Ok(())
+    })?;
+    Ok(n)
+}
+
 // jet:op sum_int
-pub(super) fn sum_int(xs: List) -> R<i64> {
+pub(super) fn sum_int<'a>(xs: impl Elements<'a>) -> R<i64> {
     let mut s = 0i64;
-    for x in xs.iter() {
+    xs.each(&mut |x| {
         s = add_int(s, x.int())?;
-    }
+        Ok(())
+    })?;
     Ok(s)
 }
 
 // jet:op sum_double
-pub(super) fn sum_double(xs: List) -> f64 {
+pub(super) fn sum_double<'a>(xs: impl Elements<'a>) -> R<f64> {
     let mut s = 0.0;
-    for x in xs.iter() {
+    xs.each(&mut |x| {
         s += x.num(); // plain left-to-right addition, like every other runtime
-    }
-    s
+        Ok(())
+    })?;
+    Ok(s)
 }
 
 // jet:op map
@@ -378,35 +391,37 @@ fn unique<'a>(xs: impl Iterator<Item = V<'a>>) -> List<'a> {
     list(out)
 }
 
-fn extreme_double(xs: &List, what: &str, smaller: bool) -> R<f64> {
-    non_empty(xs, what)?;
-    let mut m = xs.get(0).num();
-    for o in xs.iter() {
-        let x = o.num();
-        if m.is_nan() || x.is_nan() {
-            return Ok(f64::NAN);
-        }
-        if if smaller { x < m } else { x > m } {
-            m = x;
-        }
-    }
-    Ok(m)
+/// The element that wins from all others, or an error if there are none.
+fn extreme<'a, T: Copy>(xs: impl Elements<'a>, what: &str, get: impl Fn(&V<'a>) -> T, pick: impl Fn(T, T) -> T) -> R<T> {
+    let mut m = None;
+    xs.each(&mut |x| {
+        let x = get(&x);
+        m = Some(m.map_or(x, |m| pick(m, x)));
+        Ok(())
+    })?;
+    m.map_or_else(|| fail(msg::empty_list(what)), Ok)
 }
 
-fn extreme_int(xs: &List, what: &str, smaller: bool) -> R<i64> {
-    non_empty(xs, what)?;
-    let ints = xs.iter().map(|x| x.int());
-    Ok(if smaller { ints.min() } else { ints.max() }.unwrap_or(0))
+/// Visits the elements and returns how many there are, for an average: an error if there are none.
+fn averaged<'a>(xs: impl Elements<'a>, mut add: impl FnMut(&V<'a>) -> R<()>) -> R<f64> {
+    let mut n = 0i64;
+    xs.each(&mut |x| {
+        n += 1;
+        add(&x)
+    })?;
+    if n == 0 {
+        return fail(msg::empty_list("avg()"));
+    }
+    Ok(n as f64)
 }
 
 // jet:op count
-pub(super) fn count<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<i64> {
+pub(super) fn count<'a>(xs: impl Elements<'a>, f: Lambda<'_, 'a>) -> R<i64> {
     let mut n = 0;
-    for x in xs.iter() {
-        if f(&x)?.bool() {
-            n += 1;
-        }
-    }
+    xs.each(&mut |x| {
+        n += i64::from(f(&x)?.bool());
+        Ok(())
+    })?;
     Ok(n)
 }
 
@@ -474,45 +489,60 @@ pub(super) fn distinct_string(xs: List) -> List {
 }
 
 // jet:op avg_int
-pub(super) fn avg_int(xs: List) -> R<f64> {
-    non_empty(&xs, "avg()")?;
-    let n = xs.len() as f64;
-    Ok(sum_int(xs)? as f64 / n)
+pub(super) fn avg_int<'a>(xs: impl Elements<'a>) -> R<f64> {
+    let mut s = 0;
+    let n = averaged(xs, |x| {
+        s = add_int(s, x.int())?;
+        Ok(())
+    })?;
+    Ok(s as f64 / n)
 }
 // jet:op avg_double
-pub(super) fn avg_double(xs: List) -> R<f64> {
-    non_empty(&xs, "avg()")?;
-    let n = xs.len() as f64;
-    Ok(sum_double(xs) / n)
+pub(super) fn avg_double<'a>(xs: impl Elements<'a>) -> R<f64> {
+    let mut s = 0.0;
+    let n = averaged(xs, |x| {
+        s += x.num();
+        Ok(())
+    })?;
+    Ok(s / n)
 }
 
 // jet:op min_list_int
-pub(super) fn min_list_int(xs: List) -> R<i64> {
-    extreme_int(&xs, "min()", true)
+pub(super) fn min_list_int<'a>(xs: impl Elements<'a>) -> R<i64> {
+    extreme(xs, "min()", V::int, i64::min)
 }
 // jet:op min_list_double
-pub(super) fn min_list_double(xs: List) -> R<f64> {
-    extreme_double(&xs, "min()", true)
+pub(super) fn min_list_double<'a>(xs: impl Elements<'a>) -> R<f64> {
+    extreme(xs, "min()", V::num, min2)
 }
 // jet:op max_list_int
-pub(super) fn max_list_int(xs: List) -> R<i64> {
-    extreme_int(&xs, "max()", false)
+pub(super) fn max_list_int<'a>(xs: impl Elements<'a>) -> R<i64> {
+    extreme(xs, "max()", V::int, i64::max)
 }
 // jet:op max_list_double
-pub(super) fn max_list_double(xs: List) -> R<f64> {
-    extreme_double(&xs, "max()", false)
+pub(super) fn max_list_double<'a>(xs: impl Elements<'a>) -> R<f64> {
+    extreme(xs, "max()", V::num, max2)
 }
 
 // jet:op join
-pub(super) fn join(xs: List, sep: Str) -> Str<'static> {
-    let mut out = String::new();
-    for (i, x) in xs.iter().enumerate() {
-        if i > 0 {
-            out.push_str(&sep);
-        }
+pub(super) fn join(xs: List, sep: Str) -> R<Str<'static>> {
+    join_each(xs, &sep, &|x, out| {
         out.push_str(x.text());
-    }
-    s(out)
+        Ok(())
+    })
+}
+
+/// The texts that `add` appends for each element, with `sep` in between.
+pub(super) fn join_each<'a>(xs: impl Elements<'a>, sep: &str, add: &dyn Fn(&V<'a>, &mut String) -> R<()>) -> R<Str<'static>> {
+    let mut out = String::new();
+    let mut first = true;
+    xs.each(&mut |x| {
+        if !std::mem::take(&mut first) {
+            out.push_str(sep);
+        }
+        add(&x, &mut out)
+    })?;
+    Ok(s(out))
 }
 
 // ---------------------------------------------------------------- strings
@@ -526,13 +556,22 @@ fn is_space(c: char) -> bool {
 pub(super) fn length(s: Str) -> i64 {
     s.chars().count() as i64
 }
+/// A changed copy of a text.
+fn ascii(text: &str, change: fn(&mut str)) -> Str<'static> {
+    let mut copy: Rc<str> = text.into();
+    if let Some(copy) = Rc::get_mut(&mut copy) {
+        change(copy);
+    }
+    Str::Own(copy)
+}
+
 // jet:op upper
 pub(super) fn upper(text: Str) -> Str<'static> {
-    s(text.to_ascii_uppercase()) // ASCII only, like every runtime
+    ascii(&text, str::make_ascii_uppercase) // ASCII only, like every runtime
 }
 // jet:op lower
 pub(super) fn lower(text: Str) -> Str<'static> {
-    s(text.to_ascii_lowercase())
+    ascii(&text, str::make_ascii_lowercase)
 }
 // jet:op trim
 pub(super) fn trim(text: Str) -> Str {
@@ -809,7 +848,7 @@ fn kind(j: &V) -> &'static str {
         V::Bool(_) => "boolean",
         V::Int(_) | V::Double(_) => "number",
         V::Str(_) | V::Text(_) => "string",
-        V::In(_) | V::List(_) => "array",
+        V::In(_) | V::List(_) | V::Const(_) => "array",
         V::InRec(_) | V::Rec(_) | V::InObj(_) | V::Obj(_) => "object",
     }
 }
@@ -818,7 +857,7 @@ fn kind(j: &V) -> &'static str {
 pub(super) fn json_at(j: V, i: i64) -> R<V> {
     match &j {
         V::Null => fail_missing(msg::json_index_null(i)),
-        V::In(_) | V::List(_) => {
+        V::In(_) | V::List(_) | V::Const(_) => {
             let xs = j.into_list();
             if i < 0 || i >= xs.len() as i64 {
                 return fail_missing(msg::index_out_of_range(i, xs.len()));
@@ -843,7 +882,7 @@ pub(super) fn json_key<'a>(j: V<'a>, k: Str) -> R<V<'a>> {
 pub(super) fn size_json(j: V) -> R<i64> {
     match (&j, j.members()) {
         (_, Some(n)) => Ok(n as i64),
-        (V::In(_) | V::List(_), _) => Ok(size(j.into_list())),
+        (V::In(_) | V::List(_) | V::Const(_), _) => Ok(size(j.into_list())),
         _ => fail(msg::json_size_type(kind(&j))),
     }
 }
@@ -911,7 +950,7 @@ pub(super) fn json_as_string(j: V) -> R<Str> {
 // jet:op json_as_list
 pub(super) fn json_as_list(j: V) -> R<List> {
     match j {
-        V::In(_) | V::List(_) => Ok(j.into_list()),
+        V::In(_) | V::List(_) | V::Const(_) => Ok(j.into_list()),
         _ => fail(msg::json_conversion("as_list", kind(&j))),
     }
 }

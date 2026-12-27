@@ -92,14 +92,8 @@ impl<'a> Arena<'a> {
         }
     }
 
-    fn add(&mut self, values: Vec<Raw<'a>>) -> R<Range> {
-        let n = values.len();
-        self.values.extend(values);
-        self.last(n)
-    }
-
-    /// Room for a record of n fields, and where it starts.
-    fn record(&mut self, n: usize) -> R<(usize, Range)> {
+    /// Room for n values in a row, such as a record's fields, and where they start.
+    fn room(&mut self, n: usize) -> R<(usize, Range)> {
         let start = self.values.len();
         self.values.resize(start + n, Raw::Unset);
         Ok((start, self.last(n)?))
@@ -152,6 +146,8 @@ enum V<'a> {
     /// A list or json array: of the inputs, or made while evaluating.
     In(Span<'a>),
     List(Rc<Vec<V<'a>>>),
+    /// A list of literals in the program.
+    Const(&'a [TNode]),
     /// A record, its fields in the order its type declares them: of the inputs, or from a host function.
     InRec(Span<'a>),
     Rec(Rc<Vec<V<'a>>>),
@@ -199,6 +195,7 @@ impl<'a> V<'a> {
         match self {
             V::In(s) => List::In(s),
             V::List(xs) => List::Own(xs),
+            V::Const(items) => List::Const(items),
             _ => unreachable!("expected list"),
         }
     }
@@ -298,11 +295,32 @@ impl std::fmt::Display for Str<'_> {
     }
 }
 
-/// A list: of the inputs, or made while evaluating.
+/// A list: of the inputs, made while evaluating, or of literals in the program.
 #[derive(Clone)]
 enum List<'a> {
     In(Span<'a>),
     Own(Rc<Vec<V<'a>>>),
+    Const(&'a [TNode]),
+}
+
+/// The value of a literal in [`V::Const`].
+fn literal(n: &TNode) -> V<'_> {
+    match &n.k {
+        N::Lit(v) => v.value(),
+        _ => unreachable!("expected a literal"),
+    }
+}
+
+/// What an operator that visits its list once, in order, needs of it: the list itself, or a
+/// [`Stream`] of elements that are never put in one.
+trait Elements<'a> {
+    fn each(self, f: &mut dyn FnMut(V<'a>) -> R<()>) -> R<()>;
+}
+
+impl<'a> Elements<'a> for List<'a> {
+    fn each(self, f: &mut dyn FnMut(V<'a>) -> R<()>) -> R<()> {
+        self.iter().try_for_each(f)
+    }
 }
 
 impl<'a> List<'a> {
@@ -310,6 +328,7 @@ impl<'a> List<'a> {
         match self {
             List::In(s) => s.range.len as usize,
             List::Own(xs) => xs.len(),
+            List::Const(items) => items.len(),
         }
     }
     fn is_empty(&self) -> bool {
@@ -319,12 +338,14 @@ impl<'a> List<'a> {
         match self {
             List::In(s) => s.get(i),
             List::Own(xs) => xs[i].clone(),
+            List::Const(items) => literal(&items[i]),
         }
     }
     fn iter(&self) -> ListIter<'_, 'a> {
         match self {
             List::In(s) => ListIter::In(s.arena, s.raws().iter()),
             List::Own(xs) => ListIter::Own(xs.iter()),
+            List::Const(items) => ListIter::Const(items.iter()),
         }
     }
 }
@@ -333,6 +354,7 @@ impl<'a> List<'a> {
 enum ListIter<'l, 'a> {
     In(&'a Arena<'a>, std::slice::Iter<'a, Raw<'a>>),
     Own(std::slice::Iter<'l, V<'a>>),
+    Const(std::slice::Iter<'a, TNode>),
 }
 
 impl<'a> Iterator for ListIter<'_, 'a> {
@@ -342,12 +364,14 @@ impl<'a> Iterator for ListIter<'_, 'a> {
         match self {
             ListIter::In(arena, raws) => raws.next().map(|r| arena.get(r)),
             ListIter::Own(xs) => xs.next().cloned(),
+            ListIter::Const(items) => items.next().map(literal),
         }
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         match self {
             ListIter::In(_, raws) => raws.size_hint(),
             ListIter::Own(xs) => xs.size_hint(),
+            ListIter::Const(items) => items.size_hint(),
         }
     }
 }
@@ -357,6 +381,7 @@ impl DoubleEndedIterator for ListIter<'_, '_> {
         match self {
             ListIter::In(arena, raws) => raws.next_back().map(|r| arena.get(r)),
             ListIter::Own(xs) => xs.next_back().cloned(),
+            ListIter::Const(items) => items.next_back().map(literal),
         }
     }
 }
@@ -389,6 +414,7 @@ impl<'a> From<List<'a>> for V<'a> {
         match xs {
             List::In(s) => V::In(s),
             List::Own(xs) => V::List(xs),
+            List::Const(items) => V::Const(items),
         }
     }
 }
