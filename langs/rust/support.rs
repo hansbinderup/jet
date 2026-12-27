@@ -1,6 +1,6 @@
 // Shared helpers for the Rust runtime. Spliced into jet.rs by the generator.
 // jet:ide-only:begin
-use std::sync::Arc;
+use std::rc::Rc;
 // jet:ide-only:end
 
 /// Evaluation failed (invalid input, division by zero, index out of range, a host function failed, ...).
@@ -33,111 +33,382 @@ struct Fail {
     missing: bool,
 }
 
-type R<T> = Result<T, Fail>;
+type R<T> = Result<T, Box<Fail>>;
 
+#[cold]
 fn fail<T>(msg: impl Into<String>) -> R<T> {
-    Err(Fail { msg: msg.into(), missing: false })
+    Err(Box::new(Fail { msg: msg.into(), missing: false }))
 }
 
+#[cold]
 fn fail_missing<T>(msg: impl Into<String>) -> R<T> {
-    Err(Fail { msg: msg.into(), missing: true })
+    Err(Box::new(Fail { msg: msg.into(), missing: true }))
 }
 
-type Str = Arc<str>;
-type List = Arc<Vec<V>>;
-type Obj = Arc<[(Str, V)]>;
+// ------------------------------------------------------------------ values
+// One evaluation runs on one thread and its values never leave it, so what it makes is counted
+// with Rc. What it is given is borrowed: text from the inputs and the program, and the inputs'
+// lists, records and objects from the arena they were read into.
 
-/// A runtime value. Records and json objects are both `Obj` (records keep their declared field
-/// order); lists and json arrays are both `List`. A list<double> may hold `Int`s (an int list
-/// widened to double), so read numbers with `num()`.
+/// An input value. Lists, records and objects are parts of [`Arena::values`], so reading a
+/// thousand records allocates no more than reading one.
 #[derive(Debug, Clone)]
-enum V {
+enum Raw<'a> {
+    /// A record's field or an input that hasn't been given (yet).
+    Unset,
     Null,
     Bool(bool),
     Int(i64),
     Double(f64),
-    Str(Str),
-    List(List),
-    Obj(Obj),
+    Str(&'a str),
+    /// Text with escapes, decoded.
+    Text(Rc<str>),
+    List(Range),
+    Rec(Range),
+    /// The keys and values of a json object, in turn.
+    Obj(Range),
+}
+
+/// Where in [`Arena::values`] the elements of a list or object are.
+#[derive(Debug, Clone, Copy)]
+struct Range {
+    start: u32,
+    len: u32,
+}
+
+/// All the lists, records and objects in the inputs, one after another.
+#[derive(Default)]
+struct Arena<'a> {
+    values: Vec<Raw<'a>>,
+}
+
+impl<'a> Arena<'a> {
+    /// The place of the `len` values added last. Positions are 32 bits to keep values small; more
+    /// than 4 billion values (100 GB of them) are refused.
+    fn last(&self, len: usize) -> R<Range> {
+        match u32::try_from(self.values.len()) {
+            Ok(end) => Ok(Range { start: end - len as u32, len: len as u32 }),
+            Err(_) => fail(msg::inputs_not_json("too many values")),
+        }
+    }
+
+    fn add(&mut self, values: Vec<Raw<'a>>) -> R<Range> {
+        let n = values.len();
+        self.values.extend(values);
+        self.last(n)
+    }
+
+    /// Room for a record of n fields, and where it starts.
+    fn record(&mut self, n: usize) -> R<(usize, Range)> {
+        let start = self.values.len();
+        self.values.resize(start + n, Raw::Unset);
+        Ok((start, self.last(n)?))
+    }
+
+    /// The value `raw` stands for.
+    fn get(&'a self, raw: &Raw<'a>) -> V<'a> {
+        let span = |r: &Range| Span { arena: self, range: *r };
+        match raw {
+            Raw::Unset | Raw::Null => V::Null,
+            Raw::Bool(b) => V::Bool(*b),
+            Raw::Int(i) => V::Int(*i),
+            Raw::Double(d) => V::Double(*d),
+            Raw::Str(s) => V::Str(s),
+            Raw::Text(s) => V::Text(s.clone()),
+            Raw::List(r) => V::In(span(r)),
+            Raw::Rec(r) => V::InRec(span(r)),
+            Raw::Obj(r) => V::InObj(span(r)),
+        }
+    }
+}
+
+/// A list, record or object of the inputs.
+#[derive(Clone, Copy)]
+struct Span<'a> {
+    arena: &'a Arena<'a>,
+    range: Range,
+}
+
+impl<'a> Span<'a> {
+    fn raws(&self) -> &'a [Raw<'a>] {
+        let start = self.range.start as usize;
+        &self.arena.values[start..start + self.range.len as usize]
+    }
+    fn get(&self, i: usize) -> V<'a> {
+        self.arena.get(&self.raws()[i])
+    }
+}
+
+/// A runtime value. A list<double> may hold `Int`s (an int list widened to double), so read
+/// numbers with `num()`.
+#[derive(Clone)]
+enum V<'a> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Double(f64),
+    Str(&'a str),
+    Text(Rc<str>),
+    /// A list or json array: of the inputs, or made while evaluating.
+    In(Span<'a>),
+    List(Rc<Vec<V<'a>>>),
+    /// A record, its fields in the order its type declares them: of the inputs, or from a host function.
+    InRec(Span<'a>),
+    Rec(Rc<Vec<V<'a>>>),
+    /// A json object: of the inputs, or from a host function.
+    InObj(Span<'a>),
+    Obj(Rc<Vec<(Rc<str>, V<'a>)>>),
 }
 
 // The checker guarantees every value has its static type, so these never see the wrong variant.
-impl V {
-    fn bool(self) -> bool {
+impl<'a> V<'a> {
+    fn bool(&self) -> bool {
         match self {
-            V::Bool(b) => b,
+            V::Bool(b) => *b,
             _ => unreachable!("expected bool"),
         }
     }
-    fn int(self) -> i64 {
+    fn int(&self) -> i64 {
         match self {
-            V::Int(i) => i,
+            V::Int(i) => *i,
             _ => unreachable!("expected int"),
         }
     }
-    fn num(self) -> f64 {
+    fn num(&self) -> f64 {
         match self {
-            V::Int(i) => i as f64,
-            V::Double(d) => d,
+            V::Int(i) => *i as f64,
+            V::Double(d) => *d,
             _ => unreachable!("expected a number"),
         }
     }
-    fn into_str(self) -> Str {
+    fn text(&self) -> &str {
         match self {
             V::Str(s) => s,
+            V::Text(s) => s,
             _ => unreachable!("expected string"),
         }
     }
-    fn into_list(self) -> List {
+    fn into_str(self) -> Str<'a> {
         match self {
-            V::List(xs) => xs,
+            V::Str(s) => Str::Ref(s),
+            V::Text(s) => Str::Own(s),
+            _ => unreachable!("expected string"),
+        }
+    }
+    fn into_list(self) -> List<'a> {
+        match self {
+            V::In(s) => List::In(s),
+            V::List(xs) => List::Own(xs),
             _ => unreachable!("expected list"),
+        }
+    }
+    /// Field i of a record.
+    fn field(&self, i: usize) -> V<'a> {
+        match self {
+            V::InRec(s) => s.get(i),
+            V::Rec(o) => o[i].clone(),
+            _ => unreachable!("expected a record"),
+        }
+    }
+    /// The number of members of a json object, or None for any other json value.
+    fn members(&self) -> Option<usize> {
+        match self {
+            V::InObj(s) => Some(s.range.len as usize / 2),
+            V::Obj(o) => Some(o.len()),
+            _ => None,
+        }
+    }
+    /// The key and value of member i of a json object.
+    fn member(&self, i: usize) -> (Str<'a>, V<'a>) {
+        match self {
+            V::InObj(s) => (s.get(2 * i).into_str(), s.get(2 * i + 1)),
+            V::Obj(o) => (Str::Own(o[i].0.clone()), o[i].1.clone()),
+            _ => unreachable!("expected an object"),
+        }
+    }
+    /// The member `key` of a json object.
+    fn find(&self, key: &str) -> Option<V<'a>> {
+        match self {
+            V::InObj(s) => {
+                let is = |raw: &Raw| match raw {
+                    Raw::Str(k) => *k == key,
+                    Raw::Text(k) => **k == *key,
+                    _ => false,
+                };
+                s.raws().chunks_exact(2).find(|m| is(&m[0])).map(|m| s.arena.get(&m[1]))
+            }
+            V::Obj(o) => o.iter().find(|(k, _)| **k == *key).map(|(_, v)| v.clone()),
+            _ => None,
         }
     }
 }
 
-impl From<bool> for V {
-    fn from(b: bool) -> V {
+/// Text: borrowed, or made while evaluating. Use it as a `&str`.
+#[derive(Clone)]
+enum Str<'a> {
+    Ref(&'a str),
+    Own(Rc<str>),
+}
+
+impl<'a> Str<'a> {
+    /// The text in these bytes of this one, borrowed if this is.
+    fn part(&self, bytes: std::ops::Range<usize>) -> Str<'a> {
+        match self {
+            Str::Ref(s) => Str::Ref(&s[bytes]),
+            Str::Own(s) => Str::Own(s[bytes].into()),
+        }
+    }
+}
+
+impl std::ops::Deref for Str<'_> {
+    type Target = str;
+    fn deref(&self) -> &str {
+        match self {
+            Str::Ref(s) => s,
+            Str::Own(s) => s,
+        }
+    }
+}
+
+impl PartialEq for Str<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+impl Eq for Str<'_> {}
+impl PartialOrd for Str<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Str<'_> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+impl std::hash::Hash for Str<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+impl std::fmt::Display for Str<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self)
+    }
+}
+
+/// A list: of the inputs, or made while evaluating.
+#[derive(Clone)]
+enum List<'a> {
+    In(Span<'a>),
+    Own(Rc<Vec<V<'a>>>),
+}
+
+impl<'a> List<'a> {
+    fn len(&self) -> usize {
+        match self {
+            List::In(s) => s.range.len as usize,
+            List::Own(xs) => xs.len(),
+        }
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    fn get(&self, i: usize) -> V<'a> {
+        match self {
+            List::In(s) => s.get(i),
+            List::Own(xs) => xs[i].clone(),
+        }
+    }
+    fn iter(&self) -> ListIter<'_, 'a> {
+        match self {
+            List::In(s) => ListIter::In(s.arena, s.raws().iter()),
+            List::Own(xs) => ListIter::Own(xs.iter()),
+        }
+    }
+}
+
+/// The elements of a list.
+enum ListIter<'l, 'a> {
+    In(&'a Arena<'a>, std::slice::Iter<'a, Raw<'a>>),
+    Own(std::slice::Iter<'l, V<'a>>),
+}
+
+impl<'a> Iterator for ListIter<'_, 'a> {
+    type Item = V<'a>;
+    #[inline]
+    fn next(&mut self) -> Option<V<'a>> {
+        match self {
+            ListIter::In(arena, raws) => raws.next().map(|r| arena.get(r)),
+            ListIter::Own(xs) => xs.next().cloned(),
+        }
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        match self {
+            ListIter::In(_, raws) => raws.size_hint(),
+            ListIter::Own(xs) => xs.size_hint(),
+        }
+    }
+}
+
+impl DoubleEndedIterator for ListIter<'_, '_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            ListIter::In(arena, raws) => raws.next_back().map(|r| arena.get(r)),
+            ListIter::Own(xs) => xs.next_back().cloned(),
+        }
+    }
+}
+
+impl From<bool> for V<'_> {
+    fn from(b: bool) -> Self {
         V::Bool(b)
     }
 }
-impl From<i64> for V {
-    fn from(i: i64) -> V {
+impl From<i64> for V<'_> {
+    fn from(i: i64) -> Self {
         V::Int(i)
     }
 }
-impl From<f64> for V {
-    fn from(d: f64) -> V {
+impl From<f64> for V<'_> {
+    fn from(d: f64) -> Self {
         V::Double(d)
     }
 }
-impl From<Str> for V {
-    fn from(s: Str) -> V {
-        V::Str(s)
+impl<'a> From<Str<'a>> for V<'a> {
+    fn from(s: Str<'a>) -> Self {
+        match s {
+            Str::Ref(s) => V::Str(s),
+            Str::Own(s) => V::Text(s),
+        }
     }
 }
-impl From<List> for V {
-    fn from(xs: List) -> V {
-        V::List(xs)
+impl<'a> From<List<'a>> for V<'a> {
+    fn from(xs: List<'a>) -> Self {
+        match xs {
+            List::In(s) => V::In(s),
+            List::Own(xs) => V::List(xs),
+        }
     }
 }
 
 /// An operator's result as a runtime value: ops return plain values or `R<value>`.
-trait Ret {
-    fn ret(self) -> R<V>;
+trait Ret<'a> {
+    fn ret(self) -> R<V<'a>>;
 }
 
 macro_rules! ret_impls {
     ($($t:ty),*) => {$(
-        impl Ret for $t {
-            fn ret(self) -> R<V> { Ok(self.into()) }
+        impl<'a> Ret<'a> for $t {
+            fn ret(self) -> R<V<'a>> { Ok(self.into()) }
         }
-        impl Ret for R<$t> {
-            fn ret(self) -> R<V> { self.map(Into::into) }
+        impl<'a> Ret<'a> for R<$t> {
+            fn ret(self) -> R<V<'a>> { self.map(Into::into) }
         }
     )*};
 }
-ret_impls!(bool, i64, f64, Str, List, V);
+ret_impls!(bool, i64, f64, Str<'a>, List<'a>, V<'a>);
 
 /// A double holding a whole number that fits in a 64-bit int.
 fn whole_int(d: f64) -> bool {

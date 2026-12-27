@@ -19,5 +19,3 @@ include = ["src/lib.rs", "README.md", "LICENSE"]
 # to_bytecode(): compile rules to micro-jet bytecode for devices.
 bytecode = []
 
-[dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }

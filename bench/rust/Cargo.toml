@@ -19,8 +19,6 @@ path = "main.rs"
 [features]
 bytecode = []
 
-[dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]
 debug = false

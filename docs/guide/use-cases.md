@@ -25,8 +25,8 @@ threshold or adding a condition is an upload, not a firmware update.
 **Flow:** server → device downloads the rule → load once → evaluate on every
 reading.
 
-**What helps:** the C++ and Rust runtimes are one file each with one JSON
-dependency. Rules are checked when the device loads them, so a bad upload is
+**What helps:** the C++ and Rust runtimes are one file each, with no
+dependencies. Rules are checked when the device loads them, so a bad upload is
 rejected and the device keeps the version it has.
 
 ```json

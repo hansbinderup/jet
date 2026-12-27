@@ -27,6 +27,7 @@ bytecode = []
 
 [dependencies]
 libfuzzer-sys = "0.4"
-serde_json = { version = "1", features = ["preserve_order"] }
+# Only checks the runtime's JSON reader and writer.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [workspace]

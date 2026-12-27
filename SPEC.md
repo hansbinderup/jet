@@ -575,7 +575,7 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 | Validate JSON text | `validate(text)` | `validate(text)` | `validate_text(text)` | `JetProgram.Validate(text)` | `validate(text, …)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` |
 | Validate parsed JSON | `validate(object)` | `validate(dict)` | `validate(json)` | `JetProgram.Validate(node)` | `validate_value` | `JetProgram.validate(map)` | `JetProgram.validate(object)` | `JetProgram.validateJson(map)` |
 | Evaluate parsed inputs | `evaluate(object)` | `evaluate(dict)` | `evaluate(json)` | `Evaluate(node)` | `evaluate(&value)` | `evaluate(map)` | `evaluate(object)` | `evaluate(map)` |
-| Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_str(text)` | `evaluate(text)` | `evaluate(json: text)` | `evaluateText(text)` |
+| Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_text(text)` | `evaluate(text)` | `evaluate(json: text)` | `evaluateText(text)` |
 | Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` | `inputNames` |
 | Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` | `outputNames` |
 | Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` | `JetFunction` |

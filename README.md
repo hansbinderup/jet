@@ -51,7 +51,7 @@ Two items at 120 and one at 45.5, sent to Denmark, give `{ "fee": 39, "total": 2
 - **Mistakes are caught at upload, not in the field.** Rules are type-checked when they load: `steps.total, column 12: unknown name 'qty'`.
 - **Made for editors.** `validate()` returns every problem at once, with its line, column and a "did you mean" hint.
 - **Yours to extend.** Register your own functions, such as lookups or HTTP data, with a typed signature.
-- **Small to add.** One file per language, with no dependencies apart from serde_json for Rust.
+- **Small to add.** One file per language, with no dependencies.
 
 ## Install
 

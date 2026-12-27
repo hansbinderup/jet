@@ -30,10 +30,10 @@ a bug in the same terms everywhere:
 On top of that, the C++ fuzzer runs under AddressSanitizer and
 UndefinedBehaviorSanitizer and the Rust one under AddressSanitizer with
 overflow checks, so memory errors, undefined behaviour and panics count too.
-The C++ harness also checks the runtime's own JSON reader against nlohmann/json,
-which only the fuzzer uses: both must accept the same text and read the same value
+The C++ and Rust harnesses also check the runtime's own JSON reader against nlohmann/json
+and serde_json, which only the fuzzers use: both must accept the same text and read the same value
 (the runtime refuses more than 512 levels of nesting), and
-`evaluate_text` must give the same result or error as parsing first.
+evaluating inputs given as text must give the same result or error as parsing them first.
 micro-jet's harness also checks it against the C++ runtime: a rule
 micro-jet loads must load there too, a rule micro-jet rejects must be
 rejected there too (unless micro-jet's reason is `unsupported` or a buffer

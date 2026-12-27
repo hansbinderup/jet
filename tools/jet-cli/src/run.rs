@@ -3,8 +3,8 @@
 //! The app's host functions don't exist here, so a file answers their calls: a list of
 //! `{ "args": [...], "returns": value }` per function, where the first entry whose args match
 //! answers. Their signatures come from the target file or -f, as for the other commands.
+use crate::jet::{Json, Object};
 use crate::{count, jet, print_problems, read_json, wildcard, TargetFile};
-use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -17,16 +17,16 @@ const TEST_FILES: &str = "*.jet.test.json";
 #[derive(Clone)]
 struct Answer {
     /// The arguments it answers; None answers any call.
-    args: Option<Vec<Value>>,
-    result: Result<Value, String>,
+    args: Option<Vec<Json>>,
+    result: Result<Json, String>,
 }
 
 type Answers = BTreeMap<String, Vec<Answer>>;
 
-fn read_answers(v: &Value, t: &TargetFile) -> Result<Answers, String> {
+fn read_answers(v: &Json, t: &TargetFile) -> Result<Answers, String> {
     let functions = v.as_object().ok_or("expected an object of function name: answers")?;
     let mut out = Answers::new();
-    for (name, list) in functions {
+    for (name, list) in functions.iter() {
         if !t.functions.iter().any(|f| &f.0 == name) {
             return Err(format!("{name}: no signature for this function; add it to \"functions\" in the target file, or pass -f '{name}=...'"));
         }
@@ -37,7 +37,7 @@ fn read_answers(v: &Value, t: &TargetFile) -> Result<Answers, String> {
     Ok(out)
 }
 
-fn read_answer(v: &Value) -> Result<Answer, String> {
+fn read_answer(v: &Json) -> Result<Answer, String> {
     let a = v.as_object().ok_or("expected an object such as { \"args\": [1], \"returns\": 2 }")?;
     known_keys(a, &["args", "returns", "error"])?;
     let args = match a.get("args") {
@@ -46,7 +46,7 @@ fn read_answer(v: &Value) -> Result<Answer, String> {
     };
     let result = match (a.get("returns"), a.get("error")) {
         (Some(v), None) => Ok(v.clone()),
-        (None, Some(Value::String(e))) => Err(e.clone()),
+        (None, Some(Json::String(e))) => Err(e.clone()),
         (None, Some(_)) => return Err("error: expected the message the function fails with".into()),
         _ => return Err("expected either \"returns\" or \"error\"".into()),
     };
@@ -70,7 +70,7 @@ fn answered(t: &TargetFile, answers: &[&Answers]) -> (jet::Functions, Arc<Mutex<
             match found {
                 Some(a) => a.result.clone().map_err(Into::into),
                 None => {
-                    let args: Vec<String> = args.iter().map(Value::to_string).collect();
+                    let args: Vec<String> = args.iter().map(Json::to_string).collect();
                     let message = format!("no answer for the call {name_}({})", args.join(", "));
                     unanswered.lock().unwrap().get_or_insert(message.clone());
                     Err(jet::JetRuntimeError::new(message).into())
@@ -92,10 +92,10 @@ pub fn run(rule: &Path, inputs: Option<&Path>, answers: Option<&Path>, t: &Targe
     let inputs = match inputs {
         Some(p) if p == Path::new("-") => {
             let text = std::io::read_to_string(std::io::stdin()).map_err(|e| format!("stdin: cannot read: {e}"))?;
-            serde_json::from_str(&text).map_err(|e| format!("stdin: not valid JSON: {e}"))?
+            Json::parse(&text).map_err(|e| format!("stdin: not valid JSON: {e}"))?
         }
         Some(p) => read_json(p)?,
-        None => Value::Object(Map::new()),
+        None => Json::Object(Object::new()),
     };
     let (functions, unanswered) = answered(t, &[&answers]);
     let Some(program) = load(rule, &source, &functions)? else { return Err(String::new()) };
@@ -107,8 +107,21 @@ pub fn run(rule: &Path, inputs: Option<&Path>, answers: Option<&Path>, t: &Targe
         return Err(format!("{}: {call}; give one with --answers", rule.display()));
     }
     let out = result.map_err(|e| format!("{}: {}", rule.display(), e.message))?;
-    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+    println!("{}", pretty(&Json::Object(out), ""));
     Ok(())
+}
+
+/// JSON text with a line for each member and element, indented by two spaces.
+fn pretty(v: &Json, indent: &str) -> String {
+    let inner = format!("{indent}  ");
+    let (open, close, parts): (_, _, Vec<String>) = match v {
+        Json::Array(xs) if !xs.is_empty() => ('[', ']', xs.iter().map(|x| pretty(x, &inner)).collect()),
+        Json::Object(o) if !o.is_empty() => {
+            ('{', '}', o.iter().map(|(k, x)| format!("{}: {}", Json::from(k.as_str()), pretty(x, &inner))).collect())
+        }
+        _ => return v.to_string(),
+    };
+    format!("{open}\n{inner}{}\n{indent}{close}", parts.join(&format!(",\n{inner}")))
 }
 
 /// The rule, ready to evaluate; None after printing its problems to stderr.
@@ -124,7 +137,7 @@ fn load(rule: &Path, source: &str, functions: &jet::Functions) -> Result<Option<
 
 /// An input given that the rule doesn't have. The runtimes ignore those, which hides a typo in
 /// the name of an input with a default.
-fn unknown_input<'a>(program: &jet::Program, inputs: &'a Value) -> Option<&'a str> {
+fn unknown_input<'a>(program: &jet::Program, inputs: &'a Json) -> Option<&'a str> {
     let names = program.input_names();
     inputs.as_object()?.keys().map(String::as_str).find(|k| !names.contains(k))
 }
@@ -139,14 +152,14 @@ struct TestFile {
 
 struct Test {
     name: String,
-    inputs: Value,
+    inputs: Json,
     answers: Answers,
     expect: Expect,
 }
 
 enum Expect {
     /// These outputs; others the rule has are not compared.
-    Outputs(Map<String, Value>),
+    Outputs(Object),
     /// A runtime error whose message contains this.
     Error(String),
 }
@@ -157,7 +170,7 @@ impl TestFile {
         TestFile::parse(path, &v, t).map_err(|e| format!("{}: {e}", path.display()))
     }
 
-    fn parse(path: &Path, v: &Value, t: &TargetFile) -> Result<TestFile, String> {
+    fn parse(path: &Path, v: &Json, t: &TargetFile) -> Result<TestFile, String> {
         let top = v.as_object().ok_or("expected an object")?;
         known_keys(top, &["$schema", "rule", "functions", "tests"])?;
         let rule = match top.get("rule") {
@@ -167,39 +180,39 @@ impl TestFile {
                 None => return Err("add \"rule\", the rule to test, or name this file after it: name.jet.test.json for name.jet.json".into()),
             },
         };
-        let tests = top.get("tests").and_then(Value::as_array).filter(|l| !l.is_empty()).ok_or("tests: expected a list of tests")?;
+        let tests = top.get("tests").and_then(Json::as_array).filter(|l| !l.is_empty()).ok_or("tests: expected a list of tests")?;
         let tests = tests.iter().enumerate().map(|(i, v)| read_test(v, t).map_err(|e| format!("tests[{i}]: {e}")));
         Ok(TestFile { rule, answers: functions_of(top, t)?, tests: tests.collect::<Result<_, _>>()? })
     }
 }
 
-fn read_test(v: &Value, t: &TargetFile) -> Result<Test, String> {
+fn read_test(v: &Json, t: &TargetFile) -> Result<Test, String> {
     let o = v.as_object().ok_or("expected an object")?;
     known_keys(o, &["name", "inputs", "functions", "outputs", "error"])?;
     let expect = match (o.get("outputs"), o.get("error")) {
-        (Some(Value::Object(out)), None) if !out.is_empty() => Expect::Outputs(out.clone()),
+        (Some(Json::Object(out)), None) if !out.is_empty() => Expect::Outputs(out.clone()),
         (Some(_), None) => return Err("outputs: expected an object with at least one output".into()),
-        (None, Some(Value::Bool(true))) => Expect::Error(String::new()),
-        (None, Some(Value::String(s))) => Expect::Error(s.clone()),
+        (None, Some(Json::Bool(true))) => Expect::Error(String::new()),
+        (None, Some(Json::String(s))) => Expect::Error(s.clone()),
         (None, Some(_)) => return Err("error: expected true, or a part of the message".into()),
         _ => return Err("expected either \"outputs\" or \"error\"".into()),
     };
     Ok(Test {
-        name: o.get("name").and_then(Value::as_str).ok_or("name: expected a string")?.to_string(),
-        inputs: o.get("inputs").cloned().unwrap_or_else(|| Value::Object(Map::new())),
+        name: o.get("name").and_then(Json::as_str).ok_or("name: expected a string")?.to_string(),
+        inputs: o.get("inputs").cloned().unwrap_or_else(|| Json::Object(Object::new())),
         answers: functions_of(o, t)?,
         expect,
     })
 }
 
-fn functions_of(o: &Map<String, Value>, t: &TargetFile) -> Result<Answers, String> {
+fn functions_of(o: &Object, t: &TargetFile) -> Result<Answers, String> {
     match o.get("functions") {
         Some(v) => read_answers(v, t).map_err(|e| format!("functions: {e}")),
         None => Ok(Answers::new()),
     }
 }
 
-fn known_keys(o: &Map<String, Value>, known: &[&str]) -> Result<(), String> {
+fn known_keys(o: &Object, known: &[&str]) -> Result<(), String> {
     match o.keys().find(|k| !known.contains(&k.as_str())) {
         Some(k) => Err(format!("unknown key '{k}' (one of {})", known.join(", "))),
         None => Ok(()),
@@ -306,7 +319,7 @@ fn run_tests(path: &Path, file: &TestFile, t: &TargetFile) -> Result<usize, Stri
         match (unanswered, result, &test.expect) {
             (Some(call), _, _) => problems.push(format!("{call}; add one to \"functions\"")),
             (None, Ok(out), Expect::Outputs(want)) => {
-                for (name, w) in want {
+                for (name, w) in want.iter() {
                     match out.get(name) {
                         Some(got) if same(w, got) => {}
                         Some(got) => problems.push(format!("{name}: expected {w}, got {got}")),
@@ -331,17 +344,15 @@ fn run_tests(path: &Path, file: &TestFile, t: &TargetFile) -> Result<usize, Stri
 
 /// Equal JSON values. Whole numbers compare exactly and by value (3 is 3.0); a fraction may
 /// differ by a billionth, so that 0.1 + 0.2 is the 0.3 people write.
-fn same(want: &Value, got: &Value) -> bool {
+fn same(want: &Json, got: &Json) -> bool {
     match (want, got) {
-        (Value::Number(a), Value::Number(b)) => match (a.as_i64(), b.as_i64()) {
-            (Some(a), Some(b)) => a == b,
-            _ => {
-                let (a, b) = (a.as_f64().unwrap_or(f64::NAN), b.as_f64().unwrap_or(f64::NAN));
+        (Json::Array(a), Json::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Json::Object(a), Json::Object(b)) => a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same(a, b))),
+        _ => match (want.as_f64(), got.as_f64()) {
+            (Some(a), Some(b)) if want.as_i64().is_none() || got.as_i64().is_none() => {
                 a == b || (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
             }
+            _ => want == got,
         },
-        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
-        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same(a, b))),
-        _ => want == got,
     }
 }

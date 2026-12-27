@@ -50,9 +50,9 @@
       "ext": "rs",
       "guide": "docs/languages/rust.md",
       "install": [
-        "cargo add jet-lang-runtime serde_json"
+        "cargo add jet-lang-runtime"
       ],
-      "installNote": "One source file for Rust 1.70+ whose only dependency is serde_json. Inputs and outputs are serde_json values."
+      "installNote": "One source file for Rust 1.70+, no dependencies. Inputs and outputs are JSON text or Json values, so any JSON library fits."
     },
     {
       "id": "kotlin",

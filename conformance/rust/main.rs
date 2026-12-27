@@ -5,17 +5,19 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
-use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Target, Functions, HostResult, JetError, Problem, Program, VERSION};
-use serde_json::{json, Value};
+use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Functions, HostResult, JetError, Json, Problem, Program, Target, VERSION};
 use std::path::{Path, PathBuf};
+
+mod json;
 
 const FETCH_URL: &str = "https://api.example/items";
 
-fn fetch_response() -> Value {
-    json!({"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}})
+fn fetch_response() -> Json {
+    let text = r#"{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}"#;
+    Json::parse(text).unwrap()
 }
 
-fn num(v: &Value) -> f64 {
+fn num(v: &Json) -> f64 {
     v.as_f64().unwrap()
 }
 
@@ -24,58 +26,55 @@ fn test_function(functions: Functions, name: &str) -> Functions {
     match name {
         "matches" => functions.add("matches", "string, string -> bool", |a| -> HostResult {
             let re = regex::Regex::new(a[1].as_str().unwrap())?;
-            Ok(Value::Bool(re.is_match(a[0].as_str().unwrap())))
+            Ok(re.is_match(a[0].as_str().unwrap()).into())
         }),
         "limit" => functions.add("limit", "double, double, double -> double", |a| {
-            Ok(json!(num(&a[0]).max(num(&a[1])).min(num(&a[2]))))
+            Ok(num(&a[0]).max(num(&a[1])).min(num(&a[2])).into())
         }),
         "total_qty" => functions.add("total_qty", "list<Item> -> int", |a| {
-            Ok(json!(a[0].as_array().unwrap().iter().map(|i| i["qty"].as_i64().unwrap()).sum::<i64>()))
+            Ok(a[0].as_array().unwrap().iter().map(|i| i["qty"].as_i64().unwrap()).sum::<i64>().into())
         }),
-        "point" => functions.add("point", "int, int -> Point", |a| Ok(json!({"x": a[0], "y": a[1]}))),
-        "bad_result" => functions.add("bad_result", "int -> int", |_| Ok(json!("oops"))),
+        "point" => functions.add("point", "int, int -> Point", |a| Ok(Json::object([("x", a[0].clone()), ("y", a[1].clone())]))),
+        "bad_result" => functions.add("bad_result", "int -> int", |_| Ok("oops".into())),
         "boom" => functions.add("boom", "int -> int", |_| Err("boom".into())),
         "fetch" => functions.add("fetch", "string -> json", |a| {
-            Ok(if a[0] == FETCH_URL { fetch_response() } else { json!({"error": "not found"}) })
+            Ok(if a[0].as_str() == Some(FETCH_URL) { fetch_response() } else { Json::object([("error", "not found".into())]) })
         }),
         "count_keys" => functions.add("count_keys", "json -> int", |a| match &a[0] {
-            Value::Object(o) => Ok(json!(o.len())),
-            Value::Array(xs) => Ok(json!(xs.len())),
+            Json::Object(o) => Ok(o.len().into()),
+            Json::Array(xs) => Ok(xs.len().into()),
             _ => Err("not a container".into()),
         }),
         other => panic!("unknown test function '{other}'"),
     }
 }
 
-/// Deep equality where numbers compare by value (3 == 3.0).
-fn same(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Number(x), Value::Number(y)) => x.as_f64() == y.as_f64(),
-        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same(v, w)))
-        }
-        _ => a == b,
-    }
-}
-
 fn show(problems: &[Problem]) -> String {
-    let list: Vec<Value> = problems
+    let list: Vec<Json> = problems
         .iter()
-        .map(|p| json!({"code": p.code, "message": p.message, "path": p.path, "line": p.line, "column": p.column, "hint": p.hint}))
+        .map(|p| {
+            Json::object([
+                ("code", p.code.clone().into()),
+                ("message", p.message.clone().into()),
+                ("path", p.path.clone().into()),
+                ("line", p.line.into()),
+                ("column", p.column.into()),
+                ("hint", p.hint.clone().into()),
+            ])
+        })
         .collect();
-    Value::Array(list).to_string()
+    Json::Array(list).to_string()
 }
 
-fn check_problems(suite: &Value, problems: &[Problem]) -> Option<String> {
+fn check_problems(suite: &Json, problems: &[Problem]) -> Option<String> {
     let shown = show(problems);
-    if let Some(want) = suite.get("problems").and_then(Value::as_array) {
+    if let Some(want) = suite.get("problems").and_then(Json::as_array) {
         if problems.len() != want.len() {
             return Some(format!("expected {} problems, got {shown}", want.len()));
         }
         for (i, (w, got)) in want.iter().zip(problems).enumerate() {
-            let s = |k: &str| w.get(k).and_then(Value::as_str).map(String::from);
-            let n = |k: &str| w.get(k).and_then(Value::as_u64).map(|x| x as usize);
+            let s = |k: &str| w.get(k).and_then(Json::as_str).map(String::from);
+            let n = |k: &str| w.get(k).and_then(Json::as_i64).map(|x| x as usize);
             if s("code").as_deref() != Some(got.code.as_str()) {
                 return Some(format!("problem {i}: expected code {:?}, got {shown}", s("code")));
             }
@@ -99,7 +98,7 @@ fn check_problems(suite: &Value, problems: &[Problem]) -> Option<String> {
         }
         return None;
     }
-    if let Some(text) = suite.get("compile_error").and_then(Value::as_str) {
+    if let Some(text) = suite.get("compile_error").and_then(Json::as_str) {
         let hit = problems.iter().any(|p| format!("{}: {}", p.path, p.message).contains(text) || p.message.contains(text));
         return if hit { None } else { Some(format!("expected a problem containing '{text}', got {shown}")) };
     }
@@ -117,8 +116,8 @@ fn check_error(e: &JetError, problems: &[Problem]) -> Option<String> {
 }
 
 /// The names a program gives must be the ones it declares, in order.
-fn check_names(program: &Program, rules: &Value) -> Option<String> {
-    let inputs: Vec<&str> = rules.get("inputs").and_then(Value::as_object).into_iter().flat_map(|o| o.keys().map(String::as_str)).collect();
+fn check_names(program: &Program, rules: &Json) -> Option<String> {
+    let inputs: Vec<&str> = rules.get("inputs").and_then(Json::as_object).into_iter().flat_map(|o| o.keys().map(String::as_str)).collect();
     let outputs: Vec<&str> = rules["outputs"].as_array().unwrap().iter().map(|o| o.as_str().unwrap()).collect();
     let got = (program.input_names(), program.output_names());
     if got == (inputs.clone(), outputs.clone()) { None } else { Some(format!("expected the names {inputs:?} and {outputs:?}, got {got:?}")) }
@@ -156,32 +155,32 @@ fn main() {
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
         .collect();
     paths.sort();
-    let (mut passed, mut failures) = (0, Vec::<String>::new());
+    let (mut passed, mut failures) = (0, json::check());
 
     for path in paths {
         let file = path.file_name().unwrap().to_string_lossy().to_string();
         if filter.as_ref().is_some_and(|f| !file.contains(f.as_str())) {
             continue;
         }
-        let suite: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let suite: Json = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut functions = Functions::new();
-        for f in suite.get("functions").and_then(Value::as_array).into_iter().flatten() {
+        for f in suite.get("functions").and_then(Json::as_array).into_iter().flatten() {
             functions = test_function(functions, f.as_str().unwrap());
         }
-        for (name, f) in suite.get("fixed_functions").and_then(Value::as_object).into_iter().flatten() {
+        for (name, f) in suite.get("fixed_functions").and_then(Json::as_object).into_iter().flat_map(|o| o.iter()) {
             let returns = f["returns"].clone();
             functions = functions.add(name, f["sig"].as_str().unwrap(), move |_| Ok(returns.clone()));
         }
         // "source": raw text, for invalid JSON
-        let source = match suite.get("source").and_then(Value::as_str) {
+        let source = match suite.get("source").and_then(Json::as_str) {
             Some(raw) => raw.to_string(),
             None => suite["program"].to_string(),
         };
 
-        for f in suite.get("bad_functions").and_then(Value::as_array).into_iter().flatten() {
+        for f in suite.get("bad_functions").and_then(Json::as_array).into_iter().flatten() {
             let (name, sig) = (f["name"].as_str().unwrap(), f["sig"].as_str().unwrap());
             let want = format!("function '{name}': {}", f["error"].as_str().unwrap());
-            match Program::with_functions(&source, &Functions::new().add(name, sig, |_| Ok(Value::Null))) {
+            match Program::with_functions(&source, &Functions::new().add(name, sig, |_| Ok(Json::Null))) {
                 Err(e) if e.code == "invalid_function" && e.message.contains(&want) => passed += 1,
                 Err(e) => failures.push(format!("{file}: expected invalid_function, {want}, got {}, {}", e.code, e.message)),
                 Ok(_) => failures.push(format!("{file}: {want}: loaded")),
@@ -230,7 +229,7 @@ fn main() {
         if let Some(why) = check_names(&program, &suite["program"]) {
             failures.push(format!("{file}: {why}"));
         }
-        if suite["program"]["jet"] != VERSION {
+        if suite["program"]["jet"].as_str() != Some(VERSION) {
             failures.push(format!("{file}: VERSION is {VERSION}"));
         }
         if let Some(d) = &write_dir {
@@ -244,16 +243,16 @@ fn main() {
             }
         }
         // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-        let runs = suite["cases"].as_array().unwrap().iter().flat_map(|c| match c.get("inputs_text").and_then(Value::as_str) {
+        let runs = suite["cases"].as_array().unwrap().iter().flat_map(|c| match c.get("inputs_text").and_then(Json::as_str) {
             Some(text) => vec![(c, Some(text.to_string()))],
             None => vec![(c, None), (c, Some(c["inputs"].to_string()))],
         });
         for (case, text) in runs {
             let at = format!("{file} [{}] ({})", case["name"].as_str().unwrap(), if text.is_some() { "text" } else { "values" });
-            let want_error = case.get("error").and_then(Value::as_bool).unwrap_or(false);
+            let want_error = case.get("error").and_then(Json::as_bool).unwrap_or(false);
             let result = match &text {
-                Some(text) => program.evaluate_str(text),
-                None => program.evaluate(&case["inputs"]),
+                Some(text) => program.evaluate_text(text).map(|out| Json::parse(&out).expect("evaluate_text returns JSON")),
+                None => program.evaluate(&case["inputs"]).map(Json::Object),
             };
             match result {
                 Err(e) => {
@@ -264,10 +263,9 @@ fn main() {
                     }
                 }
                 Ok(out) => {
-                    let out = Value::Object(out);
                     if want_error {
                         failures.push(format!("{at}: expected an error, got {out}"));
-                    } else if !same(&out, &case["outputs"]) {
+                    } else if out != case["outputs"] {
                         failures.push(format!("{at}: expected {}, got {out}", case["outputs"]));
                     } else {
                         passed += 1;
