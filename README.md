@@ -109,25 +109,25 @@ has [its own numbers](#micro-jet-performance) below.
 <details>
 <summary><b>All numbers</b>: evaluate, load and memory</summary>
 
-Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24. Fastest in **bold**.
+Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-27. Fastest in **bold**.
 
 **Evaluate**: run a loaded rule on parsed inputs (the hot path).
 
-| Case | C++ | Rust | C# | Kotlin | Swift | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 1.10 µs | 1.45 µs | 3.00 µs | **419 ns** | 1.83 µs | 1.60 µs | 7.89 µs |
-| `checkout` | 5.52 µs | 7.08 µs | 14.5 µs | **1.84 µs** | 9.17 µs | 6.28 µs | 34.2 µs |
-| `orders-10k` | 5.93 ms | 7.60 ms | 16.9 ms | **2.46 ms** | 11.9 ms | 11.0 ms | 37.2 ms |
-| `top-sellers-10k` | 4.50 ms | 4.87 ms | 11.0 ms | **1.77 ms** | 7.25 ms | 7.74 ms | 19.3 ms |
+| Case | C++ | Rust | C# | Kotlin | Swift | Dart | JavaScript | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `shipping` | 899 ns | 1.18 µs | 2.42 µs | **306 ns** | 1.50 µs | 582 ns | 1.25 µs | 5.99 µs |
+| `checkout` | 4.45 µs | 5.63 µs | 12.4 µs | **1.46 µs** | 8.12 µs | 3.26 µs | 5.28 µs | 24.2 µs |
+| `orders-10k` | 5.09 ms | 6.11 ms | 13.2 ms | **2.20 ms** | 10.0 ms | 3.74 ms | 8.73 ms | 31.9 ms |
+| `top-sellers-10k` | 3.93 ms | 3.75 ms | 8.74 ms | **1.58 ms** | 6.10 ms | 4.58 ms | 6.29 ms | 18.0 ms |
 
 **Load**: parse the rule's JSON text and type check it.
 
-| Case | C++ | Rust | C# | Kotlin | Swift | JavaScript | Python |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 31.6 µs | 31.0 µs | 31.4 µs | **10.9 µs** | 71.7 µs | 292 µs | 397 µs |
-| `checkout` | 107 µs | 106 µs | 375 µs | **30.4 µs** | 220 µs | 653 µs | 1.28 ms |
-| `orders-10k` | 60.5 µs | 68.9 µs | 56.4 µs | **22.0 µs** | 119 µs | 449 µs | 762 µs |
-| `top-sellers-10k` | 45.1 µs | 55.6 µs | 42.9 µs | **18.4 µs** | 101 µs | 383 µs | 590 µs |
+| Case | C++ | Rust | C# | Kotlin | Swift | Dart | JavaScript | Python |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `shipping` | 24.3 µs | 23.2 µs | 24.5 µs | **8.01 µs** | 48.6 µs | 18.0 µs | 292 µs | 283 µs |
+| `checkout` | 78.6 µs | 79.0 µs | 338 µs | **22.6 µs** | 151 µs | 55.7 µs | 562 µs | 923 µs |
+| `orders-10k` | 45.0 µs | 51.4 µs | 43.7 µs | **16.1 µs** | 83.9 µs | 34.4 µs | 391 µs | 544 µs |
+| `top-sellers-10k` | 34.5 µs | 41.5 µs | 34.8 µs | **13.8 µs** | 67.3 µs | 27.5 µs | 347 µs | 441 µs |
 
 **Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
 
@@ -199,16 +199,16 @@ evaluates and writes the outputs.
 <details>
 <summary><b>All numbers</b>: time and buffers</summary>
 
-Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-24.
+Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-27.
 
 **Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type; [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type check it, or load the same rule as [bytecode](docs/languages/bytecode.md) compiled ahead of time. **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes. micro-jet makes no allocations.
 
 | Case | Evaluate | JSON round | Load from JSON | Load from bytecode | Arena per run | Load buffer | Bytecode load buffer |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 192 ns | 2.16 µs | 17.9 µs | 4.06 µs | 368 B | 1.75 KiB | 783 B |
-| `checkout` | 1.02 µs | 24.0 µs | 66.4 µs | 11.7 µs | 1.25 KiB | 3.61 KiB | 1.55 KiB |
-| `orders-10k` | 1.53 ms | 15.4 ms | 44.6 µs | 6.39 µs | 830 KiB | 2.41 KiB | 1.04 KiB |
-| `top-sellers-10k` | 785 µs | 14.6 ms | 45.7 µs | 4.80 µs | 977 KiB | 2.1 KiB | 873 B |
+| `shipping` | 159 ns | 1.58 µs | 14.2 µs | 3.55 µs | 368 B | 1.75 KiB | 783 B |
+| `checkout` | 818 ns | 17.6 µs | 52.5 µs | 10.3 µs | 1.25 KiB | 3.61 KiB | 1.55 KiB |
+| `orders-10k` | 1.25 ms | 11.7 ms | 34.4 µs | 5.60 µs | 830 KiB | 2.41 KiB | 1.04 KiB |
+| `top-sellers-10k` | 638 µs | 11.0 ms | 35.2 µs | 4.19 µs | 977 KiB | 2.1 KiB | 873 B |
 
 </details>
 
