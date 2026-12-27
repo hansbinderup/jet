@@ -1,0 +1,590 @@
+// ------------------------------------------------------------------ micro-jet bytecode
+// Optional compiler from Jet programs to micro-jet bytecode (SPEC.md, Bytecode), for an app or
+// server that sends rules to devices running micro-jet. Dart leaves it out of an app that doesn't
+// call it.
+
+/// The micro-jet build a rule is compiled for: its `MICROJET_*` flags, as its preset sets them or overrides.
+/// [JetBytecode.compile] refuses a rule that needs a feature the target leaves out, so the device never
+/// gets bytecode it would refuse.
+class JetTarget {
+  /// A build with your own set of features; all of them by default.
+  const JetTarget({
+    this.doubles = true,
+    this.strings = true,
+    this.lists = true,
+    this.dates = true,
+    this.hostFunctions = true,
+  });
+
+  /// `MICROJET_PRESET_FULL`: everything.
+  static const JetTarget full = JetTarget();
+
+  /// `MICROJET_PRESET_NUMERIC`: bool, int, double, records, lists and host functions.
+  static const JetTarget numeric = JetTarget(strings: false, dates: false);
+
+  /// `MICROJET_PRESET_MINIMAL`: bool, int and records.
+  static const JetTarget minimal =
+      JetTarget(doubles: false, strings: false, lists: false, dates: false, hostFunctions: false);
+
+  /// `MICROJET_DOUBLES`: double values.
+  final bool doubles;
+
+  /// `MICROJET_STRINGS`: string values.
+  final bool strings;
+
+  /// `MICROJET_LISTS`: list values.
+  final bool lists;
+
+  /// `MICROJET_DATES`: the date methods.
+  final bool dates;
+
+  /// `MICROJET_HOST_FUNCTIONS`: functions the device registers.
+  final bool hostFunctions;
+}
+
+/// Compiles Jet programs to micro-jet bytecode.
+abstract final class JetBytecode {
+  /// Compiles a Jet program to micro-jet bytecode: loads it, then writes its checked steps as instructions for
+  /// micro-jet's stack machine. A device running micro-jet loads the result with `microjet_load_bytecode`
+  /// without parsing or type checking anything.
+  ///
+  /// [source] is the program's JSON text: its hash goes into the bytecode. [functions] are the host functions
+  /// the devices register, with the same signatures; they are never called. [target] is the device's features.
+  ///
+  /// Throws a [JetException] if the program doesn't load, or (code `unsupported`) the target can't run it: a
+  /// `json` value, an operator or method micro-jet leaves out, a feature the target leaves out, or a rule too
+  /// large for 16-bit code offsets.
+  static Uint8List compile(String source,
+          {Map<String, JetFunction> functions = const {}, JetTarget target = JetTarget.full}) =>
+      _BytecodeWriter(JetProgram(source, functions: functions)._loaded, target).write(source);
+}
+
+Never _unsupported(String message) =>
+    throw JetException._(_Problem(_LoadMessage('unsupported', message)), const []);
+Never _tooLarge() => _unsupported(_Msg.code_too_large());
+
+/// One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs.
+class _MicroOp {
+  const _MicroOp(this.id, this.signature, this.joins, this.features);
+  final int id;
+  final String signature;
+  final bool joins;
+  final int features;
+}
+
+const Map<_Op, _MicroOp> _microOps = {
+@@MICRO_OPS@@
+};
+const int _microOpsHash = @@MICRO_OPS_HASH@@;
+
+// The numbers in bytecode, from spec/bytecode.json.
+@@BYTECODE:header@@
+
+// Types: these, the records from _firstRecord in declaration order, and _list1 more for each list around
+// one. _noType is a type variable, a lambda, or no default.
+@@BYTECODE:types@@
+@@BYTECODE:layout@@
+@@BYTECODE:no_type@@
+
+// Instructions: one byte, then operands.
+@@BYTECODE:instructions@@
+
+// Sort orders and STORE_MOVE kinds.
+@@BYTECODE:orders@@
+@@BYTECODE:moves@@
+
+/// ITER_* kinds.
+const Map<_Op, int> _iterKinds = {
+  @@BYTECODE:loops@@
+};
+
+// The target's features, as bits in the masks in _microOps.
+@@BYTECODE:features@@
+
+int _depth(int t) => t ~/ _list1;
+int _base(int t) => t % _list1;
+bool _widens(int from, int to) => from != _noType && to != _noType && _base(from) == _tInt && _base(to) == _tDouble;
+
+/// Bytes, little-endian. Only arithmetic that is also exact in JavaScript.
+class _Bytes {
+  final BytesBuilder _data = BytesBuilder();
+  final Map<int, int> _patches = {};
+
+  int get size => _data.length;
+
+  void put(int v, int bytes) {
+    for (var i = 0; i < bytes; i++) {
+      final low = v % 256;
+      _data.addByte(low);
+      v = (v - low) ~/ 256;
+    }
+  }
+
+  void bytes(List<int> b) => _data.add(b);
+
+  /// A double's bits.
+  void float(double v) => bytes((ByteData(8)..setFloat64(0, v, Endian.little)).buffer.asUint8List());
+
+  /// A u16 byte count and the text as UTF-8.
+  void text(String s) {
+    final b = utf8.encode(s);
+    put(b.length, 2);
+    bytes(b);
+  }
+
+  /// Replaces the two bytes at [at], once all is written.
+  void patch(int at, int v) => _patches[at] = v;
+
+  Uint8List take() {
+    final out = _data.toBytes();
+    _patches.forEach((at, v) => out
+      ..[at] = v % 256
+      ..[at + 1] = v ~/ 256 % 256);
+    return out;
+  }
+}
+
+/// FNV-1a 64 of the rule's JSON text, as micro-jet's `microjet_source_hash`: the low and high 32 bits.
+(int, int) _sourceHash(String text) {
+  const two32 = 0x100000000;
+  var lo = 0x84222325, hi = 0xcbf29ce4;
+  for (final b in utf8.encode(text)) {
+    lo ^= b;
+    // Times 0x100000001b3, which is 2^40 + 0x1b3, without going past 2^53.
+    final low = lo * 0x1b3;
+    hi = (hi * 0x1b3 + low ~/ two32 + lo * 256 % two32) % two32;
+    lo = low % two32;
+  }
+  return (lo, hi);
+}
+
+/// CRC-32 (IEEE 802.3), as zlib's `crc32`.
+int _crc32(List<int> data) {
+  final table = List<int>.generate(256, (n) {
+    for (var k = 0; k < 8; k++) {
+      n = n.isOdd ? 0xEDB88320 ^ (n >> 1) : n >> 1;
+    }
+    return n;
+  });
+  var c = 0xFFFFFFFF;
+  for (final b in data) {
+    c = table[(c ^ b) & 0xFF] ^ (c >> 8);
+  }
+  return c ^ 0xFFFFFFFF;
+}
+
+/// A record laid out as micro-jet does: its fields in declaration order, one cell each, except that a record field
+/// takes the cells of that record inline.
+class _Layout {
+  _Layout(this.name);
+  final String name;
+  final List<(String, int)> fields = [];
+  final List<int> offsets = [];
+  final List<int> cells = [];
+
+  /// How deep the record's data can nest, lists included, capped at the depth limit.
+  int height = 1;
+}
+
+class _MicroHost {
+  _MicroHost(this.name, this.signature, this.params, this.ret);
+  final String name, signature;
+  final List<int> params;
+  final int ret;
+}
+
+class _BytecodeWriter {
+  _BytecodeWriter(this.program, this.target)
+      : _layouts = [for (final name in program.records.keys) _Layout(name)],
+        _firstLambda = program.inputs.length + program.steps.length {
+    for (final r in _layouts) {
+      r.fields.addAll([for (final f in program.records[r.name]!) (f.name, _typeOf(f.type))]);
+    }
+  }
+
+  final _Loaded program;
+  final JetTarget target;
+  final List<_Layout> _layouts;
+  final int _firstLambda;
+  final List<_MicroHost> _hosts = [];
+  final _Bytes _code = _Bytes();
+  int _height = 0, _maxHeight = 0, _lambdas = 0;
+
+  // ---------------------------------------------------------------- types and features
+
+  /// A type's number; "?" (the item of an empty list) is 0.
+  int _typeOf(String type) {
+    var t = type;
+    var lists = 0;
+    while (_Lang.isList(t)) {
+      t = _Lang.element(t);
+      lists++;
+    }
+    final record = _layouts.indexWhere((r) => r.name == t);
+    return lists * _list1 +
+        switch (t) {
+          '?' => 0,
+          'bool' => _tBool,
+          'int' => _tInt,
+          'double' => _tDouble,
+          'string' => _tString,
+          _ => record < 0 ? _unsupported(_Msg.unsupported_type(t)) : _firstRecord + record,
+        };
+  }
+
+  bool _isRecord(int t) => _depth(t) == 0 && t >= _firstRecord;
+  _Layout _layoutOf(int t) => _layouts[_base(t) - _firstRecord];
+
+  /// Refuses the rule if the target leaves out a feature in the mask [needs].
+  void _need(int needs) {
+    void check(int bit, bool has, String name) {
+      if (needs & bit != 0 && !has) _unsupported(_Msg.missing_feature(name, name.toUpperCase()));
+    }
+
+    check(_featureDoubles, target.doubles, 'doubles');
+    check(_featureStrings, target.strings, 'strings');
+    check(_featureLists, target.lists, 'lists');
+    check(_featureDates, target.dates, 'dates');
+  }
+
+  void _needType(int t) => _need((_base(t) == _tDouble ? _featureDoubles : 0) |
+      (_base(t) == _tString ? _featureStrings : 0) |
+      (_depth(t) > 0 ? _featureLists : 0));
+
+  /// The parameters of a signature such as `list<T>, int -> T`; _noType for a type variable or a lambda.
+  List<int> _paramTypes(String signature) {
+    final types = <int>[];
+    // A lambda's own commas don't separate parameters: "list<T>, fn<T, U>".
+    for (final p in signature.substring(0, signature.lastIndexOf('->')).split(RegExp(r',(?![^<]*>)'))) {
+      final type = p.trim();
+      final item = type.replaceAll('list<', '').replaceAll('>', '');
+      types.add(_Lang.primitives.contains(item) ? _typeOf(type) : _noType);
+    }
+    return types;
+  }
+
+  void _layOut() {
+    // Sizes in dependency order: a record only holds records that don't hold it.
+    final done = <_Layout>{};
+    void size(_Layout r) {
+      if (!done.add(r)) return;
+      for (final (_, t) in r.fields) {
+        r.offsets.add(r.cells.length);
+        if (_isRecord(t)) {
+          size(_layoutOf(t));
+          r.cells.addAll(_layoutOf(t).cells);
+        } else {
+          r.cells.add(t);
+        }
+        if (r.cells.length > 0xFFFF) _unsupported(_Msg.record_too_large());
+      }
+    }
+
+    _layouts.forEach(size);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final r in _layouts) {
+        for (final (_, t) in r.fields) {
+          final h = math.min(
+              1 + _depth(t) + (_base(t) >= _firstRecord ? _layoutOf(t).height : 0), _Lang.maxDepth);
+          if (h > r.height) {
+            r.height = h;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- code
+
+  void _grow(int by) {
+    _height += by;
+    _maxHeight = math.max(_maxHeight, _height);
+  }
+
+  /// An instruction with one-byte operands.
+  void _put(int ins, [List<int> operands = const []]) => _code.bytes([ins, ...operands]);
+
+  /// An instruction with a two-byte operand and then one-byte operands; returns where the two bytes are.
+  int _put16(int ins, int v, [List<int> operands = const []]) {
+    if (v > 0xFFFF) _tooLarge();
+    _code.put(ins, 1);
+    final at = _code.size;
+    _code.put(v, 2);
+    _code.bytes(operands);
+    return at;
+  }
+
+  /// Points the two-byte operand at [at] here.
+  void _patch(int at) => _code.patch(at, _code.size);
+
+  /// Converts the value [offset] places below the top of the stack, if an int has to become a double.
+  void _widen(int from, int to, int offset) {
+    if (_widens(from, to)) _put16(_insToDouble, offset, [_depth(from)]);
+  }
+
+  /// The code of the arguments, each converted to what [wanted] says.
+  void _args(List<_Node> nodes, int Function(int) wanted) {
+    final types = [for (final n in nodes) _expr(n)];
+    for (var k = 0; k < types.length; k++) {
+      _widen(types[k], wanted(k), types.length - 1 - k);
+    }
+  }
+
+  /// A string literal: stored in the code, 8-byte aligned, behind a CONST_S that skips it.
+  void _string(String s) {
+    final b = utf8.encode(s);
+    final at = (_code.size + 5 + 7) ~/ 8 * 8;
+    final next = at + 8 + b.length + 1;
+    if (next > 0xFFFF) _tooLarge();
+    _put16(_insConstS, at);
+    _code.put(next, 2);
+    _code.put(0, at - _code.size);
+    _code.put(b.length, 8);
+    _code.bytes(b);
+    _code.put(0, 1);
+  }
+
+  /// Writes the code of one checked expression; returns its type.
+  int _expr(_Node n) {
+    final t = _typeOf(n.type);
+    _needType(t);
+    switch (n) {
+      case _LitNode():
+        final v = n.value;
+        // By type, not by value: in JavaScript 3.0 is an int too.
+        switch (n.type) {
+          case 'bool':
+            _put(v as bool ? _insTrue : _insFalse);
+          case 'int':
+            _put(_insConstI);
+            _code.put(v as int, 8);
+          case 'double':
+            _put(_insConstD);
+            _code.float(_num(v));
+          default:
+            _string(v as String);
+        }
+        _grow(1);
+      case _ListNode():
+        final item = t - _list1;
+        _args(n.items, (_) => item);
+        _put16(_insList, n.items.length);
+        _grow(1 - n.items.length);
+      case _GlobalNode():
+        _put16(_insLoad, n.slot);
+        _grow(1);
+      case _LocalNode():
+        _put16(_insLoad, _firstLambda + n.slot);
+        _grow(1);
+      case _FieldNode():
+        final record = _layoutOf(_expr(n.obj));
+        _put16(_isRecord(record.fields[n.index].$2) ? _insFieldRef : _insField, record.offsets[n.index]);
+      case _CondNode():
+        _cond(n, t);
+      case _OpNode():
+        _op(n, t);
+      case _HostNode():
+        _host(n);
+      case _LambdaNode():
+        throw StateError('a lambda is written by the call it belongs to');
+    }
+    return t;
+  }
+
+  void _cond(_CondNode n, int t) {
+    _expr(n.c);
+    final toElse = _put16(_insJumpIfFalse, 0);
+    _grow(-1);
+    final h = _height;
+    final a = _expr(n.a);
+    if (_widens(a, t)) {
+      _widen(a, t, 0);
+    } else {
+      // Room to convert the then-branch, in case the result is a double and it is an int.
+      _code.bytes(const [_insNop, _insNop, _insNop, _insNop]);
+    }
+    final toEnd = _put16(_insJump, 0);
+    _patch(toElse);
+    _height = h;
+    _widen(_expr(n.b), t, 0);
+    _patch(toEnd);
+  }
+
+  void _op(_OpNode n, int t) {
+    if (n.op == _Op.op_logical_and || n.op == _Op.op_logical_or) {
+      // && and ||: skip the right side when the left decides
+      _expr(n.args[0]);
+      final toEnd = _put16(n.op == _Op.op_logical_and ? _insAnd : _insOr, 0);
+      _grow(-1);
+      _expr(n.args[1]);
+      _patch(toEnd);
+      return;
+    }
+    final name = n.op.name.substring(3); // without op_
+    final micro = _microOps[n.op] ?? _unsupported(_Msg.unsupported_op(name));
+    _need(micro.features);
+    final lambda = n.args.last;
+    if (lambda is _LambdaNode) {
+      return _loop(n, lambda, _iterKinds[n.op] ?? _unsupported(_Msg.unsupported_op(name)));
+    }
+    final params = _paramTypes(micro.signature);
+    _args(n.args, (i) => micro.joins ? t : params[i]);
+    _put16(_insCall, micro.id, [n.args.length]);
+    _grow(1 - n.args.length);
+  }
+
+  /// A lambda call is a loop over the list (SPEC.md, Bytecode).
+  void _loop(_OpNode n, _LambdaNode lambda, int kind) {
+    _expr(n.args[0]);
+    _put(_insIterBegin, [kind]);
+    _grow(2);
+    _lambdas = math.max(_lambdas, lambda.slot + 1);
+    final top = _code.size;
+    _put16(_insIterNext, _firstLambda + lambda.slot);
+    final toEnd = _code.size;
+    _code.put(0, 2);
+    final body = _expr(lambda.body);
+    _put(_insIterStep, [kind]);
+    _code.put(top, 2);
+    _grow(-1);
+    _patch(toEnd);
+    _put(_insIterEnd, [
+      kind,
+      switch (_base(body)) { _tInt => _orderInt, _tString => _orderString, _ => _orderDouble }
+    ]);
+    _grow(-2);
+  }
+
+  void _host(_HostNode n) {
+    if (!target.hostFunctions) _unsupported(_Msg.missing_host_functions(n.name));
+    var index = _hosts.indexWhere((h) => h.name == n.name);
+    if (index < 0) {
+      final (params, ret) = _Loader.parseSignature(n.name, n.fn.signature, program.records.keys);
+      final host = _MicroHost(n.name, n.fn.signature, [for (final p in params) _typeOf(p)], _typeOf(ret));
+      [...host.params, host.ret].forEach(_needType);
+      index = _hosts.length;
+      _hosts.add(host);
+    }
+    final params = _hosts[index].params;
+    _args(n.args, (i) => params[i]);
+    _put16(_insHost, index, [n.args.length]);
+    _grow(1 - n.args.length);
+  }
+
+  /// Stores a step's value. One that is a bool, int or double holds no memory, so what the step made on the
+  /// way can go; a string or a list of those is one block, moved down.
+  void _store(int t, int slot) {
+    final scalar = _depth(t) <= 1 && _base(t) >= _tBool && _base(t) <= _tDouble;
+    if (_depth(t) == 0 && scalar) {
+      _put16(_insStoreFree, slot);
+    } else if (t == _tString) {
+      _put16(_insStoreMove, slot, const [_moveString]);
+    } else if (scalar) {
+      _put16(_insStoreMove, slot, const [_moveList]);
+    } else {
+      _put16(_insStore, slot);
+    }
+  }
+
+  // ---------------------------------------------------------------- the file
+
+  Uint8List write(String source) {
+    _layOut();
+    for (final r in _layouts) {
+      for (final (_, t) in r.fields) {
+        _needType(t);
+      }
+    }
+
+    // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
+    final types = [for (final i in program.inputs) _typeOf(i.type)];
+    types.forEach(_needType);
+    final defaults = <int>[];
+    for (final (slot, input) in program.inputs.indexed) {
+      final fallback = input.fallback;
+      if (fallback == null) {
+        defaults.add(_noType);
+        continue;
+      }
+      defaults.add(_code.size);
+      _height = 0;
+      _widen(_expr(fallback), types[slot], 0);
+      _put16(_insStore, slot);
+      _put(_insRet);
+    }
+    final mainPc = _code.size;
+    for (final step in program.steps) {
+      _height = 0;
+      final t = _expr(step);
+      _store(t, types.length);
+      types.add(t);
+    }
+    _put(_insRet);
+    if (_code.size > 0xFFFF) _tooLarge();
+    final counts = [
+      _layouts.length,
+      program.inputs.length,
+      program.outputs.length,
+      _firstLambda + _lambdas,
+      _maxHeight,
+    ];
+    if (counts.any((n) => n > 0xFFFF)) _unsupported(_Msg.tables_too_large());
+
+    final out = _Bytes();
+    out.bytes(ascii.encode('JETB'));
+    out.put(_bcFormat, 1);
+    out.put(0, 1); // the code's address mod 8 when compiled: string literals are aligned to it
+    out.put(0, 2);
+    out.put(_microOpsHash, 4);
+    final (lo, hi) = _sourceHash(source);
+    out.put(lo, 4);
+    out.put(hi, 4);
+    out.put(JetProgram.version.length, 1);
+    out.bytes(ascii.encode(JetProgram.version));
+    for (final n in counts) {
+      out.put(n, 2);
+    }
+    out.put(mainPc, 4);
+    out.put(_code.size, 4);
+    for (final r in _layouts) {
+      out.text(r.name);
+      out.put(r.fields.length, 2);
+      out.put(r.cells.length, 2);
+      out.put(r.height, 1);
+      for (final (i, (name, t)) in r.fields.indexed) {
+        out.text(name);
+        out.put(t, 4);
+        out.put(r.offsets[i], 2);
+      }
+      for (final t in r.cells) {
+        out.put(t, 4);
+      }
+    }
+    for (final (slot, input) in program.inputs.indexed) {
+      out.text(input.name);
+      out.put(types[slot], 4);
+      out.put(slot, 2);
+      out.put(defaults[slot], 4);
+    }
+    for (final o in program.outputs) {
+      out.text(o.name);
+      out.put(types[o.slot], 4);
+      out.put(o.slot, 2);
+    }
+    out.put(_hosts.length, 2);
+    for (final h in _hosts) {
+      out.text(h.name);
+      out.text(h.signature);
+      out.put(h.params.length, 1);
+      for (final p in [...h.params, h.ret]) {
+        out.put(p, 4);
+      }
+    }
+    out.bytes(_code.take());
+    out.put(_crc32(out.take()), 4);
+    return out.take();
+  }
+}

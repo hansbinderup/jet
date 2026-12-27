@@ -2,6 +2,7 @@
 """Assemble the release packages from the generated runtimes.
 
     python3 generator/package.py            generate every runtime, then package it
+    python3 generator/package.py dart       only the Dart package, for .github/workflows/pub.yml
 
 Reads the version from version.txt (kept by release-please) and writes:
 
@@ -38,9 +39,12 @@ Reads the version from version.txt (kept by release-please) and writes:
                                        Kotlin, Java and Android: the Maven package
     dist/release/Jet.swift             Swift: the single source file, for copying by hand
     dist/release/JetBytecode.swift     Swift: the optional compiler to micro-jet bytecode (next to Jet.swift)
+    dist/packages/dart/                the pub.dev package (publish with `dart pub publish` from here)
+    dist/release/jet.dart              Dart: the single library, for copying by hand
+    dist/release/jet-dart-<v>.tar.gz   Dart and Flutter: the pub.dev package, as `dart pub publish` uploads it
 
 Building the Python package needs `pip install build`, the NuGet package the .NET SDK (8+),
-the crate cargo, and the Maven package Gradle with a JDK (17+).
+the crate cargo, the Maven package Gradle with a JDK (17+), and the Dart package the Dart SDK.
 
 Each package is its folder under packages/ plus the generated runtime. The Swift package is the
 repository itself (Package.swift), so there is nothing to build: this only checks that the
@@ -95,8 +99,45 @@ def tarball(folder: Path, out: Path) -> None:
         gz.write(buf.getvalue())
 
 
-def main() -> int:
+def dart_package(version: str) -> bool:
+    """Dart: pub.dev package (the generated jet.dart becomes lib/jet_lang_runtime.dart)."""
+    dart, release = DIST / "packages" / "dart", DIST / "release"
+    if f"\nversion: {version} " not in (ROOT / "packages" / "dart" / "pubspec.yaml").read_text():
+        print(f"error: packages/dart/pubspec.yaml must have version: {version} (version.txt); "
+              "release-please keeps them in step", file=sys.stderr)
+        return False
+    if shutil.which("dart") is None:
+        print("error: building the pub.dev package needs the Dart SDK (https://dart.dev/get-dart)", file=sys.stderr)
+        return False
+    shutil.rmtree(dart, ignore_errors=True)
+    copy_tree(ROOT / "packages" / "dart", dart, skip={".dart_tool"})
+    (dart / "lib").mkdir(parents=True)
+    shutil.copy2(DIST / "dart" / "jet.dart", dart / "lib" / "jet_lang_runtime.dart")
+    shutil.copy2(ROOT / "CHANGELOG.md", dart / "CHANGELOG.md")
+    add_license(dart)
+    # pub leaves out files that git ignores, and this repository ignores dist/. In one of its own, none are.
+    subprocess.run(["git", "init", "--quiet", str(dart)], check=True)
+    # pub.dev takes points off for a package that isn't formatted, in the style of the oldest Dart it supports.
+    subprocess.run(["dart", "format", "--language-version=3.0", "--output=write", str(dart / "lib"), str(dart / "example")], check=True, stdout=subprocess.DEVNULL)
+    release.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(DIST / "dart" / "jet.dart", release / "jet.dart")
+    # Also checks the package as publishing would, and fails on a warning. Not named jet_lang_runtime-<v>.tar.gz
+    # as on pub.dev: that is the name of the PyPI package's sdist.
+    p = subprocess.run(["dart", "pub", "publish", "--to-archive", str(release / f"jet-dart-{version}.tar.gz")],
+                       cwd=dart, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if p.returncode:
+        print(p.stdout, file=sys.stderr)
+    return p.returncode == 0
+
+
+def main(only: list[str]) -> int:
     version = (ROOT / "version.txt").read_text().strip()
+    if only == ["dart"]:
+        subprocess.run([sys.executable, str(ROOT / "generator" / "generate.py"), "dart"], check=True)
+        return 0 if dart_package(version) else 1
+    if only:
+        print("usage: python3 generator/package.py [dart]", file=sys.stderr)
+        return 2
     subprocess.run([sys.executable, str(ROOT / "generator" / "generate.py")], check=True)
 
     packages = DIST / "packages"
@@ -238,10 +279,13 @@ def main() -> int:
             return 1
         shutil.copy2(generated, release / source)
 
+    if not dart_package(version):
+        return 1
+
     for path in sorted(release.iterdir()):
         print(f"wrote {path.relative_to(ROOT)}")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

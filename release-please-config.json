@@ -80,6 +80,7 @@
         "packages/csharp/JetLang.Runtime.csproj",
         "packages/kotlin/build.gradle.kts",
         "packages/kotlin/README.md",
+        "packages/dart/pubspec.yaml",
         "docs/languages/kotlin.md",
         "docs/languages/swift.md",
         "packages/cpp/CMakeLists.txt",

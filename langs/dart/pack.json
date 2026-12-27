@@ -1,0 +1,60 @@
+{
+  "$comment": "Dart language pack (Dart 3.0+, so Flutter 3.10+; SDK libraries only). Operators live in ops.dart as ordinary tagged functions; support.dart, jet.dart.in and bytecode.dart.in hold the rest. The bytecode compiler is in the same file: Dart leaves out code an app doesn't call.",
+  "template": "jet.dart.in",
+  "ops": "ops.dart",
+  "output": "dart/jet.dart",
+  "comment": "//",
+  "string_escapes": { "$": "\\$" },
+  "unused_messages": {
+    "unsupported_literal": "A checked literal is always a bool, int, double or string.",
+    "unsupported_expression": "The node classes are sealed, so the compiler handles every one.",
+    "unknown_list_type": "Loading already refuses such a step."
+  },
+  "formats": {
+    "messages": {
+      "ref": "_Msg.",
+      "string": "Object? {name}",
+      "int": "int {name}",
+      "text": "\"{body}\"",
+      "text_string": "${{{name}}}",
+      "text_int": "${{{name}}}",
+      "load": "static _LoadMessage {id}({params}) => _LoadMessage({code}, {text});",
+      "plain": "static String {id}({params}) => {text};"
+    },
+    "bytecode": {
+      "header": "const int _bc{Camel} = {value};",
+      "types": "const int _t{Camel} = {value};",
+      "layout": "const int _{camel} = {value};",
+      "no_type": "const int _{camel} = {value};",
+      "instructions": "const int _ins{Camel} = {value};",
+      "loops": "_Op.op_{id}: {value},",
+      "orders": "const int _order{Camel} = {value};",
+      "moves": "const int _move{Camel} = {value};",
+      "features": "const int _feature{Camel} = {value};"
+    },
+    "binary": "    {token}: _BinaryOp({prec}, {nonassoc}),",
+    "unary": "{token}",
+    "method": "{name}",
+    "method_sep": ", ",
+    "op_enum": "  op_{id},",
+    "op_ref": "_Op.op_{id}",
+    "resolve": "    {key}: _Overload({op}, {rule}, {fnret}),",
+    "eval_case": "      case {op}:\n        return (n, f) => {result};",
+    "arg_bind": "",
+    "arg_ref": "n.arg({i}, f)",
+    "arg_lazy": "n.arg({i}, f)",
+    "arg_lambda": "n.lambda({i}, f)",
+    "call": "{id}({args})",
+    "thunk": "() => {expr}",
+    "micro_op": "  _Op.op_{id}: _MicroOp({micro}, {sig}, {join}, {features}),"
+  },
+  "extract": {
+    "bool": "{v} as bool",
+    "int": "{v} as int",
+    "double": "_num({v})",
+    "string": "{v} as String",
+    "list": "_list({v})",
+    "any": "{v}",
+    "json": "{v}"
+  }
+}

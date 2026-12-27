@@ -443,7 +443,8 @@ offers it does so behind an option (`to_bytecode` in Rust, with the crate's
 `bytecode` feature, and `jet-cli compile`, built on it; `toBytecode` in
 JavaScript and `to_bytecode` in Python, each in its own module;
 `jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#,
-`JetBytecode.toBytecode` in Kotlin and `JetBytecode.compile` in Swift, each in its own file; micro-jet's own `microjet_compile`).
+`JetBytecode.toBytecode` in Kotlin and `JetBytecode.compile` in Swift, each in its own file;
+`JetBytecode.compile` in Dart; micro-jet's own `microjet_compile`).
 
 A compiler must produce bytecode that micro-jet loads and that gives the same
 outputs as the JSON program, for every conformance case. It need not produce
@@ -567,20 +568,20 @@ strings.
 Every runtime offers the same things, under names that fit its language. The
 conformance suite uses each of them, so a runtime that lacks one can't pass.
 
-| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift |
-|---|---|---|---|---|---|---|---|
-| Load JSON text | `new Program(text)` | `Program(text)` | `Program::parse(text)` | `new JetProgram(text)` | `Program::new(text)` | `JetProgram(text)` | `JetProgram(text)` |
-| Load parsed JSON | `new Program(object)` | `Program(dict)` | `Program(json)` | `new JetProgram(node)` | `Program::from_value` | `JetProgram(map)` | `JetProgram(object)` |
-| Validate JSON text | `validate(text)` | `validate(text)` | `validate_text(text)` | `JetProgram.Validate(text)` | `validate(text, …)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` |
-| Validate parsed JSON | `validate(object)` | `validate(dict)` | `validate(json)` | `JetProgram.Validate(node)` | `validate_value` | `JetProgram.validate(map)` | `JetProgram.validate(object)` |
-| Evaluate parsed inputs | `evaluate(object)` | `evaluate(dict)` | `evaluate(json)` | `Evaluate(node)` | `evaluate(&value)` | `evaluate(map)` | `evaluate(object)` |
-| Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_str(text)` | `evaluate(text)` | `evaluate(json: text)` |
-| Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` |
-| Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` |
-| Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` |
-| Load error | `JetError` | `JetError` | `Error` | `JetException` | `JetError` | `JetException` | `JetError` |
-| Runtime error | `JetRuntimeError` | `JetRuntimeError` | `RuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` | `JetRuntimeError` |
-| Language version | `VERSION` | `VERSION` | `VERSION` | `JetProgram.Version` | `VERSION` | `JetProgram.VERSION` | `JetProgram.version` |
+| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift | Dart |
+|---|---|---|---|---|---|---|---|---|
+| Load JSON text | `new Program(text)` | `Program(text)` | `Program::parse(text)` | `new JetProgram(text)` | `Program::new(text)` | `JetProgram(text)` | `JetProgram(text)` | `JetProgram(text)` |
+| Load parsed JSON | `new Program(object)` | `Program(dict)` | `Program(json)` | `new JetProgram(node)` | `Program::from_value` | `JetProgram(map)` | `JetProgram(object)` | `JetProgram.fromJson(map)` |
+| Validate JSON text | `validate(text)` | `validate(text)` | `validate_text(text)` | `JetProgram.Validate(text)` | `validate(text, …)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` | `JetProgram.validate(text)` |
+| Validate parsed JSON | `validate(object)` | `validate(dict)` | `validate(json)` | `JetProgram.Validate(node)` | `validate_value` | `JetProgram.validate(map)` | `JetProgram.validate(object)` | `JetProgram.validateJson(map)` |
+| Evaluate parsed inputs | `evaluate(object)` | `evaluate(dict)` | `evaluate(json)` | `Evaluate(node)` | `evaluate(&value)` | `evaluate(map)` | `evaluate(object)` | `evaluate(map)` |
+| Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_str(text)` | `evaluate(text)` | `evaluate(json: text)` | `evaluateText(text)` |
+| Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` | `inputNames` |
+| Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` | `outputNames` |
+| Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` | `JetFunction` |
+| Load error | `JetError` | `JetError` | `Error` | `JetException` | `JetError` | `JetException` | `JetError` | `JetException` |
+| Runtime error | `JetRuntimeError` | `JetRuntimeError` | `RuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` |
+| Language version | `VERSION` | `VERSION` | `VERSION` | `JetProgram.Version` | `VERSION` | `JetProgram.VERSION` | `JetProgram.version` | `JetProgram.version` |
 
 * Text and parsed JSON behave the same. Inputs that are not valid JSON, or not
   an object, are a runtime error.
