@@ -1,0 +1,1586 @@
+@@NOTICE@@
+
+// Operators and messages have the names they have in the spec, and generated strings one form.
+// ignore_for_file: constant_identifier_names, non_constant_identifier_names, prefer_single_quotes
+// ignore_for_file: unnecessary_brace_in_string_interps, unnecessary_string_interpolations
+// ignore_for_file: curly_braces_in_flow_control_structures
+
+/// Jet, readable logic in JSON, for Dart and Flutter: loads a Jet program (the hand-written JSON),
+/// checks it once, and evaluates it against inputs. Only uses Dart's own libraries, so it runs
+/// everywhere Flutter does, the web included.
+///
+/// ```dart
+/// final rules = JetProgram(rulesJson); // throws JetException if the rules are invalid
+/// final outputs = rules.evaluate({'total': 120}); // throws JetRuntimeException
+/// ```
+library;
+
+import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+/// The program is invalid (syntax, unknown name, type mismatch, ...). Loading throws the first problem;
+/// [problems] lists all of them.
+class JetException implements Exception {
+  JetException._(_Problem first, this.problems)
+      : message = first.text,
+        code = first.code,
+        path = first.path,
+        line = first.line,
+        column = first.column,
+        hint = first.hint;
+
+  /// What is wrong, starting with the location: `steps.total, column 7: unknown name 'x'`.
+  final String message;
+
+  /// Stable category, such as `syntax`, `unknown_name` or `type_mismatch` (see SPEC.md, "Validation").
+  final String code;
+
+  /// Where in the program: `program`, `types.Item.qty`, `inputs.total`, `steps.fee`, `outputs[0]`.
+  final String path;
+
+  /// 1-based line in the expression, or null if the problem isn't in one.
+  final int? line;
+
+  /// 1-based column in the expression, or null if the problem isn't in one.
+  final int? column;
+
+  /// A suggestion such as `did you mean 'total'?`, or null.
+  final String? hint;
+
+  /// Every problem found while loading, this one first.
+  final List<JetProblem> problems;
+
+  @override
+  String toString() => 'JetException: $message';
+}
+
+/// One problem found by [JetProgram.validate].
+class JetProblem {
+  JetProblem._(_Problem p)
+      : code = p.code,
+        message = p.bare,
+        path = p.path,
+        line = p.line,
+        column = p.column,
+        hint = p.hint;
+
+  /// Stable category, as [JetException.code].
+  final String code;
+
+  /// What is wrong, without the location.
+  final String message;
+
+  /// Where in the program, as [JetException.path].
+  final String path;
+
+  /// 1-based line in the expression, or null if the problem isn't in one.
+  final int? line;
+
+  /// 1-based column in the expression, or null if the problem isn't in one.
+  final int? column;
+
+  /// A suggestion such as `did you mean 'total'?`, or null.
+  final String? hint;
+
+  /// The problem as JSON, the same in every Jet runtime. `jsonEncode` calls it.
+  Map<String, Object?> toJson() => {
+        'code': code,
+        'message': message,
+        'path': path,
+        if (line != null) 'line': line,
+        if (column != null) 'column': column,
+        if (hint != null) 'hint': hint,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is JetProblem &&
+      code == other.code &&
+      message == other.message &&
+      path == other.path &&
+      line == other.line &&
+      column == other.column &&
+      hint == other.hint;
+
+  @override
+  int get hashCode => Object.hash(code, message, path, line, column, hint);
+
+  @override
+  String toString() => 'JetProblem(${jsonEncode(this)})';
+}
+
+/// A host function callable from the rules as a method:
+///
+/// ```dart
+/// JetFunction('string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String))
+/// ```
+class JetFunction {
+  /// Creates a function to pass to [JetProgram.new].
+  const JetFunction(this.signature, this.body);
+
+  /// Parameter types and result; the first parameter is the value the method is called on.
+  final String signature;
+
+  /// The implementation: the arguments in, a value of the result type out (see [JetProgram.evaluate]
+  /// for how types map). It can't be async. Anything it throws becomes a [JetRuntimeException].
+  final Object? Function(List<Object?> args) body;
+}
+
+/// A loaded, checked Jet program. Load once, evaluate many times.
+class JetProgram {
+  /// Loads a program from its JSON text. The rules can call [functions] by name.
+  ///
+  /// Throws a [JetException] if the program is invalid.
+  JetProgram(String source, {Map<String, JetFunction> functions = const {}}) : this._(_load(source, functions));
+
+  /// Loads a program from JSON that is already decoded, as `jsonDecode` gives it.
+  ///
+  /// Throws a [JetException] if the program is invalid.
+  JetProgram.fromJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}})
+      : this._(_loadJson(source, functions));
+
+  JetProgram._(_LoadResult result) : _loaded = result.program ?? (throw JetException._(result.problems.first, result.list()));
+
+  final _Loaded _loaded;
+
+  /// The language version this runtime reads: every program must say `"jet": version`.
+  static const String version = @@VERSION@@;
+
+  /// Names of the declared inputs, in declaration order.
+  List<String> get inputNames => [for (final i in _loaded.inputs) i.name];
+
+  /// Names of the outputs, in the order the program lists them.
+  List<String> get outputNames => [for (final o in _loaded.outputs) o.name];
+
+  /// Evaluates the program. Returns the outputs by name, in the order the program lists them.
+  ///
+  /// | Jet | in | out |
+  /// |---|---|---|
+  /// | `bool` | [bool] | [bool] |
+  /// | `int` | a whole number, such as `3` or `3.0` | [int] |
+  /// | `double` | any number | [double] |
+  /// | `string` | [String] | [String] |
+  /// | `list<T>` | [List] | `List<Object?>` |
+  /// | record | [Map] with the fields by name | `Map<String, Object?>` |
+  /// | `json` | any of these, or null | the same |
+  ///
+  /// `jsonEncode` turns the outputs into JSON text.
+  ///
+  /// Throws a [JetRuntimeException] if an input is missing or has the wrong type, or a step fails.
+  Map<String, Object?> evaluate(Map<String, Object?> inputs) {
+    final p = _loaded;
+    final frame = _Frame(
+        List.filled(p.inputs.length + p.steps.length, null), p.locals == 0 ? const [] : List.filled(p.locals, null));
+    var slot = 0;
+    for (final input in p.inputs) {
+      final v = inputs[input.name];
+      frame.globals[slot++] = v != null || inputs.containsKey(input.name)
+          ? input.conv.read(v, input.name)
+          : (input.fallback ?? _fail(_Msg.missing_input(input.name))).ev(frame);
+    }
+    for (final step in p.steps) {
+      frame.globals[slot++] = step.ev(frame);
+    }
+    return {for (final o in p.outputs) o.name: o.conv.write(frame.globals[o.slot])};
+  }
+
+  /// Evaluates the program with its inputs as JSON text; see [evaluate].
+  ///
+  /// Throws a [JetRuntimeException] if the text is not a JSON object, an input is missing or has the
+  /// wrong type, or a step fails.
+  Map<String, Object?> evaluateText(String inputs) {
+    final Object? json;
+    try {
+      json = jsonDecode(inputs);
+    } on FormatException catch (e) {
+      _fail(_Msg.inputs_not_json(_reason(e)));
+    }
+    return evaluate(json is Map<String, Object?> ? json : _fail(_Msg.inputs_not_object()));
+  }
+
+  /// Checks a program and returns every problem, sorted by path and position, instead of stopping at the
+  /// first. An empty list means the program loads. Never throws for problems in the program itself.
+  ///
+  /// Throws a [JetException] only if one of [functions] has a bad name or signature.
+  static List<JetProblem> validate(String source, {Map<String, JetFunction> functions = const {}}) =>
+      _load(source, functions).list();
+
+  /// [validate] for JSON that is already decoded, as `jsonDecode` gives it.
+  static List<JetProblem> validateJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}}) =>
+      _loadJson(source, functions).list();
+
+  static _LoadResult _load(String source, Map<String, JetFunction> functions) {
+    final Object? json;
+    try {
+      json = jsonDecode(source);
+    } on FormatException catch (e) {
+      return _invalidJson(_reason(e));
+    }
+    return _loadJson(json, functions);
+  }
+
+  static _LoadResult _loadJson(Object? source, Map<String, JetFunction> functions) {
+    final Object? json;
+    try {
+      json = _plain(source, 1);
+    } on _BadValue catch (e) {
+      return _invalidJson(e.toString());
+    }
+    return _Loader(functions).load(json);
+  }
+
+  static _LoadResult _invalidJson(String reason) =>
+      _LoadResult(null, [_Problem(_Msg.not_json(reason))..locate('program', '')]);
+
+  /// What a JSON parser says, on one line and without the text it was given.
+  static String _reason(FormatException e) {
+    final at = e.offset;
+    return e.message.split('\n').first + (at == null ? '' : ' at offset $at');
+  }
+}
+
+/// What is wrong with a program, and its error code.
+class _LoadMessage {
+  const _LoadMessage(this.code, this.text);
+  final String code;
+  final String text;
+}
+
+/// Every error message, from spec/messages.json.
+abstract final class _Msg {
+  @@MESSAGES@@
+  @@BYTECODE_MESSAGES@@
+}
+
+@@INCLUDE:support.dart@@
+
+/// A problem while it is being reported: thrown where it is found, and located on the way out.
+class _Problem implements Exception {
+  _Problem(_LoadMessage m, [this.pos = -1, this.hint])
+      : code = m.code,
+        text = m.text,
+        bare = m.text;
+
+  final String code;
+  final String? hint;
+
+  /// The message with its location, and without.
+  String text, bare;
+
+  /// 0-based UTF-16 offset in the expression, or -1.
+  int pos;
+  String path = 'program';
+  int? line, column;
+
+  /// Sets where the problem is; [source] is the expression that [pos] points into.
+  void locate(String where, String source) {
+    path = where;
+    var at = '';
+    if (pos >= 0) {
+      final before = source.substring(0, pos);
+      final l = line = '\n'.allMatches(before).length + 1;
+      final c = column = before.substring(before.lastIndexOf('\n') + 1).runes.length + 1; // characters, not UTF-16 units
+      at = '${l > 1 ? ', line $l' : ''}, column $c';
+    }
+    text = '$where$at: $bare';
+  }
+}
+
+// ------------------------------------------------------------------ internal representation
+
+class _Field {
+  _Field(this.name, this.type);
+  final String name, type;
+}
+
+class _Input {
+  _Input(this.name, this.type, this.conv, this.fallback);
+  final String name, type;
+  final _Conv conv;
+  final _Node? fallback;
+}
+
+class _Output {
+  _Output(this.name, this.slot, this.conv);
+  final String name;
+  final int slot;
+  final _Conv conv;
+}
+
+class _Loaded {
+  _Loaded(this.records, this.inputs, this.steps, this.outputs, this.locals);
+  final Map<String, List<_Field>> records;
+  final List<_Input> inputs;
+  final List<_Node> steps;
+  final List<_Output> outputs;
+  final int locals;
+}
+
+class _LoadResult {
+  _LoadResult(this.program, this.problems);
+  final _Loaded? program;
+  final List<_Problem> problems;
+  List<JetProblem> list() => [for (final p in problems) JetProblem._(p)];
+}
+
+/// One evaluation's values: the inputs and steps, and the lambda parameters.
+class _Frame {
+  _Frame(this.globals, this.locals);
+  final List<Object?> globals, locals;
+}
+
+/// A record value: its fields in declaration order.
+class _Rec {
+  _Rec(this.values);
+  final List<Object?> values;
+}
+
+/// One name per operator overload, used by the overload table and the evaluator.
+enum _Op {
+@@OP_ENUM@@
+}
+
+/// A checked, typed expression: what the evaluator runs. Values are as listed at the top of langs/dart/ops.dart.
+sealed class _Node {
+  _Node(this.type);
+  final String type;
+  Object? ev(_Frame f);
+}
+
+class _LitNode extends _Node {
+  _LitNode(this.value, super.type);
+  final Object? value;
+  @override
+  Object? ev(_Frame f) => value;
+}
+
+class _ListNode extends _Node {
+  _ListNode(this.items, super.type);
+  final List<_Node> items;
+  @override
+  Object? ev(_Frame f) => <Object?>[for (final n in items) n.ev(f)];
+}
+
+class _GlobalNode extends _Node {
+  _GlobalNode(this.slot, super.type);
+  final int slot;
+  @override
+  Object? ev(_Frame f) => f.globals[slot];
+}
+
+class _LocalNode extends _Node {
+  _LocalNode(this.slot, super.type);
+  final int slot;
+  @override
+  Object? ev(_Frame f) => f.locals[slot];
+}
+
+class _FieldNode extends _Node {
+  _FieldNode(this.obj, this.index, super.type);
+  final _Node obj;
+  final int index;
+  @override
+  Object? ev(_Frame f) => (obj.ev(f) as _Rec).values[index];
+}
+
+class _CondNode extends _Node {
+  _CondNode(this.c, this.a, this.b, super.type);
+  final _Node c, a, b;
+  @override
+  Object? ev(_Frame f) => c.ev(f) as bool ? a.ev(f) : b.ev(f);
+}
+
+/// A lambda as the operators in ops.dart call it.
+typedef _Fn = Object? Function(Object? x);
+
+/// `x => body`: only ever an argument of an [_OpNode].
+class _LambdaNode extends _Node {
+  _LambdaNode(this.slot, this.body) : super('fn');
+  final int slot;
+  final _Node body;
+  @override
+  _Fn ev(_Frame f) => (x) {
+        f.locals[slot] = x;
+        return body.ev(f);
+      };
+}
+
+/// How to run one overload: evaluate the arguments and call its function in [_Ops].
+typedef _Run = Object? Function(_OpNode n, _Frame f);
+
+class _OpNode extends _Node {
+  _OpNode(this.op, this.args, super.type) : run = _Ops.run(op);
+  final _Op op;
+  final List<_Node> args;
+  final _Run run;
+  @pragma('vm:prefer-inline')
+  Object? arg(int i, _Frame f) => args[i].ev(f);
+  _Fn lambda(int i, _Frame f) => (args[i] as _LambdaNode).ev(f);
+  @override
+  Object? ev(_Frame f) => run(this, f);
+}
+
+class _HostNode extends _Node {
+  _HostNode(this.name, this.fn, this.args, this.params, this.ret, super.type);
+  final String name;
+  final JetFunction fn;
+  final List<_Node> args;
+  final List<_Conv> params;
+  final _Conv ret;
+
+  @override
+  Object? ev(_Frame f) {
+    final given = <Object?>[for (var i = 0; i < args.length; i++) params[i].write(args[i].ev(f))];
+    final Object? result;
+    try {
+      result = fn.body(given);
+    } on JetRuntimeException {
+      rethrow;
+    } catch (e, stack) {
+      Error.throwWithStackTrace(JetRuntimeException(_Msg.function_failed(name, e), cause: e), stack);
+    }
+    return ret.read(result, '$name() result');
+  }
+}
+
+// ------------------------------------------------------------------ operators and evaluator
+
+/// Operator implementations from langs/dart/ops.dart, and how to call them.
+abstract final class _Ops {
+  @@OPS@@
+
+  /// Looked up once per call in the rule, when it loads.
+  static _Run run(_Op op) {
+    switch (op) {
+@@EVAL_CASES@@
+    }
+  }
+}
+
+// ------------------------------------------------------------------ values in and out
+
+/// A value from the app that doesn't fit; the path to it is put together on the way out.
+class _BadValue implements Exception {
+  _BadValue(this.problem);
+  final String problem;
+  String path = '';
+  @override
+  String toString() => path.isEmpty ? problem : '$path: $problem';
+}
+
+/// Json values nest at most this deep: programs, json inputs and what host functions return.
+const int _maxJsonDepth = 512;
+
+/// A json value from the app, copied.
+Object? _plain(Object? v, int depth) {
+  if (v == null || v is String || v is bool || v is num) return v;
+  if (depth > _maxJsonDepth) throw _BadValue(_Msg.value_too_deep(_maxJsonDepth));
+  if (v is List) {
+    final out = <Object?>[];
+    try {
+      for (final x in v) {
+        out.add(_plain(x, depth + 1));
+      }
+    } on _BadValue catch (e) {
+      e.path = '[${out.length}]${e.path}';
+      rethrow;
+    }
+    return out;
+  }
+  if (v is Map) {
+    final out = <String, Object?>{};
+    for (final MapEntry(:key, :value) in v.entries) {
+      if (key is! String) throw _BadValue('expected string keys, got $key');
+      try {
+        out[key] = _plain(value, depth + 1);
+      } on _BadValue catch (e) {
+        e.path = '.$key${e.path}';
+        rethrow;
+      }
+    }
+    return out;
+  }
+  throw _BadValue('expected a JSON value, got ${v.runtimeType}');
+}
+
+enum _Kind { bool, int, double, string, json, list, record }
+
+/// Turns values of one type from the app into the evaluator's values and back, worked out once at load time.
+/// Converters refer to each other, so a record can contain a list of itself.
+class _Conv {
+  _Conv(this.type, this.kind);
+  final String type;
+  final _Kind kind;
+  late final _Conv element;
+  late final List<_Field> fields;
+  late final List<_Conv> fieldConvs;
+
+  /// Whether [write] can hand the value out as it is.
+  bool get writesAsIs => kind != _Kind.double && kind != _Kind.list && kind != _Kind.record;
+
+  /// The value as the evaluator wants it; [root] names it in error messages.
+  Object? read(Object? v, String root) {
+    try {
+      return _read(v, 1);
+    } on _BadValue catch (e) {
+      _fail('$root${e.path}: ${e.problem}');
+    }
+  }
+
+  Object? _read(Object? v, int depth) {
+    switch (kind) {
+      case _Kind.bool:
+        if (v is bool) return v;
+      case _Kind.string:
+        if (v is String) return v;
+      case _Kind.double:
+        if (v is num) return v.toDouble();
+      case _Kind.int:
+        final n = v is num ? _wholeInt(v) : null;
+        if (n != null) return n;
+      case _Kind.json:
+        return _plain(v, 1);
+      case _Kind.list:
+        _limit(depth);
+        if (v is! List) throw _BadValue(_Msg.expected_value('list'));
+        final out = <Object?>[];
+        try {
+          for (final x in v) {
+            out.add(element._read(x, depth + 1));
+          }
+        } on _BadValue catch (e) {
+          e.path = '[${out.length}]${e.path}';
+          rethrow;
+        }
+        return out;
+      case _Kind.record:
+        _limit(depth);
+        if (v is Map) {
+          final values = List<Object?>.filled(fields.length, null);
+          for (var i = 0; i < values.length; i++) {
+            final name = fields[i].name;
+            final x = v[name];
+            if (x == null && !v.containsKey(name)) throw _BadValue(_Msg.missing_field(name));
+            try {
+              values[i] = fieldConvs[i]._read(x, depth + 1);
+            } on _BadValue catch (e) {
+              e.path = '.$name${e.path}';
+              rethrow;
+            }
+          }
+          return _Rec(values);
+        }
+    }
+    throw _BadValue(_Msg.expected_value(type));
+  }
+
+  // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+  static void _limit(int depth) {
+    if (depth > _Lang.maxDepth) throw _BadValue(_Msg.value_too_deep(_Lang.maxDepth));
+  }
+
+  /// The value as the app gets it: records as maps, and ints in double places as doubles.
+  Object? write(Object? v) => switch (kind) {
+        _Kind.double => _num(v),
+        _Kind.list => element.writesAsIs ? v : <Object?>[for (final x in _list(v)) element.write(x)],
+        _Kind.record => <String, Object?>{
+            for (var i = 0; i < fields.length; i++) fields[i].name: fieldConvs[i].write((v as _Rec).values[i])
+          },
+        _ => v,
+      };
+}
+
+/// Makes the converters of one program.
+class _Convs {
+  _Convs(this.records);
+  final Map<String, List<_Field>> records;
+  final Map<String, _Conv> _cache = {};
+
+  _Conv of(String t) {
+    final known = _cache[t];
+    if (known != null) return known;
+    final kind = switch (t) {
+      'bool' => _Kind.bool,
+      'int' => _Kind.int,
+      'double' => _Kind.double,
+      'string' => _Kind.string,
+      'json' || '?' => _Kind.json,
+      _ => _Lang.isList(t) ? _Kind.list : _Kind.record,
+    };
+    // Cached before it is filled in, so a record that contains itself finds itself.
+    final conv = _cache[t] = _Conv(t, kind);
+    if (kind == _Kind.list) conv.element = of(_Lang.element(t));
+    if (kind == _Kind.record) {
+      conv.fields = records[t]!;
+      conv.fieldConvs = [for (final f in conv.fields) of(f.type)];
+    }
+    return conv;
+  }
+}
+
+// ------------------------------------------------------------------ language tables and types
+
+class _BinaryOp {
+  const _BinaryOp(this.prec, this.nonassoc);
+  final int prec;
+  final bool nonassoc;
+}
+
+class _Overload {
+  const _Overload(this.op, this.rule, this.fnret);
+  final _Op op;
+  final String rule, fnret;
+}
+
+abstract final class _Lang {
+  static const int maxDepth = @@MAX_DEPTH@@;
+  static const Set<String> keywords = {@@KEYWORDS@@};
+  static const Map<String, _BinaryOp> binary = {
+@@BINARY@@
+  };
+  static const Set<String> unary = {@@UNARY@@};
+  static const Set<String> methods = {@@METHODS@@};
+
+  // Overload resolution, precomputed by the generator: "kind:token(shapes)" -> (op, result rule, lambda result).
+  // See generator/resolve.py for shapes and rules.
+  static const Map<String, _Overload> overloads = {
+@@RESOLVE@@
+  };
+
+  // Types are canonical strings: "bool", "int", "double", "string", "json", "list<T>", a record
+  // name, or "?" for the element type of an empty list literal.
+  static const Set<String> primitives = {'bool', 'int', 'double', 'string', 'json'};
+
+  // Characters are UTF-16 units; 0 stands for the end of the text.
+  static int at(String s, int i) => i < s.length ? s.codeUnitAt(i) : 0;
+  static bool isDigit(int c) => c >= 0x30 && c <= 0x39;
+  static bool isIdentStart(int c) => c == 0x5F || (c >= 0x61 && c <= 0x7A) || (c >= 0x41 && c <= 0x5A);
+  static bool isIdentPart(int c) => isIdentStart(c) || isDigit(c);
+
+  /// A name that a program may declare.
+  static bool isName(String s) => isIdentStart(at(s, 0)) && s.codeUnits.every(isIdentPart) && !keywords.contains(s);
+
+  static bool isList(String t) => t.startsWith('list<');
+  static String element(String t) => isList(t) ? t.substring(5, t.length - 1) : '?';
+
+  static String listOf(String t) {
+    // Types nest at most maxDepth levels, so converting values can't exhaust the stack.
+    var depth = 2;
+    while (t.startsWith('list<', (depth - 2) * 5)) {
+      depth++;
+    }
+    if (depth > maxDepth) throw _Problem(_Msg.list_type_too_deep());
+    return 'list<$t>';
+  }
+
+  static bool isSpace(int c) => c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
+
+  /// Spaces other than those: easy to paste in and hard to see, so an error of their own.
+  static bool isOddSpace(int c) =>
+      (c >= 0x2000 && c <= 0x200B) ||
+      const {0x0B, 0x0C, 0x85, 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x2060, 0x3000, 0xFEFF}.contains(c);
+
+  static _Problem oddSpace(int c, [int pos = -1]) => _Problem(
+      _Msg.unexpected_space(
+          c == 0xA0 ? 'no-break space' : 'space character', c.toRadixString(16).toUpperCase().padLeft(4, '0')),
+      pos);
+
+  /// [s] without the spaces Jet allows around it.
+  static String trim(String s) {
+    var a = 0, b = s.length;
+    while (a < b && isSpace(s.codeUnitAt(a))) {
+      a++;
+    }
+    while (b > a && isSpace(s.codeUnitAt(b - 1))) {
+      b--;
+    }
+    return s.substring(a, b);
+  }
+
+  /// Parses and normalises a declared type; [records] are the record names.
+  static String parseType(String source, Iterable<String> records) {
+    for (final c in source.codeUnits) {
+      if (isOddSpace(c)) throw oddSpace(c);
+    }
+    final src = trim(source);
+    var i = 0;
+    Never bad() => throw _Problem(_Msg.invalid_type(src));
+    String token() {
+      while (i < src.length && isSpace(src.codeUnitAt(i))) {
+        i++;
+      }
+      final start = i;
+      if (i < src.length) i++;
+      if (isIdentStart(at(src, start))) {
+        while (isIdentPart(at(src, i))) {
+          i++;
+        }
+      }
+      return src.substring(start, i);
+    }
+
+    String one(int depth) {
+      if (depth > maxDepth) throw _Problem(_Msg.type_too_deep(src));
+      final name = token();
+      if (!isIdentStart(at(name, 0))) bad();
+      if (name == 'list') {
+        if (token() != '<') bad();
+        final t = one(depth + 1);
+        if (token() != '>') bad();
+        return listOf(t);
+      }
+      if (primitives.contains(name) || records.contains(name)) return name;
+      throw _Problem(_Msg.unknown_type(name), -1, suggest(name, [...primitives, ...records]));
+    }
+
+    final t = one(1);
+    if (token().isNotEmpty) bad();
+    return t;
+  }
+
+  /// The smallest type both a and b fit in (int widens to double, "?" fits anything), or null.
+  static String? join(String a, String b) {
+    if (a == b || b == '?') return a;
+    if (a == '?') return b;
+    if ((a == 'int' && b == 'double') || (a == 'double' && b == 'int')) return 'double';
+    if (!isList(a) || !isList(b)) return null;
+    final item = join(element(a), element(b));
+    return item == null ? null : listOf(item);
+  }
+
+  static bool isAssignable(String from, String to) => join(from, to) == to;
+
+  /// The coarse shape used as a key into [overloads].
+  static String shape(String t) {
+    bool plain(String t) => t == '?' || primitives.contains(t);
+    if (plain(t)) return t;
+    if (!isList(t)) return '*';
+    return plain(element(t)) ? t : 'list<*>';
+  }
+
+  /// The closest candidate to name for a "did you mean" hint: edit distance at most
+  /// max(1, length / 3) and less than the name's length; ties go to the alphabetically first.
+  static String? suggest(String name, Iterable<String> candidates) {
+    String? best;
+    var least = math.min(math.max(1, name.length ~/ 3), name.length - 1);
+    for (final c in candidates) {
+      final d = _distance(name, c);
+      if (d < least || (d == least && (best == null || c.compareTo(best) < 0))) {
+        least = d;
+        best = c;
+      }
+    }
+    return best == null ? null : "did you mean '$best'?";
+  }
+
+  static int _distance(String a, String b) {
+    var prev = List<int>.generate(b.length + 1, (i) => i);
+    for (var i = 1; i <= a.length; i++) {
+      final cur = List<int>.filled(b.length + 1, i);
+      for (var j = 1; j <= b.length; j++) {
+        final swap = prev[j - 1] + (a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1);
+        cur[j] = math.min(math.min(prev[j], cur[j - 1]) + 1, swap);
+      }
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+}
+
+// ------------------------------------------------------------------ lexer
+
+enum _Tk { int, double, string, ident, keyword, punct, end }
+
+class _Token {
+  _Token(this.kind, this.text, this.pos, [this.value]);
+  final _Tk kind;
+  final String text;
+  final int pos;
+  final Object? value;
+
+  bool get isSymbol => kind == _Tk.punct || kind == _Tk.keyword;
+
+  /// Whether this is the operator, punctuation or keyword [s].
+  bool isOp(String s) => isSymbol && text == s;
+}
+
+class _Lexer {
+  _Lexer(this.src);
+  final String src;
+  int i = 0;
+
+  /// Longest first, so "=>" and "==" win over their first characters.
+  static final List<String> _punctuation = {
+    ...const ['=>', '(', ')', '[', ']', ',', '.', '?', ':'],
+    ..._Lang.binary.keys,
+    ..._Lang.unary,
+  }.where((p) => !_Lang.isIdentStart(p.codeUnitAt(0))).toList()
+    ..sort((a, b) => b.length - a.length);
+
+  int _at(int j) => _Lang.at(src, j);
+
+  List<_Token> tokens() {
+    final out = <_Token>[];
+    while (true) {
+      while (i < src.length && _Lang.isSpace(src.codeUnitAt(i))) {
+        i++;
+      }
+      if (i >= src.length) break;
+      final c = src.codeUnitAt(i);
+      out.add(_Lang.isDigit(c)
+          ? _number()
+          : _Lang.isIdentStart(c)
+              ? _word()
+              : c == 0x27 || c == 0x22
+                  ? _string(c)
+                  : _punct());
+    }
+    out.add(_Token(_Tk.end, 'end of expression', src.length));
+    return out;
+  }
+
+  void _digits() {
+    while (_Lang.isDigit(_at(i))) {
+      i++;
+    }
+  }
+
+  _Token _number() {
+    final start = i;
+    var isDouble = false;
+    _digits();
+    if (_at(i) == 0x2E && _Lang.isDigit(_at(i + 1))) {
+      isDouble = true;
+      i++;
+      _digits();
+    }
+    if (_at(i) == 0x65 || _at(i) == 0x45) {
+      final j = _at(i + 1) == 0x2B || _at(i + 1) == 0x2D ? i + 2 : i + 1;
+      if (_Lang.isDigit(_at(j))) {
+        isDouble = true;
+        i = j;
+        _digits();
+      }
+    }
+    final text = src.substring(start, i);
+    if (_Lang.isIdentStart(_at(i))) throw _Problem(_Msg.invalid_number('$text${src[i]}'), start);
+    if (text.startsWith('0') && _Lang.isDigit(_Lang.at(text, 1))) throw _Problem(_Msg.leading_zero(text), start);
+    if (isDouble) {
+      final v = double.parse(text);
+      if (!v.isFinite) throw _Problem(_Msg.double_literal_range(text), start);
+      return _Token(_Tk.double, text, start, v);
+    }
+    final v = int.tryParse(text);
+    if (v == null || v > _maxExact) throw _Problem(_Msg.int_literal_range(text), start);
+    return _Token(_Tk.int, text, start, v);
+  }
+
+  _Token _word() {
+    final start = i;
+    while (_Lang.isIdentPart(_at(i))) {
+      i++;
+    }
+    final text = src.substring(start, i);
+    return _Token(_Lang.keywords.contains(text) ? _Tk.keyword : _Tk.ident, text, start);
+  }
+
+  static final RegExp _unicode = RegExp(r'\{([0-9a-fA-F]{1,6})\}');
+
+  _Token _string(int quote) {
+    final start = i++;
+    final out = StringBuffer();
+    while (true) {
+      if (i >= src.length) throw _Problem(_Msg.unterminated_string(), start);
+      final c = src.codeUnitAt(i++);
+      if (c == quote) return _Token(_Tk.string, src.substring(start, i), start, out.toString());
+      if (c != 0x5C) {
+        out.writeCharCode(c);
+        continue;
+      }
+      final e = _charAt(src, i++);
+      switch (e) {
+        case '\\' || "'" || '"':
+          out.write(e);
+        case 'n':
+          out.write('\n');
+        case 't':
+          out.write('\t');
+        case 'r':
+          out.write('\r');
+        case 'u':
+          final m = _unicode.matchAsPrefix(src, i);
+          final cp = m == null ? 0xD800 : int.parse(m[1]!, radix: 16);
+          if (cp > 0x10FFFF || _isSurrogate(cp)) throw _Problem(_Msg.invalid_unicode_escape(), i - 2);
+          out.writeCharCode(cp);
+          i = m!.end;
+        default:
+          throw _Problem(_Msg.invalid_escape(e), i - 2);
+      }
+    }
+  }
+
+  _Token _punct() {
+    final start = i;
+    final c = src.codeUnitAt(i);
+    if (_Lang.isOddSpace(c)) throw _Lang.oddSpace(c, i);
+    for (final p in _punctuation) {
+      if (src.startsWith(p, i)) {
+        i += p.length;
+        return _Token(_Tk.punct, p, start);
+      }
+    }
+    throw _Problem(_Msg.unexpected_character(_charAt(src, i)), i);
+  }
+}
+
+// ------------------------------------------------------------------ parser (precedence climbing)
+
+/// An untyped expression, as parsed.
+sealed class _Ast {
+  _Ast(this.pos, this.children);
+  final int pos;
+  final List<_Ast> children;
+}
+
+class _Lit extends _Ast {
+  _Lit(this.type, this.value, int pos) : super(pos, const []);
+  final String type;
+  final Object? value;
+}
+
+class _Name extends _Ast {
+  _Name(this.name, int pos) : super(pos, const []);
+  final String name;
+}
+
+class _ListOf extends _Ast {
+  _ListOf(List<_Ast> items, int pos) : super(pos, items);
+}
+
+class _Member extends _Ast {
+  _Member(this.obj, this.name, int pos) : super(pos, [obj]);
+  final _Ast obj;
+  final String name;
+}
+
+class _Index extends _Ast {
+  _Index(_Ast obj, _Ast index, int pos) : super(pos, [obj, index]);
+}
+
+class _Call extends _Ast {
+  _Call(this.name, List<_Ast> args, int pos) : super(pos, args);
+  final String name;
+}
+
+class _Unary extends _Ast {
+  _Unary(this.op, _Ast arg, int pos) : super(pos, [arg]);
+  final String op;
+}
+
+class _Binary extends _Ast {
+  _Binary(this.op, _Ast l, _Ast r, int pos) : super(pos, [l, r]);
+  final String op;
+}
+
+class _Cond extends _Ast {
+  _Cond(this.c, this.a, this.b, int pos) : super(pos, [c, a, b]);
+  final _Ast c, a, b;
+}
+
+class _Lambda extends _Ast {
+  _Lambda(this.param, this.body, int pos) : super(pos, [body]);
+  final String param;
+  final _Ast body;
+}
+
+class _Parser {
+  _Parser(String src) : _tokens = _Lexer(src).tokens();
+  final List<_Token> _tokens;
+  int _i = 0;
+
+  // Nesting is capped (see "limits" in the spec), so deep rules can't exhaust the stack here, in the
+  // checker or in the evaluator. A failed parse is thrown away, so the depth is only restored on a
+  // normal return.
+  int _depth = 0;
+
+  void _deeper(int pos) {
+    if (++_depth > _Lang.maxDepth) throw _Problem(_Msg.expression_too_deep(), pos);
+  }
+
+  _Token get _peek => _tokens[_i];
+
+  bool _accept(String text) {
+    if (!_peek.isOp(text)) return false;
+    _i++;
+    return true;
+  }
+
+  void _expect(String text) {
+    if (!_accept(text)) throw _Problem(_Msg.expected_token(text, _peek.text), _peek.pos);
+  }
+
+  static _BinaryOp? _binaryOp(_Token t) => t.isSymbol ? _Lang.binary[t.text] : null;
+
+  _Ast parse() {
+    final e = _expr();
+    if (_peek.kind != _Tk.end) throw _Problem(_Msg.unexpected_token(_peek.text), _peek.pos);
+    return e;
+  }
+
+  _Ast _expr() {
+    final saved = _depth;
+    final t = _peek;
+    _deeper(t.pos);
+    _Ast e;
+    if (_accept('if')) {
+      final c = _expr();
+      _expect('then');
+      final a = _expr();
+      _expect('else');
+      e = _Cond(c, a, _expr(), t.pos);
+    } else {
+      e = _binary(1);
+      if (_accept('?')) {
+        final a = _expr();
+        _expect(':');
+        e = _Cond(e, a, _expr(), e.pos);
+      }
+    }
+    _depth = saved;
+    return e;
+  }
+
+  _Ast _binary(int min) {
+    final saved = _depth;
+    var l = _unary();
+    while (true) {
+      final t = _peek;
+      final op = _binaryOp(t);
+      if (op == null || op.prec < min) break;
+      _i++;
+      _deeper(t.pos);
+      l = _Binary(t.text, l, _binary(op.prec + 1), t.pos);
+      if (op.nonassoc && _binaryOp(_peek)?.prec == op.prec) {
+        throw _Problem(_Msg.no_chaining(t.text, _peek.text), _peek.pos);
+      }
+    }
+    _depth = saved;
+    return l;
+  }
+
+  _Ast _unary() {
+    final t = _peek;
+    if (!t.isSymbol || !_Lang.unary.contains(t.text)) return _postfix();
+    final saved = _depth;
+    _i++;
+    _deeper(t.pos);
+    final e = _Unary(t.text, _unary(), t.pos);
+    _depth = saved;
+    return e;
+  }
+
+  _Ast _postfix() {
+    final saved = _depth;
+    var e = _primary();
+    while (_peek.isOp('.') || _peek.isOp('[')) {
+      final t = _tokens[_i++];
+      _deeper(t.pos);
+      if (t.text == '.') {
+        final name = _tokens[_i++];
+        if (name.kind != _Tk.ident) throw _Problem(_Msg.expected_member(name.text), name.pos);
+        e = _peek.isOp('(') ? _Call(name.text, [e, ..._callArgs()], name.pos) : _Member(e, name.text, name.pos);
+      } else {
+        final index = _expr();
+        _expect(']');
+        e = _Index(e, index, t.pos);
+      }
+    }
+    _depth = saved;
+    return e;
+  }
+
+  List<_Ast> _callArgs() {
+    _expect('(');
+    final args = <_Ast>[];
+    if (_accept(')')) return args;
+    do {
+      final t = _peek;
+      if (t.kind == _Tk.ident && _tokens[_i + 1].isOp('=>')) {
+        _i += 2;
+        args.add(_Lambda(t.text, _expr(), t.pos));
+      } else {
+        args.add(_expr());
+      }
+    } while (_accept(','));
+    _expect(')');
+    return args;
+  }
+
+  _Ast _primary() {
+    final t = _tokens[_i++];
+    switch (t.kind) {
+      case _Tk.int:
+        return _Lit('int', t.value, t.pos);
+      case _Tk.double:
+        return _Lit('double', t.value, t.pos);
+      case _Tk.string:
+        return _Lit('string', t.value, t.pos);
+      case _Tk.ident:
+        // f(a, b) is the same call as a.f(b).
+        return _peek.isOp('(') ? _Call(t.text, _callArgs(), t.pos) : _Name(t.text, t.pos);
+      case _Tk.end:
+        throw _Problem(_Msg.unexpected_end(), t.pos);
+      case _Tk.punct || _Tk.keyword:
+        if (t.text == 'true' || t.text == 'false') return _Lit('bool', t.text == 'true', t.pos);
+        if (t.text == '(') {
+          final e = _expr();
+          _expect(')');
+          return e;
+        }
+        if (t.text == '[') {
+          final items = <_Ast>[];
+          if (!_accept(']')) {
+            do {
+              items.add(_expr());
+            } while (_accept(','));
+            _expect(']');
+          }
+          return _ListOf(items, t.pos);
+        }
+        throw _Problem(_Msg.unexpected_token(t.text), t.pos);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ checker: _Ast -> typed nodes
+
+/// A name's slot and type; type null if its definition failed to load.
+class _Slot {
+  _Slot(this.index, this.type);
+  final int index;
+  final String? type;
+}
+
+class _HostFn {
+  _HostFn(this.params, this.ret, this.fn);
+  final List<String> params;
+  final String ret;
+  final JetFunction fn;
+}
+
+/// A step that uses a name whose own definition failed: not reported again.
+class _Skipped implements Exception {
+  const _Skipped();
+}
+
+class _Checker {
+  _Checker(this.records, this.globals, this.hosts, this.convs);
+  final Map<String, List<_Field>> records;
+  final Map<String, _Slot> globals;
+  final Map<String, _HostFn> hosts;
+  final _Convs convs;
+
+  /// Number of lambda slots allocated.
+  int locals = 0;
+
+  /// Every input and step name, checked or not, for hints.
+  final List<String> names = [];
+  bool _constant = false; // while checking an input default
+
+  _Node checkDefault(_Ast a) {
+    _constant = true;
+    try {
+      return check(a, const {});
+    } finally {
+      _constant = false;
+    }
+  }
+
+  _Node check(_Ast a, Map<String, _Slot> scope) {
+    switch (a) {
+      case _Lit():
+        return _LitNode(a.value, a.type);
+      case _ListOf():
+        var t = '?';
+        final items = <_Node>[];
+        for (final x in a.children) {
+          final n = check(x, scope);
+          t = _Lang.join(t, n.type) ?? (throw _Problem(_Msg.list_items_differ(t, n.type), x.pos));
+          items.add(n);
+        }
+        return _ListNode(items, _Lang.listOf(t));
+      case _Name():
+        return _name(a, scope);
+      case _Member():
+        return _member(a, scope);
+      case _Cond():
+        final c = check(a.c, scope);
+        if (c.type != 'bool') throw _Problem(_Msg.condition_not_bool(c.type), a.c.pos);
+        final x = check(a.a, scope);
+        final y = check(a.b, scope);
+        return _CondNode(
+            c, x, y, _Lang.join(x.type, y.type) ?? (throw _Problem(_Msg.branches_differ(x.type, y.type), a.pos)));
+      case _Binary():
+        return _resolve('binary', a.op, a, scope);
+      case _Unary():
+        return _resolve('unary', a.op, a, scope);
+      case _Index():
+        return _resolve('index', '[]', a, scope);
+      case _Call():
+        if (a.children.isEmpty) throw _Problem(_Msg.no_arguments(a.name), a.pos);
+        if (_Lang.methods.contains(a.name)) return _resolve('method', a.name, a, scope);
+        final host = hosts[a.name];
+        if (host != null) return _host(a, host, scope);
+        throw _Problem(
+            _Msg.unknown_method(a.name), a.pos, _Lang.suggest(a.name, [..._Lang.methods, ...hosts.keys]));
+      case _Lambda():
+        throw _Problem(_Msg.unexpected_lambda(), a.pos);
+    }
+  }
+
+  _Node _name(_Name a, Map<String, _Slot> scope) {
+    if (_constant) throw _Problem(_Msg.not_constant(a.name), a.pos);
+    final local = scope[a.name];
+    if (local != null) return _LocalNode(local.index, local.type!);
+    final g = globals[a.name] ??
+        (throw _Problem(_Msg.unknown_name(a.name), a.pos, _Lang.suggest(a.name, [...scope.keys, ...names])));
+    return _GlobalNode(g.index, g.type ?? (throw const _Skipped()));
+  }
+
+  _Node _member(_Member a, Map<String, _Slot> scope) {
+    final obj = check(a.obj, scope);
+    if (obj.type == 'json') {
+      // j.key is sugar for j['key'].
+      final hit = _Lang.overloads['index:[](json,string)']!;
+      return _OpNode(hit.op, [obj, _LitNode(a.name, 'string')], hit.rule);
+    }
+    final fields = records[obj.type] ?? const [];
+    final i = fields.indexWhere((f) => f.name == a.name);
+    if (i < 0) {
+      throw _Problem(
+          _Msg.unknown_field(obj.type, a.name), a.pos, _Lang.suggest(a.name, fields.map((f) => f.name)));
+    }
+    return _FieldNode(obj, i, fields[i].type);
+  }
+
+  /// The types a method is called with, for a message: `int with (string)`.
+  static String _callTypes(List<String> types) =>
+      types.length == 1 ? types[0] : '${types[0]} with (${types.skip(1).join(', ')})';
+
+  /// A call to a function registered by the app: arguments must fit its declared signature.
+  _Node _host(_Call a, _HostFn host, Map<String, _Slot> scope) {
+    for (final x in a.children) {
+      if (x is _Lambda) throw _Problem(_Msg.host_lambda(a.name), x.pos);
+    }
+    final args = [for (final x in a.children) check(x, scope)];
+    // Any value can be handed to a json parameter.
+    bool fits(String from, String to) => to == 'json' || _Lang.isAssignable(from, to);
+    var ok = args.length == host.params.length;
+    for (var i = 0; ok && i < args.length; i++) {
+      ok = fits(args[i].type, host.params[i]);
+    }
+    if (!ok) {
+      final signature = '${host.params[0]}.${a.name}(${host.params.skip(1).join(', ')})';
+      throw _Problem(_Msg.no_host_method(a.name, _callTypes([for (final n in args) n.type]), signature), a.pos);
+    }
+    final params = [
+      for (var i = 0; i < args.length; i++) convs.of(host.params[i] == 'json' ? args[i].type : host.params[i])
+    ];
+    return _HostNode(a.name, host.fn, args, params, convs.of(host.ret), host.ret);
+  }
+
+  /// Looks the call up in the generated overload table and applies its result rule.
+  _Node _resolve(String kind, String token, _Ast call, Map<String, _Slot> scope) {
+    final asts = call.children;
+    final args = [for (final x in asts) x is _Lambda ? null : check(x, scope)];
+    final types = [for (final n in args) n?.type ?? 'fn'];
+    _Problem noMatch() => _Problem(
+        kind == 'method' ? _Msg.no_method(token, _callTypes(types)) : _Msg.no_operator(token, types.join(' and ')),
+        call.pos);
+    final key = '$kind:$token(${types.map((t) => t == 'fn' ? t : _Lang.shape(t)).join(',')})';
+    final hit = _Lang.overloads[key] ?? (throw noMatch());
+
+    var fnType = '';
+    final nodes = <_Node>[];
+    for (var i = 0; i < asts.length; i++) {
+      final x = asts[i];
+      if (x is _Lambda) {
+        final f = _lambda(token, x, _Lang.element(types[0]), hit, scope, call.pos);
+        fnType = f.body.type;
+        nodes.add(f);
+      } else {
+        nodes.add(args[i]!);
+      }
+    }
+    final type = switch (hit.rule) {
+      r'$0' => types[0],
+      r'el$0' => _Lang.element(types[0]),
+      r'join$0$1' => _Lang.join(types[0], types[1]),
+      r'list$fn' => _Lang.listOf(fnType),
+      _ => hit.rule,
+    };
+    return _OpNode(hit.op, nodes, type ?? (throw noMatch()));
+  }
+
+  _LambdaNode _lambda(String token, _Lambda x, String param, _Overload hit, Map<String, _Slot> scope, int pos) {
+    if (param.contains('?')) throw _Problem(_Msg.unknown_item_type(), pos);
+    if (scope.containsKey(x.param) || globals.containsKey(x.param)) throw _Problem(_Msg.shadowing(x.param), x.pos);
+    final slot = locals++;
+    final body = check(x.body, {...scope, x.param: _Slot(slot, param)});
+    final wanted = hit.fnret.split('|'); // e.g. "int|double|string": any of them; empty: anything
+    if (hit.fnret.isNotEmpty && !wanted.any((t) => _Lang.isAssignable(body.type, t))) {
+      throw _Problem(_Msg.wrong_lambda_result(token, wanted.join(' or '), body.type), x.body.pos);
+    }
+    return _LambdaNode(slot, body);
+  }
+}
+
+// ------------------------------------------------------------------ program loading
+
+/// Loads and checks one program, collecting problems.
+class _Loader {
+  _Loader(this.functions);
+  final Map<String, JetFunction> functions;
+  final List<_Problem> _problems = [];
+  final Set<String> _names = {};
+
+  static const List<String> _topKeys = ['jet', 'description', 'types', 'inputs', 'steps', 'outputs'];
+
+  /// Runs f; a [_Problem] is noted at [where] and the result is null.
+  /// [text] is the expression that error positions point into, for line and column.
+  T? _at<T extends Object>(String where, T Function() f, [Object? text]) {
+    try {
+      return f();
+    } on _Problem catch (e) {
+      _problems.add(e..locate(where, text is String ? text : ''));
+    } on _Skipped {
+      // reported where the name is defined
+    }
+    return null;
+  }
+
+  bool _declare(String name, String where) =>
+      _at(where, () {
+        if (!_Lang.isName(name)) throw _Problem(_Msg.invalid_name(name));
+        if (!_names.add(name)) throw _Problem(_Msg.duplicate_name(name));
+        return true;
+      }) ??
+      false;
+
+  Map<String, Object?>? _object(Object? v, String where) =>
+      _at(where, () => v is Map<String, Object?> ? v : throw _Problem(_Msg.expected_object()));
+
+  _LoadResult load(Object? source) {
+    final program = _program(source);
+    _problems.sort(_byLocation);
+    return _LoadResult(_problems.isEmpty ? program : null, _problems);
+  }
+
+  // Problem order, the same in every runtime: by section in reading order, then by path, then by position.
+  static int _byLocation(_Problem a, _Problem b) {
+    int section(_Problem p) =>
+        const ['program', 'types', 'inputs', 'steps', 'outputs'].indexOf(p.path.split(RegExp(r'[.\[]')).first);
+    final order = [
+      section(a) - section(b),
+      a.path.compareTo(b.path),
+      (a.line ?? 0) - (b.line ?? 0),
+      (a.column ?? 0) - (b.column ?? 0),
+    ];
+    return order.firstWhere((c) => c != 0, orElse: () => 0);
+  }
+
+  _Loaded? _program(Object? source) {
+    final prog = _object(source, 'program');
+    if (prog == null) return null;
+    final ok = _at('program', () {
+      final unknown = prog.keys.where((k) => !_topKeys.contains(k)).toList()..sort();
+      if (unknown.isNotEmpty) throw _Problem(_Msg.unknown_key(unknown[0]), -1, _Lang.suggest(unknown[0], _topKeys));
+      if (prog['jet'] != JetProgram.version) throw _Problem(_Msg.wrong_version());
+      return true;
+    });
+    if (ok == null) return null;
+
+    // Problems in the records make every later check unreliable, so they end the check.
+    final types = prog.containsKey('types') ? _object(prog['types'], 'types') : const <String, Object?>{};
+    final records = types == null ? null : _records(types);
+    if (records == null) return null;
+    final convs = _Convs(records);
+    final globals = <String, _Slot>{};
+    final checker = _Checker(records, globals, _hosts(records.keys), convs);
+
+    final inputs = <_Input>[];
+    final specs = prog.containsKey('inputs') ? _object(prog['inputs'], 'inputs') : null;
+    for (final MapEntry(key: name, value: spec) in (specs ?? const {}).entries) {
+      if (!_declare(name, 'inputs.$name')) continue;
+      checker.names.add(name);
+      final input = _at('inputs.$name', () => _input(name, spec, records.keys, checker, convs), spec);
+      globals[name] = _Slot(globals.length, input?.type);
+      if (input != null) inputs.add(input);
+    }
+    final steps = _steps(_object(prog['steps'], 'steps') ?? const {}, checker, globals);
+    final outputs = _outputs(prog['outputs'], globals, convs);
+    return _Loaded(records, inputs, steps, outputs, checker.locals);
+  }
+
+  /// The declared records, or null if any has a problem.
+  Map<String, List<_Field>>? _records(Map<String, Object?> types) {
+    for (final name in types.keys) {
+      _at('types.$name', () {
+        if (_Lang.primitives.contains(name) || name == 'list') throw _Problem(_Msg.builtin_type(name));
+        return true;
+      });
+      _declare(name, 'types.$name');
+    }
+    final records = <String, List<_Field>>{};
+    for (final MapEntry(key: name, value: spec) in types.entries) {
+      final fields = records[name] = [];
+      for (final MapEntry(key: field, value: type) in (_object(spec, 'types.$name') ?? const {}).entries) {
+        _at('types.$name.$field', () {
+          if (!_Lang.isName(field)) throw _Problem(_Msg.invalid_field_name(field));
+          if (type is! String) throw _Problem(_Msg.expected_field_type());
+          fields.add(_Field(field, _Lang.parseType(type, types.keys)));
+          return true;
+        });
+      }
+    }
+    if (_problems.isNotEmpty) return null;
+
+    // How deeply each record nests other records (1 for none); 0 while it is being worked out. Records and
+    // fields go in name order, so which of several cycles is reported doesn't depend on how the JSON is written.
+    final heights = <String, int>{};
+    int visit(String name, List<String> path) {
+      final known = heights[name];
+      if (known == 0) throw _Problem(_Msg.record_cycle([...path, name].join(' -> ')));
+      if (known != null) return known;
+      if (path.length >= _Lang.maxDepth) throw _Problem(_Msg.records_too_deep());
+      heights[name] = 0;
+      var height = 1;
+      // A record directly containing itself could never be built; list<Self> is fine.
+      for (final f in [...records[name]!]..sort((a, b) => a.name.compareTo(b.name))) {
+        if (records.containsKey(f.type)) height = math.max(height, 1 + visit(f.type, [...path, name]));
+      }
+      if (height > _Lang.maxDepth) throw _Problem(_Msg.records_too_deep());
+      return heights[name] = height;
+    }
+
+    for (final name in records.keys.toList()..sort()) {
+      if (_at('types.$name', () => visit(name, const [])) == null) return null;
+    }
+    return records;
+  }
+
+  /// Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
+  Map<String, _HostFn> _hosts(Iterable<String> records) => functions.map((name, fn) {
+        final (params, ret) = parseSignature(name, fn.signature, records);
+        return MapEntry(name, _HostFn(params, ret, fn));
+      });
+
+  _Input _input(String name, Object? spec, Iterable<String> records, _Checker checker, _Convs convs) {
+    if (spec is! String) throw _Problem(_Msg.expected_input_type());
+    final eq = spec.indexOf('=');
+    final type = _Lang.parseType(eq < 0 ? spec : spec.substring(0, eq), records);
+    if (eq < 0) return _Input(name, type, convs.of(type), null);
+    final _Node fallback;
+    try {
+      fallback = checker.checkDefault(_Parser(spec.substring(eq + 1)).parse());
+    } on _Problem catch (e) {
+      if (e.pos >= 0) e.pos += eq + 1;
+      rethrow;
+    }
+    if (!_Lang.isAssignable(fallback.type, type)) {
+      throw _Problem(_Msg.wrong_default_type(type, fallback.type), eq + 1);
+    }
+    return _Input(name, type, convs.of(type), fallback);
+  }
+
+  /// Parses all steps, then checks them in dependency order, which is also the order they are evaluated in.
+  /// (JSON objects are unordered, so declaration order means nothing.)
+  List<_Node> _steps(Map<String, Object?> specs, _Checker checker, Map<String, _Slot> globals) {
+    final asts = <String, _Ast?>{};
+    for (final MapEntry(key: name, value: src) in specs.entries) {
+      if (!_declare(name, 'steps.$name')) continue;
+      checker.names.add(name);
+      asts[name] = _at('steps.$name',
+          () => _Parser(src is String ? src : throw _Problem(_Msg.expected_expression())).parse(), src);
+    }
+    void refs(_Ast a, Set<String> found) {
+      if (a is _Name && asts.containsKey(a.name)) found.add(a.name);
+      for (final c in a.children) {
+        refs(c, found);
+      }
+    }
+
+    final steps = <_Node>[];
+    final visiting = <String>{};
+    final inCycle = <String>{};
+    void add(String name, List<String> path) {
+      if (globals.containsKey(name)) return;
+      if (!visiting.add(name)) {
+        final members = path.sublist(path.indexOf(name));
+        _at<bool>('steps.$name', () => throw _Problem(_Msg.circular_reference([...members, name].join(' -> '))));
+        inCycle.addAll(members);
+        return;
+      }
+      final ast = asts[name];
+      if (ast != null) {
+        final needs = <String>{};
+        refs(ast, needs);
+        for (final d in needs.toList()..sort()) {
+          add(d, [...path, name]);
+        }
+      }
+      final node = ast == null || inCycle.contains(name)
+          ? null
+          : _at('steps.$name', () {
+              final n = checker.check(ast, const {});
+              if (n.type.contains('?')) throw _Problem(_Msg.unknown_item_type(), 0);
+              return n;
+            }, specs[name]);
+      globals[name] = _Slot(globals.length, node?.type);
+      if (node != null) steps.add(node);
+    }
+
+    for (final name in asts.keys.toList()..sort()) {
+      add(name, const []);
+    }
+    return steps;
+  }
+
+  List<_Output> _outputs(Object? spec, Map<String, _Slot> globals, _Convs convs) {
+    final list = _at('outputs', () => spec is List<Object?> ? spec : throw _Problem(_Msg.expected_names()));
+    final seen = <String>{};
+    final out = <_Output>[];
+    for (final (i, name) in (list ?? const []).indexed) {
+      _at('outputs[$i]', () {
+        if (name is! String) throw _Problem(_Msg.expected_name());
+        if (!seen.add(name)) throw _Problem(_Msg.duplicate_output(name));
+        final g = globals[name] ?? (throw _Problem(_Msg.unknown_name(name), -1, _Lang.suggest(name, globals.keys)));
+        out.add(_Output(name, g.index, convs.of(g.type ?? (throw const _Skipped()))));
+        return true;
+      });
+    }
+    return out;
+  }
+
+  /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
+  static (List<String>, String) parseSignature(String name, String signature, Iterable<String> records) {
+    try {
+      if (!_Lang.isName(name)) throw _Problem(_Msg.function_name());
+      if (_Lang.methods.contains(name)) throw _Problem(_Msg.function_builtin(name));
+      final arrow = signature.lastIndexOf('->');
+      if (arrow < 0) throw _Problem(_Msg.function_signature());
+      // No type has a comma in it, so every comma separates two parameters.
+      final params = [
+        for (final p in signature.substring(0, arrow).split(','))
+          if (_Lang.trim(p).isNotEmpty) _Lang.parseType(p, records)
+      ];
+      if (params.isEmpty) throw _Problem(_Msg.function_parameters());
+      return (params, _Lang.parseType(signature.substring(arrow + 2), records));
+    } on _Problem catch (e) {
+      throw JetException._(_Problem(_LoadMessage('invalid_function', "function '$name': ${e.text}")), const []);
+    }
+  }
+}
+
+@@INCLUDE:bytecode.dart.in@@

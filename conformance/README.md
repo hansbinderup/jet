@@ -64,4 +64,5 @@ micro-jet has a C API of its own, so its runner only runs the programs and cases
 reports one problem per load, so a file with several problems in `steps` also loads
 once per problem, without the other bad steps.
 
-Runners: `run-js.mjs` (JavaScript), `cpp/` (C++), `run-py.py` (Python), `csharp/` (C#), `rust/` (Rust), `kotlin/` (Kotlin), `swift/` (Swift).
+Runners: `run-js.mjs` (JavaScript), `cpp/` (C++), `run-py.py` (Python), `csharp/` (C#), `rust/` (Rust), `kotlin/` (Kotlin), `swift/` (Swift), `dart/` (Dart: `run.dart`
+natively, and `run-web.mjs` compiled to JavaScript and to WebAssembly).

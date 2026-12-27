@@ -1,0 +1,9 @@
+name: jet_lang_runtime_example
+publish_to: none
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  jet_lang_runtime:
+    path: ../

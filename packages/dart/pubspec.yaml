@@ -1,0 +1,15 @@
+name: jet_lang_runtime
+description: Readable, CEL-like rules written in JSON for Dart and Flutter. Type-checked when they load, so you can update app logic without a release.
+version: 0.7.0 # x-release-please-version
+homepage: https://hansbinderup.github.io/jet/
+repository: https://github.com/hansbinderup/jet/tree/main/packages/dart
+issue_tracker: https://github.com/hansbinderup/jet/issues
+documentation: https://github.com/hansbinderup/jet/blob/main/docs/languages/dart.md
+topics:
+  - json
+  - rules
+  - expressions
+  - parser
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
