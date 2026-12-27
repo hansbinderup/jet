@@ -116,28 +116,28 @@ Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-27. Fast
 
 | Case | C++ | Rust | C# | Kotlin | Swift | Dart | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 899 ns | 1.18 µs | 2.42 µs | **306 ns** | 1.50 µs | 582 ns | 1.25 µs | 5.99 µs |
-| `checkout` | 4.45 µs | 5.63 µs | 12.4 µs | **1.46 µs** | 8.12 µs | 3.26 µs | 5.28 µs | 24.2 µs |
-| `orders-10k` | 5.09 ms | 6.11 ms | 13.2 ms | **2.20 ms** | 10.0 ms | 3.74 ms | 8.73 ms | 31.9 ms |
-| `top-sellers-10k` | 3.93 ms | 3.75 ms | 8.74 ms | **1.58 ms** | 6.10 ms | 4.58 ms | 6.29 ms | 18.0 ms |
+| `shipping` | 367 ns | 496 ns | 2.04 µs | **275 ns** | 1.43 µs | 481 ns | 1.03 µs | 5.33 µs |
+| `checkout` | 1.78 µs | 2.64 µs | 11.8 µs | **1.28 µs** | 7.78 µs | 2.70 µs | 4.49 µs | 21.3 µs |
+| `orders-10k` | 1.83 ms | 2.77 ms | 12.7 ms | **1.72 ms** | 11.6 ms | 2.88 ms | 7.69 ms | 23.8 ms |
+| `top-sellers-10k` | **1.25 ms** | 1.98 ms | 8.28 ms | 1.41 ms | 6.03 ms | 3.83 ms | 5.22 ms | 12.7 ms |
 
 **Load**: parse the rule's JSON text and type check it.
 
 | Case | C++ | Rust | C# | Kotlin | Swift | Dart | JavaScript | Python |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 24.3 µs | 23.2 µs | 24.5 µs | **8.01 µs** | 48.6 µs | 18.0 µs | 292 µs | 283 µs |
-| `checkout` | 78.6 µs | 79.0 µs | 338 µs | **22.6 µs** | 151 µs | 55.7 µs | 562 µs | 923 µs |
-| `orders-10k` | 45.0 µs | 51.4 µs | 43.7 µs | **16.1 µs** | 83.9 µs | 34.4 µs | 391 µs | 544 µs |
-| `top-sellers-10k` | 34.5 µs | 41.5 µs | 34.8 µs | **13.8 µs** | 67.3 µs | 27.5 µs | 347 µs | 441 µs |
+| `shipping` | 14.3 µs | 8.53 µs | 22.0 µs | **6.99 µs** | 55.6 µs | 16.8 µs | 228 µs | 259 µs |
+| `checkout` | 53.6 µs | 26.5 µs | 232 µs | **19.9 µs** | 157 µs | 52.2 µs | 446 µs | 804 µs |
+| `orders-10k` | 28.6 µs | 17.0 µs | 40.3 µs | **14.3 µs** | 87.2 µs | 33.1 µs | 301 µs | 468 µs |
+| `top-sellers-10k` | 23.2 µs | 12.5 µs | 31.4 µs | **12.2 µs** | 73.4 µs | 26.4 µs | 272 µs | 373 µs |
 
 **Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).
 
 | Case | C++ | Rust | C# | Kotlin | Python |
 |---|---:|---:|---:|---:|---:|
-| `shipping` | 1016 B peak · 18 allocs | 964 B peak · 15 allocs | 3.77 KiB allocated | 808 B allocated | 2.15 KiB peak |
-| `checkout` | 4.06 KiB peak · 42 allocs | 4.25 KiB peak · 62 allocs | 16.1 KiB allocated | 2.08 KiB allocated | 4.35 KiB peak |
-| `orders-10k` | 3.6 MiB peak · 20,045 allocs | 3.27 MiB peak · 20,065 allocs | 11.7 MiB allocated | 1.43 MiB allocated | 2.45 MiB peak |
-| `top-sellers-10k` | 3.51 MiB peak · 20,071 allocs | 3.37 MiB peak · 28,432 allocs | 7 MiB allocated | 1.61 MiB allocated | 2.99 MiB peak |
+| `shipping` | 264 B peak · 3 allocs | 848 B peak · 6 allocs | 3.77 KiB allocated | 808 B allocated | 2.15 KiB peak |
+| `checkout` | 2.31 KiB peak · 8 allocs | 2.69 KiB peak · 11 allocs | 16.1 KiB allocated | 2.08 KiB allocated | 4.35 KiB peak |
+| `orders-10k` | 1.22 MiB peak · 9 allocs | 1.6 MiB peak · 13 allocs | 11.7 MiB allocated | 1.43 MiB allocated | 2.45 MiB peak |
+| `top-sellers-10k` | 1.43 MiB peak · 53 allocs | 2.13 MiB peak · 56 allocs | 7 MiB allocated | 1.61 MiB allocated | 2.99 MiB peak |
 
 </details>
 
@@ -206,10 +206,10 @@ Median time per run on a GitHub Actions runner (ubuntu-latest), 2026-12-27.
 
 | Case | Evaluate | JSON round | Load from JSON | Load from bytecode | Arena per run | Load buffer | Bytecode load buffer |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `shipping` | 159 ns | 1.58 µs | 14.2 µs | 3.55 µs | 368 B | 1.75 KiB | 783 B |
-| `checkout` | 818 ns | 17.6 µs | 52.5 µs | 10.3 µs | 1.25 KiB | 3.61 KiB | 1.55 KiB |
-| `orders-10k` | 1.25 ms | 11.7 ms | 34.4 µs | 5.60 µs | 830 KiB | 2.41 KiB | 1.04 KiB |
-| `top-sellers-10k` | 638 µs | 11.0 ms | 35.2 µs | 4.19 µs | 977 KiB | 2.1 KiB | 873 B |
+| `shipping` | 105 ns | 1.38 µs | 12.3 µs | 3.41 µs | 368 B | 1.75 KiB | 783 B |
+| `checkout` | 564 ns | 17.0 µs | 48.6 µs | 9.90 µs | 1.25 KiB | 3.61 KiB | 1.55 KiB |
+| `orders-10k` | 854 µs | 10.7 ms | 29.2 µs | 5.39 µs | 830 KiB | 2.41 KiB | 1.04 KiB |
+| `top-sellers-10k` | 465 µs | 10.4 ms | 27.1 µs | 4.04 µs | 977 KiB | 2.1 KiB | 873 B |
 
 </details>
 
