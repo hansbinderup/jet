@@ -12,13 +12,14 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/hansbinderup/jet/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/hansbinderup/jet/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/hansbinderup/jet?include_prereleases&sort=semver&style=flat-square&label=release&color=334155)](https://github.com/hansbinderup/jet/releases)
 [![License: MIT](https://img.shields.io/github/license/hansbinderup/jet?style=flat-square&label=license&color=334155)](LICENSE)
+[![Dependencies: none](https://img.shields.io/badge/dependencies-none-334155?style=flat-square)](#install)
 
 </div>
 
 Jet is a small, typed expression language that lives inside JSON. Write a rule
 once, send it to any app, and get the same answer in the browser, on a server,
-on a phone and on a microcontroller. There is no compile step, and it's
-[blazingly fast](#performance).
+on a phone and on a microcontroller. There is no compile step, the runtimes have
+no dependencies, and it's [blazingly fast](#performance).
 
 ```json
 {
@@ -51,7 +52,7 @@ Two items at 120 and one at 45.5, sent to Denmark, give `{ "fee": 39, "total": 2
 - **Mistakes are caught at upload, not in the field.** Rules are type-checked when they load: `steps.total, column 12: unknown name 'qty'`.
 - **Made for editors.** `validate()` returns every problem at once, with its line, column and a "did you mean" hint.
 - **Yours to extend.** Register your own functions, such as lookups or HTTP data, with a typed signature.
-- **Small to add.** One file per language, with no dependencies.
+- **Small to add.** One file per language, with no dependencies beyond what the language ships with.
 
 ## Install
 
