@@ -9,6 +9,7 @@ small mutator of its own).
 ```sh
 scripts/fuzz.sh cpp 60   # runtime, seconds
 scripts/fuzz.sh "cpp c-micro" 60   # several at the same time
+scripts/fuzz.sh compare 60   # the same rules in every runtime, comparing their answers
 ```
 
 CI runs every fuzzer for a minute on each pull request (`.github/workflows/fuzz.yml`).
@@ -52,6 +53,43 @@ fail with `unsupported`. The Swift one runs under AddressSanitizer.
 Every harness registers the same host functions (`limit`, `count_keys`,
 `bad_result`, `boom`), so rules that call them load everywhere.
 
+## Comparing the runtimes
+
+The harnesses above look for crashes, hangs and the wrong kind of error, one runtime at a time. A runtime
+that gives a wrong answer passes them. `compare/compare.py` looks for that: it runs the same rules in every
+runtime, and each must give the same outputs, the same runtime error or the same list of problems, down
+to the message and the column.
+
+`compare/rules.py` makes the rules. It knows the types in `spec/jet.spec.json`, so most rules load and get
+to the operators, and a new operator is used without a change there. About one in seven is damaged on
+purpose, to compare the problems. The shared seeds run first.
+
+When runtimes disagree, the rule is cut down as far as possible and printed with what each runtime said:
+
+```
+The runtimes disagree, saved as build/fuzz/crashes/compare-2b8c815a:
+  steps: {"a": "pow(2, 60)"}
+  outputs: ["a"]
+  with: {}
+  -> python, rust, csharp, kotlin, swift, dart: {"outputs": {"a": 1152921504606846976}}
+  -> cpp: {"error": "integer overflow"}
+```
+
+`python3 fuzz/compare/compare.py --replay <file>` runs a saved case again and shows every answer,
+`--seed N` makes the same rules again, and `--runtimes js,rust` compares only those (and Python). On a new runtime, add
+a small program to `compare/runners/`; `compare.py` explains what it reads and writes.
+
+A few differences are allowed, and `compare.py` says why at each:
+
+* JavaScript's ints end at 2^53. It is compared with the Python runtime with its limit set there.
+* The last digit of a rounded `pow` depends on the platform's math library, so rules with one aren't
+  compared in JavaScript, Dart and Kotlin.
+* micro-jet has shorter messages and stops at the first problem, so only the kind of error and the step are compared.
+* The reason after "not valid JSON" comes from each platform's own parser, and so does what it does with half a
+  surrogate pair (`"\ud83c"`).
+
+A bug that every runtime shares looks like agreement. That is what the conformance cases are for.
+
 ## Input format
 
 One input is the program's JSON text, optionally followed by a NUL byte and
@@ -89,6 +127,7 @@ regression before it starts mutating.
 | Kotlin | `kotlin/src/Fuzz.kt` | [Jazzer](https://github.com/CodeIntelligenceTesting/jazzer) | Gradle and JDK 17+ (Gradle downloads Jazzer) |
 | Swift | `swift/fuzz.swift` | libFuzzer, ASan | the Swift toolchain on Linux |
 | Dart | `dart/fuzz.dart` | its own mutator, without coverage: there is no libFuzzer for Dart | the Dart SDK |
+| All, compared | `compare/compare.py` | its own rule generator, without coverage | every runtime's toolchain (no fuzzing tools) |
 | Rust | `rust/fuzz_targets/jet.rs` | [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), ASan | nightly Rust, `cargo install cargo-fuzz` |
 
 The corpus each fuzzer grows is kept in `build/fuzz/corpus-<lang>`; CI

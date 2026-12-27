@@ -1,0 +1,38 @@
+{
+  "name": "string() of a double halfway between two shortest texts takes the even digit",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<double>"
+    },
+    "steps": {
+      "r": "xs.map(x => string(x))"
+    },
+    "outputs": [
+      "r"
+    ]
+  },
+  "cases": [
+    {
+      "name": "ties",
+      "inputs": {
+        "xs": [
+          1620521207992816.8,
+          -79940788475906.12,
+          5e-324,
+          9007199254740992.0,
+          0.1
+        ]
+      },
+      "outputs": {
+        "r": [
+          "1620521207992816.8",
+          "-79940788475906.12",
+          "5e-324",
+          "9007199254740992",
+          "0.1"
+        ]
+      }
+    }
+  ]
+}
