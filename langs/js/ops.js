@@ -218,7 +218,7 @@ function distinct_double(xs) { return unique(xs); }
 function distinct_string(xs) { return unique(xs); }
 
 // jet:op avg_int
-function avg_int(xs) { return nonEmpty(xs, "avg()").reduce((s, x) => s + x, 0) / xs.length; }
+function avg_int(xs) { return sum_int(nonEmpty(xs, "avg()")) / xs.length; }
 // jet:op avg_double
 function avg_double(xs) { return nonEmpty(xs, "avg()").reduce((s, x) => s + x, 0) / xs.length; }
 

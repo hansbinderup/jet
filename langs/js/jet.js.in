@@ -400,12 +400,12 @@ class Checker {
     switch (a.k) {
       case "lit": return { k: "lit", v: a.v, t: a.t };
       case "list": {
-        const items = a.items.map((x) => this.check(x, scope));
         let t = "?";
-        items.forEach((x, n) => {
-          const j = join(t, x.t);
-          if (!j) throw loadError(Msg.list_items_differ(t, x.t), a.items[n].pos);
+        const items = a.items.map((item) => {
+          const x = this.check(item, scope), j = join(t, x.t);
+          if (!j) throw loadError(Msg.list_items_differ(t, x.t), item.pos);
           t = j;
+          return x;
         });
         return { k: "list", items, t: listOf(t) };
       }
