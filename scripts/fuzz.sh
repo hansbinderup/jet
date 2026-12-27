@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift> [seconds, default 60]
+# Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift|dart> [seconds, default 60]
 #        several at the same time: scripts/fuzz.sh "cpp c-micro" 60
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
@@ -12,7 +12,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift> [seconds]}
+lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift|dart> [seconds]}
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
@@ -110,6 +110,12 @@ case "$lang" in
     swiftc -O -parse-as-library -sanitize=fuzzer,address -module-name JetFuzz dist/swift/*.swift fuzz/swift/fuzz.swift \
       -o build/fuzz-swift/fuzz-swift
     build/fuzz-swift/fuzz-swift "${flags[@]}" "$corpus" "$out/seeds"
+    ;;
+  dart)
+    # libFuzzer can't drive Dart code: the harness mutates the seeds itself and grows no corpus.
+    mkdir -p build/fuzz-dart
+    dart compile exe --verbosity=error -o build/fuzz-dart/fuzz-dart fuzz/dart/fuzz.dart
+    build/fuzz-dart/fuzz-dart --seconds "$seconds" --dict "$out/jet.dict" --crashes "$out/crashes" "$out/seeds"
     ;;
   *)
     echo "unknown runtime '$lang'" >&2

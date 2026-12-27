@@ -21,7 +21,7 @@ have() {
   return 1
 }
 
-for runtime in ${RUNTIMES:-cpp js python rust csharp kotlin swift micro}; do
+for runtime in ${RUNTIMES:-cpp js python rust csharp kotlin swift dart micro}; do
   echo "::group::$runtime"
   case $runtime in
     cpp)
@@ -67,6 +67,14 @@ for runtime in ${RUNTIMES:-cpp js python rust csharp kotlin swift micro}; do
         mkdir -p "$build"
         swiftc -O -wmo "$dist/swift/Jet.swift" "$root/bench/swift/main.swift" -o "$build/bench-swift"
         "$build/bench-swift" "$cases" --json "$out/swift.json" $filter
+      fi ;;
+    dart)
+      if have dart Dart; then
+        build=$root/build/bench-dart-$tag
+        mkdir -p "$build"
+        cp "$dist/dart/jet.dart" "$root/bench/dart/bench.dart" "$build"
+        dart compile exe --verbosity=error -o "$build/bench-dart" "$build/bench.dart"
+        "$build/bench-dart" "$cases" --json "$out/dart.json" $filter
       fi ;;
     micro)
       if have cmake micro-jet; then

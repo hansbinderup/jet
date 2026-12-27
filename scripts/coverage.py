@@ -11,7 +11,8 @@ conformance/cases, including compiling the rules to bytecode. micro-jet runs all
 either: they look for crashes and don't check answers. Prints a Markdown table.
 
 Needs what the test:<lang> scripts need, plus: gcc and gcovr (cpp, c-micro), coverage (python),
-npx (js), the rustup component llvm-tools (rust). dotnet-coverage and JaCoCo are downloaded.
+npx (js), the rustup component llvm-tools (rust). dotnet-coverage, JaCoCo and Dart's coverage package are
+downloaded.
 """
 import argparse
 import json
@@ -20,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -144,9 +146,35 @@ def swift(work):
     return llvm_cov(Path(shutil.which("swift")).resolve().parent, work, binary, "/packages/swift/Sources/Jet/")
 
 
+def dart(work):
+    # The VM counts the lines itself: it waits at the end of the suite until they have been read.
+    info, report = work / "service.json", work / "report.json"
+    run("dart", "pub", "global", "activate", "coverage")
+    suite = subprocess.Popen(["dart", "--enable-vm-service=0", "--disable-service-auth-codes", "--pause-isolates-on-exit",
+                              f"--write-service-info={info.as_uri()}", "conformance/dart/run.dart",
+                              "--write-bytecode", str(work / "bytecode")], cwd=ROOT, stdout=subprocess.DEVNULL)
+    try:
+        for _ in range(300):
+            if info.exists() and info.read_text().strip():
+                break
+            time.sleep(0.1)
+        run("dart", "pub", "global", "run", "coverage:collect_coverage", "--uri", json.loads(info.read_text())["uri"],
+            "--wait-paused", "--resume-isolates", "--out", report)
+        if suite.wait(timeout=60):
+            raise RuntimeError("the Dart conformance suite failed")
+    finally:
+        suite.kill()
+    lines = {}
+    for f in json.loads(report.read_text())["coverage"]:
+        if f["source"].endswith("/dist/dart/jet.dart"):
+            for line, hits in zip(f["hits"][::2], f["hits"][1::2]):
+                lines[line] = lines.get(line, 0) + hits
+    return sum(1 for n in lines.values() if n), len(lines)
+
+
 RUNTIMES = {"cpp": ("C++", cpp), "js": ("JavaScript", js), "python": ("Python", python), "csharp": ("C#", csharp),
             "rust": ("Rust", rust), "kotlin": ("Kotlin", kotlin),
-            "swift": ("Swift", swift), "c-micro": ("micro-jet", c_micro)}
+            "swift": ("Swift", swift), "dart": ("Dart", dart), "c-micro": ("micro-jet", c_micro)}
 
 
 def measure(lang):
