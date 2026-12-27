@@ -316,16 +316,17 @@ std::int64_t extreme_int(const Xs& xs, const char* what, Pick pick) {
     return m;
 }
 
-template <class Xs>
-double mean(const Xs& xs) {
-    double s = 0;
+/** The mean of the elements, with add(sum, x) as the sum that x is added to. */
+template <class T, class Xs, class Add>
+double mean(const Xs& xs, Add add) {
+    T s = 0;
     std::size_t n = 0;
     each(xs, [&](const Value& x) {
-        s += x.as_double();
+        s = add(s, x);
         ++n;
     });
     if (n == 0) fail(msg::empty_list("avg()"));
-    return s / static_cast<double>(n);
+    return static_cast<double>(s) / static_cast<double>(n);
 }
 
 /** The texts that add(x, out) appends for each element, with sep in between. */
@@ -407,10 +408,14 @@ inline List distinct_string(const Items& xs) {
 
 // jet:op avg_int
 template <class Xs>
-double avg_int(const Xs& xs) { return mean(xs); }
+double avg_int(const Xs& xs) {
+    return mean<std::int64_t>(xs, [](std::int64_t s, const Value& x) { return checked_add(s, x.as_int()); });
+}
 // jet:op avg_double
 template <class Xs>
-double avg_double(const Xs& xs) { return mean(xs); }
+double avg_double(const Xs& xs) {
+    return mean<double>(xs, [](double s, const Value& x) { return s + x.as_double(); });
+}
 
 // jet:op min_list_int
 template <class Xs>
@@ -766,7 +771,7 @@ inline bool json_as_bool(const Value& v) {
 inline std::int64_t json_as_int(const Value& v) {
     const Json& j = v.as_json();
     if (!j.is_number()) fail(msg::json_conversion("as_int", j.type_name()));
-    if (j.is_double() && !Json::whole(j.get<double>())) fail(msg::json_conversion("as_int", j.dump()));
+    if (j.is_double() && !Json::whole(j.get<double>())) fail(msg::json_conversion("as_int", number_text(j.get<double>())));
     return j.get<std::int64_t>();
 }
 
@@ -898,7 +903,6 @@ inline std::int64_t pow_int(std::int64_t a, std::int64_t b) {
         if (e % 2 == 1) r = mul_int(r, base);
         if (e > 1) base = mul_int(base, base);
     }
-    if (r > static_cast<std::int64_t>(MAX_EXACT) || r < -static_cast<std::int64_t>(MAX_EXACT)) fail(msg::integer_overflow());
     return r;
 }
 // jet:op pow_double
