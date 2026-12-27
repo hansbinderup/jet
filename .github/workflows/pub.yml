@@ -1,0 +1,26 @@
+name: Publish to pub.dev
+
+# Publishes jet_lang_runtime, the Dart and Flutter package, from a release tag. release.yml starts
+# it after a release, once the repository variable PUB_PUBLISH is "true". It is a workflow of its
+# own because pub.dev's automated publishing (no token, see CONTRIBUTING.md "Releasing") only
+# accepts runs on a tag. By hand: Actions > Publish to pub.dev > Run workflow, and pick the tag.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # pub.dev automated publishing
+
+jobs:
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - uses: dart-lang/setup-dart@v1   # also signs in to pub.dev with the workflow's OIDC token
+      - run: python3 generator/package.py dart
+      - run: dart pub publish --force
+        working-directory: dist/packages/dart
