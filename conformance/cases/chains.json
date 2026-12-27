@@ -1,0 +1,51 @@
+{
+  "name": "Chains: map and filter into each other, into an aggregate and into join, and text built from parts",
+  "program": {
+    "jet": "0.1",
+    "types": { "Row": { "id": "int", "name": "string", "n": "int" } },
+    "inputs": { "rows": "list<Row>", "by": "int", "sep": "string = ','" },
+    "steps": {
+      "sum": "rows.filter(r => r.n > 0).map(r => r.n * 2).sum()",
+      "sum_d": "rows.map(r => r.n / 2.0).filter(x => x != 0.5).sum()",
+      "size": "rows.map(r => r.n).filter(n => n > 1).size()",
+      "count": "rows.filter(r => r.id > 1).count(r => r.n > 1)",
+      "ids": "rows.filter(r => r.n > 0).map(r => r.id * 10).map(i => i + 1).filter(i => i != 11)",
+      "nested": "rows.map(r => rows.filter(q => q.n > r.n).map(q => q.id).sum())",
+      "top": "if rows.size() > 0 then rows.map(r => r.n).max() else -1",
+      "low": "if rows.size() > 0 then rows.map(r => r.n + 0.5).min() else -1.0",
+      "text": "rows.map(r => r.name.upper() + '-' + string(r.id)).join(sep)",
+      "kept": "rows.filter(r => r.n > 1).map(r => r.name).join('')",
+      "built": "('a' + 'B' + sep).lower() + ('x' + string(true)).upper() + string(1.5) + 'æ'.upper()",
+      "divided": "rows.filter(r => r.id > 0).map(r => 12 / by).sum()"
+    },
+    "outputs": ["sum", "sum_d", "size", "count", "ids", "nested", "top", "low", "text", "kept", "built", "divided"]
+  },
+  "cases": [
+    {
+      "name": "three rows",
+      "inputs": { "rows": [{ "id": 1, "name": "aé", "n": 1 }, { "id": 2, "name": "b", "n": 0 }, { "id": 3, "name": "", "n": 5 }], "by": 5 },
+      "outputs": {
+        "sum": 12, "sum_d": 2.5, "size": 1, "count": 1, "ids": [31], "nested": [3, 4, 0], "top": 5, "low": 0.5,
+        "text": "Aé-1,B-2,-3", "kept": "", "built": "ab,XTRUE1.5æ", "divided": 6
+      }
+    },
+    {
+      "name": "no rows, so nothing divides by zero",
+      "inputs": { "rows": [], "by": 0, "sep": "; " },
+      "outputs": {
+        "sum": 0, "sum_d": 0, "size": 0, "count": 0, "ids": [], "nested": [], "top": -1, "low": -1,
+        "text": "", "kept": "", "built": "ab; XTRUE1.5æ", "divided": 0
+      }
+    },
+    {
+      "name": "a step of a chain fails",
+      "inputs": { "rows": [{ "id": 1, "name": "a", "n": 1 }], "by": 0 },
+      "error": true
+    },
+    {
+      "name": "the sum of a chain overflows",
+      "inputs": { "rows": [{ "id": 1, "name": "a", "n": 4611686018427387000 }, { "id": 2, "name": "b", "n": 4611686018427387000 }], "by": 1 },
+      "error": true
+    }
+  ]
+}
