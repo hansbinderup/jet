@@ -411,7 +411,8 @@ mod bc {
                     let (offset, ft) = (rec.offsets[*i], rec.fields[*i].1);
                     self.u16(if self.types.is_record(ft) { I_FIELD_REF } else { I_FIELD }, offset as usize)?;
                 }
-                N::Cond(c, x, y) => {
+                N::Cond(parts) => {
+                    let [c, x, y] = &**parts;
                     self.expr(c)?;
                     let jf = self.code.len();
                     self.u16(I_JUMP_IF_FALSE, 0)?;
