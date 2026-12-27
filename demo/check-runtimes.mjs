@@ -9,8 +9,9 @@
 //   node demo/check-runtimes.mjs rust         Rust only (builds with cargo into build/runtimes-rust)
 //   node demo/check-runtimes.mjs kotlin       Kotlin only (builds with Gradle into build/runtimes-kotlin)
 //   node demo/check-runtimes.mjs swift        Swift only (builds with swiftc into build/runtimes-swift)
+//   node demo/check-runtimes.mjs dart         Dart only (a package in build/runtimes-dart)
 //
-// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp|rust|kotlin|swift.
+// Generate the runtimes first: python3 generator/generate.py js|python|cpp|csharp|rust|kotlin|swift|dart.
 // Each example runs in a fresh folder holding its rule files, as a reader would run it.
 
 import { execFileSync } from "node:child_process";
@@ -87,6 +88,17 @@ if (wanted.includes("swift")) {
   for (const s of scenarios) swiftc("-I", ".", "-L", ".", "-lJet", "-o", s.id, join(DIR, `${s.id}.swift`));
 }
 
+// The Dart examples import the runtime as the package pub installs: a package config maps its name to a folder.
+const dartBuild = join(ROOT, "build", "runtimes-dart");
+if (wanted.includes("dart")) {
+  mkdirSync(join(dartBuild, "lib"), { recursive: true });
+  copyFileSync(join(ROOT, "dist", "dart", "jet.dart"), join(dartBuild, "lib", "jet_lang_runtime.dart"));
+  writeFileSync(join(dartBuild, "package_config.json"), JSON.stringify({
+    configVersion: 2,
+    packages: [{ name: "jet_lang_runtime", rootUri: "./", packageUri: "lib/", languageVersion: "3.0" }],
+  }));
+}
+
 const run = {
   js(source, cwd) {
     const jet = pathToFileURL(join(ROOT, "dist", "js", "jet.js")).href;
@@ -121,6 +133,9 @@ const run = {
   },
   swift(_source, cwd, id) {
     return execFileSync(join(swiftBuild, id), [], { cwd, encoding: "utf8" });
+  },
+  dart(_source, cwd, id) {
+    return execFileSync("dart", [`--packages=${join(dartBuild, "package_config.json")}`, join(DIR, `${id}.dart`)], { cwd, encoding: "utf8" });
   },
 };
 

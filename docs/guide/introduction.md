@@ -72,6 +72,7 @@ The [reference](#reference) lists every function with its signatures.
 | Rust | [jet-lang-runtime](https://crates.io/crates/jet-lang-runtime) | `cargo add jet-lang-runtime` | [Rust](../languages/rust.md) |
 | Kotlin and Java, on Android and the JVM | [jet-lang-runtime](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime) | `implementation("io.github.hansbinderup:jet-lang-runtime:<version>")` | [Kotlin](../languages/kotlin.md) |
 | Swift, on iOS, macOS and Linux | [Jet](https://github.com/hansbinderup/jet) | `.package(url: "https://github.com/hansbinderup/jet", from: "<version>")` | [Swift](../languages/swift.md) |
+| Dart, and Flutter on every platform | [jet_lang_runtime](https://pub.dev/packages/jet_lang_runtime) | `flutter pub add jet_lang_runtime` | [Dart](../languages/dart.md) |
 | C99, for microcontrollers | [jet-micro](https://github.com/hansbinderup/jet/releases/latest) | Zephyr module, or CMake target `microjet::microjet` | [micro-jet](../languages/micro.md) |
 
 The [Use in your app](#use) page shows the same programs side by side in each
