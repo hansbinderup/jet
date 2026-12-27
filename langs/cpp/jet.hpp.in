@@ -353,6 +353,7 @@ inline std::string char_at(const std::string& src, std::size_t i) {
 
 inline std::vector<Token> tokenize(const std::string& src) {
     std::vector<Token> toks;
+    toks.reserve(std::min<std::size_t>(src.size() + 1, 16));
     const std::size_t n = src.size();
     std::size_t i = 0;
     auto at = [&](std::size_t k) { return k < n ? src[k] : '\0'; };
@@ -532,6 +533,15 @@ private:
     static bool is_unary(const Token& t) {
         return (t.kind == Token::Punct || t.kind == Token::Keyword) && unary_ops().count(t.text);
     }
+    /** The parts of a node. (An initializer list would copy them.) */
+    template <class... Rest>
+    static std::vector<Ast> parts(Ast first, Rest... rest) {
+        std::vector<Ast> out;
+        out.reserve(1 + sizeof...(rest));
+        out.push_back(std::move(first));
+        (out.push_back(std::move(rest)), ...);
+        return out;
+    }
     static Ast node(Ast::Kind k, int pos, std::string name = {}, std::vector<Ast> kids = {}) {
         Ast a{k, pos, std::move(name), Ty(), Literal(), std::move(kids)};
         return a;
@@ -539,7 +549,7 @@ private:
 
     Ast expr() {
         Nested nested(depth_);
-        const Token t = peek();
+        const Token& t = peek();
         deeper(t.pos);
         if (accept("if")) {
             Ast c = expr();
@@ -547,7 +557,7 @@ private:
             Ast a = expr();
             expect("else");
             Ast b = expr();
-            return node(Ast::Cond, t.pos, {}, {std::move(c), std::move(a), std::move(b)});
+            return node(Ast::Cond, t.pos, {}, parts(std::move(c), std::move(a), std::move(b)));
         }
         Ast c = binary(1);
         if (accept("?")) {
@@ -555,7 +565,7 @@ private:
             expect(":");
             Ast b = expr();
             int pos = c.pos;
-            return node(Ast::Cond, pos, {}, {std::move(c), std::move(a), std::move(b)});
+            return node(Ast::Cond, pos, {}, parts(std::move(c), std::move(a), std::move(b)));
         }
         return c;
     }
@@ -564,13 +574,13 @@ private:
         Nested nested(depth_);
         Ast l = unary();
         for (;;) {
-            const Token t = peek();
+            const Token& t = peek();
             const BinaryOp* info = binary_info(t);
             if (!info || info->prec < min) return l;
             ++i_;
             deeper(t.pos);
             Ast r = binary(info->prec + 1);
-            l = node(Ast::Binary, t.pos, t.text, {std::move(l), std::move(r)});
+            l = node(Ast::Binary, t.pos, t.text, parts(std::move(l), std::move(r)));
             const BinaryOp* next = binary_info(peek());
             if (info->nonassoc && next && next->prec == info->prec)
                 throw Error(msg::no_chaining(t.text, peek().text), peek().pos);
@@ -579,11 +589,11 @@ private:
 
     Ast unary() {
         Nested nested(depth_);
-        const Token t = peek();
+        const Token& t = peek();
         if (is_unary(t)) {
             ++i_;
             deeper(t.pos);
-            return node(Ast::Unary, t.pos, t.text, {unary()});
+            return node(Ast::Unary, t.pos, t.text, parts(unary()));
         }
         return postfix();
     }
@@ -592,10 +602,10 @@ private:
         Nested nested(depth_);
         Ast e = primary();
         for (;;) {
-            const Token t = peek();
+            const Token& t = peek();
             if (is_op(t, ".") || is_op(t, "[")) deeper(t.pos);
             if (accept(".")) {
-                const Token name = toks_[i_++];
+                const Token& name = toks_[i_++];
                 if (name.kind != Token::Ident)
                     throw Error(msg::expected_member(name.text), name.pos);
                 if (is_op(peek(), "(")) {
@@ -604,12 +614,12 @@ private:
                     call_args(kids);
                     e = node(Ast::Call, name.pos, name.text, std::move(kids));
                 } else {
-                    e = node(Ast::Field, name.pos, name.text, {std::move(e)});
+                    e = node(Ast::Field, name.pos, name.text, parts(std::move(e)));
                 }
             } else if (accept("[")) {
                 Ast index = expr();
                 expect("]");
-                e = node(Ast::Index, t.pos, {}, {std::move(e), std::move(index)});
+                e = node(Ast::Index, t.pos, {}, parts(std::move(e), std::move(index)));
             } else {
                 return e;
             }
@@ -620,10 +630,10 @@ private:
         expect("(");
         if (accept(")")) return;
         do {
-            const Token t = peek();
+            const Token& t = peek();
             if (t.kind == Token::Ident && is_op(peek(1), "=>")) {
                 i_ += 2;
-                out.push_back(node(Ast::Lambda, t.pos, t.text, {expr()}));
+                out.push_back(node(Ast::Lambda, t.pos, t.text, parts(expr())));
             } else {
                 out.push_back(expr());
             }
@@ -632,7 +642,7 @@ private:
     }
 
     Ast primary() {
-        const Token t = toks_[i_++];
+        const Token& t = toks_[i_++];
         Ast a = node(Ast::Lit, t.pos);
         switch (t.kind) {
         case Token::Int: a.lit_type = "int"; a.lit = Literal(Value(t.i)); return a;
@@ -785,6 +795,7 @@ private:
         case Ast::Lit: return Node(Node::Lit, a.lit_type, a.lit);
         case Ast::ListLit: {
             Node n(Node::ListLit, "");
+            n.args.reserve(a.kids.size());
             Ty t = "?";
             for (const auto& item : a.kids) {
                 n.args.push_back(check(item, scope));
@@ -845,6 +856,7 @@ private:
             Ty t = join(x.t, y.t);
             if (t.empty()) throw Error(msg::branches_differ(x.t, y.t), a.pos);
             Node n(Node::Cond, t);
+            n.args.reserve(3);
             n.args.push_back(std::move(c));
             n.args.push_back(std::move(x));
             n.args.push_back(std::move(y));
@@ -888,6 +900,7 @@ private:
     const Records& records_;
     const std::map<std::string, Local>& globals_;
     const std::vector<HostFn>& hosts_;
+    std::string key_;  // resolve()'s buffer, reused
 
     /** The types a method is called with, for a message: "int with (string)". */
     static std::string call_types(const std::vector<Ty>& types) {
@@ -930,40 +943,40 @@ private:
             throw Error(msg::unknown_method(token), pos, suggest(token, known));
         }
 
-        std::vector<std::optional<Node>> args;
-        std::vector<Ty> types;
-        std::string key = kind + ":" + token + "(";
+        // Lambdas are checked last, when the overload says what they return: until then an empty node
+        // of type "fn" stands in for each.
+        Node out(Node::Op, "");
+        out.args.reserve(asts.size());
+        key_.assign(kind).append(":").append(token).append("(");
+        std::string key = std::move(key_);  // checking an operand uses key_ too
         for (std::size_t i = 0; i < asts.size(); ++i) {
-            if (asts[i].k == Ast::Lambda) {
-                args.emplace_back();
-                types.push_back("fn");
-            } else {
-                args.emplace_back(check(asts[i], scope));
-                types.push_back(args.back()->t);
-            }
-            key += (i ? "," : "") + (types.back() == "fn" ? types.back() : shape(types.back()));
+            const bool fn = asts[i].k == Ast::Lambda;
+            out.args.push_back(fn ? Node(Node::Lambda, "fn") : check(asts[i], scope));
+            const Ty& t = out.args.back().t;
+            key.append(i ? "," : "").append(fn ? t : shape(t));
         }
         key += ")";
+        const Ty& first = out.args[0].t;
 
         auto no_match = [&]() {
+            std::vector<Ty> types;
+            for (const Node& x : out.args) types.push_back(x.t);
             if (kind == "method") return Error(msg::no_method(token, call_types(types)), pos);
             std::string operands = types[0];
             for (std::size_t i = 1; i < types.size(); ++i) operands += " and " + types[i];
             return Error(msg::no_operator(token, operands), pos);
         };
         auto hit = resolve_table().find(key);
+        key_ = std::move(key);
         if (hit == resolve_table().end()) throw no_match();
         const Resolved& r = hit->second;
+        out.index = static_cast<std::size_t>(r.op);
 
-        Node out(Node::Op, "", Literal(), static_cast<std::size_t>(r.op));
         Ty fn_type;
-        for (std::size_t i = 0; i < args.size(); ++i) {
-            if (args[i]) {
-                out.args.push_back(std::move(*args[i]));
-                continue;
-            }
+        for (std::size_t i = 0; i < asts.size(); ++i) {
             const Ast& lam = asts[i];
-            Ty param = el(types[0]);
+            if (lam.k != Ast::Lambda) continue;
+            Ty param = el(first);
             if (has_unknown(param)) throw Error(msg::unknown_item_type(), pos);
             if (scope.count(lam.name) || globals_.count(lam.name))
                 throw Error(msg::shadowing(lam.name), lam.pos);
@@ -974,16 +987,17 @@ private:
             if (*r.fnret && !returns_one_of(body.t, r.fnret))
                 throw Error(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
             fn_type = body.t;
-            Node l(Node::Lambda, "", Literal(), slot);
+            Node& l = out.args[i];
+            l.t.clear();
+            l.index = slot;
             l.hosts = body.hosts;
             l.args.push_back(std::move(body));
-            out.args.push_back(std::move(l));
         }
 
         const std::string rule = r.rule;
-        if (rule == "$0") out.t = types[0];
-        else if (rule == "el$0") out.t = el(types[0]);
-        else if (rule == "join$0$1") out.t = join(types[0], types[1]);
+        if (rule == "$0") out.t = first;
+        else if (rule == "el$0") out.t = el(first);
+        else if (rule == "join$0$1") out.t = join(first, out.args[1].t);
         else if (rule == "list$fn") out.t = list_of(fn_type);
         else out.t = rule;
         if (out.t.empty()) throw no_match();
@@ -1874,42 +1888,48 @@ private:
         // (Their order in the JSON means nothing.)
         const Json* step_specs = p.contains("steps") ? object(p["steps"], "steps") : nullptr;
         if (!p.contains("steps")) at("steps", [] { throw Error(msg::expected_object()); });
-        std::map<std::string, std::optional<Ast>> asts;
-        std::map<std::string, std::string> sources;
+        struct Step {
+            const std::string* source = nullptr;
+            std::optional<Ast> ast;  // empty if it doesn't parse
+            enum { New, Visiting, Done } state = New;
+            bool in_cycle = false;
+        };
+        static const std::string no_source;
+        std::map<std::string, Step> by_name;
         for (const auto& item : (step_specs ? *step_specs : empty).items()) {
             const std::string name = item.key;
             const Json& src = item.value;
             if (!declare(name, "steps." + name)) continue;
             checker.values.insert(name);
-            sources[name] = src.is_string() ? src.get<std::string>() : std::string();
-            asts.emplace(name, at("steps." + name, [&] {
+            Step& step = by_name[name];
+            step.source = src.is_string() ? &src.string() : &no_source;
+            step.ast = at("steps." + name, [&] {
                 if (!src.is_string()) throw Error(msg::expected_expression());
-                return Parser(sources[name]).parse_all();
-            }, sources[name]));
+                return Parser(*step.source).parse_all();
+            }, *step.source);
         }
         std::function<void(const Ast&, std::set<std::string>&)> refs = [&](const Ast& a, std::set<std::string>& out) {
-            if (a.k == Ast::Name && asts.count(a.name)) out.insert(a.name);
+            if (a.k == Ast::Name && by_name.count(a.name)) out.insert(a.name);
             for (const auto& k : a.kids) refs(k, out);
         };
-        std::map<std::string, int> step_state;
-        std::set<std::string> in_cycle;
         std::function<void(const std::string&, std::vector<std::string>&)> add_step = [&](const std::string& name, std::vector<std::string>& path) {
-            if (step_state[name] == 2) return;
-            if (step_state[name] == 1) {
+            Step& step = by_name.at(name);
+            if (step.state == Step::Done) return;
+            if (step.state == Step::Visiting) {
                 std::string cycle;
                 bool on = false;
                 for (const auto& x : path) {
                     on = on || x == name;
                     if (on) {
                         cycle += x + " -> ";
-                        in_cycle.insert(x);
+                        by_name.at(x).in_cycle = true;
                     }
                 }
                 at("steps." + name, [&] { throw Error(msg::circular_reference(cycle + name)); });
                 return;
             }
-            step_state[name] = 1;
-            const std::optional<Ast>& ast = asts.at(name);
+            step.state = Step::Visiting;
+            const std::optional<Ast>& ast = step.ast;
             if (ast) {
                 path.push_back(name);
                 std::set<std::string> deps;
@@ -1918,18 +1938,18 @@ private:
                 path.pop_back();
             }
             std::optional<Node> n;
-            if (ast && !in_cycle.count(name)) {
+            if (ast && !step.in_cycle) {
                 n = at("steps." + name, [&] {
                     Node node = checker.check(*ast, {});
                     if (has_unknown(node.t)) throw Error(msg::unknown_item_type(), 0);
                     return node;
-                }, sources[name]);
+                }, *step.source);
             }
             globals[name] = Local{globals.size(), n ? n->t : Ty(FAILED)};
             if (n) steps_.push_back(std::move(*n));
-            step_state[name] = 2;
+            step.state = Step::Done;
         };
-        for (const auto& item : asts) {
+        for (const auto& item : by_name) {
             std::vector<std::string> path;
             add_step(item.first, path);
         }
