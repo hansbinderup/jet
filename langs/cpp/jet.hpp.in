@@ -653,7 +653,6 @@ private:
                 // f(a, b) is the same call as a.f(b).
                 std::vector<Ast> kids;
                 call_args(kids);
-                if (kids.empty()) throw Error(msg::no_arguments(t.text), t.pos);
                 return node(Ast::Call, t.pos, t.text, std::move(kids));
             }
             return node(Ast::Name, t.pos, t.text);
@@ -865,7 +864,9 @@ private:
         case Ast::Binary: return resolve("binary", a.name, a.kids, scope, a.pos);
         case Ast::Unary: return resolve("unary", a.name, a.kids, scope, a.pos);
         case Ast::Index: return resolve("index", "[]", a.kids, scope, a.pos);
-        case Ast::Call: return resolve("method", a.name, a.kids, scope, a.pos);
+        case Ast::Call:
+            if (a.kids.empty()) throw Error(msg::no_arguments(a.name), a.pos);
+            return resolve("method", a.name, a.kids, scope, a.pos);
         case Ast::Lambda: break;
         }
         throw Error(msg::unexpected_lambda(), a.pos);
