@@ -2,7 +2,7 @@ name: Fuzz
 
 # Fuzzes every runtime with random rules and inputs; see fuzz/README.md. On pull requests each
 # runtime gets a minute. A fuzzer keeps one CPU core busy and a runner has four, so three
-# runtimes share a job and are fuzzed at the same time. Run it by hand (Actions > Fuzz > Run
+# or four runtimes share a job and are fuzzed at the same time. Run it by hand (Actions > Fuzz > Run
 # workflow) to fuzz for longer, up to 5.5 hours per runtime (GitHub stops a hosted job after 6
 # hours, and setup needs some of that).
 on:
@@ -24,7 +24,7 @@ jobs:
       matrix:
         include:
           - { name: c-cpp-micro, runtimes: cpp c-micro c-micro-bytecode }
-          - { name: js-python-kotlin, runtimes: js python kotlin }
+          - { name: js-python-kotlin-dart, runtimes: js python kotlin dart }
           - { name: csharp-rust-swift, runtimes: csharp rust swift }
     name: fuzz (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -48,6 +48,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - if: contains(matrix.runtimes, 'dart')
+        uses: dart-lang/setup-dart@v1
       - if: contains(matrix.runtimes, 'python')
         run: pip install atheris
       - if: contains(matrix.runtimes, 'csharp')
