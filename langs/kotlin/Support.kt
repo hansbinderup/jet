@@ -67,7 +67,7 @@ internal fun numberText(d: Double): String {
 private fun shortestDecimal(d: Double): BigDecimal {
     val exact = BigDecimal(d)
     fun withDigits(k: Int): BigDecimal? =
-        listOf(RoundingMode.DOWN, RoundingMode.UP)
+        listOf(RoundingMode.HALF_EVEN, RoundingMode.DOWN, RoundingMode.UP)  // of two equally close ones, the even one
             .map { exact.round(MathContext(k, it)) }
             .filter { it.toDouble() == d }
             .minByOrNull { (it - exact).abs() }
