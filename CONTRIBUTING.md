@@ -1,7 +1,8 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`).
+`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`,
+`jet.dart`).
 This repository is how they are made:
 
 ```
@@ -26,14 +27,15 @@ flowchart LR
   gen --> rs["jet.rs"]
   gen --> kt["Jet.kt"]
   gen --> sw["Jet.swift"]
+  gen --> da["jet.dart"]
   gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt & sw
+  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt & sw & da
 ```
 
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, Gradle 8 with JDK 17 or newer, and Swift 5.9 or newer.
+Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, Gradle 8 with JDK 17 or newer, Swift 5.9 or newer, and Dart 3.0 or newer.
 
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
@@ -43,6 +45,8 @@ npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
 npm run test:kotlin # generate Jet.kt and run the suite
 npm run test:swift  # generate Jet.swift and run the suite
+npm run test:dart   # generate jet.dart and run the suite
+npm run test:dart-web # the same suite, compiled to JavaScript and to WebAssembly
 npm run test:c-micro # generate microjet.h (micro-jet, for microcontrollers) and run the suite
 ```
 
@@ -67,7 +71,7 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 [fuzz/README.md](fuzz/README.md).
 
 ```sh
-scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift; the number is seconds
+scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift, dart; the number is seconds
 ```
 
 `scripts/coverage.py` measures how much of each generated runtime the tests
@@ -141,7 +145,7 @@ understands them, except for `Msg`, which only exists once generated. Anything b
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`.
 
-**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust`, `npm run test:kotlin` and `npm run test:swift`.** If a language is missing
+**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust`, `npm run test:kotlin`, `npm run test:swift` and `npm run test:dart`.** If a language is missing
 the implementation, the generator stops and names it. Commit the files that `test:swift` updates in
 `packages/swift/Sources`:
 
@@ -260,7 +264,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 3. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
-   them to npm, PyPI, NuGet, crates.io and Maven Central. Next to it,
+   them to npm, PyPI, NuGet, crates.io, Maven Central and pub.dev. Next to it,
    `.github/workflows/cli.yml` builds and tests `jet-cli` on Linux, macOS and
    Windows, and attaches it to the same release.
 
@@ -268,7 +272,7 @@ Every language and `jet-cli` are released together with one version, since they
 all implement the same spec: `jet-cli` 0.8 goes with the 0.8 runtimes. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
 `packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
-(and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/cpp/CMakeLists.txt`,
+(and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/dart/pubspec.yaml`, `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`, the Gradle ones in
 `docs/languages/kotlin.md` and `packages/kotlin/README.md` and the ones in `docs/languages/swift.md` and `docs/tools/jet-cli.md`; release-please updates all of them, so
@@ -293,6 +297,8 @@ Release assets:
 | `Jet.kt` | Kotlin single source file |
 | `jet-lang-runtime-X.Y.Z.jar`, `jet-lang-runtime-X.Y.Z-sources.jar` | the Maven package, as published |
 | `Jet.swift` | Swift single source file |
+| `jet.dart` | Dart single library |
+| `jet-dart-X.Y.Z.tar.gz` | the pub.dev package (`jet_lang_runtime`), as published |
 | `jet-cli-linux-x64.tar.gz`, `jet-cli-linux-arm64.tar.gz`, `jet-cli-macos-arm64.tar.gz`, `jet-cli-macos-x64.tar.gz`, `jet-cli-windows-x64.zip` | [`jet-cli`](docs/tools/jet-cli.md#install), without a version in the name so that `releases/latest/download/` links keep working |
 | `jet-cli-sha256.txt` | the checksums of the `jet-cli` files, which the install scripts check. The files and this one also have a signed [attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations) |
 
@@ -300,7 +306,7 @@ Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
 `packages/*/example` can install, compile and run against them. Building the
 Python package needs `pip install build`, the NuGet package the .NET SDK,
-the crate cargo, and the Maven package Gradle. The Maven build also checks the compiled runtime
+the crate cargo, the Maven package Gradle, and the pub.dev package Dart. The Maven build also checks the compiled runtime
 against Android 5's API, so it can't use something old phones don't have.
 
 The Swift package is different: Swift installs packages from a repository's
@@ -384,6 +390,21 @@ built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
   4. Set the variable `MAVEN_PUBLISH` to `true`. The next release publishes
      `io.github.hansbinderup:jet-lang-runtime` (`scripts/publish-maven.sh`). A
      version on Central can't be changed or deleted.
+
+- **pub.dev** (Dart and Flutter): automated publishing (no token) can only be set
+  up for a package that exists, and the first version can't be published from CI.
+  1. After merging a release PR, run `git checkout vX.Y.Z`,
+     `python3 generator/package.py dart`, and then `dart pub publish` in
+     `dist/packages/dart`. It signs in with a Google account, which becomes the
+     package's owner.
+  2. On pub.dev, under the package's **Admin** tab, enable **Automated
+     publishing from GitHub Actions** with repository `hansbinderup/jet` and tag
+     pattern `v{{version}}`, and tick **Enable publishing from
+     `workflow_dispatch` events**.
+  3. Set the repository variable `PUB_PUBLISH` to `true`. From the next release
+     on, the publish job starts `.github/workflows/pub.yml` on the new tag. pub.dev
+     only accepts runs on a tag, and the release workflow runs on `main`. A
+     version on pub.dev can't be changed or deleted, only retracted.
 
 ### Adding a language package
 

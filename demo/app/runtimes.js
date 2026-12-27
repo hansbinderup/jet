@@ -11,13 +11,14 @@ const CODE_KEYWORDS = {
   rust: "use|fn|let|mut|pub|struct|enum|impl|match|if|else|for|in|while|loop|return|move|as|dyn|ref|Ok|Err|Some|None",
   kotlin: "package|import|val|var|fun|class|object|interface|return|if|else|when|for|in|is|as|while|do|try|catch|finally|throw|by|private|public|internal|override|lateinit|suspend",
   swift: "import|let|var|func|struct|class|enum|extension|protocol|case|switch|return|if|else|guard|for|in|is|as|while|repeat|do|try|catch|throw|throws|init|self|public|private|static|some|any|await|async|where",
+  dart: "import|show|hide|as|library|part|final|const|var|late|void|class|extends|implements|with|mixin|enum|extension|abstract|sealed|static|return|if|else|for|in|is|while|do|switch|case|default|try|on|catch|finally|throw|rethrow|new|this|super|get|set|required|async|await|yield|bool|int|double|num",
 };
 const CODE_LITERALS = /^(true|false|null|nil|None|True|False|nullptr|undefined)$/;
 
 /** A small highlighter for the host-language snippets: comments, strings, keywords, numbers, calls. */
 function highlightCode(src, lang) {
   const comment = lang === "python" ? "#[^\\n]*" : lang === "c" ? "\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*" : "\\/\\/[^\\n]*";
-  const strings = lang === "js" ? "`(?:[^`\\\\]|\\\\.)*`|" : lang === "csharp" ? '\\$*"""[\\s\\S]*?"""|\\$?' : lang === "kotlin" || lang === "swift" ? '"""[\\s\\S]*?"""|' : "";
+  const strings = lang === "js" ? "`(?:[^`\\\\]|\\\\.)*`|" : lang === "csharp" ? '\\$*"""[\\s\\S]*?"""|\\$?' : lang === "kotlin" || lang === "swift" ? '"""[\\s\\S]*?"""|' : lang === "dart" ? "'''[\\s\\S]*?'''|" : "";
   const pre = lang === "cpp" || lang === "c" ? "^#\\w+[^\\n]*" : "(?!)";   // #include lines
   const re = new RegExp(
     `(${comment})|(${strings}f?"(?:[^"\\\\\\n]|\\\\.)*"|'(?:[^'\\\\\\n]|\\\\.)*')|(${pre})` +

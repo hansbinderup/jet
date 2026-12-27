@@ -32,7 +32,8 @@
         { "id": "dotnet", "file": "docs/languages/csharp.md", "label": ".NET" },
         { "id": "rust", "file": "docs/languages/rust.md", "label": "Rust" },
         { "id": "kotlin", "file": "docs/languages/kotlin.md", "label": "Kotlin and Android" },
-        { "id": "swift", "file": "docs/languages/swift.md", "label": "Swift and iOS" }
+        { "id": "swift", "file": "docs/languages/swift.md", "label": "Swift and iOS" },
+        { "id": "dart", "file": "docs/languages/dart.md", "label": "Dart and Flutter" }
       ]
     },
     {

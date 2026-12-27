@@ -78,6 +78,16 @@
         "]"
       ],
       "installNote": "One Swift package for iOS 13+, macOS 10.15+, tvOS, watchOS, visionOS and Linux, with no dependencies. In Xcode, use File > Add Package Dependencies and the same address."
+    },
+    {
+      "id": "dart",
+      "name": "Dart",
+      "ext": "dart",
+      "guide": "docs/languages/dart.md",
+      "install": [
+        "flutter pub add jet_lang_runtime"
+      ],
+      "installNote": "One pure Dart package for Flutter 3.10+ on every platform, the web included, with no dependencies. Without Flutter, use dart pub add (Dart 3.0+). Inputs and outputs are plain maps, lists and values."
     }
   ],
   "scenarios": [
@@ -117,6 +127,10 @@
         "swift": [
           "{\"fee\":39,\"total\":271.0}",
           "{\"fee\":0,\"total\":271.0}"
+        ],
+        "dart": [
+          "{\"fee\":39,\"total\":271.0}",
+          "{\"fee\":0,\"total\":271.0}"
         ]
       },
       "throws": "Loading throws a load error if the rule is broken, and every evaluate throws a runtime error if the inputs are bad. Catch both in your app."
@@ -154,6 +168,10 @@
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ],
         "swift": [
+          "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
+          "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
+        ],
+        "dart": [
           "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
@@ -203,6 +221,11 @@
           "rejected: steps.fee, column 4: unknown name 'totl'",
           "{\"share\":25}",
           "failed: division by zero"
+        ],
+        "dart": [
+          "rejected: steps.fee, column 4: unknown name 'totl'",
+          "{\"share\":25}",
+          "failed: division by zero"
         ]
       }
     },
@@ -239,6 +262,10 @@
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ],
         "swift": [
+          "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
+          "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
+        ],
+        "dart": [
           "steps.fee:1:4 unknown_name: unknown name 'totl' (did you mean 'total'?)",
           "steps.total:1:29 unknown_field: Order has no field 'qnty' (did you mean 'qty'?)"
         ]
@@ -278,6 +305,10 @@
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "swift": [
+          "shipping.jetb: 372 bytes",
+          "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
+        ],
+        "dart": [
           "shipping.jetb: 372 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ]

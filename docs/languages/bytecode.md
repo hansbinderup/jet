@@ -42,8 +42,8 @@ The [jet-cli page](../tools/jet-cli.md) has every command and option.
 ## Compile from your server
 
 Every Jet runtime can compile, so a server sends devices bytecode in the
-language it already uses. Each compiler sits in a module of its own, so an app
-that only evaluates rules never loads it, and all of them write the same
+language it already uses. An app that only evaluates rules doesn't carry the
+compiler: it sits in a module of its own, or in Dart the build leaves it out. And all of them write the same
 bytes. Host functions and the target are optional in every runtime:
 
 ```js tab
@@ -55,7 +55,7 @@ const calls = toBytecode(rulesJson, { functions, target: Target.numeric });
 ```
 
 <details>
-<summary>Python, C++, C#, Rust, Kotlin and Swift</summary>
+<summary>Python, C++, C#, Rust, Kotlin, Swift and Dart</summary>
 
 ```python tab
 from jet_runtime.bytecode import to_bytecode, Target
@@ -107,13 +107,21 @@ let small = try JetBytecode.compile(rulesJSON, target: .numeric)
 let calls = try JetBytecode.compile(rulesJSON, functions: functions, target: .numeric)
 ```
 
+```dart tab
+import 'package:jet_lang_runtime/jet_lang_runtime.dart';
+
+final bytes = JetBytecode.compile(rulesJson);                          // a Uint8List
+final small = JetBytecode.compile(rulesJson, target: JetTarget.numeric);
+final calls = JetBytecode.compile(rulesJson, functions: functions, target: JetTarget.numeric);
+```
+
 </details>
 
-| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift |
-|---|---|---|---|---|---|---|---|
-| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` | `JetBytecode.compile` |
-| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... | `.full`, ... |
-| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` | `JetBytecode.swift` |
+| | JavaScript | Python | C++ | C# | Rust | Kotlin | Swift | Dart |
+|---|---|---|---|---|---|---|---|---|
+| Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` | `JetBytecode.compile` | `JetBytecode.compile` |
+| Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... | `.full`, ... | `JetTarget.full`, ... |
+| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` | `JetBytecode.swift` | the same library |
 
 Pass the rule's JSON text where you can: the bytecode records its hash, and
 numbers records and inputs in the order the text declares them. A target is a
@@ -136,8 +144,9 @@ The runtime guides have the details:
 [C++](cpp.md#compiling-rules-for-micro-jet),
 [C#](csharp.md#compiling-rules-for-micro-jet),
 [Rust](rust.md#compiling-rules-for-micro-jet),
-[Kotlin](kotlin.md#compiling-rules-for-micro-jet) and
-[Swift](swift.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
+[Kotlin](kotlin.md#compiling-rules-for-micro-jet),
+[Swift](swift.md#compiling-rules-for-micro-jet) and
+[Dart](dart.md#compiling-rules-for-micro-jet). On a host, C and C++ can also
 compile with micro-jet itself: `microjet_compile` / `microjet::compile`.
 
 ## Load on the device
