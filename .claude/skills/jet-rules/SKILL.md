@@ -1,6 +1,6 @@
 ---
 name: jet-rules
-description: Write, explain, fix or review Jet rules (*.jet.json programs with inputs, steps and outputs). Use when someone describes logic in words and wants it as a Jet rule, or when a Jet rule fails to load or gives the wrong result.
+description: Write, explain, fix or review Jet rules (*.jet.json programs with inputs, steps and outputs). Use when someone describes logic in words and wants it as a Jet rule, or when a Jet rule fails to load or gives the wrong result. Also when adding Jet to a C++ or Rust app that uses a JSON library.
 ---
 
 # Writing Jet rules
@@ -121,6 +121,23 @@ Every function works both ways: `max(a, b)` is `a.max(b)`, `size(xs)` is
   put explanations in `description` or step names.
 * **Host functions** must be registered by the app (check what it provides),
   can't take lambdas, and can't replace built-ins.
+
+## Adding Jet to a C++ or Rust app
+
+These runtimes have their own JSON type, so an app that already uses a JSON
+library converts at the boundary. Check which library it uses, and consider
+adding a direct mapping once instead of converting by hand at every call:
+
+* **nlohmann/json:** copy
+  [`jet_nlohmann.hpp`](../../../examples/nlohmann-json/jet_nlohmann.hpp). Then
+  `j.get<jet::Json>()` and `nlohmann::json(outputs)` just work.
+* **serde_json:** copy [`jet_serde.rs`](../../../examples/serde-json/jet_serde.rs),
+  and use `to_jet(&inputs)` and `from_jet(outputs)`.
+* **Another library:** write the same mapping, with those files as the model.
+
+The mapping suits small inputs and host functions. For long lists (thousands
+of items), or for inputs that are JSON text already, `evaluate_text` is faster:
+it takes and returns text. The `main` file next to each mapping shows both ways.
 
 ## Fixing a rule that fails
 
