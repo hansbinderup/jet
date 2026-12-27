@@ -184,7 +184,6 @@ static microjet__val microjet__op_pow_int(microjet__vm* vm, int64_t a, int64_t b
             base = sq.i;
         }
     }
-    if (r.i > (int64_t)MICROJET__MAX_EXACT || r.i < -(int64_t)MICROJET__MAX_EXACT) return microjet__fail(vm, "integer overflow");
     return r;
 }
 // jet:op pow_double
@@ -535,20 +534,22 @@ static microjet__val microjet__op_distinct_int(microjet__vm* vm, const microjet_
 // jet:op distinct_double
 static microjet__val microjet__op_distinct_double(microjet__vm* vm, const microjet__val* xs) { return microjet__unique(vm, xs, 3); }
 
-#if MICROJET_LISTS && MICROJET_DOUBLES
-static microjet__val microjet__mean(microjet__vm* vm, const microjet__val* xs, int ints) {
+// jet:op avg_int
+static microjet__val microjet__op_avg_int(microjet__vm* vm, const microjet__val* xs) {
+    microjet__val s = MICROJET__I(0);
+    int64_t k;
+    if (!microjet__non_empty(vm, xs, "avg()")) return s;
+    for (k = 1; k <= MICROJET__LEN(xs) && !vm->failed; ++k) s = microjet__op_add_int(vm, s.i, xs[k].i);
+    return MICROJET__D((double)s.i / (double)MICROJET__LEN(xs));
+}
+// jet:op avg_double
+static microjet__val microjet__op_avg_double(microjet__vm* vm, const microjet__val* xs) {
     double s = 0;
     int64_t k;
     if (!microjet__non_empty(vm, xs, "avg()")) return MICROJET__I(0);
-    for (k = 1; k <= MICROJET__LEN(xs); ++k) s += ints ? (double)xs[k].i : xs[k].d;
+    for (k = 1; k <= MICROJET__LEN(xs); ++k) s += xs[k].d;
     return MICROJET__D(s / (double)MICROJET__LEN(xs));
 }
-#endif
-
-// jet:op avg_int
-static microjet__val microjet__op_avg_int(microjet__vm* vm, const microjet__val* xs) { return microjet__mean(vm, xs, 1); }
-// jet:op avg_double
-static microjet__val microjet__op_avg_double(microjet__vm* vm, const microjet__val* xs) { return microjet__mean(vm, xs, 0); }
 
 #if MICROJET_LISTS
 static microjet__val microjet__extreme_int(microjet__vm* vm, const microjet__val* xs, const char* what, int max) {
