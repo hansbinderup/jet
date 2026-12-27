@@ -1,5 +1,5 @@
 {
-  "$comment": "Rust language pack (Rust 2021, serde_json). Operators live in ops.rs as ordinary tagged functions; support.rs and jet.rs.in hold the rest.",
+  "$comment": "Rust language pack (Rust 2021). Operators live in ops.rs as ordinary tagged functions; json.rs, support.rs and jet.rs.in hold the rest.",
   "template": "jet.rs.in",
   "ops": "ops.rs",
   "output": "rust/jet.rs",
@@ -39,21 +39,21 @@
     "op_ref": "Op::{id}",
     "micro_op": "    (Op::{id}, {micro}, {sig}, {join}, {features}),",
     "resolve": "    ({key}, {op}, {rule}, {fnret}),",
-    "eval_case": "        {op} => {{ {bind} {result}.ret() }}",
-    "arg_bind": "let a{i} = ev(&args[{i}], env, lc)?;",
-    "arg_ref": "a{i}",
-    "arg_lazy": "ev(&args[{i}], env, lc)?",
-    "arg_lambda": "&lambda(&args[{i}], env, lc)",
+    "eval_case": "        {op} => |a, env, lc| {result}.ret(),",
+    "arg_bind": "",
+    "arg_ref": "&a[{i}], env, lc",
+    "arg_lazy": "&a[{i}], env, lc",
+    "arg_lambda": "&lambda(&a[{i}], env, lc)",
     "call": "ops::{id}({args})",
     "thunk": "&|| -> R<_> {{ Ok({expr}) }}"
   },
   "extract": {
-    "bool": "{v}.bool()",
-    "int": "{v}.int()",
-    "double": "{v}.num()",
-    "string": "{v}.into_str()",
-    "list": "{v}.into_list()",
-    "any": "{v}",
-    "json": "{v}"
+    "bool": "ev_bool({v})?",
+    "int": "ev_int({v})?",
+    "double": "ev_num({v})?",
+    "string": "ev({v})?.into_str()",
+    "list": "ev({v})?.into_list()",
+    "any": "ev({v})?",
+    "json": "ev({v})?"
   }
 }

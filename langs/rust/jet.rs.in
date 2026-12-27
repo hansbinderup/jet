@@ -1,20 +1,21 @@
 @@NOTICE@@
 
 //! Jet runtime for Rust. Loads a [Jet](https://github.com/hansbinderup/jet) program (the
-//! hand-written JSON), checks it once, and evaluates it against inputs. Needs only serde_json,
-//! with its "preserve_order" feature.
+//! hand-written JSON), checks it once, and evaluates it against inputs. No dependencies: inputs
+//! and outputs are [`Json`] values or JSON text.
 //!
 //! ```ignore
 //! use jet_lang_runtime::Program;
 //! let program = Program::new(rules_json)?;   // Err(JetError) if the rules are invalid
-//! let outputs = program.evaluate(&inputs)?;  // Err(JetRuntimeError)
+//! let outputs = program.evaluate_text(inputs_json)?;  // JSON text, or Err(JetRuntimeError)
 //! ```
 //!
 //! See the [Rust guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/rust.md).
 #![allow(clippy::result_large_err)] // JetError carries every problem; it is only built when loading fails
 
-use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 /// The language version this runtime reads: every program must say `"jet": VERSION`.
@@ -69,16 +70,16 @@ impl std::fmt::Display for JetError {
 impl std::error::Error for JetError {}
 
 /// What a host function returns: a JSON value, or an error that becomes a [`JetRuntimeError`].
-pub type HostResult = Result<Value, Box<dyn std::error::Error + Send + Sync>>;
+pub type HostResult = Result<Json, Box<dyn std::error::Error + Send + Sync>>;
 
-type HostFn = Arc<dyn Fn(&[Value]) -> HostResult + Send + Sync>;
+type HostFn = Arc<dyn Fn(&[Json]) -> HostResult + Send + Sync>;
 
 /// Host functions the rules can call as methods (`email.matches('...')`) or as functions
 /// (`matches(email, '...')`).
 ///
 /// ```ignore
 /// let functions = Functions::new()
-///     .add("matches", "string, string -> bool", |a| Ok(Value::Bool(my_regex(a[0].as_str().unwrap(), a[1].as_str().unwrap()))));
+///     .add("matches", "string, string -> bool", |a| Ok(my_regex(a[0].as_str().unwrap(), a[1].as_str().unwrap()).into()));
 /// ```
 #[derive(Clone, Default)]
 pub struct Functions {
@@ -96,7 +97,7 @@ impl Functions {
     /// `f` receives the arguments as JSON values and returns a JSON value of the result type.
     pub fn add<F>(mut self, name: &str, signature: &str, f: F) -> Self
     where
-        F: Fn(&[Value]) -> HostResult + Send + Sync + 'static,
+        F: Fn(&[Json]) -> HostResult + Send + Sync + 'static,
     {
         self.list.retain(|(n, _, _)| n != name);
         self.list.push((name.to_string(), signature.to_string(), Arc::new(f)));
@@ -137,14 +138,14 @@ impl Program {
 
     /// Load a Jet program from JSON text, with host functions the rules may call.
     pub fn with_functions(source: &str, functions: &Functions) -> Result<Program, JetError> {
-        match serde_json::from_str::<Value>(source) {
+        match Json::parse(source) {
             Ok(v) => Self::from_value(&v, functions),
             Err(e) => Err(first_error(vec![json_problem(&e)])),
         }
     }
 
     /// Load a Jet program from a parsed JSON value, with host functions the rules may call.
-    pub fn from_value(source: &Value, functions: &Functions) -> Result<Program, JetError> {
+    pub fn from_value(source: &Json, functions: &Functions) -> Result<Program, JetError> {
         match load(source, functions)? {
             Ok(p) => Ok(p),
             Err(problems) => Err(first_error(problems)),
@@ -162,28 +163,60 @@ impl Program {
     }
 
     /// Evaluate with an inputs object. Returns the outputs object.
-    pub fn evaluate(&self, inputs: &Value) -> Result<Map<String, Value>, JetRuntimeError> {
-        self.run(inputs).map_err(|e| JetRuntimeError::new(e.msg))
+    pub fn evaluate(&self, inputs: &Json) -> Result<Object, JetRuntimeError> {
+        self.evaluate_value(inputs).map_err(|e| JetRuntimeError::new(e.msg))
     }
 
-    /// Evaluate with inputs given as JSON text. Returns the outputs object.
-    pub fn evaluate_str(&self, inputs: &str) -> Result<Map<String, Value>, JetRuntimeError> {
-        match serde_json::from_str::<Value>(inputs) {
-            Ok(v) => self.evaluate(&v),
+    /// Evaluate with an inputs object given as JSON text, which is faster than parsing it first.
+    /// Returns the outputs as JSON text too.
+    pub fn evaluate_text(&self, inputs: &str) -> Result<String, JetRuntimeError> {
+        let mut arena = Arena::default();
+        let mut given = vec![Raw::Unset; self.inputs.len()];
+        // Good inputs are read straight into typed values. Anything wrong with them is found again,
+        // with the right error, by reading them as a Json first.
+        if InputReader::new(inputs, &self.convs, &mut arena).read(&self.inputs, &mut given).is_ok() {
+            return match self.run(&arena, &given, None) {
+                Ok(outputs) => Ok(outputs.to_string()),
+                Err(e) => Err(JetRuntimeError::new(e.msg)),
+            };
+        }
+        match Json::parse(inputs) {
+            Ok(v) => self.evaluate(&v).map(|outputs| outputs.to_string()),
             Err(e) => Err(JetRuntimeError::new(msg::inputs_not_json(e))),
         }
     }
 
-    fn run(&self, inputs: &Value) -> R<Map<String, Value>> {
-        let Value::Object(given) = inputs else { return fail(msg::inputs_not_object()) };
-        let mut env: Vec<V> = Vec::with_capacity(self.inputs.len() + self.steps.len());
-        for inp in &self.inputs {
-            let v = match given.get(&inp.name) {
-                Some(v) => convert(&self.convs, inp.conv, v, &Path::Root(&inp.name), 1)?,
-                None => match &inp.fallback {
-                    Some(f) => ev(f, &env, None)?,
-                    None => return fail(msg::missing_input(&inp.name)),
-                },
+    fn evaluate_value(&self, inputs: &Json) -> R<Object> {
+        let Json::Object(inputs) = inputs else { return fail(msg::inputs_not_object()) };
+        let mut arena = Arena::default();
+        let mut given = vec![Raw::Unset; self.inputs.len()];
+        let mut bad = None;
+        for (i, inp) in self.inputs.iter().enumerate() {
+            let Some(v) = inputs.get(&inp.name) else { continue };
+            match convert(&self.convs, inp.conv, v, &Path::Root(&inp.name), 1, &mut arena) {
+                Ok(v) => given[i] = v,
+                Err(e) => {
+                    bad = Some((i, e));
+                    break;
+                }
+            }
+        }
+        self.run(&arena, &given, bad)
+    }
+
+    /// Evaluate with the inputs given, in declaration order. `bad` is the first one that has the
+    /// wrong type and why; a default before it may fail first.
+    fn run<'a>(&'a self, arena: &'a Arena<'a>, given: &[Raw<'a>], mut bad: Option<(usize, Box<Fail>)>) -> R<Object> {
+        let mut env: Vec<V<'a>> = Vec::with_capacity(self.inputs.len() + self.steps.len());
+        for (i, inp) in self.inputs.iter().enumerate() {
+            bad = match bad {
+                Some((at, e)) if at == i => return Err(e),
+                later => later,
+            };
+            let v = match (&given[i], &inp.fallback) {
+                (Raw::Unset, Some(f)) => ev(f, &env, None)?,
+                (Raw::Unset, None) => return fail(msg::missing_input(&inp.name)),
+                (v, _) => arena.get(v),
             };
             env.push(v);
         }
@@ -191,11 +224,7 @@ impl Program {
             let v = ev(s, &env, None)?;
             env.push(v);
         }
-        let mut out = Map::new();
-        for o in &self.outputs {
-            out.insert(o.name.clone(), to_json(&o.ty, &env[o.slot], &self.records));
-        }
-        Ok(out)
+        Ok(self.outputs.iter().map(|o| (o.name.as_str(), to_json(&o.ty, &env[o.slot], &self.records))).collect())
     }
 }
 
@@ -203,14 +232,14 @@ impl Program {
 /// problems sorted by path and position; an empty list means the program loads. Problems in the
 /// program never make this fail; only a badly registered host function does.
 pub fn validate(source: &str, functions: &Functions) -> Result<Vec<Problem>, JetError> {
-    match serde_json::from_str::<Value>(source) {
+    match Json::parse(source) {
         Ok(v) => validate_value(&v, functions),
         Err(e) => Ok(vec![json_problem(&e)]),
     }
 }
 
 /// [`validate`] for a parsed JSON value.
-pub fn validate_value(source: &Value, functions: &Functions) -> Result<Vec<Problem>, JetError> {
+pub fn validate_value(source: &Json, functions: &Functions) -> Result<Vec<Problem>, JetError> {
     Ok(load(source, functions)?.err().unwrap_or_default())
 }
 
@@ -231,7 +260,7 @@ fn section(path: &str) -> i32 {
     ["program", "types", "inputs", "steps", "outputs"].iter().position(|s| *s == head).map_or(-1, |i| i as i32)
 }
 
-fn json_problem(e: &serde_json::Error) -> Problem {
+fn json_problem(e: &JsonError) -> Problem {
     let m = msg::not_json(e);
     Problem {
         code: m.code.into(),
@@ -280,6 +309,8 @@ mod msg {
 
     @@MESSAGES@@
 }
+
+@@INCLUDE:json.rs@@
 
 @@INCLUDE:support.rs@@
 
@@ -353,7 +384,7 @@ const BINARY: &[(&str, i32, bool)] = &[
 const UNARY: &[&str] = &[@@UNARY@@];
 const METHODS: &[&str] = &[@@METHODS@@];
 
-// One name per operator overload, used by RESOLVE_TABLE and ev_op. Named like the functions in ops.
+// One name per operator overload, used by RESOLVE_TABLE and eval_of. Named like the functions in ops.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
@@ -545,7 +576,29 @@ struct Tok {
     kind: TK,
     text: String,
     pos: usize,
-    v: V,
+    v: Lit,
+}
+
+/// A literal's value; Null for a token that isn't one.
+#[derive(Debug, Clone)]
+enum Lit {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Double(f64),
+    Str(String),
+}
+
+impl Lit {
+    fn value(&self) -> V<'_> {
+        match self {
+            Lit::Null => V::Null,
+            Lit::Bool(b) => V::Bool(*b),
+            Lit::Int(i) => V::Int(*i),
+            Lit::Double(d) => V::Double(*d),
+            Lit::Str(s) => V::Str(s),
+        }
+    }
 }
 
 fn punctuation() -> &'static Vec<&'static str> {
@@ -618,12 +671,12 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
             }
             if dbl {
                 match text.parse::<f64>() {
-                    Ok(v) if v.is_finite() => toks.push(Tok { kind: TK::Double, text, pos: start, v: V::Double(v) }),
+                    Ok(v) if v.is_finite() => toks.push(Tok { kind: TK::Double, text, pos: start, v: Lit::Double(v) }),
                     _ => return Err(err_at(msg::double_literal_range(text), Some(start))),
                 }
             } else {
                 match text.parse::<i64>() {
-                    Ok(v) if v <= MAX_EXACT_INT => toks.push(Tok { kind: TK::Int, text, pos: start, v: V::Int(v) }),
+                    Ok(v) if v <= MAX_EXACT_INT => toks.push(Tok { kind: TK::Int, text, pos: start, v: Lit::Int(v) }),
                     _ => return Err(err_at(msg::int_literal_range(text), Some(start))),
                 }
             }
@@ -635,7 +688,7 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
             }
             let text = text_of(start, i);
             let kind = if is_keyword(&text) { TK::Kw } else { TK::Ident };
-            toks.push(Tok { kind, text, pos: start, v: V::Null });
+            toks.push(Tok { kind, text, pos: start, v: Lit::Null });
             continue;
         }
         if c == '\'' || c == '"' {
@@ -691,7 +744,7 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
                     }
                 }
             }
-            toks.push(Tok { kind: TK::Str, text: text_of(start, i), pos: start, v: V::Str(s.into()) });
+            toks.push(Tok { kind: TK::Str, text: text_of(start, i), pos: start, v: Lit::Str(s) });
             continue;
         }
         let p = punctuation().iter().find(|p| {
@@ -700,14 +753,14 @@ fn tokenize(src: &str) -> L<Vec<Tok>> {
         });
         match p {
             Some(p) => {
-                toks.push(Tok { kind: TK::Punct, text: p.to_string(), pos: start, v: V::Null });
+                toks.push(Tok { kind: TK::Punct, text: p.to_string(), pos: start, v: Lit::Null });
                 i += p.chars().count();
             }
             None if is_odd_space(c) => return Err(err_at(odd_space(c), Some(start))),
             None => return Err(err_at(msg::unexpected_character(c), Some(start))),
         }
     }
-    toks.push(Tok { kind: TK::Eof, text: "end of expression".into(), pos: n, v: V::Null });
+    toks.push(Tok { kind: TK::Eof, text: "end of expression".into(), pos: n, v: Lit::Null });
     Ok(toks)
 }
 
@@ -722,7 +775,7 @@ struct Ast {
 
 #[derive(Debug)]
 enum A {
-    Lit(V, &'static str),
+    Lit(Lit, &'static str),
     List(Vec<Ast>),
     Name(String),
     Field(Box<Ast>, String),
@@ -940,7 +993,7 @@ impl Parser {
             _ => {}
         }
         if t.kind == TK::Kw && (t.text == "true" || t.text == "false") {
-            return Ok(Ast { k: A::Lit(V::Bool(t.text == "true"), "bool"), pos: t.pos });
+            return Ok(Ast { k: A::Lit(Lit::Bool(t.text == "true"), "bool"), pos: t.pos });
         }
         if is_op(&t, "(") {
             let e = self.expr()?;
@@ -991,6 +1044,8 @@ struct Output {
 struct CustomFn {
     params: Vec<String>,
     ret: String,
+    convs: Arc<Vec<Conv>>,
+    conv: usize,
     f: HostFn,
 }
 
@@ -1001,14 +1056,15 @@ struct TNode {
 }
 
 enum N {
-    Lit(V),
+    Lit(Lit),
     List(Vec<TNode>),
     Global(usize),
     Local(usize),
     /// A record field, by its position in the record's declared fields.
     Field(Box<TNode>, usize),
     Cond(Box<TNode>, Box<TNode>, Box<TNode>),
-    Op(Op, Vec<TNode>),
+    /// An overload, and the function that evaluates it. Only the bytecode compiler needs to know which.
+    Op(#[cfg_attr(not(feature = "bytecode"), allow(dead_code))] Op, Eval, Vec<TNode>),
     Custom(Box<CustomCall>),
     Lambda(usize, Box<TNode>),
 }
@@ -1017,8 +1073,9 @@ struct CustomCall {
     name: String,
     f: HostFn,
     params: Vec<String>,
-    ret: String,
     records: Arc<Records>,
+    convs: Arc<Vec<Conv>>,
+    conv: usize, // the result's converter in `convs`
     args: Vec<TNode>,
 }
 
@@ -1092,8 +1149,8 @@ impl Checker {
                 if obj.t == "json" {
                     // j.key is sugar for j['key'].
                     let (op, rule, _) = resolve_table()["index:[](json,string)"];
-                    let key = TNode { k: N::Lit(V::Str(name.as_str().into())), t: "string".into() };
-                    return Ok(TNode { k: N::Op(op, vec![obj, key]), t: rule.to_string() });
+                    let key = TNode { k: N::Lit(Lit::Str(name.clone())), t: "string".into() };
+                    return Ok(TNode { k: N::Op(op, eval_of(op), vec![obj, key]), t: rule.to_string() });
                 }
                 let fields = self.records.get(&obj.t).cloned().unwrap_or_default();
                 match fields.iter().position(|f| &f.name == name) {
@@ -1154,8 +1211,9 @@ impl Checker {
             name: name.to_string(),
             f: custom.f.clone(),
             params: custom.params.clone(),
-            ret: custom.ret.clone(),
             records: self.records.clone(),
+            convs: custom.convs.clone(),
+            conv: custom.conv,
             args,
         };
         Ok(TNode { k: N::Custom(Box::new(call)), t: custom.ret.clone() })
@@ -1222,7 +1280,7 @@ impl Checker {
             _ => Some(rule.to_string()),
         };
         match t {
-            Some(t) => Ok(TNode { k: N::Op(op, out), t }),
+            Some(t) => Ok(TNode { k: N::Op(op, eval_of(op), out), t }),
             None => Err(no_match()),
         }
     }
@@ -1232,15 +1290,15 @@ impl Checker {
 
 /// Lambda parameters in scope: a chain of frames on the Rust stack, innermost first. A frame
 /// borrows the element its lambda is visiting, so calling a lambda copies nothing.
-type Locals<'a> = Option<&'a Frame<'a>>;
+type Locals<'l, 'a> = Option<&'l Frame<'l, 'a>>;
 
-struct Frame<'a> {
+struct Frame<'l, 'a> {
     slot: usize,
-    v: &'a V,
-    up: Locals<'a>,
+    v: &'l V<'a>,
+    up: Locals<'l, 'a>,
 }
 
-fn local<'a>(mut lc: Locals<'a>, slot: usize) -> &'a V {
+fn local<'l, 'a>(mut lc: Locals<'l, 'a>, slot: usize) -> &'l V<'a> {
     while let Some(f) = lc {
         if f.slot == slot {
             return f.v;
@@ -1250,48 +1308,31 @@ fn local<'a>(mut lc: Locals<'a>, slot: usize) -> &'a V {
     unreachable!("lambda parameter {slot} is not in scope")
 }
 
-fn lambda<'a>(n: &'a TNode, env: &'a [V], lc: Locals<'a>) -> impl Fn(&V) -> R<V> + 'a {
+fn lambda<'l, 'a>(n: &'a TNode, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> impl for<'x> Fn(&'x V<'a>) -> R<V<'a>> + 'l {
     let N::Lambda(slot, body) = &n.k else { unreachable!("expected a lambda") };
     let slot = *slot;
     move |x| ev(body, env, Some(&Frame { slot, v: x, up: lc }))
 }
 
-/// Field i of the record that `obj` names (a name, or a field of one), without cloning the record;
-/// None when `obj` is any other expression.
-fn field_in_place(obj: &TNode, i: usize, env: &[V], lc: Locals) -> Option<V> {
-    fn named<'a>(n: &TNode, env: &'a [V], lc: Locals<'a>) -> Option<&'a V> {
-        match &n.k {
-            N::Global(slot) => Some(&env[*slot]),
-            N::Local(slot) => Some(local(lc, *slot)),
-            N::Field(obj, i) => match named(obj, env, lc)? {
-                V::Obj(o) => Some(&o[*i].1),
-                _ => unreachable!("expected a record"),
-            },
-            _ => None,
-        }
-    }
-    match named(obj, env, lc)? {
-        V::Obj(o) => Some(o[i].1.clone()),
-        _ => unreachable!("expected a record"),
+#[inline]
+fn ev<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
+    match &n.k {
+        N::Op(_, eval, args) => eval(args, env, lc),
+        _ => ev_other(n, env, lc),
     }
 }
 
-fn ev(n: &TNode, env: &[V], lc: Locals) -> R<V> {
+fn ev_other<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
     match &n.k {
-        N::Op(op, args) => ev_op(*op, args, env, lc),
+        N::Op(..) => ev(n, env, lc),
         N::Global(slot) => Ok(env[*slot].clone()),
         N::Local(slot) => Ok(local(lc, *slot).clone()),
-        N::Lit(v) => Ok(v.clone()),
-        N::Field(obj, i) => {
-            // Read the field in place when the record is a name, to skip cloning the whole record.
-            if let Some(v) = field_in_place(obj, *i, env, lc) {
-                return Ok(v);
-            }
-            match ev(obj, env, lc)? {
-                V::Obj(o) => Ok(o[*i].1.clone()),
-                _ => unreachable!("expected a record"),
-            }
-        }
+        N::Lit(v) => Ok(v.value()),
+        N::Field(obj, i) => match &obj.k {
+            N::Local(slot) => Ok(local(lc, *slot).field(*i)),
+            N::Global(slot) => Ok(env[*slot].field(*i)),
+            _ => Ok(ev(obj, env, lc)?.field(*i)),
+        },
         N::Cond(c, a, b) => {
             if ev(c, env, lc)?.bool() {
                 ev(a, env, lc)
@@ -1299,16 +1340,17 @@ fn ev(n: &TNode, env: &[V], lc: Locals) -> R<V> {
                 ev(b, env, lc)
             }
         }
-        N::List(items) => Ok(V::List(Arc::new(items.iter().map(|x| ev(x, env, lc)).collect::<R<Vec<V>>>()?))),
+        N::List(items) => Ok(V::List(Rc::new(items.iter().map(|x| ev(x, env, lc)).collect::<R<Vec<V>>>()?))),
         N::Custom(c) => call_custom(c, env, lc),
         N::Lambda(..) => unreachable!("a lambda outside a call"),
     }
 }
 
-fn call_custom(c: &CustomCall, env: &[V], lc: Locals) -> R<V> {
+fn call_custom<'a>(c: &'a CustomCall, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
     let mut args = Vec::with_capacity(c.args.len());
     for (a, p) in c.args.iter().zip(&c.params) {
-        args.push(to_json(p, &ev(a, env, lc)?, &c.records));
+        // A json parameter takes any value: its own type says how to write it.
+        args.push(to_json(if p == "json" { &a.t } else { p }, &ev(a, env, lc)?, &c.records));
     }
     let result = match (c.f)(&args) {
         Ok(v) => v,
@@ -1319,14 +1361,100 @@ fn call_custom(c: &CustomCall, env: &[V], lc: Locals) -> R<V> {
             }
         }
     };
-    check_value(&c.ret, from_json(&result), &format!("{}() result", c.name), &c.records)
+    let mut arena = Arena::default();
+    let v = convert(&c.convs, c.conv, &result, &Path::Root(&format!("{}() result", c.name)), 1, &mut arena)?;
+    Ok(owned(&v, &arena))
 }
 
-// A lazy json operand is generated as `Ok(ev(..)?)`, like every other lazy operand.
-#[allow(unused_variables, clippy::needless_question_mark)]
-fn ev_op(op: Op, args: &[TNode], env: &[V], lc: Locals) -> R<V> {
+/// A copy of an input value that borrows nothing, for what a host function returned.
+fn owned(raw: &Raw, arena: &Arena) -> V<'static> {
+    let all = |r: &Range| Rc::new(Span { arena, range: *r }.raws().iter().map(|x| owned(x, arena)).collect::<Vec<_>>());
+    match raw {
+        Raw::Unset | Raw::Null => V::Null,
+        Raw::Bool(b) => V::Bool(*b),
+        Raw::Int(i) => V::Int(*i),
+        Raw::Double(d) => V::Double(*d),
+        Raw::Str(s) => V::Text((*s).into()),
+        Raw::Text(s) => V::Text(s.clone()),
+        Raw::List(r) => V::List(all(r)),
+        Raw::Rec(r) => V::Rec(all(r)),
+        Raw::Obj(r) => {
+            let members = Span { arena, range: *r }.raws().chunks_exact(2);
+            let key = |k: &Raw| match k {
+                Raw::Str(k) => Rc::from(*k),
+                Raw::Text(k) => k.clone(),
+                _ => unreachable!("expected a key"),
+            };
+            V::Obj(Rc::new(members.map(|m| (key(&m[0]), owned(&m[1], arena))).collect()))
+        }
+    }
+}
+
+/// Evaluates one overload: its arguments, the values of the inputs and steps, and the lambda
+/// parameters in scope.
+type Eval = for<'l, 'a> fn(&'a [TNode], &[V<'a>], Locals<'l, 'a>) -> R<V<'a>>;
+
+// A lazy operand is generated as `Ok(ev(..)?)`, whatever its type.
+#[allow(clippy::needless_question_mark)]
+fn eval_of(op: Op) -> Eval {
     match op {
 @@EVAL_CASES@@
+    }
+}
+
+/// What `f` or `raw` reads from the value of a name, a literal or a lambda parameter's field,
+/// without copying the value; None for any other expression.
+#[inline]
+fn in_place<'a, T>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>, f: impl Fn(&V<'a>) -> T, raw: impl Fn(&Raw<'a>) -> T) -> Option<T> {
+    match &n.k {
+        N::Local(slot) => Some(f(local(lc, *slot))),
+        N::Global(slot) => Some(f(&env[*slot])),
+        N::Lit(v) => Some(f(&v.value())),
+        N::Field(obj, i) => match &obj.k {
+            N::Local(slot) => match local(lc, *slot) {
+                V::InRec(s) => Some(raw(&s.raws()[*i])),
+                o => Some(f(&o.field(*i))),
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn ev_bool<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<bool> {
+    match in_place(n, env, lc, V::bool, |r| matches!(r, Raw::Bool(true))) {
+        Some(b) => Ok(b),
+        None => match ev(n, env, lc)? {
+            V::Bool(b) => Ok(b),
+            _ => unreachable!("expected bool"),
+        },
+    }
+}
+
+fn ev_int<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<i64> {
+    let raw = |r: &Raw| if let Raw::Int(i) = r { *i } else { unreachable!("expected int") };
+    match in_place(n, env, lc, V::int, raw) {
+        Some(i) => Ok(i),
+        None => match ev(n, env, lc)? {
+            V::Int(i) => Ok(i),
+            _ => unreachable!("expected int"),
+        },
+    }
+}
+
+fn ev_num<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<f64> {
+    let raw = |r: &Raw| match r {
+        Raw::Int(i) => *i as f64,
+        Raw::Double(d) => *d,
+        _ => unreachable!("expected a number"),
+    };
+    match in_place(n, env, lc, V::num, raw) {
+        Some(d) => Ok(d),
+        None => match ev(n, env, lc)? {
+            V::Int(i) => Ok(i as f64),
+            V::Double(d) => Ok(d),
+            _ => unreachable!("expected a number"),
+        },
     }
 }
 
@@ -1339,48 +1467,41 @@ mod ops {
 
 // ------------------------------------------------------------------ JSON in and out
 
-fn from_json(v: &Value) -> V {
-    match v {
-        Value::Null => V::Null,
-        Value::Bool(b) => V::Bool(*b),
-        Value::Number(n) => match n.as_i64() {
-            Some(i) => V::Int(i),
-            None => V::Double(n.as_f64().unwrap_or(f64::NAN)),
-        },
-        Value::String(s) => V::Str(s.as_str().into()),
-        Value::Array(xs) => V::List(Arc::new(xs.iter().map(from_json).collect())),
-        Value::Object(o) => V::Obj(o.iter().map(|(k, x)| (k.as_str().into(), from_json(x))).collect()),
-    }
+/// JSON cannot hold NaN and infinities: they become null.
+fn double_json(d: f64) -> Json {
+    if d.is_finite() { Json::Double(d) } else { Json::Null }
 }
 
-/// A plain value as JSON. NaN and infinities, which JSON cannot hold, become null.
-fn plain_json(v: &V) -> Value {
+/// A plain value as JSON.
+fn plain_json(v: &V) -> Json {
     match v {
-        V::Null => Value::Null,
-        V::Bool(b) => Value::Bool(*b),
-        V::Int(i) => Value::from(*i),
-        V::Double(d) => Value::from(*d),
-        V::Str(s) => Value::String(s.to_string()),
-        V::List(xs) => Value::Array(xs.iter().map(plain_json).collect()),
-        V::Obj(o) => Value::Object(o.iter().map(|(k, x)| (k.to_string(), plain_json(x))).collect()),
+        V::Null => Json::Null,
+        V::Bool(b) => Json::Bool(*b),
+        V::Int(i) => Json::Int(*i),
+        V::Double(d) => double_json(*d),
+        V::Str(_) | V::Text(_) => Json::String(v.text().to_string()),
+        V::In(_) | V::List(_) => Json::Array(v.clone().into_list().iter().map(|x| plain_json(&x)).collect()),
+        V::InObj(_) | V::Obj(_) => {
+            let members = (0..v.members().unwrap_or(0)).map(|i| v.member(i));
+            Json::Object(members.map(|(k, x)| (k.to_string(), plain_json(&x))).collect())
+        }
+        V::InRec(_) | V::Rec(_) => unreachable!("a record without its type"),
     }
 }
 
 /// A value of type t as JSON: doubles stay doubles even when computed from ints.
-fn to_json(t: &str, v: &V, records: &Records) -> Value {
+fn to_json(t: &str, v: &V, records: &Records) -> Json {
     if t == "double" {
-        return Value::from(v.clone().num());
+        return double_json(v.num());
     }
     if is_prim(t) {
         return plain_json(v);
     }
     if is_list(t) {
         let e = el(t);
-        let V::List(xs) = v else { unreachable!("expected a list") };
-        return Value::Array(xs.iter().map(|x| to_json(e, x, records)).collect());
+        return Json::Array(v.clone().into_list().iter().map(|x| to_json(e, &x, records)).collect());
     }
-    let V::Obj(o) = v else { unreachable!("expected a record") };
-    Value::Object(records[t].iter().zip(o.iter()).map(|(f, (k, x))| (k.to_string(), to_json(&f.ty, x, records))).collect())
+    Json::Object(records[t].iter().enumerate().map(|(i, f)| (f.name.as_str(), to_json(&f.ty, &v.field(i), records))).collect())
 }
 
 /// How to turn JSON of one type into a value, worked out once at load time instead of for every
@@ -1392,7 +1513,7 @@ enum Conv {
     Str,
     Json,
     List(usize),
-    Record(String, Vec<(Str, usize)>),
+    Record(String, Vec<(String, usize)>),
 }
 
 #[derive(Default)]
@@ -1416,91 +1537,273 @@ impl Convs {
             "string" => Conv::Str,
             "json" => Conv::Json,
             _ if is_list(t) => Conv::List(self.get(el(t), records)),
-            _ => Conv::Record(t.to_string(), records[t].iter().map(|f| (Str::from(f.name.as_str()), self.get(&f.ty, records))).collect()),
+            _ => Conv::Record(t.to_string(), records[t].iter().map(|f| (f.name.clone(), self.get(&f.ty, records))).collect()),
         };
         i
     }
 }
 
-/// Converts input JSON straight into a value of the converter's type, or fails naming where.
-fn convert(convs: &[Conv], c: usize, v: &Value, path: &Path, depth: usize) -> R<V> {
-    match &convs[c] {
-        Conv::Bool => match v {
-            Value::Bool(b) => Ok(V::Bool(*b)),
-            _ => fail(format!("{path}: {}", msg::expected_value("bool"))),
-        },
-        Conv::Int => match from_json(v) {
-            V::Int(i) => Ok(V::Int(i)),
-            V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
-            _ => fail(format!("{path}: {}", msg::expected_value("int"))),
-        },
-        Conv::Double => match v {
-            Value::Number(n) => Ok(V::Double(n.as_f64().unwrap_or(f64::NAN))),
-            _ => fail(format!("{path}: {}", msg::expected_value("double"))),
-        },
-        Conv::Str => match v {
-            Value::String(s) => Ok(V::Str(s.as_str().into())),
-            _ => fail(format!("{path}: {}", msg::expected_value("string"))),
-        },
-        Conv::Json => Ok(from_json(v)),
-        Conv::List(e) => {
-            if depth > MAX_DEPTH {
-                return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
-            }
-            let Value::Array(xs) = v else { return fail(format!("{path}: {}", msg::expected_value("list"))) };
-            let mut out = Vec::with_capacity(xs.len());
+/// Converts input JSON into a value of the converter's type, or fails naming where.
+fn convert<'t>(convs: &[Conv], c: usize, v: &'t Json, path: &Path, depth: usize, arena: &mut Arena<'t>) -> R<Raw<'t>> {
+    let expected = |t: &str| fail(format!("{path}: {}", msg::expected_value(t)));
+    if depth > MAX_DEPTH && matches!(convs[c], Conv::List(_) | Conv::Record(..)) {
+        // Records can contain lists of themselves, so data can nest without end; cap it like rules.
+        return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
+    }
+    match (&convs[c], v) {
+        (Conv::Bool, Json::Bool(b)) => Ok(Raw::Bool(*b)),
+        (Conv::Bool, _) => expected("bool"),
+        (Conv::Int, _) => v.as_i64().map_or_else(|| expected("int"), |i| Ok(Raw::Int(i))),
+        (Conv::Double, _) => v.as_f64().map_or_else(|| expected("double"), |d| Ok(Raw::Double(d))),
+        (Conv::Str, Json::String(s)) => Ok(Raw::Str(s)),
+        (Conv::Str, _) => expected("string"),
+        (Conv::Json, _) => any(v, arena),
+        (Conv::List(e), Json::Array(xs)) => {
+            let mut list = Vec::with_capacity(xs.len());
             for (i, x) in xs.iter().enumerate() {
-                out.push(convert(convs, *e, x, &Path::Index(path, i), depth + 1)?);
+                list.push(convert(convs, *e, x, &Path::Index(path, i), depth + 1, arena)?);
             }
-            Ok(V::List(Arc::new(out)))
+            arena.add(list).map(Raw::List)
         }
-        Conv::Record(t, fields) => {
-            if depth > MAX_DEPTH {
-                return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
+        (Conv::List(_), _) => expected("list"),
+        (Conv::Record(_, fields), Json::Object(o)) => {
+            let (start, rec) = arena.record(fields.len())?;
+            for (i, (name, fc)) in fields.iter().enumerate() {
+                let Some(fv) = o.get(name) else { return fail(format!("{path}: {}", msg::missing_field(name))) };
+                arena.values[start + i] = convert(convs, *fc, fv, &Path::Field(path, name), depth + 1, arena)?;
             }
-            let Value::Object(o) = v else { return fail(format!("{path}: {}", msg::expected_value(t))) };
-            // Collecting a mapped slice iterator allocates the record once, at its final size; the
-            // first failure is kept aside and returned once the loop is done.
-            let mut failed = None;
-            let rec: Obj = fields
-                .iter()
-                .map(|(name, fc)| {
-                    let v = match field(o, name) {
-                        _ if failed.is_some() => V::Null, // already failing: skip the rest
-                        Some(fv) => convert(convs, *fc, fv, &Path::Field(path, name), depth + 1).unwrap_or_else(|e| {
-                            failed = Some(e);
-                            V::Null
-                        }),
-                        None => {
-                            failed = Some(Fail { msg: format!("{path}: {}", msg::missing_field(name)), missing: false });
-                            V::Null
+            Ok(Raw::Rec(rec))
+        }
+        (Conv::Record(t, _), _) => expected(t),
+    }
+}
+
+/// Any JSON as an input value.
+fn any<'t>(v: &'t Json, arena: &mut Arena<'t>) -> R<Raw<'t>> {
+    Ok(match v {
+        Json::Null => Raw::Null,
+        Json::Bool(b) => Raw::Bool(*b),
+        Json::Int(i) => Raw::Int(*i),
+        Json::Double(d) => Raw::Double(*d),
+        Json::String(s) => Raw::Str(s),
+        Json::Array(xs) => {
+            let xs = xs.iter().map(|x| any(x, arena)).collect::<R<Vec<_>>>()?;
+            Raw::List(arena.add(xs)?)
+        }
+        Json::Object(o) => {
+            let mut members = Vec::with_capacity(2 * o.len());
+            for (k, x) in o.iter() {
+                members.push(Raw::Str(k));
+                members.push(any(x, arena)?);
+            }
+            Raw::Obj(arena.add(members)?)
+        }
+    })
+}
+
+/// Reads the inputs' JSON text straight into values of their types. It gives up on anything wrong
+/// or unusual (Err(Unread)), and leaves the error message to `convert`.
+struct InputReader<'t, 'r> {
+    json: JsonReader<'t>,
+    convs: &'r [Conv],
+    arena: &'r mut Arena<'t>,
+    /// The elements so far of the lists and json objects being read, innermost last.
+    open: Vec<Raw<'t>>,
+}
+
+struct Unread;
+
+impl From<JsonError> for Unread {
+    fn from(_: JsonError) -> Self {
+        Unread
+    }
+}
+
+impl From<Box<Fail>> for Unread {
+    fn from(_: Box<Fail>) -> Self {
+        Unread
+    }
+}
+
+impl<'t, 'r> InputReader<'t, 'r> {
+    fn new(text: &'t str, convs: &'r [Conv], arena: &'r mut Arena<'t>) -> Self {
+        InputReader { json: JsonReader::new(text), convs, arena, open: Vec::new() }
+    }
+
+    fn accept(&mut self, c: u8) -> Result<(), Unread> {
+        if self.json.accept(c) { Ok(()) } else { Err(Unread) }
+    }
+
+    /// Fills in the value of each input that the text gives.
+    fn read(mut self, inputs: &[Input], given: &mut [Raw<'t>]) -> Result<(), Unread> {
+        self.accept(b'{')?;
+        if !self.json.accept(b'}') {
+            loop {
+                let key = self.json.key()?;
+                match inputs.iter().position(|i| i.name == key) {
+                    None => self.json.skip(2)?,
+                    Some(i) if matches!(given[i], Raw::Unset) => given[i] = self.value(inputs[i].conv, 1)?,
+                    Some(_) => return Err(Unread), // given twice
+                }
+                if !self.json.more(b'}')? {
+                    break;
+                }
+            }
+        }
+        Ok(self.json.finish()?)
+    }
+
+    fn string(&mut self) -> Result<Raw<'t>, Unread> {
+        Ok(match self.json.string()? {
+            Cow::Borrowed(s) => Raw::Str(s),
+            Cow::Owned(s) => Raw::Text(s.into()),
+        })
+    }
+
+    /// Moves the elements from `start` on from `open` to the arena.
+    fn close(&mut self, start: usize) -> Result<Range, Unread> {
+        let n = self.open.len() - start;
+        self.arena.values.extend(self.open.drain(start..));
+        Ok(self.arena.last(n)?)
+    }
+
+    fn value(&mut self, c: usize, depth: usize) -> Result<Raw<'t>, Unread> {
+        let convs = self.convs;
+        let next = self.json.peek();
+        match &convs[c] {
+            Conv::Bool if matches!(next, b't' | b'f') => {
+                self.json.word(if next == b't' { "true" } else { "false" })?;
+                Ok(Raw::Bool(next == b't'))
+            }
+            Conv::Int => match self.json.number()? {
+                Number::Int(i) => Ok(Raw::Int(i)),
+                Number::Double(d) if whole_int(d) => Ok(Raw::Int(d as i64)),
+                Number::Double(_) => Err(Unread),
+            },
+            Conv::Double => match self.json.number()? {
+                Number::Int(i) => Ok(Raw::Double(i as f64)),
+                Number::Double(d) => Ok(Raw::Double(d)),
+            },
+            Conv::Str if next == b'"' => self.string(),
+            Conv::Json => self.any(depth + 1),
+            Conv::List(e) if depth <= MAX_DEPTH => {
+                self.accept(b'[')?;
+                let start = self.open.len();
+                if !self.json.accept(b']') {
+                    loop {
+                        let x = self.value(*e, depth + 1)?;
+                        self.open.push(x);
+                        if !self.json.more(b']')? {
+                            break;
                         }
-                    };
-                    (name.clone(), v)
-                })
-                .collect();
-            match failed {
-                Some(e) => Err(e),
-                None => Ok(V::Obj(rec)),
+                    }
+                }
+                Ok(Raw::List(self.close(start)?))
             }
+            Conv::Record(_, fields) if depth <= MAX_DEPTH => {
+                self.accept(b'{')?;
+                Ok(Raw::Rec(self.record(fields, depth)?))
+            }
+            _ => Err(Unread),
+        }
+    }
+
+    fn record(&mut self, fields: &[(String, usize)], depth: usize) -> Result<Range, Unread> {
+        let (start, range) = self.arena.record(fields.len())?;
+        let (mut found, mut next) = (0, 0); // members are often in the order the record declares them
+        if !self.json.accept(b'}') {
+            loop {
+                let key = self.json.key()?;
+                let i = match fields.get(next) {
+                    Some(f) if f.0 == key => Some(next),
+                    _ => fields.iter().position(|f| f.0 == key),
+                };
+                match i {
+                    None => self.json.skip(depth + 2)?,
+                    Some(i) if matches!(self.arena.values[start + i], Raw::Unset) => {
+                        self.arena.values[start + i] = self.value(fields[i].1, depth + 1)?;
+                        found += 1;
+                        next = i + 1;
+                    }
+                    Some(_) => return Err(Unread), // given twice
+                }
+                if !self.json.more(b'}')? {
+                    break;
+                }
+            }
+        }
+        if found == fields.len() { Ok(range) } else { Err(Unread) }
+    }
+
+    /// Any JSON; `depth` is its nesting in the text.
+    fn any(&mut self, depth: usize) -> Result<Raw<'t>, Unread> {
+        let start = self.open.len();
+        match self.json.peek() {
+            b'[' => {
+                self.json.nest(depth)?;
+                if !self.json.accept(b']') {
+                    loop {
+                        let x = self.any(depth + 1)?;
+                        self.open.push(x);
+                        if !self.json.more(b']')? {
+                            break;
+                        }
+                    }
+                }
+                Ok(Raw::List(self.close(start)?))
+            }
+            b'{' => {
+                self.json.nest(depth)?;
+                if !self.json.accept(b'}') {
+                    loop {
+                        self.json.peek();
+                        let key = match self.json.key()? {
+                            Cow::Borrowed(s) => Raw::Str(s),
+                            Cow::Owned(s) => Raw::Text(s.into()),
+                        };
+                        self.open.push(key);
+                        let x = self.any(depth + 1)?;
+                        self.open.push(x);
+                        if !self.json.more(b'}')? {
+                            break;
+                        }
+                    }
+                }
+                if repeats(&self.open[start..]) {
+                    return Err(Unread);
+                }
+                Ok(Raw::Obj(self.close(start)?))
+            }
+            b'"' => self.string(),
+            _ => Ok(match self.json.scalar()? {
+                Json::Bool(b) => Raw::Bool(b),
+                Json::Int(i) => Raw::Int(i),
+                Json::Double(d) => Raw::Double(d),
+                _ => Raw::Null,
+            }),
         }
     }
 }
 
-/// A field of an input object. Records are small, so comparing names in order beats hashing them;
-/// big objects still use the map's index.
-fn field<'a>(o: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
-    if o.len() <= 16 {
-        o.iter().find(|(k, _)| k.as_str() == name).map(|(_, v)| v)
-    } else {
-        o.get(name)
+/// Whether a key occurs twice in these keys and values.
+fn repeats(members: &[Raw]) -> bool {
+    fn key<'k>(raw: &'k Raw) -> &'k str {
+        match raw {
+            Raw::Str(k) => k,
+            Raw::Text(k) => k,
+            _ => "",
+        }
     }
-}
-
-/// Check a value against a declared type; returns it with ints in double places as doubles and
-/// record fields in declared order.
-fn check_value(t: &str, v: V, path: &str, records: &Records) -> R<V> {
-    check_nested(t, v, &Path::Root(path), records, 1)
+    let mut keys = members.iter().step_by(2).map(key);
+    if members.len() > 2 * SMALL_OBJECT {
+        let mut seen = HashSet::new();
+        return !keys.all(|k| seen.insert(k));
+    }
+    let mut i = 0;
+    keys.any(|k| {
+        i += 2;
+        members[i..].iter().step_by(2).any(|other| key(other) == k)
+    })
 }
 
 /// Where a value sits in the inputs, e.g. orders[3].price, for error messages. A chain on the
@@ -1519,52 +1822,6 @@ impl std::fmt::Display for Path<'_> {
             Path::Field(p, name) => write!(f, "{p}.{name}"),
         }
     }
-}
-
-fn check_nested(t: &str, v: V, path: &Path, records: &Records, depth: usize) -> R<V> {
-    match t {
-        "bool" => return if matches!(v, V::Bool(_)) { Ok(v) } else { fail(format!("{path}: {}", msg::expected_value("bool"))) },
-        "int" => {
-            return match v {
-                V::Int(_) => Ok(v),
-                V::Double(d) if whole_int(d) => Ok(V::Int(d as i64)),
-                _ => fail(format!("{path}: {}", msg::expected_value("int"))),
-            }
-        }
-        "double" => {
-            return match v {
-                V::Int(i) => Ok(V::Double(i as f64)),
-                V::Double(_) => Ok(v),
-                _ => fail(format!("{path}: {}", msg::expected_value("double"))),
-            }
-        }
-        "string" => return if matches!(v, V::Str(_)) { Ok(v) } else { fail(format!("{path}: {}", msg::expected_value("string"))) },
-        "json" => return Ok(v),
-        _ => {}
-    }
-    // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-    if depth > MAX_DEPTH {
-        return fail(format!("{path}: {}", msg::value_too_deep(MAX_DEPTH)));
-    }
-    if is_list(t) {
-        let V::List(xs) = v else { return fail(format!("{path}: {}", msg::expected_value("list"))) };
-        let e = el(t);
-        let mut out = Vec::with_capacity(xs.len());
-        for (i, x) in xs.iter().enumerate() {
-            out.push(check_nested(e, x.clone(), &Path::Index(path, i), records, depth + 1)?);
-        }
-        return Ok(V::List(Arc::new(out)));
-    }
-    let V::Obj(o) = v else { return fail(format!("{path}: {}", msg::expected_value(t))) };
-    let fields = &records[t];
-    let mut rec = Vec::with_capacity(fields.len());
-    for f in fields {
-        let Some((_, fv)) = o.iter().rev().find(|(k, _)| **k == *f.name) else {
-            return fail(format!("{path}: {}", msg::missing_field(&f.name)));
-        };
-        rec.push((Str::from(f.name.as_str()), check_nested(&f.ty, fv.clone(), &Path::Field(path, &f.name), records, depth + 1)?));
-    }
-    Ok(V::Obj(rec.into()))
 }
 
 // ------------------------------------------------------------------ program loading
@@ -1648,14 +1905,14 @@ impl Problems {
     }
 }
 
-fn object(v: &Value) -> L<&Map<String, Value>> {
+fn object(v: &Json) -> L<&Object> {
     v.as_object().ok_or_else(|| err(msg::expected_object()))
 }
 
 /// Load and check a program. Err for a badly registered host function (a bug in the app, not in
 /// the rules); otherwise Ok with the program or with every problem found.
 /// The program, or its problems in the order of [`sort_problems`].
-fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
+fn load(p: &Json, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
     let mut loaded = load_unsorted(p, functions);
     if let Ok(Err(problems)) = &mut loaded {
         sort_problems(problems);
@@ -1663,7 +1920,7 @@ fn load(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>
     loaded
 }
 
-fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
+fn load_unsorted(p: &Json, functions: &Functions) -> Result<Result<Program, Vec<Problem>>, JetError> {
     let mut pr = Problems { list: Vec::new() };
     macro_rules! done {
         () => {
@@ -1676,7 +1933,7 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
         if let Some(k) = top.keys().filter(|k| !TOP_KEYS.contains(&k.as_str())).min() {
             return Err(err_hint(msg::unknown_key(k), None, suggest(k, TOP_KEYS.iter().copied())));
         }
-        if top.get("jet").and_then(Value::as_str) != Some(VERSION) {
+        if top.get("jet").and_then(Json::as_str) != Some(VERSION) {
             return Err(err(msg::wrong_version()));
         }
         Ok(top)
@@ -1696,7 +1953,7 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
     };
 
     // Records. Problems here make every later check unreliable, so they end the check.
-    let empty = Map::new();
+    let empty = Object::new();
     let types = match top.get("types") {
         None => &empty,
         Some(v) => match pr.at("types", "", object(v)) {
@@ -1713,10 +1970,10 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
     }
     let before = pr.list.len();
     let mut records: Records = HashMap::new();
-    for (name, fields) in types {
+    for (name, fields) in types.iter() {
         let Some(fs) = pr.at(&format!("types.{name}"), "", object(fields)) else { continue };
         let mut list = Vec::new();
-        for (f, ts) in fs {
+        for (f, ts) in fs.iter() {
             let r = (|| {
                 if !is_name(f) || is_keyword(f) {
                     return Err(err(msg::invalid_field_name(f)));
@@ -1783,7 +2040,9 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
     for (name, sig, f) in &functions.list {
         match parse_custom_sig(name, sig, &record_names) {
             Ok((params, ret)) => {
-                customs.insert(name.clone(), CustomFn { params, ret, f: f.clone() });
+                let mut convs = Convs::default();
+                let conv = convs.get(&ret, &records);
+                customs.insert(name.clone(), CustomFn { params, ret, convs: Arc::new(convs.list), conv, f: f.clone() });
             }
             Err(e) => {
                 return Err(JetError {
@@ -1806,7 +2065,7 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
         None => &empty,
         Some(v) => pr.at("inputs", "", object(v)).unwrap_or(&empty),
     };
-    for (name, spec) in input_specs {
+    for (name, spec) in input_specs.iter() {
         let where_ = format!("inputs.{name}");
         if !declare(&mut pr, name, &where_) {
             continue;
@@ -1861,7 +2120,7 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
             &empty
         }
     };
-    for (name, src) in step_specs {
+    for (name, src) in step_specs.iter() {
         let where_ = format!("steps.{name}");
         if !declare(&mut pr, name, &where_) {
             continue;
@@ -1979,7 +2238,7 @@ fn load_unsorted(p: &Value, functions: &Functions) -> Result<Result<Program, Vec
 
     // Outputs
     let mut outputs = Vec::new();
-    match top.get("outputs").and_then(Value::as_array) {
+    match top.get("outputs").and_then(Json::as_array) {
         None => {
             pr.at::<()>("outputs", "", Err(err(msg::expected_names())));
         }

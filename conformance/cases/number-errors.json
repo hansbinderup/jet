@@ -23,7 +23,8 @@
       "text_nan": "if mode == 13 then double('NaN') else 0.0",
       "text_infinity": "if mode == 14 then double('Infinity') else 0.0",
       "underscore": "if mode == 15 then int('1_000') else 0",
-      "other_digits": "if mode == 16 then int('٣') else 0"
+      "other_digits": "if mode == 16 then int('٣') else 0",
+      "int_text_smallest": "if mode == 17 then int('-9223372036854775808') else 0"
     },
     "outputs": [
       "int_remainder_by_zero",
@@ -41,7 +42,8 @@
       "text_nan",
       "text_infinity",
       "underscore",
-      "other_digits"
+      "other_digits",
+      "int_text_smallest"
     ]
   },
   "cases": [
@@ -68,7 +70,8 @@
         "text_nan": 0,
         "text_infinity": 0,
         "underscore": 0,
-        "other_digits": 0
+        "other_digits": 0,
+        "int_text_smallest": 0
       }
     },
     {
@@ -212,6 +215,15 @@
         "zero": 0,
         "n": 0,
         "mode": 16
+      },
+      "error": true
+    },
+    {
+      "name": "int_text_smallest",
+      "inputs": {
+        "zero": 0,
+        "n": 0,
+        "mode": 17
       },
       "error": true
     }

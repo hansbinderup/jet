@@ -5,11 +5,10 @@
 // one tagged function and calls it with the arguments in signature order:
 //
 //   bool -> bool   int -> i64   double -> f64 (ints are converted first)
-//   string -> Str (Arc<str>)   list<T> -> List (Arc<Vec<V>>)
-//   record -> V::Obj   json -> V (Null, Bool, Int, Double, Str, List or Obj)
-//   T (any element) -> V
+//   string -> Str (use it as a &str)   list<T> -> List (iter() gives each V)
+//   json, or T (any element, a record too) -> V
 //   lazy operand -> &dyn Fn() -> R<value>
-//   fn<T, R> -> &dyn Fn(&V) -> R<V> taking one element, borrowed
+//   fn<T, R> -> Lambda, called with one element, borrowed
 //
 // Tagged functions are pub(super) so the evaluator can call them.
 // A function returns its value, or R<value> when it can fail (fail("...")).
@@ -35,33 +34,16 @@ fn checked(r: Option<i64>) -> R<i64> {
     }
 }
 
-fn list(xs: Vec<V>) -> List {
-    Arc::new(xs)
+fn list(xs: Vec<V<'_>>) -> List<'_> {
+    List::Own(Rc::new(xs))
 }
 
-fn s(text: impl Into<Str>) -> Str {
-    text.into()
+fn s(text: impl Into<Rc<str>>) -> Str<'static> {
+    Str::Own(text.into())
 }
 
-fn strings(xs: &[V]) -> impl Iterator<Item = &str> {
-    xs.iter().map(|x| match x {
-        V::Str(s) => &**s,
-        _ => unreachable!("expected string"),
-    })
-}
-
-fn same(a: &V, b: &V) -> bool {
-    match (a, b) {
-        (V::Bool(x), V::Bool(y)) => x == y,
-        (V::Int(x), V::Int(y)) => x == y,
-        (V::Str(x), V::Str(y)) => x == y,
-        _ => false,
-    }
-}
-
-fn truthy(r: R<V>) -> R<bool> {
-    Ok(r?.bool())
-}
+/// A lambda argument.
+type Lambda<'f, 'a> = &'f (dyn Fn(&V<'a>) -> R<V<'a>> + 'f);
 
 // ---------------------------------------------------------------- logic
 
@@ -169,19 +151,19 @@ pub(super) fn ge_string(a: Str, b: Str) -> bool {
 
 // jet:op in_bool
 pub(super) fn in_bool(x: bool, xs: List) -> bool {
-    xs.iter().any(|y| same(&V::Bool(x), y))
+    xs.iter().any(|y| y.bool() == x)
 }
 // jet:op in_int
 pub(super) fn in_int(x: i64, xs: List) -> bool {
-    xs.iter().any(|y| same(&V::Int(x), y))
+    xs.iter().any(|y| y.int() == x)
 }
 // jet:op in_double
 pub(super) fn in_double(x: f64, xs: List) -> bool {
-    xs.iter().any(|y| y.clone().num() == x)
+    xs.iter().any(|y| y.num() == x)
 }
 // jet:op in_string
 pub(super) fn in_string(x: Str, xs: List) -> bool {
-    strings(&xs).any(|y| y == &*x)
+    xs.iter().any(|y| *y.text() == *x)
 }
 
 // ---------------------------------------------------------------- arithmetic
@@ -195,12 +177,12 @@ pub(super) fn add_double(a: f64, b: f64) -> f64 {
     a + b
 }
 // jet:op concat_string
-pub(super) fn concat_string(a: Str, b: Str) -> Str {
-    s(format!("{a}{b}"))
+pub(super) fn concat_string(a: Str, b: Str) -> Str<'static> {
+    s([&*a, &*b].concat())
 }
 // jet:op concat_list
-pub(super) fn concat_list(a: List, b: List) -> List {
-    list(a.iter().chain(b.iter()).cloned().collect())
+pub(super) fn concat_list<'a>(a: List<'a>, b: List<'a>) -> List<'a> {
+    list(a.iter().chain(b.iter()).collect())
 }
 
 // jet:op sub_int
@@ -263,7 +245,7 @@ pub(super) fn index(xs: List, i: i64) -> R<V> {
     if i < 0 || i >= xs.len() as i64 {
         return fail(msg::index_out_of_range(i, xs.len()));
     }
-    Ok(xs[i as usize].clone())
+    Ok(xs.get(i as usize))
 }
 
 // jet:op size
@@ -275,7 +257,7 @@ pub(super) fn size(xs: List) -> i64 {
 pub(super) fn sum_int(xs: List) -> R<i64> {
     let mut s = 0i64;
     for x in xs.iter() {
-        s = add_int(s, x.clone().int())?;
+        s = add_int(s, x.int())?;
     }
     Ok(s)
 }
@@ -284,31 +266,35 @@ pub(super) fn sum_int(xs: List) -> R<i64> {
 pub(super) fn sum_double(xs: List) -> f64 {
     let mut s = 0.0;
     for x in xs.iter() {
-        s += x.clone().num(); // plain left-to-right addition, like every other runtime
+        s += x.num(); // plain left-to-right addition, like every other runtime
     }
     s
 }
 
 // jet:op map
-pub(super) fn map(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
-    Ok(list(xs.iter().map(f).collect::<R<Vec<V>>>()?))
+pub(super) fn map<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<List<'a>> {
+    let mut out = Vec::with_capacity(xs.len());
+    for x in xs.iter() {
+        out.push(f(&x)?);
+    }
+    Ok(list(out))
 }
 
 // jet:op filter
-pub(super) fn filter(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
+pub(super) fn filter<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<List<'a>> {
     let mut out = Vec::new();
     for x in xs.iter() {
-        if truthy(f(x))? {
-            out.push(x.clone());
+        if f(&x)?.bool() {
+            out.push(x);
         }
     }
     Ok(list(out))
 }
 
 // jet:op all
-pub(super) fn all(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
+pub(super) fn all<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<bool> {
     for x in xs.iter() {
-        if !truthy(f(x))? {
+        if !f(&x)?.bool() {
             return Ok(false);
         }
     }
@@ -316,9 +302,9 @@ pub(super) fn all(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
 }
 
 // jet:op any
-pub(super) fn any(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<bool> {
+pub(super) fn any<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<bool> {
     for x in xs.iter() {
-        if truthy(f(x))? {
+        if f(&x)?.bool() {
             return Ok(true);
         }
     }
@@ -345,10 +331,10 @@ fn count_ok(n: i64, what: &str) -> R<usize> {
 fn ascending(a: &V, b: &V) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (a, b) {
-        (V::Str(x), V::Str(y)) => x.cmp(y),
+        (V::Str(_) | V::Text(_), _) => a.text().cmp(b.text()),
         (V::Int(x), V::Int(y)) => x.cmp(y),
         _ => {
-            let (p, q) = (a.clone().num(), b.clone().num());
+            let (p, q) = (a.num(), b.num());
             match (p.is_nan(), q.is_nan()) {
                 (true, true) => Ordering::Equal,
                 (true, false) => Ordering::Greater,
@@ -360,19 +346,19 @@ fn ascending(a: &V, b: &V) -> std::cmp::Ordering {
 }
 
 /// A stable sort.
-fn stable_sort(mut xs: Vec<V>) -> List {
+fn stable_sort(mut xs: Vec<V<'_>>) -> List<'_> {
     xs.sort_by(ascending);
     list(xs)
 }
 
 /// Keeps the first of equal values; 0.0 equals -0.0 and every NaN equals every other NaN.
-fn unique(xs: impl Iterator<Item = V>) -> List {
+fn unique<'a>(xs: impl Iterator<Item = V<'a>>) -> List<'a> {
     #[derive(PartialEq, Eq, Hash)]
-    enum Key {
+    enum Key<'a> {
         B(bool),
         I(i64),
         D(u64),
-        S(Str),
+        S(Str<'a>),
     }
     let mut seen = HashSet::new();
     let mut out = Vec::new();
@@ -382,7 +368,7 @@ fn unique(xs: impl Iterator<Item = V>) -> List {
             V::Int(i) => Key::I(*i),
             V::Double(d) if d.is_nan() => Key::D(f64::NAN.to_bits()),
             V::Double(d) => Key::D(if *d == 0.0 { 0 } else { d.to_bits() }),
-            V::Str(s) => Key::S(s.clone()),
+            V::Str(_) | V::Text(_) => Key::S(x.clone().into_str()),
             _ => unreachable!("distinct() of a non-primitive"),
         };
         if seen.insert(key) {
@@ -394,9 +380,9 @@ fn unique(xs: impl Iterator<Item = V>) -> List {
 
 fn extreme_double(xs: &List, what: &str, smaller: bool) -> R<f64> {
     non_empty(xs, what)?;
-    let mut m = xs[0].clone().num();
+    let mut m = xs.get(0).num();
     for o in xs.iter() {
-        let x = o.clone().num();
+        let x = o.num();
         if m.is_nan() || x.is_nan() {
             return Ok(f64::NAN);
         }
@@ -409,15 +395,15 @@ fn extreme_double(xs: &List, what: &str, smaller: bool) -> R<f64> {
 
 fn extreme_int(xs: &List, what: &str, smaller: bool) -> R<i64> {
     non_empty(xs, what)?;
-    let ints = xs.iter().map(|x| x.clone().int());
+    let ints = xs.iter().map(|x| x.int());
     Ok(if smaller { ints.min() } else { ints.max() }.unwrap_or(0))
 }
 
 // jet:op count
-pub(super) fn count(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<i64> {
+pub(super) fn count<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<i64> {
     let mut n = 0;
     for x in xs.iter() {
-        if truthy(f(x))? {
+        if f(&x)?.bool() {
             n += 1;
         }
     }
@@ -427,61 +413,64 @@ pub(super) fn count(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<i64> {
 // jet:op first
 pub(super) fn first(xs: List) -> R<V> {
     non_empty(&xs, "first()")?;
-    Ok(xs[0].clone())
+    Ok(xs.get(0))
 }
 // jet:op last
 pub(super) fn last(xs: List) -> R<V> {
     non_empty(&xs, "last()")?;
-    Ok(xs[xs.len() - 1].clone())
+    Ok(xs.get(xs.len() - 1))
 }
 // jet:op reverse
 pub(super) fn reverse(xs: List) -> List {
-    list(xs.iter().rev().cloned().collect())
+    list(xs.iter().rev().collect())
 }
 // jet:op take
 pub(super) fn take(xs: List, n: i64) -> R<List> {
-    Ok(list(xs.iter().take(count_ok(n, "take()")?).cloned().collect()))
+    Ok(list(xs.iter().take(count_ok(n, "take()")?).collect()))
 }
 // jet:op skip
 pub(super) fn skip(xs: List, n: i64) -> R<List> {
-    Ok(list(xs.iter().skip(count_ok(n, "skip()")?).cloned().collect()))
+    Ok(list(xs.iter().skip(count_ok(n, "skip()")?).collect()))
 }
 
 // jet:op sort_int
 pub(super) fn sort_int(xs: List) -> List {
-    stable_sort(xs.to_vec())
+    stable_sort(xs.iter().collect())
 }
 // jet:op sort_double
 pub(super) fn sort_double(xs: List) -> List {
-    stable_sort(xs.iter().map(|x| V::Double(x.clone().num())).collect())
+    stable_sort(xs.iter().map(|x| V::Double(x.num())).collect())
 }
 // jet:op sort_string
 pub(super) fn sort_string(xs: List) -> List {
-    stable_sort(xs.to_vec())
+    stable_sort(xs.iter().collect())
 }
 
 // jet:op sort_by
-pub(super) fn sort_by(xs: List, f: &dyn Fn(&V) -> R<V>) -> R<List> {
-    let mut keyed = xs.iter().map(|x| Ok((f(x)?, x.clone()))).collect::<R<Vec<(V, V)>>>()?;
+pub(super) fn sort_by<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<List<'a>> {
+    let mut keyed = Vec::with_capacity(xs.len());
+    for x in xs.iter() {
+        keyed.push((f(&x)?, x));
+    }
     keyed.sort_by(|a, b| ascending(&a.0, &b.0));
     Ok(list(keyed.into_iter().map(|(_, x)| x).collect()))
 }
 
 // jet:op distinct_bool
 pub(super) fn distinct_bool(xs: List) -> List {
-    unique(xs.iter().cloned())
+    unique(xs.iter())
 }
 // jet:op distinct_int
 pub(super) fn distinct_int(xs: List) -> List {
-    unique(xs.iter().cloned())
+    unique(xs.iter())
 }
 // jet:op distinct_double
 pub(super) fn distinct_double(xs: List) -> List {
-    unique(xs.iter().map(|x| V::Double(x.clone().num())))
+    unique(xs.iter().map(|x| V::Double(x.num())))
 }
 // jet:op distinct_string
 pub(super) fn distinct_string(xs: List) -> List {
-    unique(xs.iter().cloned())
+    unique(xs.iter())
 }
 
 // jet:op avg_int
@@ -515,8 +504,15 @@ pub(super) fn max_list_double(xs: List) -> R<f64> {
 }
 
 // jet:op join
-pub(super) fn join(xs: List, sep: Str) -> Str {
-    s(strings(&xs).collect::<Vec<_>>().join(&sep))
+pub(super) fn join(xs: List, sep: Str) -> Str<'static> {
+    let mut out = String::new();
+    for (i, x) in xs.iter().enumerate() {
+        if i > 0 {
+            out.push_str(&sep);
+        }
+        out.push_str(x.text());
+    }
+    s(out)
 }
 
 // ---------------------------------------------------------------- strings
@@ -531,16 +527,18 @@ pub(super) fn length(s: Str) -> i64 {
     s.chars().count() as i64
 }
 // jet:op upper
-pub(super) fn upper(text: Str) -> Str {
+pub(super) fn upper(text: Str) -> Str<'static> {
     s(text.to_ascii_uppercase()) // ASCII only, like every runtime
 }
 // jet:op lower
-pub(super) fn lower(text: Str) -> Str {
+pub(super) fn lower(text: Str) -> Str<'static> {
     s(text.to_ascii_lowercase())
 }
 // jet:op trim
 pub(super) fn trim(text: Str) -> Str {
-    s(text.trim_matches(is_space))
+    let start = text.len() - text.trim_start_matches(is_space).len();
+    let end = text.trim_end_matches(is_space).len();
+    text.part(start.min(end)..end)
 }
 // jet:op contains
 pub(super) fn contains(text: Str, part: Str) -> bool {
@@ -570,15 +568,19 @@ pub(super) fn substring_from(text: Str, start: i64) -> R<Str> {
 
 // jet:op substring
 pub(super) fn substring(text: Str, start: i64, end: i64) -> R<Str> {
-    let n = text.chars().count() as i64;
+    let n = length(text.clone());
     if start < 0 || end > n || start > end {
         return fail(msg::substring_range(start, end, n));
     }
-    Ok(s(text.chars().skip(start as usize).take((end - start) as usize).collect::<String>()))
+    // The byte where character `n` of `t` starts.
+    let byte = |t: &str, n: i64| t.char_indices().nth(n as usize).map_or(t.len(), |(i, _)| i);
+    let from = byte(&text, start);
+    let to = from + byte(&text[from..], end - start);
+    Ok(text.part(from..to))
 }
 
 // jet:op replace
-pub(super) fn replace(text: Str, from: Str, to: Str) -> R<Str> {
+pub(super) fn replace(text: Str, from: Str, to: Str) -> R<Str<'static>> {
     if from.is_empty() {
         return fail(msg::empty_search());
     }
@@ -586,12 +588,21 @@ pub(super) fn replace(text: Str, from: Str, to: Str) -> R<Str> {
 }
 
 // jet:op split
-pub(super) fn split(text: Str, sep: Str) -> List {
+pub(super) fn split<'a>(text: Str<'a>, sep: Str) -> List<'a> {
+    let mut out = Vec::new();
+    let mut start = 0;
     if sep.is_empty() {
-        list(text.chars().map(|c| V::Str(s(c.to_string()))).collect())
-    } else {
-        list(text.split(&*sep).map(|p| V::Str(s(p))).collect())
+        for c in text.chars() {
+            out.push(text.part(start..start + c.len_utf8()).into());
+            start += c.len_utf8();
+        }
+        return list(out);
     }
+    for part in text.split(&*sep) {
+        out.push(text.part(start..start + part.len()).into());
+        start += part.len() + sep.len();
+    }
+    list(out)
 }
 
 // ---------------------------------------------------------------- dates
@@ -728,13 +739,13 @@ pub(super) fn time_of_string(text: Str) -> R<i64> {
 }
 
 // jet:op date_of_time
-pub(super) fn date_of_time(t: i64) -> R<Str> {
+pub(super) fn date_of_time(t: i64) -> R<Str<'static>> {
     let (y, m, d) = civil(t, "date()")?;
     Ok(s(format!("{}-{}-{}", pad(y, 4), pad(m, 2), pad(d, 2))))
 }
 
 // jet:op datetime_of_time
-pub(super) fn datetime_of_time(t: i64) -> R<Str> {
+pub(super) fn datetime_of_time(t: i64) -> R<Str<'static>> {
     let sec = t.rem_euclid(DAY);
     let date = date_of_time(t)?;
     Ok(s(format!("{date}T{}:{}:{}Z", pad(sec / 3600, 2), pad(sec / 60 % 60, 2), pad(sec % 60, 2))))
@@ -797,72 +808,65 @@ fn kind(j: &V) -> &'static str {
         V::Null => "null",
         V::Bool(_) => "boolean",
         V::Int(_) | V::Double(_) => "number",
-        V::Str(_) => "string",
-        V::List(_) => "array",
-        V::Obj(_) => "object",
+        V::Str(_) | V::Text(_) => "string",
+        V::In(_) | V::List(_) => "array",
+        V::InRec(_) | V::Rec(_) | V::InObj(_) | V::Obj(_) => "object",
     }
-}
-
-fn lookup<'a>(o: &'a [(Str, V)], k: &str) -> Option<&'a V> {
-    o.iter().find(|(key, _)| &**key == k).map(|(_, v)| v)
 }
 
 // jet:op json_at
 pub(super) fn json_at(j: V, i: i64) -> R<V> {
     match &j {
         V::Null => fail_missing(msg::json_index_null(i)),
-        V::List(xs) if i < 0 || i >= xs.len() as i64 => {
-            fail_missing(msg::index_out_of_range(i, xs.len()))
+        V::In(_) | V::List(_) => {
+            let xs = j.into_list();
+            if i < 0 || i >= xs.len() as i64 {
+                return fail_missing(msg::index_out_of_range(i, xs.len()));
+            }
+            Ok(xs.get(i as usize))
         }
-        V::List(xs) => Ok(xs[i as usize].clone()),
         _ => fail(msg::json_index_type(i, kind(&j))),
     }
 }
 
 // jet:op json_key
-pub(super) fn json_key(j: V, k: Str) -> R<V> {
-    match &j {
-        V::Null => fail_missing(msg::json_member_null(k)),
-        V::Obj(o) => match lookup(o, &k) {
-            Some(v) => Ok(v.clone()),
-            None => fail_missing(msg::json_no_key(k)),
-        },
-        _ => fail(msg::json_member_type(k, kind(&j))),
+pub(super) fn json_key<'a>(j: V<'a>, k: Str) -> R<V<'a>> {
+    match j.find(&k) {
+        Some(v) => Ok(v),
+        None if matches!(j, V::Null) => fail_missing(msg::json_member_null(k)),
+        None if j.members().is_some() => fail_missing(msg::json_no_key(k)),
+        None => fail(msg::json_member_type(k, kind(&j))),
     }
 }
 
 // jet:op size_json
 pub(super) fn size_json(j: V) -> R<i64> {
-    match &j {
-        V::List(xs) => Ok(xs.len() as i64),
-        V::Obj(o) => Ok(o.len() as i64),
+    match (&j, j.members()) {
+        (_, Some(n)) => Ok(n as i64),
+        (V::In(_) | V::List(_), _) => Ok(size(j.into_list())),
         _ => fail(msg::json_size_type(kind(&j))),
     }
 }
 
 // jet:op json_get
-pub(super) fn json_get(j: V, k: Str) -> R<V> {
-    match &j {
-        V::Obj(o) => Ok(lookup(o, &k).cloned().unwrap_or(V::Null)),
-        _ => fail(msg::json_get_type(k, kind(&j))),
+pub(super) fn json_get<'a>(j: V<'a>, k: Str) -> R<V<'a>> {
+    match j.members() {
+        Some(_) => Ok(j.find(&k).unwrap_or(V::Null)),
+        None => fail(msg::json_get_type(k, kind(&j))),
     }
 }
 
 // jet:op json_has
 pub(super) fn json_has(j: V, k: Str) -> bool {
-    matches!(&j, V::Obj(o) if lookup(o, &k).is_some())
+    j.find(&k).is_some()
 }
 
 // jet:op json_keys
 pub(super) fn json_keys(j: V) -> R<List> {
-    match &j {
-        V::Obj(o) => {
-            let mut keys: Vec<Str> = o.iter().map(|(k, _)| k.clone()).collect();
-            keys.sort();
-            Ok(list(keys.into_iter().map(V::Str).collect()))
-        }
-        _ => fail(msg::json_keys_type(kind(&j))),
-    }
+    let Some(n) = j.members() else { return fail(msg::json_keys_type(kind(&j))) };
+    let mut keys: Vec<Str> = (0..n).map(|i| j.member(i).0).collect();
+    keys.sort();
+    Ok(list(keys.into_iter().map(V::from).collect()))
 }
 
 // jet:op json_is_null
@@ -899,7 +903,7 @@ pub(super) fn json_as_double(j: V) -> R<f64> {
 // jet:op json_as_string
 pub(super) fn json_as_string(j: V) -> R<Str> {
     match j {
-        V::Str(text) => Ok(text),
+        V::Str(_) | V::Text(_) => Ok(j.into_str()),
         _ => fail(msg::json_conversion("as_string", kind(&j))),
     }
 }
@@ -907,7 +911,7 @@ pub(super) fn json_as_string(j: V) -> R<Str> {
 // jet:op json_as_list
 pub(super) fn json_as_list(j: V) -> R<List> {
     match j {
-        V::List(xs) => Ok(xs),
+        V::In(_) | V::List(_) => Ok(j.into_list()),
         _ => fail(msg::json_conversion("as_list", kind(&j))),
     }
 }
@@ -915,7 +919,7 @@ pub(super) fn json_as_list(j: V) -> R<List> {
 // ---------------------------------------------------------------- ?? (fallback)
 
 /// The left json value, or None if it is null or missing (a missing-data failure from a json access).
-fn present(left: &dyn Fn() -> R<V>) -> R<Option<V>> {
+fn present<'a>(left: &dyn Fn() -> R<V<'a>>) -> R<Option<V<'a>>> {
     match left() {
         Ok(V::Null) => Ok(None),
         Ok(v) => Ok(Some(v)),
@@ -925,35 +929,35 @@ fn present(left: &dyn Fn() -> R<V>) -> R<Option<V>> {
 }
 
 // jet:op coalesce_json
-pub(super) fn coalesce_json(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<V>) -> R<V> {
+pub(super) fn coalesce_json<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<V<'a>>) -> R<V<'a>> {
     match present(left)? {
         Some(v) => Ok(v),
         None => right(),
     }
 }
 // jet:op coalesce_bool
-pub(super) fn coalesce_bool(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<bool>) -> R<bool> {
+pub(super) fn coalesce_bool<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<bool>) -> R<bool> {
     match present(left)? {
         Some(v) => json_as_bool(v),
         None => right(),
     }
 }
 // jet:op coalesce_int
-pub(super) fn coalesce_int(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<i64>) -> R<i64> {
+pub(super) fn coalesce_int<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<i64>) -> R<i64> {
     match present(left)? {
         Some(v) => json_as_int(v),
         None => right(),
     }
 }
 // jet:op coalesce_double
-pub(super) fn coalesce_double(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<f64>) -> R<f64> {
+pub(super) fn coalesce_double<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<f64>) -> R<f64> {
     match present(left)? {
         Some(v) => json_as_double(v),
         None => right(),
     }
 }
 // jet:op coalesce_string
-pub(super) fn coalesce_string(left: &dyn Fn() -> R<V>, right: &dyn Fn() -> R<Str>) -> R<Str> {
+pub(super) fn coalesce_string<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<Str<'a>>) -> R<Str<'a>> {
     match present(left)? {
         Some(v) => json_as_string(v),
         None => right(),
@@ -1132,7 +1136,7 @@ pub(super) fn int_of_string(text: Str) -> R<i64> {
         return fail(msg::not_an_integer(text));
     }
     match text.parse::<i64>() {
-        Ok(v) if v.abs() <= MAX_EXACT => Ok(v),
+        Ok(v) if (-MAX_EXACT..=MAX_EXACT).contains(&v) => Ok(v),
         _ => fail(msg::integer_text_range(text)),
     }
 }
@@ -1154,16 +1158,16 @@ pub(super) fn double_of_string(text: Str) -> R<f64> {
 }
 
 // jet:op string_of_bool
-pub(super) fn string_of_bool(b: bool) -> Str {
+pub(super) fn string_of_bool(b: bool) -> Str<'static> {
     s(if b { "true" } else { "false" })
 }
 // jet:op string_of_int
-pub(super) fn string_of_int(i: i64) -> Str {
+pub(super) fn string_of_int(i: i64) -> Str<'static> {
     s(i.to_string())
 }
 
 // jet:op string_of_double
-pub(super) fn string_of_double(d: f64) -> R<Str> {
+pub(super) fn string_of_double(d: f64) -> R<Str<'static>> {
     if !d.is_finite() {
         return fail(msg::string_not_finite(string_of_number(d)));
     }

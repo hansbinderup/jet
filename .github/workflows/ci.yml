@@ -201,6 +201,8 @@ jobs:
           cargo +1.70 run --quiet --manifest-path conformance/rust/Cargo.toml --target-dir build/rust-1.70
       - name: Run the sandbox's runtime examples (Rust)
         run: node demo/check-runtimes.mjs rust
+      - name: The serde_json example
+        run: cargo test --quiet --manifest-path examples/serde-json/Cargo.toml --target-dir build/serde-json
       - name: The jet-cli CLI
         run: |
           cargo clippy --quiet --manifest-path tools/jet-cli/Cargo.toml --all-targets -- -D warnings

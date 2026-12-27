@@ -2,7 +2,7 @@
 
 The Rust runtime for [Jet](https://github.com/hansbinderup/jet): readable,
 CEL-like rules written in JSON, loaded and type-checked at runtime. One
-source file, no dependencies beyond serde_json. Rust 1.70+.
+source file, no dependencies. Rust 1.70+.
 
 ```sh
 cargo add jet-lang-runtime
@@ -10,7 +10,6 @@ cargo add jet-lang-runtime
 
 ```rust
 use jet_lang_runtime::Program;
-use serde_json::json;
 
 let rules = Program::new(r#"{
   "jet": "0.1",
@@ -19,8 +18,8 @@ let rules = Program::new(r#"{
   "outputs": ["fee"]
 }"#)?;
 
-let outputs = rules.evaluate(&json!({ "total": 120 }))?;
-println!("{}", serde_json::Value::Object(outputs));  // {"fee":39}
+let outputs = rules.evaluate_text(r#"{ "total": 120 }"#)?;
+println!("{outputs}");  // {"fee":39}
 ```
 
 - [Rust guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/rust.md)

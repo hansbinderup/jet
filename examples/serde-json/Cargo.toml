@@ -1,0 +1,28 @@
+# Jet with serde_json. Only this example uses serde_json, Jet itself doesn't. From the repository's root:
+#   python3 generator/generate.py rust
+#   cargo run --manifest-path examples/serde-json/Cargo.toml     # or cargo test
+[package]
+name = "jet-serde-json"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# The runtime generated in this repository. In your app, use `cargo add jet-lang-runtime` instead.
+[lib]
+name = "jet_lang_runtime"
+path = "../../dist/rust/jet.rs"
+doctest = false
+
+[[bin]]
+name = "example"
+path = "main.rs"
+
+[features]
+default = ["bytecode"]
+bytecode = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace]

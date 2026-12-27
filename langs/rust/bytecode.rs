@@ -70,8 +70,8 @@ pub fn to_bytecode_with(source: &str, options: &BytecodeOptions) -> Result<Vec<u
     let target = &options.target;
     let program = Program::with_functions(source, functions)?;
     // Records are numbered in declaration order; the checked program keeps them by name.
-    let value: Value = serde_json::from_str(source).map_err(|e| first_error(vec![json_problem(&e)]))?;
-    let order: Vec<String> = value.get("types").and_then(Value::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let value = Json::parse(source).map_err(|e| first_error(vec![json_problem(&e)]))?;
+    let order: Vec<String> = value.get("types").and_then(Json::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
     bc::write(&program, &order, functions, target, bc::source_hash(source.as_bytes())).map_err(|m| JetError {
         message: m,
         code: "unsupported".into(),
@@ -369,16 +369,16 @@ mod bc {
             match &n.k {
                 N::Lit(v) => {
                     match v {
-                        V::Bool(b) => self.put(&[if *b { I_TRUE } else { I_FALSE }]),
-                        V::Int(i) => {
+                        Lit::Bool(b) => self.put(&[if *b { I_TRUE } else { I_FALSE }]),
+                        Lit::Int(i) => {
                             self.put(&[I_CONST_I]);
                             self.put(&i.to_le_bytes());
                         }
-                        V::Double(d) => {
+                        Lit::Double(d) => {
                             self.put(&[I_CONST_D]);
                             self.put(&d.to_le_bytes());
                         }
-                        V::Str(s) => self.string(s)?,
+                        Lit::Str(s) => self.string(s)?,
                         _ => return Err(msg::unsupported_literal()),
                     }
                     self.grow(1);
@@ -434,8 +434,8 @@ mod bc {
                     let end = self.code.len();
                     self.patch(j + 1, end);
                 }
-                N::Op(op, args) => self.op(*op, args, t)?,
-                N::Custom(call) => self.host(call)?,
+                N::Op(op, _, args) => self.op(*op, args, t)?,
+                N::Custom(call) => self.host(call, t)?,
                 N::Lambda(..) => return Err("micro-jet does not support this lambda".into()),
             }
             Ok(t)
@@ -499,7 +499,7 @@ mod bc {
             Ok(())
         }
 
-        fn host(&mut self, call: &CustomCall) -> B<()> {
+        fn host(&mut self, call: &CustomCall, ret: u32) -> B<()> {
             if !self.host_functions {
                 return Err(msg::missing_host_functions(&call.name));
             }
@@ -508,7 +508,6 @@ mod bc {
                 None => {
                     let sig = self.functions.list.iter().find(|f| f.0 == call.name).map(|f| f.1.clone()).unwrap_or_default();
                     let params = call.params.iter().map(|p| self.types.of(p)).collect::<B<Vec<u32>>>()?;
-                    let ret = self.types.of(&call.ret)?;
                     for &t in params.iter().chain([&ret]) {
                         need(self.have, type_needs(t))?;
                     }
