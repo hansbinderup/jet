@@ -23,7 +23,7 @@
 #include <string>
 #include <vector>
 
-using json = nlohmann::json;
+using json = jet::Json;
 
 namespace {
 
@@ -57,7 +57,7 @@ int reply(const json& value, char* out, std::size_t size) {
     return 0;
 }
 int fn_limit(void*, const char* args, std::size_t n, char* out, std::size_t size) {
-    const json a = json::parse(args, args + n);
+    const json a = json::parse(std::string_view(args, n));
     return reply(std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>()), out, size);
 }
 int fn_bad_result(void*, const char*, std::size_t, char* out, std::size_t size) { return reply("oops", out, size); }
@@ -77,24 +77,12 @@ alignas(16) unsigned char buf[192 * 1024];
 alignas(16) unsigned char arena[64 * 1024];
 char outputs[64 * 1024];
 
-// Compares outputs as JSON values, so 1 and 1.0 are the same number.
-bool same(const json& a, const json& b) {
-    if (a.is_number() && b.is_number()) {
-        if (a.is_number_float() || b.is_number_float()) return a.get<double>() == b.get<double>();
-        return a == b;
+std::optional<json> parse(const std::string& text) {
+    try {
+        return json::parse(text);
+    } catch (const jet::JsonError&) {
+        return std::nullopt;
     }
-    if (a.type() != b.type() || a.size() != b.size()) return false;
-    if (a.is_object()) {
-        for (auto it = a.begin(); it != a.end(); ++it)
-            if (!b.contains(it.key()) || !same(it.value(), b[it.key()])) return false;
-        return true;
-    }
-    if (a.is_array()) {
-        for (std::size_t i = 0; i < a.size(); ++i)
-            if (!same(a[i], b[i])) return false;
-        return true;
-    }
-    return a == b;
 }
 
 // An allocator that counts what it lends and runs dry after `budget` blocks.
@@ -146,24 +134,24 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         return 0;
     }
 
-    const json inputs = json::parse(inputs_text, nullptr, false);
-    if (inputs.is_discarded()) return 0;
+    const std::optional<json> inputs = parse(inputs_text);
+    if (!inputs) return 0;
     std::optional<json> want;
     try {
-        want = full->evaluate(inputs);
+        want = full->evaluate(*inputs);
     } catch (const jet::RuntimeError&) {
     }
 
-    const std::string in = inputs.dump();
+    const std::string in = inputs->dump();
     const microjet_status got = microjet_evaluate_json(&prog, in.data(), in.size(), outputs, sizeof outputs);
     if (got == MICROJET_ERR_NO_MEMORY) return 0;  // a big input or a big list: the device's limit, not a bug
     if (got == MICROJET_OK) {
         if (!want) bug("micro-jet evaluated where the C++ runtime failed", outputs);
-        const json mine = json::parse(outputs, nullptr, false);
-        if (mine.is_discarded()) bug("micro-jet wrote invalid outputs JSON", outputs);
+        const std::optional<json> mine = parse(outputs);
+        if (!mine) bug("micro-jet wrote invalid outputs JSON", outputs);
         // Compare with the C++ outputs as JSON text says them: a NaN or infinite double is null there.
         const json theirs = json::parse(want->dump());
-        if (!same(mine, theirs)) bug("outputs differ", "micro-jet " + mine.dump() + ", C++ " + theirs.dump());
+        if (*mine != theirs) bug("outputs differ", "micro-jet " + mine->dump() + ", C++ " + theirs.dump());
     } else if (want) {
         bug("micro-jet failed where the C++ runtime evaluated", std::string(microjet_status_name(got)) + ": " + outputs);
     }

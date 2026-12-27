@@ -220,8 +220,8 @@ struct HostUse {
 class Gen {
 public:
     Gen(const Types& types, int have, const Target& target, const std::vector<HostFn>& hosts, const std::vector<std::string>& sigs,
-        const Records& records, std::vector<std::size_t> slot_map, std::size_t first_lambda)
-        : types_(types), have_(have), target_(target), hosts_(hosts), sigs_(sigs), records_(records), slot_map_(std::move(slot_map)),
+        const Records& records, std::size_t first_lambda)
+        : types_(types), have_(have), target_(target), hosts_(hosts), sigs_(sigs), records_(records),
           first_lambda_(first_lambda) {}
 
     std::vector<std::uint8_t> code;
@@ -297,7 +297,7 @@ public:
             break;
         }
         case Node::Global:
-            u16(I_LOAD, slot_map_[n.index]);
+            u16(I_LOAD, n.index);
             grow(1);
             break;
         case Node::Local:
@@ -354,7 +354,6 @@ private:
     const std::vector<HostFn>& hosts_;
     const std::vector<std::string>& sigs_;
     const Records& records_;
-    std::vector<std::size_t> slot_map_;  // the runtime's global slots -> bytecode slots
     std::size_t first_lambda_;
 
     void op(Op op, const std::vector<Node>& args, std::uint32_t t) {
@@ -426,22 +425,17 @@ private:
 }  // namespace bc
 
 struct BytecodeAccess {
-    static std::vector<std::uint8_t> write(const Program& program, const nlohmann::ordered_json& source, const Functions& functions,
+    static std::vector<std::uint8_t> write(const Program& program, const Json& source, const Functions& functions,
                                            const Target& target, std::uint64_t hash) {
         using namespace bc;
-        // The runtime keeps records, fields and inputs in name order; bytecode numbers them in
-        // declaration order, so take that from the source as written.
+        // The runtime keeps records in name order; bytecode numbers them in declaration order, so
+        // take that from the source as written.
         Types types;
-        const auto types_it = source.find("types");
-        if (types_it != source.end())
-            for (const auto& item : types_it->items()) types.names.push_back(item.key());
+        if (const Json* declared = source.find("types"))
+            for (const auto& item : declared->items()) types.names.push_back(item.key);
         for (const auto& name : types.names) {
             Rec r;
-            for (const auto& f : (*types_it)[name].items()) {
-                const auto& defs = program.records_.at(name);
-                const auto def = std::find_if(defs.begin(), defs.end(), [&](const FieldDef& d) { return d.name == f.key(); });
-                r.fields.emplace_back(f.key(), types.of(def->type));
-            }
+            for (const FieldDef& f : program.records_.at(name)) r.fields.emplace_back(f.name, types.of(f.type));
             types.recs.push_back(std::move(r));
         }
         layout(types);
@@ -449,24 +443,14 @@ struct BytecodeAccess {
         for (const auto& r : types.recs)
             for (const auto& f : r.fields) need(have, type_needs(f.second));
 
-        // Inputs in declaration order; the runtime's input slots map onto them.
         const std::size_t n_inputs = program.inputs_.size(), n_steps = program.steps_.size();
-        std::vector<std::size_t> order;  // declared position -> the runtime's input index
-        const auto ins_it = source.find("inputs");
-        if (ins_it != source.end())
-            for (const auto& item : ins_it->items())
-                for (std::size_t k = 0; k < n_inputs; ++k)
-                    if (program.inputs_[k].name == item.key()) order.push_back(k);
-        std::vector<std::size_t> slot_map(n_inputs + n_steps);
-        for (std::size_t d = 0; d < n_inputs; ++d) slot_map[order[d]] = d;
-        for (std::size_t j = 0; j < n_steps; ++j) slot_map[n_inputs + j] = n_inputs + j;
 
         std::vector<std::string> sigs;
         for (const auto& h : program.hosts_) {
             for (const auto& e : functions.entries_)
                 if (e.name == h.name) sigs.push_back(e.signature);
         }
-        Gen g(types, have, target, program.hosts_, sigs, program.records_, slot_map, n_inputs + n_steps);
+        Gen g(types, have, target, program.hosts_, sigs, program.records_, n_inputs + n_steps);
 
         // Input defaults first, each ending in STORE and RET; then the steps, in dependency order.
         struct In {
@@ -477,7 +461,7 @@ struct BytecodeAccess {
         };
         std::vector<In> inputs;
         for (std::size_t d = 0; d < n_inputs; ++d) {
-            const auto& inp = program.inputs_[order[d]];
+            const auto& inp = program.inputs_[d];
             const std::uint32_t t = types.of(inp.type);
             need(have, type_needs(t));
             std::uint32_t default_pc = NO_TYPE;
@@ -559,7 +543,7 @@ struct BytecodeAccess {
             u(in.default_pc, 4);
         }
         for (const auto& o : program.outputs_) {
-            const std::size_t slot = slot_map[o.slot];
+            const std::size_t slot = o.slot;
             s(o.name);
             u(slot < n_inputs ? inputs[slot].t : step_types[slot - n_inputs], 4);
             u(slot, 2);
@@ -641,7 +625,7 @@ private:
  */
 inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Functions& functions = {}, const Target& target = Target::full) {
     const Program program = Program::parse(text, functions);
-    const auto ordered = nlohmann::ordered_json::parse(text);
+    const auto ordered = Json::parse(text);
     try {
         return detail::BytecodeAccess::write(program, ordered, functions, target, detail::bc::source_hash(text));
     } catch (const detail::bc::Unsupported& e) {

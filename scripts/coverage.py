@@ -53,6 +53,7 @@ def cpp(work):
     run("cmake", "-S", "conformance/cpp", "-B", work, "-DCMAKE_CXX_FLAGS=--coverage -O0 -fkeep-inline-functions", CXX="g++")
     run("cmake", "--build", work)
     run(work / "run-cpp", CASES, "--write-bytecode", work / "bytecode")
+    run(work / "json-test")
     return gcovr(work, "dist/cpp")
 
 

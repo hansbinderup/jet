@@ -2,8 +2,9 @@
 // Usage: bench-cpp [benchmark flags] <cases dir> [filter]
 //   e.g. bench-cpp --benchmark_out=cpp.json --benchmark_out_format=json bench/cases
 //
-// For each case it times "load" (parse the program text and check it) and
-// "evaluate" (run the loaded program on parsed inputs). Memory comes from a
+// For each case it times "load" (parse the program text and check it),
+// "evaluate" (run the loaded program on parsed inputs) and "json" (the whole
+// round: inputs from JSON text, evaluate, outputs to JSON text). Memory comes from a
 // counting operator new, over one extra run after the timed ones: "allocs"
 // and "bytes" allocated, and "peak_bytes" in use at once.
 #include <jet/jet.hpp>
@@ -18,13 +19,14 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <new>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
-using json = nlohmann::json;
+using json = jet::Json;
 
 // ---- Allocation counting -------------------------------------------------
 
@@ -107,7 +109,7 @@ json scaled(const json& c) {
         json list = json::array();
         for (std::size_t i = 0; i < n.get<std::size_t>(); ++i) {
             json item = src[i % src.size()];
-            if (item.is_object() && item.contains("id") && item["id"].is_number_integer())
+            if (item.is_object() && item.contains("id") && item["id"].is_int())
                 item["id"] = item["id"].get<std::int64_t>() + static_cast<std::int64_t>(i / src.size() * src.size());
             list.push_back(std::move(item));
         }
@@ -144,9 +146,9 @@ std::vector<Case> load_cases(const fs::path& dir, const std::string& filter) {
     std::sort(files.begin(), files.end());
     std::vector<Case> cases;
     for (const auto& f : files) {
-        std::ifstream in(f);
-        const json c = json::parse(in);
-        cases.push_back({c["name"], c["program"].dump(), scaled(c), c["outputs"]});
+        std::ifstream in(f, std::ios::binary);
+        const json c = json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+        cases.push_back({c["name"].string(), c["program"].dump(), scaled(c), c["outputs"]});
     }
     return cases;
 }
@@ -181,6 +183,15 @@ int main(int argc, char** argv) {
                 benchmark::DoNotOptimize(out);
             }
             measure_memory(state, [&] { benchmark::DoNotOptimize(p.evaluate(c.inputs)); });
+        });
+        benchmark::RegisterBenchmark((c.name + "/json").c_str(), [&c](benchmark::State& state) {
+            const jet::Program p = jet::Program::parse(c.text);
+            const std::string inputs = c.inputs.dump();
+            for (auto _ : state) {
+                std::string out = p.evaluate_text(inputs).dump();
+                benchmark::DoNotOptimize(out);
+            }
+            measure_memory(state, [&] { benchmark::DoNotOptimize(p.evaluate_text(inputs).dump()); });
         });
     }
 

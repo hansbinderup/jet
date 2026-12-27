@@ -1,11 +1,13 @@
 @@NOTICE@@
 //
-// Jet runtime for C++17. Single header; depends only on nlohmann/json.
+// Jet runtime for C++17. Single header, no dependencies.
 // Loads a Jet program (the hand-written JSON), checks it once, and evaluates
 // it against input JSON.
 //
-//   jet::Program program(nlohmann::json::parse(rules_text));  // throws jet::Error if invalid
-//   nlohmann::json outputs = program.evaluate(inputs);         // throws jet::RuntimeError
+//   jet::Program program = jet::Program::parse(rules_text);  // throws jet::Error if invalid
+//   jet::Json outputs = program.evaluate(inputs);            // throws jet::RuntimeError
+//
+// Inputs and outputs are jet::Json values, or JSON text: evaluate_text(text).dump().
 //
 // A Program is immutable after loading and safe to evaluate from several
 // threads at once.
@@ -15,19 +17,17 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
-#include <nlohmann/json.hpp>
-
+@@INCLUDE:json.hpp@@
 @@INCLUDE:value.hpp@@
 namespace jet::detail {
 
@@ -47,8 +47,6 @@ namespace msg {
 @@OPS@@
 namespace jet {
 
-using json = nlohmann::json;
-
 inline constexpr const char* VERSION = @@VERSION@@;
 
 /**
@@ -65,8 +63,8 @@ struct Problem {
     std::string hint;
 
     /** {"code", "message", "path", "line"?, "column"?, "hint"?}: the same shape in every runtime. */
-    nlohmann::json to_json() const {
-        nlohmann::json j = {{"code", code}, {"message", message}, {"path", path}};
+    Json to_json() const {
+        Json j = {{"code", code}, {"message", message}, {"path", path}};
         if (line > 0) {
             j["line"] = line;
             j["column"] = column;
@@ -344,24 +342,6 @@ inline const std::vector<std::string>& punctuation() {
     return p;
 }
 
-inline void append_utf8(std::string& out, std::uint32_t cp) {
-    if (cp < 0x80) {
-        out += static_cast<char>(cp);
-    } else if (cp < 0x800) {
-        out += static_cast<char>(0xC0 | (cp >> 6));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    } else if (cp < 0x10000) {
-        out += static_cast<char>(0xE0 | (cp >> 12));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    } else {
-        out += static_cast<char>(0xF0 | (cp >> 18));
-        out += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
-        out += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
-        out += static_cast<char>(0x80 | (cp & 0x3F));
-    }
-}
-
 /** The whole UTF-8 character at i, for messages: src[i] can be a part of one. */
 inline std::string char_at(const std::string& src, std::size_t i) {
     if (i >= src.size()) return "";
@@ -401,13 +381,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
             if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw Error(msg::leading_zero(text), start);
             Token t{dbl ? Token::Double : Token::Int, text, start};
             if (dbl) {
-                // nlohmann's number parser is locale-independent.
-                // It throws out_of_range for literals past the double range, like 1e999.
-                try {
-                    t.d = json::parse(text).get<double>();
-                } catch (const json::out_of_range&) {
-                    t.d = HUGE_VAL;
-                }
+                t.d = read_double(text);
                 if (!std::isfinite(t.d)) throw Error(msg::double_literal_range(text), start);
             } else {
                 constexpr std::int64_t max_literal = (std::int64_t{1} << 53) - 1;
@@ -486,12 +460,23 @@ inline std::vector<Token> tokenize(const std::string& src) {
 
 // ------------------------------------------------------------------ parser (precedence climbing)
 
+/** A constant in a program: a plain value, or a string that every copy of the program shares. */
+struct Literal : Value {
+    Literal() = default;
+    explicit Literal(Value plain) : Value(std::move(plain)) {}
+    explicit Literal(std::string s) : Literal(std::make_shared<const std::string>(std::move(s))) {}
+
+private:
+    explicit Literal(std::shared_ptr<const std::string> s) : Value(Value::borrow(*s)), text_(std::move(s)) {}
+    std::shared_ptr<const std::string> text_;  // borrowed, so evaluations on several threads can copy the value
+};
+
 struct Ast {
     enum Kind { Lit, ListLit, Name, Field, Call, Index, Unary, Binary, Cond, Lambda } k;
     int pos = 0;
     std::string name;  // Name, Field, Call (method), Unary/Binary (operator), Lambda (parameter)
     Ty lit_type;       // Lit
-    Value lit;         // Lit
+    Literal lit;       // Lit
     std::vector<Ast> kids;
 };
 
@@ -547,7 +532,7 @@ private:
         return (t.kind == Token::Punct || t.kind == Token::Keyword) && unary_ops().count(t.text);
     }
     static Ast node(Ast::Kind k, int pos, std::string name = {}, std::vector<Ast> kids = {}) {
-        Ast a{k, pos, std::move(name), Ty(), Value(), std::move(kids)};
+        Ast a{k, pos, std::move(name), Ty(), Literal(), std::move(kids)};
         return a;
     }
 
@@ -649,9 +634,9 @@ private:
         const Token t = toks_[i_++];
         Ast a = node(Ast::Lit, t.pos);
         switch (t.kind) {
-        case Token::Int: a.lit_type = "int"; a.lit = Value(t.i); return a;
-        case Token::Double: a.lit_type = "double"; a.lit = Value(t.d); return a;
-        case Token::Str: a.lit_type = "string"; a.lit = Value(t.s); return a;
+        case Token::Int: a.lit_type = "int"; a.lit = Literal(Value(t.i)); return a;
+        case Token::Double: a.lit_type = "double"; a.lit = Literal(Value(t.d)); return a;
+        case Token::Str: a.lit_type = "string"; a.lit = Literal(t.s); return a;
         case Token::Ident:
             if (is_op(peek(), "(")) {
                 // f(a, b) is the same call as a.f(b).
@@ -664,7 +649,7 @@ private:
         case Token::Keyword:
             if (t.text == "true" || t.text == "false") {
                 a.lit_type = "bool";
-                a.lit = Value(t.text == "true");
+                a.lit = Literal(Value(t.text == "true"));
                 return a;
             }
             break;
@@ -694,9 +679,9 @@ private:
 
 struct Node {
     enum Kind { Lit, ListLit, Global, Local, Field, Cond, Op, Lambda, Host } k;
-    Node(Kind k_, Ty t_, Value lit_ = Value(), std::size_t index_ = 0) : k(k_), t(std::move(t_)), lit(std::move(lit_)), index(index_) {}
+    Node(Kind k_, Ty t_, Literal lit_ = Literal(), std::size_t index_ = 0) : k(k_), t(std::move(t_)), lit(std::move(lit_)), index(index_) {}
     Ty t;
-    Value lit;
+    Literal lit;
     std::size_t index;  // Global/Local/Lambda: slot; Field: field index; Op: evaluator case; Host: function
     std::vector<Node> args;
 };
@@ -716,9 +701,9 @@ struct Local {
 inline const char* const FAILED = "!";
 using Scope = std::map<std::string, Local>;
 
-/** How to turn JSON of one type into a Value, worked out once at load time instead of for every value. */
+/** How to turn JSON of one type into a Value and back, worked out once at load time instead of for every value. */
 struct Conv {
-    enum Kind { Bool, Int, Double, String, Json, List, Record } k = Json;
+    enum Kind { Bool, Int, Double, String, Any, List, Record } k = Any;
     Ty type;                     // for error messages
     const Conv* elem = nullptr;  // List: the element type
     std::vector<std::pair<std::string, const Conv*>> fields;  // Record: fields in declaration order
@@ -737,7 +722,7 @@ public:
         else if (t == "int") c->k = Conv::Int;
         else if (t == "double") c->k = Conv::Double;
         else if (t == "string") c->k = Conv::String;
-        else if (t == "json") c->k = Conv::Json;
+        else if (t == "json" || t == "?") c->k = Conv::Any;  // "?": the items of an empty list
         else if (is_list(t)) {
             c->k = Conv::List;
             c->elem = get(el(t), records);
@@ -748,6 +733,9 @@ public:
         return c;
     }
 
+    /** The converter of a type that get() was called with while loading. */
+    const Conv& at(const Ty& t) const { return *by_type_.at(t); }
+
 private:
     std::map<Ty, std::unique_ptr<Conv>> by_type_;  // map nodes never move
 };
@@ -757,7 +745,7 @@ struct HostFn {
     std::string name;
     std::vector<Ty> params;
     Ty ret;
-    std::function<json(const json&)> fn;
+    std::function<Json(const Json&)> fn;
     const Conv* ret_conv = nullptr;  // set once the program has loaded
 };
 
@@ -787,10 +775,10 @@ public:
         }
         case Ast::Name: {
             if (constant) throw Error(msg::not_constant(a.name), a.pos);
-            if (auto it = scope.find(a.name); it != scope.end()) return Node(Node::Local, it->second.type, Value(), it->second.slot);
+            if (auto it = scope.find(a.name); it != scope.end()) return Node(Node::Local, it->second.type, Literal(), it->second.slot);
             if (auto it = globals_.find(a.name); it != globals_.end()) {
                 if (it->second.type == FAILED) throw Error("'" + a.name + "' is invalid", a.pos, SKIPPED);
-                return Node(Node::Global, it->second.type, Value(), it->second.slot);
+                return Node(Node::Global, it->second.type, Literal(), it->second.slot);
             }
             std::vector<std::string> known;
             for (const auto& kv : scope) known.push_back(kv.first);
@@ -802,15 +790,15 @@ public:
             if (obj.t == "json") {
                 // j.key is sugar for j['key'].
                 const Resolved& r = resolve_table().at("index:[](json,string)");
-                Node n(Node::Op, r.rule, Value(), static_cast<std::size_t>(r.op));
+                Node n(Node::Op, r.rule, Literal(), static_cast<std::size_t>(r.op));
                 n.args.push_back(std::move(obj));
-                n.args.push_back(Node(Node::Lit, "string", Value(a.name)));
+                n.args.push_back(Node(Node::Lit, "string", Literal(a.name)));
                 return n;
             }
             if (auto rec = records_.find(obj.t); rec != records_.end()) {
                 for (std::size_t i = 0; i < rec->second.size(); ++i) {
                     if (rec->second[i].name == a.name) {
-                        Node n(Node::Field, rec->second[i].type, Value(), i);
+                        Node n(Node::Field, rec->second[i].type, Literal(), i);
                         n.args.push_back(std::move(obj));
                         return n;
                     }
@@ -861,7 +849,7 @@ private:
 
     /** A call to a function registered by the host: arguments must fit its declared signature. */
     Node host(const HostFn& h, std::size_t index, const std::vector<Ast>& asts, const Scope& scope, int pos) {
-        Node out(Node::Host, h.ret, Value(), index);
+        Node out(Node::Host, h.ret, Literal(), index);
         std::vector<Ty> got;
         for (const auto& a : asts) {
             if (a.k == Ast::Lambda) throw Error(msg::host_lambda(h.name), a.pos);
@@ -914,7 +902,7 @@ private:
         if (hit == resolve_table().end()) throw no_match();
         const Resolved& r = hit->second;
 
-        Node out(Node::Op, "", Value(), static_cast<std::size_t>(r.op));
+        Node out(Node::Op, "", Literal(), static_cast<std::size_t>(r.op));
         Ty fn_type;
         for (std::size_t i = 0; i < args.size(); ++i) {
             if (args[i]) {
@@ -933,7 +921,7 @@ private:
             if (*r.fnret && !returns_one_of(body.t, r.fnret))
                 throw Error(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
             fn_type = body.t;
-            Node l(Node::Lambda, "", Value(), slot);
+            Node l(Node::Lambda, "", Literal(), slot);
             l.args.push_back(std::move(body));
             out.args.push_back(std::move(l));
         }
@@ -968,15 +956,47 @@ struct Path {
     }
 };
 
-inline Value from_json(const Conv& t, const json& v, const Path& path, int depth = 1);
-inline json to_json(const Ty& t, const Value& v, const Records& records);
+template <class Into>
+Value from_json(const Conv& t, const Json& v, const Path& path, Into& into, int depth = 1);
+inline Json to_json(const Conv& t, const Value& v);
+
+/** Where from_json puts the inputs: they outlive the evaluation, so their strings are borrowed. */
+struct Borrowed {
+    Arena& arena;
+
+    static Value string(const std::string& s) { return Value::borrow(s); }
+    static Value json(const Json& j) { return Value::borrow(j); }
+    struct Slots {
+        Items* items;
+        Value* values;
+        Value& operator[](std::size_t i) { return values[i]; }
+        Value done() { return Value::borrow(*items); }
+    };
+    Slots list(std::size_t n) {
+        Slots s{};
+        s.values = arena.list(n, s.items);
+        return s;
+    }
+};
+
+/** Where from_json puts what a host function returns, which is gone after the call. */
+struct Owned {
+    static Value string(const std::string& s) { return Value(s); }
+    static Value json(const Json& j) { return Value(j); }
+    struct Slots {
+        List values;
+        Value& operator[](std::size_t i) { return values[i]; }
+        Value done() { return Value(std::move(values)); }
+    };
+    static Slots list(std::size_t n) { return Slots{List(n)}; }
+};
 
 struct Context {
     std::vector<Value>& env;
     /** Lambda parameters: each points at the element being visited, which outlives the lambda's body. */
     std::vector<const Value*>& locals;
     const std::vector<HostFn>& hosts;
-    const Records& records;
+    const Convs& convs;
 };
 
 inline Value eval(const Node& n, Context& c);
@@ -991,16 +1011,10 @@ struct Fn {
     }
 };
 
-inline Value eval_op(const Node& n, Context& c) {
-    switch (static_cast<Op>(n.index)) {
-@@EVAL_CASES@@
-    }
-    throw std::logic_error("jet: unknown op");
-}
-
-/** The value of a name or a field of one, without copying it; nullptr for anything else. */
+/** The value of a constant, a name or a field of one, without copying it; nullptr for anything else. */
 inline const Value* ref(const Node& n, Context& c) {
     switch (n.k) {
+    case Node::Lit: return &n.lit;
     case Node::Global: return &c.env[n.index];
     case Node::Local: return c.locals[n.index];
     case Node::Field: {
@@ -1009,6 +1023,30 @@ inline const Value* ref(const Node& n, Context& c) {
     }
     default: return nullptr;
     }
+}
+
+/** An operator's argument: read in place when it can be, else evaluated and kept until the operator is done. */
+class Arg {
+public:
+    Arg(const Node& n, Context& c) : at_(ref(n, c)) {
+        if (at_) return;
+        made_ = eval(n, c);
+        at_ = &made_;
+    }
+    Arg(const Arg&) = delete;
+    Arg& operator=(const Arg&) = delete;
+    const Value& operator*() const { return *at_; }
+
+private:
+    Value made_;
+    const Value* at_;
+};
+
+inline Value eval_op(const Node& n, Context& c) {
+    switch (static_cast<Op>(n.index)) {
+@@EVAL_CASES@@
+    }
+    throw std::logic_error("jet: unknown op");
 }
 
 inline Value eval(const Node& n, Context& c) {
@@ -1031,21 +1069,23 @@ inline Value eval(const Node& n, Context& c) {
     case Node::Op: return eval_op(n, c);
     case Node::Host: {
         const HostFn& h = c.hosts[n.index];
-        json args = json::array();
+        Json::Array args;
+        args.reserve(n.args.size());
         for (std::size_t i = 0; i < n.args.size(); ++i) {
             const Ty& t = h.params[i] == "json" ? n.args[i].t : h.params[i];
-            args.push_back(to_json(t, eval(n.args[i], c), c.records));
+            args.push_back(to_json(c.convs.at(t), eval(n.args[i], c)));
         }
-        json result;
+        Json result;
         try {
-            result = h.fn(args);
+            result = h.fn(Json(std::move(args)));
         } catch (const RuntimeError&) {
             throw;
         } catch (const std::exception& e) {
             fail(msg::function_failed(h.name, e.what()));
         }
         const std::string where = h.name + "() result";
-        return from_json(*h.ret_conv, result, Path{&where});
+        Owned into;
+        return from_json(*h.ret_conv, result, Path{&where}, into);
     }
     case Node::Lambda: break;
     }
@@ -1054,70 +1094,180 @@ inline Value eval(const Node& n, Context& c) {
 
 // ------------------------------------------------------------------ JSON boundary
 
-inline Value from_json(const Conv& t, const json& v, const Path& at, int depth) {
-    const auto path = [&] { return at.str(); };
+template <class Into>
+Value from_json(const Conv& t, const Json& v, const Path& at, Into& into, int depth) {
+    const auto expected = [&](const std::string& type) { fail(at.str() + ": " + msg::expected_value(type)); };
     switch (t.k) {
     case Conv::Bool:
-        if (!v.is_boolean()) fail(path() + ": " + msg::expected_value("bool"));
+        if (!v.is_bool()) expected("bool");
         return Value(v.get<bool>());
     case Conv::Int:
-        if (v.is_number_integer()) {
-            if (!(v.is_number_unsigned() && v.get<std::uint64_t>() > static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())))
-                return Value(v.get<std::int64_t>());
-        } else if (v.is_number_float()) {
-            double d = v.get<double>();
-            if (std::isfinite(d) && std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
-                return Value(static_cast<std::int64_t>(d));
-        }
-        fail(path() + ": " + msg::expected_value("int"));
+        if (!v.is_int() && !(v.is_double() && Json::whole(v.get<double>()))) expected("int");
+        return Value(v.get<std::int64_t>());
     case Conv::Double:
-        if (!v.is_number()) fail(path() + ": " + msg::expected_value("double"));
+        if (!v.is_number()) expected("double");
         return Value(v.get<double>());
     case Conv::String:
-        if (!v.is_string()) fail(path() + ": " + msg::expected_value("string"));
-        return Value(v.get<std::string>());
-    case Conv::Json: return Value(v);
+        if (!v.is_string()) expected("string");
+        return into.string(v.string());
+    case Conv::Any: return into.json(v);
     case Conv::List:
     case Conv::Record: break;
     }
     // Records can contain lists of themselves, so data can nest without end; cap it like rules.
-    if (depth > @@MAX_DEPTH@@) fail(path() + ": " + msg::value_too_deep(@@MAX_DEPTH@@));
+    if (depth > @@MAX_DEPTH@@) fail(at.str() + ": " + msg::value_too_deep(@@MAX_DEPTH@@));
     if (t.k == Conv::List) {
-        if (!v.is_array()) fail(path() + ": " + msg::expected_value("list"));
-        List out;
-        out.reserve(v.size());
-        for (std::size_t i = 0; i < v.size(); ++i) out.push_back(from_json(*t.elem, v[i], Path{nullptr, &at, nullptr, i}, depth + 1));
-        return Value(std::move(out));
+        if (!v.is_array()) expected("list");
+        auto out = into.list(v.size());
+        std::size_t i = 0;
+        for (const Json& x : v) {
+            out[i] = from_json(*t.elem, x, Path{nullptr, &at, nullptr, i}, into, depth + 1);
+            ++i;
+        }
+        return out.done();
     }
-    if (!v.is_object()) fail(path() + ": " + msg::expected_value(t.type));
-    List out;
-    out.reserve(t.fields.size());
-    for (const auto& [name, conv] : t.fields) {
-        auto it = v.find(name);
-        if (it == v.end()) fail(path() + ": " + msg::missing_field(name));
-        out.push_back(from_json(*conv, *it, Path{nullptr, &at, &name}, depth + 1));
+    if (!v.is_object()) expected(t.type);
+    const std::vector<JsonMember>& members = v.items();
+    auto out = into.list(t.fields.size());
+    for (std::size_t i = 0; i < t.fields.size(); ++i) {
+        const auto& [name, conv] = t.fields[i];
+        // Members are often in the order the record declares them.
+        const Json* x = i < members.size() && members[i].key == name ? &members[i].value : v.find(name);
+        if (!x) fail(at.str() + ": " + msg::missing_field(name));
+        out[i] = from_json(*conv, *x, Path{nullptr, &at, &name}, into, depth + 1);
     }
-    return Value(std::move(out));
+    return out.done();
 }
 
-inline json to_json(const Ty& t, const Value& v, const Records& records) {
-    if (t == "bool") return v.as_bool();
-    if (t == "int") return v.as_int();
-    if (t == "double") return v.as_double();
-    if (t == "string") return v.as_string();
-    if (t == "json") return v.as_json();
-    if (is_list(t)) {
-        const Ty e = el(t);
-        json out = json::array();
-        for (const auto& x : v.as_list()) out.push_back(to_json(e, x, records));
+inline Json to_json(const Conv& t, const Value& v) {
+    switch (t.k) {
+    case Conv::Bool: return v.as_bool();
+    case Conv::Int: return v.as_int();
+    case Conv::Double: return v.as_double();
+    case Conv::String: return v.as_string();
+    case Conv::Any: return v.as_json();
+    case Conv::List: {
+        Json::Array out;
+        out.reserve(v.as_list().size());
+        for (const Value& x : v.as_list()) out.push_back(to_json(*t.elem, x));
         return out;
     }
-    json out = json::object();
-    const auto& fields = records.at(t);
-    const auto& xs = v.as_list();
-    for (std::size_t i = 0; i < fields.size(); ++i) out[fields[i].name] = to_json(fields[i].type, xs[i], records);
+    case Conv::Record: break;
+    }
+    Json out = Json::object();
+    const Items& xs = v.as_list();
+    for (std::size_t i = 0; i < t.fields.size(); ++i) out[t.fields[i].first] = to_json(*t.fields[i].second, xs[i]);
     return out;
 }
+
+/**
+ * Reads inputs from JSON text straight into values, without a jet::Json in between. It only knows
+ * inputs that are right: at anything else (not JSON, a wrong type, a missing field, a repeated key)
+ * it gives up, and the caller goes the slow way, which finds out what to say about it.
+ */
+class InputReader {
+public:
+    InputReader(std::string_view text, Arena& arena) : json_(text), arena_(arena) {}
+
+    /** Fills in the value of each input in the text; `find` gives an input's converter and slot. */
+    template <class Find>
+    bool read(Find find) {
+        try {
+            if (!json_.accept('{')) return false;
+            if (!json_.accept('}')) {
+                do {
+                    const std::pair<const Conv*, Value*> input = find(json_.key());
+                    if (!input.first) json_.skip(2);
+                    else if (input.second->is_set() || !value(*input.first, *input.second, 1)) return false;
+                } while (json_.more('}'));
+            }
+            json_.finish();
+            return true;
+        } catch (const JsonError&) {
+            return false;
+        }
+    }
+
+private:
+    JsonReader json_;
+    Arena& arena_;
+    List open_;  // the elements so far of the lists being read, innermost last
+
+    bool value(const Conv& t, Value& out, int depth) {
+        const char c = json_.peek();
+        switch (t.k) {
+        case Conv::Bool:
+            if (c != 't' && c != 'f') return false;
+            json_.word(c == 't' ? "true" : "false");
+            out = Value(c == 't');
+            return true;
+        case Conv::Int:
+        case Conv::Double: {
+            if (c != '-' && !is_digit(c)) return false;
+            const JsonReader::Number n = json_.number();
+            if (t.k == Conv::Double) out = Value(n.is_int ? static_cast<double>(n.i) : n.d);
+            else if (n.is_int) out = Value(n.i);
+            else if (Json::whole(n.d)) out = Value(static_cast<std::int64_t>(n.d));
+            else return false;
+            return true;
+        }
+        case Conv::String:
+            if (c != '"') return false;
+            out = Value::borrow(arena_.strings.emplace_back(json_.string()));
+            return true;
+        case Conv::Any:
+            out = Value::borrow(arena_.jsons.emplace_back(json_.value(depth + 1)));
+            return true;
+        case Conv::List:
+            return depth <= @@MAX_DEPTH@@ && json_.accept('[') && list(*t.elem, out, depth);
+        case Conv::Record:
+            return depth <= @@MAX_DEPTH@@ && json_.accept('{') && record(t, out, depth);
+        }
+        return false;
+    }
+
+    bool list(const Conv& elem, Value& out, int depth) {
+        const std::size_t start = open_.size();
+        if (!json_.accept(']')) {
+            do {
+                Value x;
+                if (!value(elem, x, depth + 1)) return false;
+                open_.push_back(std::move(x));
+            } while (json_.more(']'));
+        }
+        Items* items = nullptr;
+        Value* values = arena_.list(open_.size() - start, items);
+        std::move(open_.begin() + static_cast<std::ptrdiff_t>(start), open_.end(), values);
+        open_.resize(start);
+        out = Value::borrow(*items);
+        return true;
+    }
+
+    bool record(const Conv& t, Value& out, int depth) {
+        const std::size_t n = t.fields.size();
+        Items* items = nullptr;
+        Value* values = arena_.list(n, items);
+        std::size_t found = 0;
+        if (!json_.accept('}')) {
+            std::size_t next = 0;  // members are often in the order the record declares them
+            do {
+                const std::string_view key = json_.key();
+                std::size_t i = next;
+                if (i >= n || t.fields[i].first != key)
+                    for (i = 0; i < n && t.fields[i].first != key;) ++i;
+                if (i == n) {
+                    json_.skip(depth + 2);
+                    continue;
+                }
+                if (values[i].is_set() || !value(*t.fields[i].second, values[i], depth + 1)) return false;
+                ++found;
+                next = i + 1;
+            } while (json_.more('}'));
+        }
+        out = Value::borrow(*items);
+        return found == n;
+    }
+};
 
 }  // namespace detail
 
@@ -1125,7 +1275,7 @@ inline json to_json(const Ty& t, const Value& v, const Records& records) {
  * Functions the host app makes callable from rules, as methods on their first argument:
  *
  *   jet::Functions fns;
- *   fns.add("matches", "string, string -> bool", [](const nlohmann::json& args) -> nlohmann::json {
+ *   fns.add("matches", "string, string -> bool", [](const jet::Json& args) -> jet::Json {
  *       return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
  *   });
  *   auto rules = jet::Program::parse(text, fns);   // rules can now say: email.matches('^.+@')
@@ -1139,7 +1289,7 @@ struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
 
 class Functions {
 public:
-    using Fn = std::function<json(const json& args)>;
+    using Fn = std::function<Json(const Json& args)>;
 
     Functions& add(std::string name, std::string signature, Fn fn) {
         entries_.push_back(Entry{std::move(name), std::move(signature), std::move(fn)});
@@ -1175,35 +1325,43 @@ inline bool by_location(const Problem& a, const Problem& b) {
 }  // namespace detail
 
 class Program;
-inline std::vector<Problem> validate(const json& p, const Functions& functions = {});
+inline std::vector<Problem> validate(const Json& p, const Functions& functions = {});
 
 /** A loaded, checked Jet program. Load once, evaluate many times. */
 class Program {
 public:
     /** Load a Jet program from parsed JSON. Throws jet::Error (the first problem) if it is invalid. */
-    explicit Program(const json& p, const Functions& functions = {}) {
+    explicit Program(const Json& p, const Functions& functions = {}) {
         const std::vector<Error> problems = load(p, functions);
         if (!problems.empty()) {
             Error first = problems.front();
             for (const auto& e : problems) first.problems.push_back(e.problem);
             throw first;
         }
-        for (const auto& in : inputs_) input_names_.push_back(in.name);
     }
 
     /** Load a Jet program from JSON text. */
-    static Program parse(const std::string& text, const Functions& functions = {}) {
-        std::vector<std::string> declared;
-        Program program(parse_json(text, declared), functions);
-        program.input_names_ = std::move(declared);
-        return program;
+    static Program parse(std::string_view text, const Functions& functions = {}) {
+        Json json;
+        try {
+            json = Json::parse(text);
+        } catch (const JsonError& e) {
+            const detail::LoadMessage m = detail::msg::not_json(e.what());
+            Error err("program: " + m.text, -1, m.code);
+            err.problem.message = m.text;
+            err.problem.path = "program";
+            err.problems = {err.problem};
+            throw err;
+        }
+        return Program(json, functions);
     }
 
-    /**
-     * Names of the declared inputs, in declaration order. A program loaded from parsed JSON gives them in
-     * alphabetical order instead, since nlohmann::json doesn't keep the order of an object's keys.
-     */
-    const std::vector<std::string>& input_names() const { return input_names_; }
+    /** Names of the declared inputs, in declaration order. */
+    std::vector<std::string> input_names() const {
+        std::vector<std::string> names;
+        for (const auto& in : inputs_) names.push_back(in.name);
+        return names;
+    }
 
     /** Names of the outputs, in the order the program lists them. */
     std::vector<std::string> output_names() const {
@@ -1213,33 +1371,41 @@ public:
     }
 
     /** Evaluate with an inputs object. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
-    json evaluate(const json& inputs) const {
+    Json evaluate(const Json& inputs) const {
         using namespace detail;
         if (!inputs.is_object()) fail(msg::inputs_not_object());
-        std::vector<Value> env;
-        env.reserve(inputs_.size() + steps_.size());
-        std::vector<const Value*> locals(local_count_);
-        Context c{env, locals, hosts_, records_};
-        for (const auto& in : inputs_) {
-            auto it = inputs.find(in.name);
-            if (it != inputs.end() && (!it->is_null() || in.type == "json")) env.push_back(from_json(*in.conv, *it, Path{&in.name}));
-            else if (it != inputs.end()) fail(in.name + ": " + msg::expected_value(is_list(in.type) ? "list" : in.type));
-            else if (in.fallback) env.push_back(eval(*in.fallback, c));
-            else fail(msg::missing_input(in.name));
-        }
-        for (const auto& s : steps_) env.push_back(eval(s, c));
-        json out = json::object();
-        for (const auto& o : outputs_) out[o.name] = to_json(o.type, env[o.slot], records_);
-        return out;
+        Arena arena;
+        Borrowed into{arena};
+        return run([&](std::size_t i, Value& slot) {
+            const Input& in = inputs_[i];
+            const Json* v = inputs.find(in.name);
+            if (v) slot = from_json(*in.conv, *v, Path{&in.name}, into);
+        });
     }
 
-    /** Evaluate with inputs given as JSON text. Returns the outputs as a JSON object. Throws jet::RuntimeError. */
-    json evaluate_text(const std::string& inputs) const {
-        json parsed;
+    /**
+     * Evaluate with inputs given as JSON text, which is faster than parsing them first. Returns the outputs
+     * as a JSON object; dump() makes text of it. Throws jet::RuntimeError.
+     */
+    Json evaluate_text(std::string_view inputs) const {
+        using namespace detail;
+        Arena arena;
+        std::vector<Value> given(inputs_.size());
+        std::size_t next = 0;  // inputs are often given in the order they are declared
+        const bool ok = InputReader(inputs, arena).read([&](std::string_view name) {
+            std::size_t i = next;
+            if (i >= inputs_.size() || inputs_[i].name != name)
+                for (i = 0; i < inputs_.size() && inputs_[i].name != name;) ++i;
+            if (i == inputs_.size()) return std::pair<const Conv*, Value*>();
+            next = i + 1;
+            return std::pair<const Conv*, Value*>(inputs_[i].conv, &given[i]);
+        });
+        if (ok) return run([&](std::size_t i, Value& slot) { slot = std::move(given[i]); });
+        Json parsed;
         try {
-            parsed = json::parse(inputs);
-        } catch (const json::exception& e) {
-            detail::fail(detail::msg::inputs_not_json(e.what()));
+            parsed = Json::parse(inputs);
+        } catch (const JsonError& e) {
+            fail(msg::inputs_not_json(e.what()));
         }
         return evaluate(parsed);
     }
@@ -1255,15 +1421,36 @@ private:
         std::string name;
         std::size_t slot;
         detail::Ty type;
+        const detail::Conv* conv = nullptr;  // set once the program has loaded
     };
     detail::Records records_;
     std::vector<Input> inputs_;
     std::vector<detail::Node> steps_;
     std::vector<Output> outputs_;
-    std::vector<std::string> input_names_;  // as declared; inputs_ is in name order
     std::size_t local_count_ = 0;
     std::vector<detail::HostFn> hosts_;
     std::shared_ptr<detail::Convs> convs_ = std::make_shared<detail::Convs>();
+
+    /** Evaluates; `give(i, slot)` sets the value of input i, or leaves it unset if it wasn't given. */
+    template <class Give>
+    Json run(Give give) const {
+        using namespace detail;
+        std::vector<Value> env;
+        env.reserve(inputs_.size() + steps_.size());
+        std::vector<const Value*> locals(local_count_);
+        Context c{env, locals, hosts_, *convs_};
+        for (std::size_t i = 0; i < inputs_.size(); ++i) {
+            const Input& in = inputs_[i];
+            give(i, env.emplace_back());
+            if (env[i].is_set()) continue;
+            if (!in.fallback) fail(msg::missing_input(in.name));
+            env[i] = eval(*in.fallback, c);
+        }
+        for (const auto& s : steps_) env.push_back(eval(s, c));
+        Json out = Json::object();
+        for (const auto& o : outputs_) out[o.name] = to_json(*o.conv, env[o.slot]);
+        return out;
+    }
 
     /** Parse a host function signature such as "string, string -> bool". */
     static detail::HostFn host_fn(const Functions::Entry& f, const std::set<std::string>& records) {
@@ -1298,45 +1485,20 @@ private:
         return h;
     }
 
-    friend std::vector<Problem> validate(const json& p, const Functions& functions);
+    friend std::vector<Problem> validate(const Json& p, const Functions& functions);
     friend struct detail::BytecodeAccess;
 
     Program() = default;  // for validate()
 
-    /** Parses a program's JSON text, and sets `declared` to its inputs' names in the order they are written. */
-    static json parse_json(const std::string& text, std::vector<std::string>& declared) {
-        bool in_inputs = false;
-        const auto note_key = [&](int depth, json::parse_event_t event, json& key) {
-            if (event != json::parse_event_t::key || depth > 2) return true;
-            if (depth == 1) {
-                in_inputs = key == "inputs";
-                if (in_inputs) declared.clear();  // a repeated key replaces the first
-            } else if (in_inputs && std::find(declared.begin(), declared.end(), key) == declared.end()) {
-                declared.push_back(key.get<std::string>());
-            }
-            return true;
-        };
-        try {
-            return json::parse(text, note_key);
-        } catch (const json::exception& e) {
-            const std::string message = std::string("not valid JSON: ") + e.what();
-            Error err("program: " + message, -1, "invalid_json");
-            err.problem.message = message;
-            err.problem.path = "program";
-            err.problems = {err.problem};
-            throw err;
-        }
-    }
-
     /** Load and check a program. Returns every problem found, in detail::by_location order. */
-    std::vector<Error> load(const json& p, const Functions& functions) {
+    std::vector<Error> load(const Json& p, const Functions& functions) {
         std::vector<Error> problems;
         find_problems(p, functions, problems);
         std::stable_sort(problems.begin(), problems.end(), [](const Error& a, const Error& b) { return detail::by_location(a.problem, b.problem); });
         return problems;
     }
 
-    void find_problems(const json& p, const Functions& functions, std::vector<Error>& problems) {
+    void find_problems(const Json& p, const Functions& functions, std::vector<Error>& problems) {
         using namespace detail;
 
         // Runs f; a jet::Error becomes a located problem and the result is empty (or false).
@@ -1385,8 +1547,10 @@ private:
         if (!at("program", [&] {
                 if (!p.is_object()) throw Error(msg::expected_object());
                 static const std::set<std::string> top = {"jet", "description", "types", "inputs", "steps", "outputs"};
+                std::set<std::string> unknown;
                 for (const auto& item : p.items())
-                    if (!top.count(item.key())) throw Error(msg::unknown_key(item.key()), -1, suggest(item.key(), top));
+                    if (!top.count(item.key)) unknown.insert(item.key);
+                if (!unknown.empty()) throw Error(msg::unknown_key(*unknown.begin()), -1, suggest(*unknown.begin(), top));
                 if (!p.contains("jet") || p["jet"] != VERSION) throw Error(msg::wrong_version());
             }))
             return;
@@ -1398,9 +1562,9 @@ private:
                 if (!names.insert(name).second) throw Error(msg::duplicate_name(name));
             });
         };
-        static const json empty = json::object();
+        static const Json empty = Json::object();
         // The object at p[key], or nullptr (and a problem) if it is not an object.
-        auto object = [&](const json& v, const std::string& where) -> const json* {
+        auto object = [&](const Json& v, const std::string& where) -> const Json* {
             return at(where, [&] {
                        if (!v.is_object()) throw Error(msg::expected_object());
                    })
@@ -1410,11 +1574,11 @@ private:
 
         // Records. Problems here make every later check unreliable, so they end the check.
         const std::size_t before = problems.size();
-        const json* types = p.contains("types") ? object(p["types"], "types") : &empty;
+        const Json* types = p.contains("types") ? object(p["types"], "types") : &empty;
         if (!types) return;
         std::set<std::string> record_names;
         for (const auto& item : types->items()) {
-            const std::string name = item.key();
+            const std::string name = item.key;
             at("types." + name, [&] {
                 if (is_prim(name) || name == "list") throw Error(msg::builtin_type(name));
             });
@@ -1422,17 +1586,17 @@ private:
             record_names.insert(name);
         }
         for (const auto& item : types->items()) {
-            const std::string name = item.key();
+            const std::string name = item.key;
             auto& out = records_[name];
-            const json* fields = object(item.value(), "types." + name);
+            const Json* fields = object(item.value, "types." + name);
             if (!fields) continue;
             for (const auto& field : fields->items()) {
-                const std::string f = field.key();
-                const json& ts = field.value();
+                const std::string f = field.key;
+                const Json& ts = field.value;
                 at("types." + name + "." + f, [&] {
                     if (!valid_name(f) || keywords().count(f)) throw Error(msg::invalid_field_name(f));
                     if (!ts.is_string()) throw Error(msg::expected_field_type());
-                    out.push_back(FieldDef{f, parse_type(ts.template get<std::string>(), record_names)});
+                    out.push_back(FieldDef{f, parse_type(ts.get<std::string>(), record_names)});
                 });
             }
         }
@@ -1454,8 +1618,11 @@ private:
             path.push_back(name);
             int height = 1;
             // A record directly containing itself could never be built; list<Self> is fine.
-            for (const auto& f : records_[name])
-                if (records_.count(f.type)) height = std::max(height, 1 + visit(f.type, path));
+            // Fields go in name order, so that which of several cycles is reported doesn't depend on theirs.
+            std::map<std::string, Ty> fields;
+            for (const auto& f : records_[name]) fields[f.name] = f.type;
+            for (const auto& [_, type] : fields)
+                if (records_.count(type)) height = std::max(height, 1 + visit(type, path));
             if (height > @@MAX_DEPTH@@) throw too_deep();
             state[name] = 2;
             heights[name] = height;
@@ -1470,14 +1637,14 @@ private:
         Checker checker(records_, globals, hosts_);
 
         // Inputs
-        const json* ins = p.contains("inputs") ? object(p["inputs"], "inputs") : &empty;
+        const Json* ins = p.contains("inputs") ? object(p["inputs"], "inputs") : &empty;
         for (const auto& item : (ins ? *ins : empty).items()) {
-            const std::string name = item.key();
-            const json& spec = item.value();
+            const std::string name = item.key;
+            const Json& spec = item.value;
             const std::string where = "inputs." + name;
             if (!declare(name, where)) continue;
             checker.values.insert(name);
-            const std::string text = spec.is_string() ? spec.template get<std::string>() : std::string();
+            const std::string text = spec.is_string() ? spec.get<std::string>() : std::string();
             std::optional<Input> input = at(where, [&] {
                 if (!spec.is_string()) throw Error(msg::expected_input_type());
                 auto eq = text.find('=');
@@ -1503,17 +1670,17 @@ private:
         }
 
         // Steps: parse all of them, then check and evaluate in dependency order.
-        // (JSON objects are unordered, so declaration order means nothing.)
-        const json* step_specs = p.contains("steps") ? object(p["steps"], "steps") : nullptr;
+        // (Their order in the JSON means nothing.)
+        const Json* step_specs = p.contains("steps") ? object(p["steps"], "steps") : nullptr;
         if (!p.contains("steps")) at("steps", [] { throw Error(msg::expected_object()); });
         std::map<std::string, std::optional<Ast>> asts;
         std::map<std::string, std::string> sources;
         for (const auto& item : (step_specs ? *step_specs : empty).items()) {
-            const std::string name = item.key();
-            const json& src = item.value();
+            const std::string name = item.key;
+            const Json& src = item.value;
             if (!declare(name, "steps." + name)) continue;
             checker.values.insert(name);
-            sources[name] = src.is_string() ? src.template get<std::string>() : std::string();
+            sources[name] = src.is_string() ? src.get<std::string>() : std::string();
             asts.emplace(name, at("steps." + name, [&] {
                 if (!src.is_string()) throw Error(msg::expected_expression());
                 return Parser(sources[name]).parse_all();
@@ -1575,7 +1742,7 @@ private:
             for (const auto& o : p["outputs"]) {
                 at("outputs[" + std::to_string(i++) + "]", [&] {
                     if (!o.is_string()) throw Error(msg::expected_name());
-                    std::string name = o.template get<std::string>();
+                    std::string name = o.get<std::string>();
                     if (!seen.insert(name).second) throw Error(msg::duplicate_output(name));
                     auto it = globals.find(name);
                     if (it == globals.end()) {
@@ -1583,14 +1750,26 @@ private:
                         for (const auto& kv : globals) known.push_back(kv.first);
                         throw Error(msg::unknown_name(name), -1, suggest(name, known));
                     }
-                    outputs_.push_back(Output{name, it->second.slot, it->second.type});
+                    outputs_.push_back(Output{name, it->second.slot, it->second.type, nullptr});
                 });
             }
         }
         local_count_ = checker.locals;
         if (!problems.empty()) return;  // types may be unknown; the program won't be evaluated
         for (auto& in : inputs_) in.conv = convs_->get(in.type, records_);
+        for (auto& o : outputs_) o.conv = convs_->get(o.type, records_);
         for (auto& h : hosts_) h.ret_conv = convs_->get(h.ret, records_);
+        std::function<void(const Node&)> prepare = [&](const Node& n) {
+            for (const auto& a : n.args) {
+                if (n.k == Node::Host) convs_->get(a.t, records_);
+                prepare(a);
+            }
+            if (n.k == Node::Host)
+                for (const auto& t : hosts_[n.index].params) convs_->get(t, records_);
+        };
+        for (const auto& in : inputs_)
+            if (in.fallback) prepare(*in.fallback);
+        for (const auto& step : steps_) prepare(step);
     }
 };
 
@@ -1599,7 +1778,7 @@ private:
  * means the program loads. Problems are sorted by section, path and position. Never throws for
  * problems in the program itself (a bad host function registration still throws).
  */
-inline std::vector<Problem> validate(const json& p, const Functions& functions) {
+inline std::vector<Problem> validate(const Json& p, const Functions& functions) {
     Program program;
     std::vector<Problem> out;
     for (const auto& e : program.load(p, functions)) out.push_back(e.problem);
@@ -1607,11 +1786,11 @@ inline std::vector<Problem> validate(const json& p, const Functions& functions) 
 }
 
 /** validate() for JSON text; text that is not JSON gives one "invalid_json" problem. */
-inline std::vector<Problem> validate_text(const std::string& text, const Functions& functions = {}) {
-    json p;
+inline std::vector<Problem> validate_text(std::string_view text, const Functions& functions = {}) {
+    Json p;
     try {
-        p = json::parse(text);
-    } catch (const json::exception& e) {
+        p = Json::parse(text);
+    } catch (const JsonError& e) {
         const auto m = detail::msg::not_json(e.what());
         return {Problem{m.code, m.text, "program", 0, 0, ""}};
     }

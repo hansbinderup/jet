@@ -9,7 +9,7 @@ int main() {
         "steps": { "free": "total >= 500" },
         "outputs": ["free"]
     })");
-    nlohmann::json out = rules.evaluate({{"total", 650}});
+    jet::Json out = rules.evaluate({{"total", 650}});
     std::cout << out.dump() << "\n";
     return out["free"] == true ? 0 : 1;
 }

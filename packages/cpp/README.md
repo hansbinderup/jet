@@ -1,8 +1,8 @@
 # Jet for C++
 
 The C++17 runtime for [Jet](https://github.com/hansbinderup/jet): readable,
-CEL-like rules written in JSON, loaded and type-checked at runtime. Header-only;
-its only dependency is [nlohmann/json](https://github.com/nlohmann/json) 3.11+.
+CEL-like rules written in JSON, loaded and type-checked at runtime. Header-only,
+with no dependencies.
 
 This archive is a CMake package with one target, `jet::jet`:
 

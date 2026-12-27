@@ -1,4 +1,4 @@
-# Jet for C++: a header-only library, jet::jet. Its only dependency is nlohmann/json.
+# Jet for C++: a header-only library with no dependencies, jet::jet.
 #
 # This file is shipped in the jet-cpp-<version>.tar.gz release asset, next to
 # include/jet/jet.hpp. Use it with FetchContent, add_subdirectory, or install it
@@ -15,18 +15,11 @@ else()
 endif()
 option(JET_INSTALL "Add install rules and a jetConfig.cmake package" ${JET_IS_TOP_LEVEL})
 
-# Use the app's nlohmann_json target when it already has one (FetchContent,
-# add_subdirectory), otherwise find an installed one.
-if(NOT TARGET nlohmann_json::nlohmann_json)
-  find_package(nlohmann_json 3.11 REQUIRED)
-endif()
-
 add_library(jet INTERFACE)
 add_library(jet::jet ALIAS jet)
 target_include_directories(jet INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_link_libraries(jet INTERFACE nlohmann_json::nlohmann_json)
 target_compile_features(jet INTERFACE cxx_std_17)
 
 if(JET_INSTALL)

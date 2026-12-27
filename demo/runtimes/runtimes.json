@@ -27,13 +27,12 @@
       "guide": "docs/languages/cpp.md",
       "install": [
         "include(FetchContent)",
-        "FetchContent_Declare(json URL https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz)",
         "FetchContent_Declare(jet URL https://github.com/hansbinderup/jet/releases/download/v{version}/jet-cpp-{version}.tar.gz)",
-        "FetchContent_MakeAvailable(json jet)",
+        "FetchContent_MakeAvailable(jet)",
         "",
         "target_link_libraries(app PRIVATE jet::jet)"
       ],
-      "installNote": "One C++17 header whose only dependency is nlohmann/json. The CMake target jet::jet brings both."
+      "installNote": "One C++17 header with no dependencies. Inputs and outputs are jet::Json values, or JSON text."
     },
     {
       "id": "csharp",
@@ -152,8 +151,8 @@
           "{\"valid\": false, \"email_ok\": false, \"username_ok\": false}"
         ],
         "cpp": [
-          "{\"email_ok\":true,\"username_ok\":true,\"valid\":true}",
-          "{\"email_ok\":false,\"username_ok\":false,\"valid\":false}"
+          "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
+          "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ],
         "csharp": [
           "{\"valid\":true,\"email_ok\":true,\"username_ok\":true}",
