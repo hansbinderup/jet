@@ -1280,7 +1280,7 @@ impl Checker {
             _ => Some(rule.to_string()),
         };
         match t {
-            Some(t) => Ok(TNode { k: N::Op(op, eval_of(op), out), t }),
+            Some(t) => Ok(TNode { k: N::Op(op, direct_eval_of(op, &out).unwrap_or_else(|| eval_of(op)), out), t }),
             None => Err(no_match()),
         }
     }
@@ -1340,6 +1340,7 @@ fn ev_other<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
                 ev(b, env, lc)
             }
         }
+        N::List(items) if items.iter().all(|x| matches!(x.k, N::Lit(_))) => Ok(V::Const(items)),
         N::List(items) => Ok(V::List(Rc::new(items.iter().map(|x| ev(x, env, lc)).collect::<R<Vec<V>>>()?))),
         N::Custom(c) => call_custom(c, env, lc),
         N::Lambda(..) => unreachable!("a lambda outside a call"),
@@ -1400,6 +1401,186 @@ fn eval_of(op: Op) -> Eval {
     match op {
 @@EVAL_CASES@@
     }
+}
+
+/// The elements that a chain of map and filter gives, one at a time instead of as a list:
+/// orders.filter(...).map(...).sum() then makes neither of its two lists.
+///
+/// What fails, and with which message, is the same as with the lists: they are made one after the
+/// other, so a failure in an earlier step comes first, even if it is at a later element.
+struct Stream<'l, 'a> {
+    /// The steps' lambdas and whether each is a filter's, the last step first.
+    steps: [Option<(&'a TNode, bool)>; Stream::MAX_STEPS],
+    count: usize,
+    from: &'a TNode,
+    env: &'l [V<'a>],
+    lc: Locals<'l, 'a>,
+}
+
+impl Stream<'_, '_> {
+    const MAX_STEPS: usize = 8; // the list before a longer chain is made
+}
+
+impl<'l, 'a> Stream<'l, 'a> {
+    /// The chain that ends in n; n itself can be any list.
+    fn new(n: &'a TNode, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> Self {
+        let mut s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: n, env, lc };
+        while let N::Op(op @ (Op::map | Op::filter), _, args) = &s.from.k {
+            if s.count == Stream::MAX_STEPS {
+                break;
+            }
+            s.steps[s.count] = Some((&args[1], matches!(op, Op::filter)));
+            s.count += 1;
+            s.from = &args[0];
+        }
+        s
+    }
+
+    /// Passes x to the step that has `step - 1` others after it, or to f if that is 0. Skips the
+    /// steps from `failed` on; `at` is the one that ran last.
+    fn visit(&self, step: usize, x: V<'a>, f: &mut dyn FnMut(V<'a>) -> R<()>, failed: Option<usize>, at: &mut usize) -> R<()> {
+        if failed.is_some_and(|failed| step <= failed) {
+            return Ok(());
+        }
+        *at = step;
+        let Some((n, filter)) = step.checked_sub(1).and_then(|i| self.steps[i]) else { return f(x) };
+        let y = lambda(n, self.env, self.lc)(&x)?;
+        match filter {
+            false => self.visit(step - 1, y, f, failed, at),
+            true if y.bool() => self.visit(step - 1, x, f, failed, at),
+            true => Ok(()),
+        }
+    }
+}
+
+impl<'a> Elements<'a> for Stream<'_, 'a> {
+    fn each(self, f: &mut dyn FnMut(V<'a>) -> R<()>) -> R<()> {
+        let list = ev(self.from, self.env, self.lc)?.into_list();
+        let (mut at, mut failed, mut result) = (0, None, Ok(()));
+        for x in list.iter() {
+            if let Err(e) = self.visit(self.count, x, f, failed, &mut at) {
+                // The steps before the one that failed still have to see the rest of the elements.
+                result = Err(e);
+                failed = Some(at);
+                if at == self.count {
+                    break;
+                }
+            }
+        }
+        result
+    }
+}
+
+/// How to evaluate an overload with these arguments without the lists and strings in between, if
+/// there is a way.
+fn direct_eval_of(op: Op, args: &[TNode]) -> Option<Eval> {
+    fn collect<'a>(xs: Stream<'_, 'a>) -> R<V<'a>> {
+        let mut out = Vec::new();
+        xs.each(&mut |x| {
+            out.push(x);
+            Ok(())
+        })?;
+        Ok(V::List(Rc::new(out)))
+    }
+    /// The same operator, as a step of a stream.
+    fn step<'l, 'a>(a: &'a [TNode], filter: bool, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> Stream<'l, 'a> {
+        let mut s = Stream::new(&a[0], env, lc);
+        if s.count == Stream::MAX_STEPS {
+            s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: &a[0], env, lc };
+        }
+        s.steps.copy_within(0..Stream::MAX_STEPS - 1, 1);
+        s.steps[0] = Some((&a[1], filter));
+        s.count += 1;
+        s
+    }
+    if let Op::concat_string = op {
+        return Some(|a, env, lc| {
+            let mut out = String::new();
+            append(&a[0], env, lc, &mut out)?;
+            append(&a[1], env, lc, &mut out)?;
+            Ok(V::Text(out.into()))
+        });
+    }
+    // The rest visits what a map or filter gives. With host functions in the way, the order of
+    // their calls would change.
+    if !matches!(args[0].k, N::Op(Op::map | Op::filter, ..)) || args.iter().any(calls_host) {
+        return None;
+    }
+    Some(match op {
+        Op::map => |a, env, lc| collect(step(a, false, env, lc)),
+        Op::filter => |a, env, lc| collect(step(a, true, env, lc)),
+        Op::size => |a, env, lc| ops::size_of(Stream::new(&a[0], env, lc)).ret(),
+        Op::count => |a, env, lc| ops::count(Stream::new(&a[0], env, lc), &lambda(&a[1], env, lc)).ret(),
+        Op::sum_int => |a, env, lc| ops::sum_int(Stream::new(&a[0], env, lc)).ret(),
+        Op::sum_double => |a, env, lc| ops::sum_double(Stream::new(&a[0], env, lc)).ret(),
+        Op::avg_int => |a, env, lc| ops::avg_int(Stream::new(&a[0], env, lc)).ret(),
+        Op::avg_double => |a, env, lc| ops::avg_double(Stream::new(&a[0], env, lc)).ret(),
+        Op::min_list_int => |a, env, lc| ops::min_list_int(Stream::new(&a[0], env, lc)).ret(),
+        Op::min_list_double => |a, env, lc| ops::min_list_double(Stream::new(&a[0], env, lc)).ret(),
+        Op::max_list_int => |a, env, lc| ops::max_list_int(Stream::new(&a[0], env, lc)).ret(),
+        Op::max_list_double => |a, env, lc| ops::max_list_double(Stream::new(&a[0], env, lc)).ret(),
+        // The separator is evaluated first, so it has to be something that can't fail.
+        Op::join if matches!(args[1].k, N::Lit(_) | N::Global(_) | N::Local(_)) => |a, env, lc| {
+            let sep = ev(&a[1], env, lc)?.into_str();
+            let xs = Stream::new(&a[0], env, lc);
+            match &a[0].k {
+                // The last map makes the texts: append them where they belong.
+                N::Op(Op::map, _, map) => {
+                    let N::Lambda(slot, body) = &map[1].k else { unreachable!("expected a lambda") };
+                    ops::join_each(Stream::new(&map[0], env, lc), &sep, &|x, out| append(body, env, Some(&Frame { slot: *slot, v: x, up: lc }), out)).ret()
+                }
+                _ => ops::join_each(xs, &sep, &|x, out| {
+                    out.push_str(x.text());
+                    Ok(())
+                })
+                .ret(),
+            }
+        },
+        _ => return None,
+    })
+}
+
+fn calls_host(n: &TNode) -> bool {
+    match &n.k {
+        N::Custom(_) => true,
+        N::Lit(_) | N::Global(_) | N::Local(_) => false,
+        N::List(xs) | N::Op(_, _, xs) => xs.iter().any(calls_host),
+        N::Field(x, _) | N::Lambda(_, x) => calls_host(x),
+        N::Cond(c, x, y) => calls_host(c) || calls_host(x) || calls_host(y),
+    }
+}
+
+/// Appends a string expression's value to out, without a string for each of its parts.
+fn append<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>, out: &mut String) -> R<()> {
+    let start = out.len();
+    if let N::Op(op, _, args) = &n.k {
+        match op {
+            Op::concat_string => {
+                append(&args[0], env, lc, out)?;
+                return append(&args[1], env, lc, out);
+            }
+            Op::upper => {
+                append(&args[0], env, lc, out)?;
+                out[start..].make_ascii_uppercase();
+                return Ok(());
+            }
+            Op::lower => {
+                append(&args[0], env, lc, out)?;
+                out[start..].make_ascii_lowercase();
+                return Ok(());
+            }
+            Op::string_of_string => return append(&args[0], env, lc, out),
+            Op::string_of_int => {
+                let i = ev_int(&args[0], env, lc)?;
+                // Writing to a String can't fail.
+                let _ = std::fmt::Write::write_fmt(out, format_args!("{i}"));
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    out.push_str(ev(n, env, lc)?.text());
+    Ok(())
 }
 
 /// What `f` or `raw` reads from the value of a name, a literal or a lambda parameter's field,
@@ -1480,7 +1661,7 @@ fn plain_json(v: &V) -> Json {
         V::Int(i) => Json::Int(*i),
         V::Double(d) => double_json(*d),
         V::Str(_) | V::Text(_) => Json::String(v.text().to_string()),
-        V::In(_) | V::List(_) => Json::Array(v.clone().into_list().iter().map(|x| plain_json(&x)).collect()),
+        V::In(_) | V::List(_) | V::Const(_) => Json::Array(v.clone().into_list().iter().map(|x| plain_json(&x)).collect()),
         V::InObj(_) | V::Obj(_) => {
             let members = (0..v.members().unwrap_or(0)).map(|i| v.member(i));
             Json::Object(members.map(|(k, x)| (k.to_string(), plain_json(&x))).collect())
@@ -1559,15 +1740,18 @@ fn convert<'t>(convs: &[Conv], c: usize, v: &'t Json, path: &Path, depth: usize,
         (Conv::Str, _) => expected("string"),
         (Conv::Json, _) => any(v, arena),
         (Conv::List(e), Json::Array(xs)) => {
-            let mut list = Vec::with_capacity(xs.len());
+            // Room for all of it at once, if its elements are plain values or records of them.
+            let fields = if let Conv::Record(_, fields) = &convs[*e] { fields.len() } else { 0 };
+            arena.values.reserve(xs.len() * (1 + fields));
+            let (start, list) = arena.room(xs.len())?;
             for (i, x) in xs.iter().enumerate() {
-                list.push(convert(convs, *e, x, &Path::Index(path, i), depth + 1, arena)?);
+                arena.values[start + i] = convert(convs, *e, x, &Path::Index(path, i), depth + 1, arena)?;
             }
-            arena.add(list).map(Raw::List)
+            Ok(Raw::List(list))
         }
         (Conv::List(_), _) => expected("list"),
         (Conv::Record(_, fields), Json::Object(o)) => {
-            let (start, rec) = arena.record(fields.len())?;
+            let (start, rec) = arena.room(fields.len())?;
             for (i, (name, fc)) in fields.iter().enumerate() {
                 let Some(fv) = o.get(name) else { return fail(format!("{path}: {}", msg::missing_field(name))) };
                 arena.values[start + i] = convert(convs, *fc, fv, &Path::Field(path, name), depth + 1, arena)?;
@@ -1587,16 +1771,19 @@ fn any<'t>(v: &'t Json, arena: &mut Arena<'t>) -> R<Raw<'t>> {
         Json::Double(d) => Raw::Double(*d),
         Json::String(s) => Raw::Str(s),
         Json::Array(xs) => {
-            let xs = xs.iter().map(|x| any(x, arena)).collect::<R<Vec<_>>>()?;
-            Raw::List(arena.add(xs)?)
+            let (start, list) = arena.room(xs.len())?;
+            for (i, x) in xs.iter().enumerate() {
+                arena.values[start + i] = any(x, arena)?;
+            }
+            Raw::List(list)
         }
         Json::Object(o) => {
-            let mut members = Vec::with_capacity(2 * o.len());
-            for (k, x) in o.iter() {
-                members.push(Raw::Str(k));
-                members.push(any(x, arena)?);
+            let (start, members) = arena.room(2 * o.len())?;
+            for (i, (k, x)) in o.iter().enumerate() {
+                arena.values[start + 2 * i] = Raw::Str(k);
+                arena.values[start + 2 * i + 1] = any(x, arena)?;
             }
-            Raw::Obj(arena.add(members)?)
+            Raw::Obj(members)
         }
     })
 }
@@ -1709,7 +1896,7 @@ impl<'t, 'r> InputReader<'t, 'r> {
     }
 
     fn record(&mut self, fields: &[(String, usize)], depth: usize) -> Result<Range, Unread> {
-        let (start, range) = self.arena.record(fields.len())?;
+        let (start, range) = self.arena.room(fields.len())?;
         let (mut found, mut next) = (0, 0); // members are often in the order the record declares them
         if !self.json.accept(b'}') {
             loop {
