@@ -226,9 +226,9 @@ another release.
 
 Inputs with a default (`"bool = false"`) may be left out. Strings count Unicode
 code points, as in every Jet runtime, so `'😀'.length()` is 1 although it is 4
-bytes in UTF-8. Integer overflow beyond 64 bits is an error. JSON has no NaN or
-infinity, so a `double` output that is NaN or infinite (`0.0 / 0.0`) comes back
-as `null`.
+bytes in UTF-8. Integer overflow beyond 64 bits is an error. A `double`
+output, or argument of a host function, can be NaN or infinite (`0.0 / 0.0`): a
+`Json::Double` holding it, which is written as `null` in JSON text.
 
 ## Building from source
 
