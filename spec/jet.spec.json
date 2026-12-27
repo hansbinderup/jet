@@ -733,7 +733,8 @@
           "sig": "list<int> -> double",
           "doc": "Arithmetic mean.",
           "errors": [
-            "empty list"
+            "empty list",
+            "integer overflow"
           ]
         },
         {
