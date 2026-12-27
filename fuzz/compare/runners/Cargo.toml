@@ -1,0 +1,19 @@
+# The Rust runner for fuzz/compare/compare.py, which builds it.
+[package]
+name = "compare-rust"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "jet_lang_runtime"
+path = "../../../dist/rust/jet.rs"
+
+[[bin]]
+name = "compare-rust"
+path = "rust.rs"
+
+[features]
+bytecode = []
+
+[workspace]

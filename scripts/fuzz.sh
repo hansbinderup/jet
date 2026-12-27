@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fuzzes one runtime for a while: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift|dart> [seconds, default 60]
 #        several at the same time: scripts/fuzz.sh "cpp c-micro" 60
+#        every runtime with the same rules, comparing their answers: scripts/fuzz.sh compare 60
 #
 # Generates the runtime, writes the seeds and dictionary (fuzz/make-seeds.py), builds the
 # harness in fuzz/<lang>/ and runs it under libFuzzer. Every seed, including fuzz/regressions/,
@@ -12,7 +13,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift|dart> [seconds]}
+lang=${1:?usage: scripts/fuzz.sh <cpp|c-micro|c-micro-bytecode|js|python|csharp|rust|kotlin|swift|dart|compare> [seconds]}
 seconds=${2:-60}
 out=build/fuzz
 corpus=$out/corpus-$lang
@@ -24,6 +25,7 @@ if [ -z "${JET_FUZZ_PREPARED:-}" ]; then
     case "$l" in
       c-micro) runtimes+=(c-micro cpp) ;;  # checked against the C++ runtime
       c-micro-bytecode) runtimes+=(c-micro) ;;
+      compare) runtimes+=(cpp c-micro js python csharp rust kotlin swift dart) ;;
       *) runtimes+=("$l") ;;
     esac
   done
@@ -116,6 +118,10 @@ case "$lang" in
     mkdir -p build/fuzz-dart
     dart compile exe --verbosity=error -o build/fuzz-dart/fuzz-dart fuzz/dart/fuzz.dart
     build/fuzz-dart/fuzz-dart --seconds "$seconds" --dict "$out/jet.dict" --crashes "$out/crashes" "$out/seeds"
+    ;;
+  compare)
+    # No libFuzzer here: it makes valid rules itself, and needs every runtime's toolchain.
+    python3 fuzz/compare/compare.py --seconds "$seconds" --seeds "$out/seeds" --crashes "$out/crashes"
     ;;
   *)
     echo "unknown runtime '$lang'" >&2

@@ -72,6 +72,7 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 
 ```sh
 scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift, dart; the number is seconds
+scripts/fuzz.sh compare 60   # the same random rules in every runtime, which must give the same answers
 ```
 
 `scripts/coverage.py` measures how much of each generated runtime the tests
@@ -222,7 +223,8 @@ Copy the JavaScript pack (the smallest) and translate it:
 5. **An entry in `scripts/coverage.py`** that measures the runner's coverage.
 6. **A fuzz harness** under `fuzz/<lang>/` that checks the shared contract
    (see [fuzz/README.md](fuzz/README.md)), and a case for it in
-   `scripts/fuzz.sh` and `.github/workflows/fuzz.yml`.
+   `scripts/fuzz.sh` and `.github/workflows/fuzz.yml`. Add a runner to
+   `fuzz/compare/runners/` too, so its answers are compared with the other runtimes'.
 
 The new runtime is done when it passes every conformance case.
 
