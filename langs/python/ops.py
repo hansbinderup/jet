@@ -45,6 +45,12 @@ def member(x, xs):
     return False
 
 
+def doubles(xs):
+    """The elements of a list<double> as floats: it may hold promoted ints, which Python would compare
+    with floats exactly instead of as doubles."""
+    return [float(x) for x in xs]
+
+
 # ---------------------------------------------------------------- logic
 
 # jet:op logical_or
@@ -108,7 +114,7 @@ def in_bool(x, xs): return member(x, xs)
 # jet:op in_int
 def in_int(x, xs): return member(x, xs)
 # jet:op in_double
-def in_double(x, xs): return member(x, xs)
+def in_double(x, xs): return member(x, doubles(xs))
 # jet:op in_string
 def in_string(x, xs): return member(x, xs)
 
@@ -295,16 +301,18 @@ def skip(xs, n): return xs[count_ok(n, "skip()"):]
 # jet:op sort_int
 def sort_int(xs): return sorted(xs)
 # jet:op sort_double
-def sort_double(xs): return sorted(xs, key=ascending)
+def sort_double(xs): return sorted(doubles(xs), key=ascending)
 # jet:op sort_string
 def sort_string(xs): return sorted(xs)
 
 
 # jet:op sort_by
 def sort_by(xs, f):
-    keyed = [(f(x), x) for x in xs]
-    keyed.sort(key=lambda kx: ascending(kx[0]))  # list.sort is stable
-    return [x for _, x in keyed]
+    keys = [f(x) for x in xs]
+    if {type(k) for k in keys} == {int, float}:
+        keys = doubles(keys)
+    order = sorted(range(len(xs)), key=lambda i: ascending(keys[i]))  # sorted is stable
+    return [xs[i] for i in order]
 
 
 # jet:op distinct_bool
@@ -312,24 +320,24 @@ def distinct_bool(xs): return unique(xs)
 # jet:op distinct_int
 def distinct_int(xs): return unique(xs)
 # jet:op distinct_double
-def distinct_double(xs): return unique(xs)
+def distinct_double(xs): return unique(doubles(xs))
 # jet:op distinct_string
 def distinct_string(xs): return unique(xs)
 
 
 # jet:op avg_int
-def avg_int(xs): return sum_int(non_empty(xs, "avg()")) / len(xs)
+def avg_int(xs): return float(sum_int(non_empty(xs, "avg()"))) / len(xs)
 # jet:op avg_double
 def avg_double(xs): return sum_double(non_empty(xs, "avg()")) / len(xs)
 
 # jet:op min_list_int
 def min_list_int(xs): return extreme(xs, "min()", True)
 # jet:op min_list_double
-def min_list_double(xs): return extreme(xs, "min()", True)
+def min_list_double(xs): return extreme(doubles(xs), "min()", True)
 # jet:op max_list_int
 def max_list_int(xs): return extreme(xs, "max()", False)
 # jet:op max_list_double
-def max_list_double(xs): return extreme(xs, "max()", False)
+def max_list_double(xs): return extreme(doubles(xs), "max()", False)
 
 # jet:op join
 def join(xs, sep): return sep.join(xs)
@@ -570,7 +578,7 @@ def json_as_int(j):
         return j
     if isinstance(j, float) and math.isfinite(j) and j.is_integer() and INT_MIN <= j <= INT_MAX:
         return int(j)  # whole numbers such as 3.0
-    fail(_Msg.json_conversion("as_int", j if isinstance(j, (int, float)) and not isinstance(j, bool) else kind(j)))
+    fail(_Msg.json_conversion("as_int", string_of_number(j) if isinstance(j, float) else j if type(j) is int else kind(j)))
 
 
 # jet:op json_as_double

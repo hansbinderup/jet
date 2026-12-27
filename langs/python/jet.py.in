@@ -559,12 +559,13 @@ class _Checker:
         if k == "lit":
             return _Node("lit", v=a.v, t=a.t)
         if k == "list":
-            items = [self.check(x, scope) for x in a.items]
-            t = "?"
-            for n, x in enumerate(items):
+            items, t = [], "?"
+            for item in a.items:
+                x = self.check(item, scope)
                 j = _join(t, x.t)
                 if not j:
-                    raise _load_error(_Msg.list_items_differ(t, x.t), a.items[n].pos)
+                    raise _load_error(_Msg.list_items_differ(t, x.t), item.pos)
+                items.append(x)
                 t = j
             return _Node("list", items=items, t=_list_of(t))
         if k == "name":
