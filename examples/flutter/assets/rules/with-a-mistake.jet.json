@@ -1,0 +1,20 @@
+{
+  "jet": "0.1",
+  "description": "This one has two mistakes, so the shop keeps the rule it had",
+  "types": {
+    "Item": { "name": "string", "price": "double", "qty": "int" }
+  },
+  "inputs": {
+    "basket":    "list<Item>",
+    "country":   "string",
+    "is_member": "bool"
+  },
+  "steps": {
+    "subtotal": "basket.map(i => i.prise * i.qty).sum()",
+    "discount": "if is_member then 50 else 0",
+    "shipping": "if country == 45 then 39 else 79",
+    "total":    "subtotal - discount + shipping",
+    "message":  "'Welcome to the shop'"
+  },
+  "outputs": ["subtotal", "discount", "shipping", "total", "message"]
+}

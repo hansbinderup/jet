@@ -1,0 +1,13 @@
+.dart_tool/
+.flutter-plugins-dependencies
+.metadata
+.idea/
+*.iml
+pubspec.lock
+# Made by `flutter create .` when you run the demo on a device.
+/android/
+/ios/
+/linux/
+/macos/
+/windows/
+/analysis_options.yaml

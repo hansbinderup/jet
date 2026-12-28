@@ -1,0 +1,23 @@
+{
+  "jet": "0.1",
+  "description": "Black Friday: every third bag is free, and shipping is on us",
+  "types": {
+    "Item": { "name": "string", "price": "double", "qty": "int" }
+  },
+  "inputs": {
+    "basket":    "list<Item>",
+    "country":   "string",
+    "is_member": "bool"
+  },
+  "steps": {
+    "subtotal":   "basket.map(i => i.price * i.qty).sum()",
+    "free_bags":  "basket.map(i => i.qty / 3).sum()",
+    "bags_value": "basket.map(i => i.price * (i.qty / 3)).sum()",
+    "extra":      "if is_member then (subtotal - bags_value) * 0.2 else 0.0",
+    "discount":   "bags_value + extra",
+    "shipping":   "0",
+    "total":      "subtotal - discount",
+    "message":    "if free_bags > 0 then 'Black Friday: ' + string(free_bags) + ' free' else 'Black Friday: buy 3 of a kind, pay for 2'"
+  },
+  "outputs": ["subtotal", "discount", "shipping", "total", "message"]
+}
