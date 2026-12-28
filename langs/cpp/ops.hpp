@@ -263,7 +263,9 @@ inline std::size_t count_arg(std::int64_t n, const char* what) {
     return static_cast<std::size_t>(n);
 }
 
-/** Ascending order for numbers (NaN last) and strings (by code point, i.e. UTF-8 bytes). */
+inline bool ascending_int(const Value& a, const Value& b) { return a.as_int() < b.as_int(); }
+
+/** Ascending order for numbers as doubles (NaN last) and strings (by code point, i.e. UTF-8 bytes). */
 inline bool ascending(const Value& a, const Value& b) {
     if (a.is_string()) return a.as_string() < b.as_string();
     double x = a.as_double(), y = b.as_double();
@@ -271,9 +273,9 @@ inline bool ascending(const Value& a, const Value& b) {
     return std::isnan(y) || x < y;
 }
 
-inline List sorted(const Items& xs) {
+inline List sorted(const Items& xs, bool (*before)(const Value&, const Value&) = ascending) {
     List out(xs.begin(), xs.end());
-    std::stable_sort(out.begin(), out.end(), ascending);
+    std::stable_sort(out.begin(), out.end(), before);
     return out;
 }
 
@@ -372,7 +374,7 @@ inline List skip(const Items& xs, std::int64_t n) {
 }
 
 // jet:op sort_int
-inline List sort_int(const Items& xs) { return sorted(xs); }
+inline List sort_int(const Items& xs) { return sorted(xs, ascending_int); }
 // jet:op sort_double
 inline List sort_double(const Items& xs) { return sorted(xs); }
 // jet:op sort_string
@@ -384,7 +386,10 @@ List sort_by(const Items& xs, F f) {
     std::vector<std::pair<Value, std::size_t>> keyed;
     keyed.reserve(xs.size());
     for (std::size_t i = 0; i < xs.size(); ++i) keyed.emplace_back(f(xs[i]), i);
-    std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return ascending(a.first, b.first); });
+    // Ints past 2^53 can be equal as doubles, which is how they compare when there are doubles among the keys.
+    const bool ints = std::all_of(keyed.begin(), keyed.end(), [](const auto& k) { return k.first.is_int(); });
+    const auto before = ints ? ascending_int : ascending;
+    std::stable_sort(keyed.begin(), keyed.end(), [&](const auto& a, const auto& b) { return before(a.first, b.first); });
     List out;
     out.reserve(xs.size());
     for (const auto& k : keyed) out.push_back(xs[k.second]);

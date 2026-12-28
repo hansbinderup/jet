@@ -99,7 +99,13 @@ namespace detail {
 /** A step that uses a name whose own definition failed: not reported again. */
 inline const char* const SKIPPED = "skipped";
 
-inline std::size_t edit_distance(const std::string& a, const std::string& b) {
+inline std::vector<std::string> characters(const std::string& s) {
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < s.size(); i += out.back().size()) out.push_back(s.substr(i, std::max<std::size_t>(1, utf8_size(s, i))));
+    return out;
+}
+
+inline std::size_t edit_distance(const std::vector<std::string>& a, const std::vector<std::string>& b) {
     std::vector<std::size_t> prev(b.size() + 1), cur(b.size() + 1);
     for (std::size_t j = 0; j <= b.size(); ++j) prev[j] = j;
     for (std::size_t i = 1; i <= a.size(); ++i) {
@@ -112,17 +118,18 @@ inline std::size_t edit_distance(const std::string& a, const std::string& b) {
 }
 
 /**
- * The closest candidate to `name` for a "did you mean" hint: edit distance at most
+ * The closest candidate to `text` for a "did you mean" hint: edit distance at most
  * max(1, length / 3) and less than the name's length; ties go to the alphabetically first.
  */
 template <class Names>
-std::string suggest(const std::string& name, const Names& candidates) {
+std::string suggest(const std::string& text, const Names& candidates) {
+    const auto name = characters(text);
     if (name.size() < 2) return "";
     const std::size_t limit = std::min(std::max<std::size_t>(1, name.size() / 3), name.size() - 1);
     std::string best;
     std::size_t best_d = limit + 1;
     for (const auto& c : candidates) {
-        const std::size_t d = edit_distance(name, c);
+        const std::size_t d = edit_distance(name, characters(c));
         if (d < best_d || (d == best_d && !best.empty() && c < best)) {
             best = c;
             best_d = d;
@@ -918,8 +925,9 @@ private:
     Node host(const HostFn& h, std::size_t index, const std::vector<Ast>& asts, const Scope& scope, int pos) {
         Node out(Node::Host, h.ret, Literal(), index);
         std::vector<Ty> got;
-        for (const auto& a : asts) {
+        for (const auto& a : asts)
             if (a.k == Ast::Lambda) throw Error(msg::host_lambda(h.name), a.pos);
+        for (const auto& a : asts) {
             out.args.push_back(check(a, scope));
             got.push_back(out.args.back().t);
         }

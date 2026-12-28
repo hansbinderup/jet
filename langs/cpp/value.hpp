@@ -118,6 +118,7 @@ public:
     std::int64_t as_int() const { return p_.i; }
     /** Accepts int too: int values are promoted to double wherever a double is expected. */
     double as_double() const { return tag_ == Tag::Int ? static_cast<double>(p_.i) : p_.d; }
+    bool is_int() const { return tag_ == Tag::Int; }
     bool is_string() const { return tag_ == Tag::Text; }
     const std::string& as_string() const { return *p_.s; }
     const Items& as_list() const { return *p_.l; }
