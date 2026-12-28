@@ -226,7 +226,7 @@ argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
 | Function | Result | Notes |
 |----------|--------|-------|
 | `abs(x)` | int or double | |
-| `min(a, b)`, `max(a, b)` | int or double | an int and a double give a double |
+| `min(a, b)`, `max(a, b)` | int or double | an int and a double give a double; of `0.0` and `-0.0`, which are equal, the first |
 | `clamp(x, lo, hi)` | int or double | error if `lo > hi` |
 | `floor(x)`, `ceil(x)` | int | error if not finite or beyond 2^53 |
 | `round(x)` | int | halves away from zero: `round(2.5) = 3`, `round(-2.5) = -3` |
@@ -409,7 +409,8 @@ runtime error. Unknown input keys and unknown record fields are ignored, so a
 caller can send more data than a rule needs. An `int` input must be a whole
 number (`3` and `3.0` are both accepted); a `double` input accepts any number.
 An int that doesn't fit in 64 bits is an error, never rounded to one that does. A number too large for
-a double is infinity or an error, depending on the platform's JSON parser.
+a double is infinity or an error, depending on the platform's JSON parser. `-0` may lose its sign there
+too, because some parsers read it as an int; `-0.0` keeps it.
 
 ## 9. Conformance
 

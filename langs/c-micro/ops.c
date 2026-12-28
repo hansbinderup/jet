@@ -129,8 +129,9 @@ static microjet__val microjet__op_abs_int(microjet__vm* vm, int64_t a) { return 
 static microjet__val microjet__op_abs_double(microjet__vm* vm, double a) { (void)vm; return MICROJET__D(fabs(a)); }
 
 #if MICROJET_DOUBLES
-static double microjet__min_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (a < b ? a : b); }
-static double microjet__max_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (a > b ? a : b); }
+/* Of 0 and -0, which are equal, these give the first. */
+static double microjet__min_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (b < a ? b : a); }
+static double microjet__max_double(double a, double b) { return isnan(a) || isnan(b) ? (double)NAN : (b > a ? b : a); }
 #endif
 
 // jet:op min_int
@@ -150,7 +151,7 @@ static microjet__val microjet__op_clamp_int(microjet__vm* vm, int64_t x, int64_t
 // jet:op clamp_double
 static microjet__val microjet__op_clamp_double(microjet__vm* vm, double x, double lo, double hi) {
     if (lo > hi) return microjet__fail(vm, "clamp: lo is greater than hi");
-    return MICROJET__D(microjet__max_double(lo, microjet__min_double(x, hi)));
+    return MICROJET__D(microjet__min_double(microjet__max_double(x, lo), hi));
 }
 
 // jet:op floor_to_int
@@ -573,7 +574,7 @@ static microjet__val microjet__extreme(microjet__vm* vm, const microjet__val* xs
     for (k = 1; k <= MICROJET__LEN(xs); ++k) {
         double v = xs[k].d;
         if (m != m || v != v) m = (double)NAN;
-        else m = max ? (m > v ? m : v) : (m < v ? m : v);
+        else if (max ? v > m : v < m) m = v;
     }
     return MICROJET__D(m);
 }
