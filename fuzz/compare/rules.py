@@ -1,5 +1,5 @@
-"""Makes random rules with inputs for compare.py. Most are valid, so they get past the type checker and
-into the operators; a few are damaged on purpose, to compare the problems the runtimes report.
+"""Makes random rules with inputs for compare.py: valid ones, which get past the type checker and into
+the operators, and broken ones, to compare the problems and errors the runtimes report.
 
 Every operator and method comes from spec/jet.spec.json, so a new one is used without a change here.
 """
@@ -127,10 +127,11 @@ def quote(r, s):
 
 
 class Rule:
-    """One random rule. `self.program` and `self.inputs` are what compare.py runs."""
+    """Random types and inputs, for a rule that uses them."""
 
     def __init__(self, r):
         self.r = r
+        self.twin = False  # see laws.py: write the next expression in another way that means the same
         self.records = {}
         self.lambdas = 0
         for name in ["Item", "Order"][: r.choice([0, 1, 1, 2])]:
@@ -150,30 +151,40 @@ class Rule:
                 if r.random() < 0.5:
                     continue
             self.inputs[name] = self.value(t)
-        if self.inputs and r.random() < 0.04:
-            self.damage_input()
-
+        self.scope, self.declared = scope, declared
         self.json = [p for name, t in declared.items() if t == "json" and name in self.inputs for p in json_paths(name, self.inputs[name])]
 
-        steps = {}
+    def program(self, twins=False):
+        """A random rule. With twins, every step is there twice, and the second must give the same (laws.py)."""
+        r, scope = self.r, dict(self.scope)
+        steps, twin = {}, {}
         for name in ["a", "b", "c", "d"][: r.choice([1, 1, 2, 2, 3, 4])]:
             t = self.type(scope.values())
-            steps[name] = self.space(self.expr(t, r.randint(1, 5), scope)[0])
+            depth, state, lambdas = r.randint(1, 5), r.getstate(), self.lambdas
+            text = self.expr(t, depth, scope)[0]
+            if twins:
+                r.setstate(state)
+                self.twin, self.lambdas = True, lambdas
+                twin[name] = self.expr(t, depth, scope)[0]
+                self.twin = False
+            steps[name] = self.space(text)
             scope[name] = t
             # JSON has no NaN and infinity, so outputs can't tell them apart.
             if t == "double" and r.random() < 0.5:
                 steps[name + "_kind"] = f"if {name} != {name} then 'nan' else if {name} - {name} != 0.0 then 'infinite' else 'finite'"
+        for name, text in twin.items():
+            steps["twin_" + name] = write_out(text, twin)
         outputs = list(steps)
         if r.random() < 0.3:
             items = list(steps.items())
             r.shuffle(items)
             steps = dict(items)
         if r.random() < 0.3:
-            outputs.append(r.choice(list(declared)))
-        self.program = {"jet": "0.1"}
+            outputs.append(r.choice(list(self.declared)))
+        program = {"jet": "0.1"}
         if self.records:
-            self.program["types"] = self.records
-        self.program |= {"inputs": declared, "steps": steps, "outputs": outputs}
+            program["types"] = self.records
+        return program | {"inputs": self.declared, "steps": steps, "outputs": outputs}
 
     # ---- types and values
 
@@ -235,24 +246,17 @@ class Rule:
             return out + out[: r.randint(0, 2)]
         return {f: self.value(ft, depth + 1) for f, ft in self.records[t].items()}
 
-    def damage_input(self):
-        r = self.r
-        name = r.choice(list(self.inputs))
-        if r.random() < 0.3:
-            del self.inputs[name]
-            return
-        parent, key = self.inputs, name
-        while isinstance(parent[key], (list, dict)) and parent[key] and r.random() < 0.7:
-            parent = parent[key]
-            key = r.choice(list(parent)) if isinstance(parent, dict) else r.randrange(len(parent))
-        parent[key] = r.choice([None, "x", 1.5, -1, True, [], {}, 1e300])
-
     # ---- expressions: each function returns (text, precedence)
 
     def paren(self, e, least):
         """The expression where one that binds at least that tightly is needed, sometimes in parentheses anyway."""
         text, prec = e
-        return f"({text})" if prec < least or self.r.random() < 0.04 else text
+        extra = self.r.random() < 0.04
+        return f"({text})" if prec < least or extra or self.twin else text
+
+    def whole(self, e):
+        """The expression where any fits."""
+        return f"({e[0]})" if self.twin else e[0]
 
     def literal(self, t, hint=None):
         r = self.r
@@ -327,11 +331,12 @@ class Rule:
             return "[]" if t.startswith("list<") else "missing", POSTFIX
         if r.random() < 0.08:
             c, a, b = self.expr("bool", depth - 1, scope), self.expr(t, depth - 1, scope), self.expr(t, depth - 1, scope)
-            if r.random() < 0.6:
-                return f"if {c[0]} then {a[0]} else {b[0]}", 0
-            return f"{self.paren(c, 1)} ? {a[0]} : {b[0]}", 0
+            words, condition = (r.random() < 0.6) != self.twin, self.paren(c, 1)
+            if words:
+                return f"if {self.whole(c)} then {self.whole(a)} else {self.whole(b)}", 0
+            return f"{condition} ? {self.whole(a)} : {self.whole(b)}", 0
         if t.startswith("list<") and r.random() < 0.2:
-            return "[" + ", ".join(self.expr(t[5:-1], depth - 1, scope)[0] for _ in range(r.randint(1, 3))) + "]", POSTFIX
+            return "[" + ", ".join(self.whole(self.expr(t[5:-1], depth - 1, scope)) for _ in range(r.randint(1, 3))) + "]", POSTFIX
         fits = [(op, types) for op in OPERATIONS if (types := bind(op[6], t)) is not None and (op[0] != "method" or op[1] not in ("boom", "bad_result") or r.random() < 0.05)]
         # Without json in reach, the json methods would mostly fail on a number.
         if not any("json" in has for has in scope.values()):
@@ -354,7 +359,7 @@ class Rule:
                 param = f"v{self.lambdas}"
                 self.lambdas += 1
                 body = self.expr(fill(r.choice(gives.split("|")), types), min(depth, 2), scope | {param: fill(takes, types)} if r.random() < 0.8 else {param: fill(takes, types)})
-                args.append((f"{param} => {body[0]}", 0))
+                args.append((f"{param} => {self.whole(body)}", 0))
             elif p == "json" and name in ("echo", "count_keys") and r.random() < 0.5:
                 args.append(self.expr(self.type(scope.values()), depth, scope))  # which take any value
             else:
@@ -365,10 +370,10 @@ class Rule:
             return f"{self.paren(args[0], prec if chains else prec + 1)} {name} {self.paren(args[1], prec + 1)}", prec
         if kind == "index":
             return f"{self.paren(args[0], POSTFIX)}[{args[1][0]}]", POSTFIX
-        if r.random() < 0.3:
+        function, receiver, safe = (r.random() < 0.3) != self.twin, self.paren(args[0], POSTFIX), r.random() < 0.9
+        if function:
             return f"{name}({', '.join(a[0] for a in args)})", POSTFIX
-        receiver = self.paren(args[0], POSTFIX)
-        if receiver[0].isdigit() and r.random() < 0.9:
+        if receiver[0].isdigit() and safe:
             receiver = f"({receiver})"
         return f"{receiver}.{name}({', '.join(a[0] for a in args[1:])})", POSTFIX
 
@@ -387,8 +392,17 @@ def tokens(text):
     return TOKEN.findall(text)
 
 
+def write_out(text, steps):
+    """The expression with what the steps say instead of their names."""
+    ts = tokens(text)
+    return "".join(f"({steps[t]})" if t in steps and (i == 0 or ts[i - 1] != ".") else t for i, t in enumerate(ts))
+
+
 WORDS = sorted({op[1] for op in OPERATIONS} | set(SPEC["keywords"]) | {"(", ")", "[", "]", ",", ".", "=>", "?", ":", "0", "1.5", "'x'", "[]"})
 ODD = ["\u00a0", "\u2003", "\ufeff", "é", "😀", "\\", "'", "$", "\n", "01", "1.", "1e999", "9007199254740992", "'\\q'", "'\\u{110000}'", "'\\u{d800}'", "&", "="]
+# An operand of another type, or one that is no operand.
+OPERANDS = ["true", "0", "1", "2.5", "'x'", "[]", "[1]", "[1, 'x']", "['x']", "q => q", "(q => q)", "nope", "size", "if", "echo(1)", "[echo(1)]", "size()", "boom"]
+OPERATORS = [op["token"] for op in SPEC["binary"]]
 
 
 def damage_text(r, text):
@@ -396,7 +410,19 @@ def damage_text(r, text):
     for _ in range(r.choice([1, 1, 1, 2, 3])):
         i = r.randrange(len(ts) + 1)
         p = r.random()
-        if p < 0.25:
+        if r.random() < 0.45:  # still an expression, but with other types
+            operands = [k for k, t in enumerate(ts) if t[0].isalnum() or t[0] in "'\""]
+            operators = [k for k, t in enumerate(ts) if t in OPERATORS]
+            if operators and p < 0.35:
+                ts[r.choice(operators)] = r.choice(OPERATORS)
+            elif p < 0.45 and "=>" in ts:  # a lambda whose parameter hides another name, or the other way around
+                lambdas = [ts[k - 2] for k, t in enumerate(ts) if t == "=>" and k > 1]
+                ts = [r.choice(["n", "x", "s", "a", "v0", "size", "Item"]) if t == lambdas[0] else t for t in ts] if lambdas else ts
+            elif operands:
+                ts[r.choice(operands)] = r.choice(OPERANDS)
+        elif p < 0.05:
+            del ts[i:]
+        elif p < 0.25:
             del ts[i : i + r.choice([1, 1, 2])]
         elif p < 0.4:
             ts.insert(i, r.choice(WORDS))
@@ -416,31 +442,99 @@ def damage_text(r, text):
     return "".join(ts)
 
 
+BAD_TYPES = ["", " ", "Int", "list", "list<>", "list<int", "list<int>>", "int = ", "int = n", "int = 1.5", "int = -1", "double = 1", "list<int> = [1, 'x']", "list<int> = []",
+             "bool = !true", "string = 'a' + 'b'", "json = null", "json = 1", "Item", "Order = 1", "Itm", "list<Oder>", "intt", "in t", "int\u00a0", "list<\u2003int>",
+             "list<" * 101 + "int" + ">" * 101, "list<" * 100 + "int" + ">" * 100, "fn<int, int>", "int?", "é"]
+BAD_NAMES = ["if", "in", "1x", "é", "n", "a", "Item", "int", "size", "a b", "a-b", "", "_", "😀"]
+
+
+def member(r, program, section):
+    """The section and one of its names, if there are any."""
+    members = program.get(section)
+    return (members, r.choice(list(members))) if isinstance(members, dict) and members else (None, None)
+
+
 def damage_program(r, program):
     """Breaks something other than an expression."""
+    section, name = member(r, program, r.choice(["types", "inputs", "steps"]))
+    outputs = program.get("outputs")
     p = r.random()
-    if p < 0.15:
-        program[r.choice(["step", "output", "Inputs", "zzz", "description"])] = {}
-    elif p < 0.25:
+    if p < 0.12:
+        if p < 0.02:
+            program["jet"] = r.choice(["0.2", "", 0.1, None, "0.1 "])
+            return
+        program[r.choice(["step", "output", "Inputs", "zzz", "description", "type", "", "é"])] = {}
+    elif p < 0.17:
         del program[r.choice(list(program))]
-    elif p < 0.35:
-        program["outputs"].append(r.choice(program["outputs"] + ["nope", 1, "", None]))
-    elif p < 0.55:
-        name = r.choice(list(program["steps"]))
-        other = r.choice(list(program["steps"]))
-        program["steps"][name] = f"[{name}, {other}]"  # a cycle
-        program["steps"][other] = name
-    elif p < 0.65:
-        program["steps"][r.choice(["if", "1x", "é", "n", "Item", "size", ""])] = r.choice(["1", 1, None, [], {}])
+    elif p < 0.22:
+        program[r.choice(list(program))] = r.choice([None, 1, "x", [], {}, [[]], ["a"], {"a": None}, "0.2", True])
+    elif p < 0.35 and isinstance(outputs, list):
+        outputs.insert(r.randint(0, len(outputs)), r.choice([*outputs, "nope", 1, "", None, "aa", ["a"]]))
+    elif p < 0.5 and isinstance(program.get("steps"), dict):
+        steps = program["steps"]
+        ring = r.sample(list(steps), r.randint(1, len(steps))) if steps else []
+        for a, b in zip(ring, ring[1:] + ring[:1]):
+            steps[a] = r.choice([b, f"[{b}]", f"[1].map(q => {b})", f"if true then 1 else {b}", f"[{b}, {r.choice(ring)}]"])
+    elif p < 0.62 and section:
+        section[r.choice([*BAD_NAMES, name + r.choice(" _x")])] = section[name]
+    elif p < 0.68 and section:
+        section[name] = r.choice([None, 1, 1.5, [], {}, ["int"], True])
     elif p < 0.8:
-        name = r.choice(list(program["inputs"]))
-        program["inputs"][name] = damage_text(r, program["inputs"][name])
-    elif program.get("types"):
-        record = program["types"][r.choice(list(program["types"]))]
-        field = r.choice(list(record))
-        record[field] = r.choice([damage_text(r, record[field]), "Item", "Order", "list<Order>", 1, "list<" * 101 + "int" + ">" * 101])
+        section, name = member(r, program, "inputs")
+        if section and isinstance(section[name], str):
+            section[name] = r.choice([damage_text(r, section[name]), r.choice(BAD_TYPES)])
+    elif p < 0.92 and member(r, program, "types")[0]:
+        section, name = member(r, program, "types")
+        if isinstance(section[name], dict):
+            field = r.choice([*section[name], *section[name], *BAD_NAMES])
+            section[name][field] = r.choice([damage_text(r, str(section[name].get(field, "int"))), "Item", "Order", "list<Order>", 1, *BAD_TYPES])
     else:
-        program["types"] = r.choice([{"int": {}}, {"A": {}}, {"A": {"a": "B"}, "B": {"b": "A"}}, [], {"A": 1}, {"a b": {"x": "int"}}])
+        chain = r.randint(97, 102)
+        program["types"] = r.choice([
+            {"int": {}}, {"A": {}}, {"A": {"a": "B"}, "B": {"b": "A"}}, {"B": {"b": "C"}, "C": {"c": "D"}, "D": {"d": "B"}, "A": {"a": "B"}}, [], {"A": 1}, {"a b": {"x": "int"}},
+            {f"R{i}": {"r": f"R{i + 1}" if i < chain else "int"} for i in range(chain + 1)}])
+
+
+def damage_inputs(r, inputs):
+    """Breaks one value, or leaves it out."""
+    if not inputs:
+        return
+    parent, key = inputs, r.choice(list(inputs))
+    while isinstance(parent[key], (list, dict)) and parent[key] and r.random() < 0.75:
+        parent = parent[key]
+        key = r.choice(list(parent)) if isinstance(parent, dict) else r.randrange(len(parent))
+    if isinstance(parent, dict) and r.random() < 0.3:
+        del parent[key]
+        return
+    parent[key] = r.choice([None, "x", 1.5, -1, True, [], {}, 1e300, -1e300, 2**63, -(2**63) - 1, 2**70, 2.0**63, 9007199254740993.0, 0.1, [None], {"x": None}, "1", ""])
+
+
+def damage_json(r, text):
+    """JSON text that may not be JSON any more, or says the same in an unusual way."""
+    p = r.random()
+    i = r.randrange(len(text) + 1)
+    if p < 0.1:
+        return text[:i]
+    if p < 0.35:
+        return text[:i] + r.choice(["", *'{}[],:"\\ 0-.eEtf/', "null", "NaN", "Infinity", "\ufeff", "\u00a0", "\x01", "\\x", "\\u12", "\\u0000", "/**/", "'"]) + text[i + r.randint(0, 1) :]
+    if p < 0.45:
+        return r.choice(["\ufeff" + text, text + " ", " " + text, text + "x", text + "{}", "", " ", "null", "[]", "1", '"x"', "true", "[" * 600 + "]" * 600, "[" * 600, text.replace('"', "'"), "\u2003" + text])
+    if p < 0.6:  # a number written in another way
+        numbers = list(re.finditer(r"(?<=[:\[,] )-?\d+(\.\d+)?(e[-+]?\d+)?(?=[,\]}])", text))
+        if numbers:
+            m = r.choice(numbers)
+            other = r.choice(["01", "-", "-0", "1.", ".5", "+1", "1e5", "1E+2", "1e", "1e999", "-1e999", "1e-999", "0x10", "1" * 400, "0." + "1" * 400, "1_0", "2.50", "1e2.0", m[0] + "e0", m[0] + ".0"])
+            return text[: m.start()] + other + text[m.end() :]
+    if p < 0.75:  # a character of a string as an escape
+        letters = [m.start() for m in re.finditer(r'(?<!\\)[a-zA-Z](?=[^"\\]*")', text)]
+        if letters:
+            i = r.choice(letters)
+            return text[:i] + r.choice(["\\u%04x", "\\u%04X", "\\U%04x", "\\u{%x}"]) % ord(text[i]) + text[i + 1 :]
+    members = list(re.finditer(r'"(\w+)": ("[^"\\]*"|-?\d+|true|null)', text))
+    if members:  # a key twice, with the same value or another
+        m = r.choice(members)
+        return text[: m.end()] + ", " + r.choice([m[0], f'"{m[1]}": "int"', f'"{m[1]}": 1', f'"{r.choice(members)[1]}": {m[2]}']) + text[m.end() :]
+    return text
 
 
 def nested(r, text):
@@ -451,17 +545,57 @@ def nested(r, text):
                      lambda: "[1]" + ".map(q => q)" * n])()
 
 
+def deep_list(r):
+    """A step that puts a list as deep as types may be in one more list."""
+    n = SPEC["limits"]["max_depth"] - r.randint(0, 2)
+    step = r.choice(["[n]", "[[n]]", "n + [n]", "[1].map(q => n)", "[n].first()", "if true then n else [n]"])
+    return {"jet": "0.1", "inputs": {"n": "list<" * n + "int" + ">" * n + " = []"}, "steps": {"a": step}, "outputs": ["a"]}, {}
+
+
+def deep_input(r):
+    """A record that holds itself, as deep as data may be, or a level more or less."""
+    n = SPEC["limits"]["max_depth"] // 2 + r.randint(-1, 1)
+    node = r.choice([{"next": []}, {"next": [None]}, {"next": 1}, {}])
+    for _ in range(n):
+        node = {"next": [node]}
+    return {"jet": "0.1", "types": {"Node": {"next": "list<Node>"}}, "inputs": {"n": "Node"}, "steps": {"a": "n.next.size()"}, "outputs": ["a"]}, {"n": node}
+
+
 def make(r):
-    """(program, inputs), as values that compare.py writes as JSON."""
+    """(program, inputs) of a valid rule, as JSON text. Now and then there is no way to make one, and it doesn't load."""
     rule = Rule(r)
-    program = rule.program
+    return text_of(rule.program(twins=r.random() < 0.4), rule.inputs)
+
+
+def make_broken(r):
+    """(program, inputs) as JSON text, with something wrong in the rule or in the inputs."""
+    rule = Rule(r)
+    program, inputs = json.loads(json.dumps([rule.program(), rule.inputs]))  # nothing shared between its parts
     p = r.random()
-    if p < 0.12:
-        name = r.choice(list(program["steps"]))
-        program["steps"][name] = damage_text(r, program["steps"][name])
-    elif p < 0.15:
-        damage_program(r, program)
-    elif p < 0.155:
+    if p < 0.5:
+        steps = program["steps"]
+        for name in r.sample(list(steps), min(len(steps), r.choice([1, 1, 1, 2, 3]))):
+            steps[name] = damage_text(r, steps[name])
+    if 0.45 < p < 0.7:
+        for _ in range(r.choice([1, 1, 2, 3])):
+            if program:
+                damage_program(r, program)
+    elif 0.7 <= p < 0.73:
         name = r.choice(list(program["steps"]))
         program["steps"][name] = nested(r, program["steps"][name])
-    return program, rule.inputs
+    elif 0.73 <= p < 0.74:
+        program, inputs = r.choice([deep_input, deep_list])(r)
+    elif 0.74 <= p < 0.88:
+        for _ in range(r.choice([1, 1, 2])):
+            damage_inputs(r, inputs)
+    program, inputs = text_of(program, inputs)
+    if p >= 0.94:
+        inputs = damage_json(r, inputs)
+    elif p >= 0.88:
+        program = damage_json(r, program)
+    return program, inputs
+
+
+def text_of(program, inputs):
+    """A case is the rule and the inputs, both as JSON text."""
+    return json.dumps(program, ensure_ascii=False), json.dumps(inputs, ensure_ascii=False)

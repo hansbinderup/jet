@@ -17,6 +17,8 @@ if JS_INTS:
         if source.count(old) != 2:
             sys.exit(f"{path}: expected '{old}' twice, for the operators and for inputs")
         source = source.replace(old, new)
+    # -(2^53 - 1) is exact as a double, unlike -2^63.
+    source = source.replace("INT_MIN < ", "INT_MIN <= ")
 jet = types.ModuleType("jet_runtime")
 sys.modules["jet_runtime"] = jet
 exec(compile(source, str(path), "exec"), jet.__dict__)
@@ -56,9 +58,10 @@ def js_numbers(text):
         raise ValueError(f"{name} is not JSON")
 
     try:
-        return json.loads(text, parse_int=lambda t: int(t) if abs(int(t)) < 2**53 else float(t), parse_constant=constant)
+        value = json.loads(text, parse_int=lambda t: int(t) if abs(int(t)) < 2**53 else float(t), parse_constant=constant)
     except ValueError:
         return text
+    return text if isinstance(value, str) else value  # a string would be read as JSON text
 
 
 def run(program, inputs):

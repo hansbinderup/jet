@@ -72,7 +72,7 @@ and CI runs the C++ suite under AddressSanitizer and UBSan. See
 
 ```sh
 scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift, dart; the number is seconds
-scripts/fuzz.sh compare 60   # the same random rules in every runtime, which must give the same answers
+scripts/fuzz.sh compare 60   # the same random rules in every runtime, which must give the same, right answers
 ```
 
 `scripts/coverage.py` measures how much of each generated runtime the tests
@@ -144,7 +144,8 @@ understands them, except for `Msg`, which only exists once generated. Anything b
 
 **3. Add conformance cases** in `conformance/cases/`, for example
 `max.json` with a few inputs, an empty-list error case, and a
-`compile_error` case for `['a'].max()`.
+`compile_error` case for `['a'].max()`. Also add what the answer must be to `MODELS` in
+`fuzz/compare/laws.py`, written from SPEC.md; the comparing fuzzer stops and names an overload without one.
 
 **4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust`, `npm run test:kotlin`, `npm run test:swift` and `npm run test:dart`.** If a language is missing
 the implementation, the generator stops and names it. Commit the files that `test:swift` updates in
