@@ -751,7 +751,7 @@ fn tokenize(src: &str) -> L<Vec<Tok<'_>>> {
                         }
                     }
                     _ => {
-                        let shown = if e == '\0' { String::new() } else { e.to_string() };
+                        let shown = if i > n { String::new() } else { e.to_string() };
                         return Err(err_at(msg::invalid_escape(shown), Some(i - 2)));
                     }
                 }
