@@ -96,6 +96,8 @@ class Inputs {
       return out.length > maxLength ? null : out;
     } on FormatException {
       return null;
+    } on JsonUnsupportedObjectError {
+      return null; // a number too large for a double was read as infinity, which JSON can't hold
     }
   }
 
