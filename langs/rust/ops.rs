@@ -467,6 +467,12 @@ pub(super) fn sort_by<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<List<'a>> {
     for x in xs.iter() {
         keyed.push((f(&x)?, x));
     }
+    // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
+    if keyed.iter().any(|(k, _)| matches!(k, V::Double(_))) {
+        for (k, _) in &mut keyed {
+            *k = V::Double(k.num());
+        }
+    }
     keyed.sort_by(|a, b| ascending(&a.0, &b.0));
     Ok(list(keyed.into_iter().map(|(_, x)| x).collect()))
 }
