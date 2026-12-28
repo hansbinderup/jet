@@ -63,9 +63,9 @@ struct ExactKey: Hashable {
     }
 }
 
-/// A double holding a whole number that fits in a 64-bit int.
+/// A double holding a whole number that fits in a 64-bit int. Not -2^63, which is also what -2^63 - 1 is rounded to.
 func isWholeInt(_ d: Double) -> Bool {
-    d.isFinite && d.rounded(.down) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0
+    d.isFinite && d.rounded(.down) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0
 }
 
 /// The shortest text that reads back exactly, formatted like JavaScript (3.0 -> "3", 1e21 -> "1e+21").
