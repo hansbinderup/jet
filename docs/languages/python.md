@@ -36,6 +36,11 @@ out = rules.evaluate({"orders": [], "country": "DK"})   # {'fee': 39, 'total': 0
 `evaluate` also takes the inputs as a JSON string. `rules.input_names` and
 `rules.output_names` list what the program expects and returns.
 
+A loaded `Program` never changes, so one instance can evaluate on many threads
+at once. Threads only make evaluation faster on a free-threaded Python (such as
+3.14t). With the GIL they take turns, so use processes for that, and load the
+rule once in each.
+
 ## Errors
 
 Loading and evaluating are the only calls that can fail. The examples on this

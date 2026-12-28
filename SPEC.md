@@ -594,7 +594,10 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 * A load error has the `code`, `path`, `line`, `column` and `hint` of the first
   problem `validate` reports, and carries all of them (see
   [Validation](#validation)). Its message starts with where the problem is.
-* A loaded program never changes.
+* A loaded program never changes, and evaluating keeps nothing in it. Where a language's
+  threads share memory, one program can evaluate on any number of threads at once without a lock,
+  while other threads load and validate programs. Host functions run on the thread that calls
+  `evaluate`, so a function the app registers must allow that too.
 
 micro-jet has a C API of its own, described in its
 [guide](docs/languages/micro.md).
