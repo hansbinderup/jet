@@ -124,6 +124,18 @@ Check rules before they reach the app with `validate` (below), so load errors
 are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
 keeps the old version when a new one fails to load.
 
+## Limiting how much a rule may do
+
+A rule that does too much work, such as deeply nested loops over long lists, fails with a
+`JetRuntimeError` instead of blocking your app. The limit is 10,000,000, about 1 per round of a loop and per
+list item read. Set another when you load the rule:
+
+```rust
+let rules = Program::new(&rules_json)?.with_max_work(1_000_000);
+```
+
+[How Jet runs](../guide/how-jet-runs.md#how-much-a-rule-may-do) says what counts and when to change it.
+
 ## Validating rules in an editor
 
 `validate` checks a program and returns every problem instead of stopping at

@@ -151,6 +151,10 @@ arguments in that language. Error messages come from `spec/messages.json` (see
 understands them, except for `Msg`, which only exists once generated. Anything between `jet:ide-only:begin` and
 `jet:ide-only:end` exists only for the IDE and is dropped when generating.
 
+The generator counts what goes into every operator as [work](SPEC.md#work): each item of a list, and text. If yours
+does more than read its arguments once, such as comparing all pairs, set `"work": "own"` on the overload and count
+the rest in each implementation (see `replace`). If it doesn't read the whole list, as `first`, set `"work": "free"`.
+
 **3. Add conformance cases** in `conformance/cases/`, for example
 `max.json` with a few inputs, an empty-list error case, and a
 `compile_error` case for `['a'].max()`. Also add what the answer must be to `MODELS` in
@@ -214,6 +218,7 @@ Copy the JavaScript pack (the smallest) and translate it:
    * order steps by dependency and reject circular references
    * cap nesting at `@@MAX_DEPTH@@` levels: expressions, types and input
      data (see "Limits" in SPEC.md), so no rule can exhaust the stack
+   * count work and stop at `@@MAX_WORK@@`, or the limit the app sets (see "Work" in SPEC.md)
    * validate inputs, evaluate (the generated `@@EVAL_CASES@@` calls your
      ops), and convert outputs back to JSON
 3. **`langs/<lang>/pack.json`**: the template and output names, plus a few
@@ -221,7 +226,9 @@ Copy the JavaScript pack (the smallest) and translate it:
    lambda argument, write an `Op` enum member (`op_enum`) and refer to one
    (`op_ref`), and extract `bool/int/double/string/list` from a runtime
    value. `messages` says how a function that makes an error message looks
-   (`@@MESSAGES@@`), and `bytecode` how a bytecode constant does. `bools`
+   (`@@MESSAGES@@`), and `bytecode` how a bytecode constant does. `work` wraps an
+   argument in the call that counts it: `items` for a list, `text` for a string, `texts` for a list of
+   strings; `own` is what an op gets to count more itself. `bools`
    sets how `true` and `false` are written (Python: `True`, `False`). A slot that starts an indented template line is indented as a
    block, so a pack can splice `ops` into a function body (the Python pack
    does this to keep its ops private).

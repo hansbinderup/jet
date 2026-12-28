@@ -90,6 +90,25 @@ function run(id, inputs)
 > missing input or a division by zero. The program is still fine for the next
 > call. The Errors section of each language guide shows how to catch it.
 
+## How much a rule may do
+
+A rule always ends, but nested loops multiply: three over the same 1,000 items are a billion rounds. So
+every evaluation counts its work, and a rule that does more than 10,000,000 fails with a runtime error:
+
+```
+the rule does more work than its limit of 10000000
+```
+
+Work is about 1 per round of a loop, 1 per list item an operator or method reads, and 1 per 10 characters of
+text. A sum over 10,000 orders counts 10,000, so rules like the ones in this guide never come near the limit. Every
+runtime counts the same, so a rule that passes on the server passes on the device with the same inputs.
+[SPEC.md](../../SPEC.md#work) has the exact rules.
+
+You can set another limit when you load a rule. A lower one makes sense when a rule runs for every request, on a
+phone, or comes from people you don't trust. At the default a rule can still take seconds, and a few hundred MB
+of memory if it builds long lists or text. For rules you don't trust, also limit how long their text may be. The work your own host
+functions do isn't counted, only what the rule hands them.
+
 ## Check rules before they ship
 
 Every runtime has a `validate` function that returns every problem in a rule

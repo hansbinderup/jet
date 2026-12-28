@@ -403,9 +403,28 @@ method on its first argument: `'cpu_temp'.reading()`.
 |---|---|---|
 | `MICROJET_ERR_LOAD` | loading | The rule is wrong, or `unsupported`. The `microjet_problem` has the code, path, line, column and message, as `validate` gives them in the other runtimes. |
 | `MICROJET_ERR_NO_MEMORY` | loading, evaluating | A buffer you passed in is too small, or the pool is out of memory or past its cap. |
-| `MICROJET_ERR_RUNTIME` | evaluating | Division by zero, overflow, index out of range, a host function failed. |
+| `MICROJET_ERR_RUNTIME` | evaluating | Division by zero, overflow, index out of range, a host function failed, too much [work](#limiting-how-much-a-rule-may-do). |
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
+
+## Limiting how much a rule may do
+
+Every evaluation counts its work, about 1 per round of a loop and per list item read, and fails with
+`MICROJET_ERR_RUNTIME` past `MICROJET_MAX_WORK`. The default is 10,000,000, as in the other runtimes. A
+microcontroller may need many seconds for that, so set a limit that ends well before your watchdog does. Set it for
+the whole build with `-DMICROJET_MAX_WORK=100000`, or for one rule after loading it:
+
+```c
+prog.max_work = 100000;
+```
+
+```cpp
+rules.set_max_work(100000);
+```
+
+To pick a number, time a heavy rule of yours and see how much work it may do in the time you can spare.
+`distinct()` compares each item with all those it keeps, so on long lists it takes longer than its work
+says. [How Jet runs](../guide/how-jet-runs.md#how-much-a-rule-may-do) says what else counts.
 
 ## Bytecode
 
@@ -471,9 +490,9 @@ step.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
-| Cortex-M0+ | 68 KB | 57 KB | 38 KB | 34 KB |
-| Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
-| RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
+| Cortex-M0+ | 72 KB | 59 KB | 39 KB | 34 KB |
+| Cortex-M4F | 74 KB | 62 KB | 41 KB | 36 KB |
+| RISC-V rv32imc (ESP32-C3) | 81 KB | 67 KB | 44 KB | 40 KB |
 
 **Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
 stay on the server, so the build is about half the size, and rules load 4 to
@@ -482,11 +501,11 @@ stay on the server, so the build is about half the size, and rules load 4 to
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
-| Cortex-M0+ | 34 KB | 25 KB | 18 KB | 16 KB |
-| Cortex-M4F | 35 KB | 26 KB | 19 KB | 17 KB |
-| RISC-V rv32imc (ESP32-C3) | 39 KB | 29 KB | 20 KB | 18 KB |
+| Cortex-M0+ | 38 KB | 27 KB | 19 KB | 17 KB |
+| Cortex-M4F | 39 KB | 28 KB | 19 KB | 17 KB |
+| RISC-V rv32imc (ESP32-C3) | 43 KB | 31 KB | 20 KB | 18 KB |
 
-**Loads both** costs about 7 KB more than JSON alone: 75, 64, 45 and 40 KB on
+**Loads both** costs about 7 KB more than JSON alone: 79, 66, 46 and 41 KB on
 a Cortex-M0+. That's the full preset's default; the other presets load JSON
 only unless you set `MICROJET_BYTECODE=1`.
 
@@ -499,7 +518,7 @@ adds up from the compiler's frame sizes. With the full preset:
 
 | Target | Load JSON | Load bytecode | Set inputs as JSON | Evaluate | Get outputs as JSON |
 |---|---:|---:|---:|---:|---:|
-| Cortex-M0+ | 1.3 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
+| Cortex-M0+ | 1.2 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 | Cortex-M4F | 1.1 KB | 0.4 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 | RISC-V rv32imc (ESP32-C3) | 1.1 KB | 0.3 KB | 0.7 KB | 0.9 KB | 0.3 KB |
 
