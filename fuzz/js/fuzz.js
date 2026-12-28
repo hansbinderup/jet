@@ -32,7 +32,8 @@ export function fuzz(data) {
 
   let program;
   try {
-    program = new Program(text, { functions });
+    // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+    program = new Program(text, { functions, maxWork: 100_000 });
   } catch (e) {
     if (!(e instanceof JetError)) throw new FuzzBug(`new Program() threw something other than JetError: ${e?.stack ?? e}`);
     if (problems.length === 0) throw new FuzzBug(`new Program() failed but validate found no problems: ${e.message}`);

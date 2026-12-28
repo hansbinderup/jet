@@ -51,7 +51,8 @@ ones plus each compiled to bytecode with its inputs.
 The Kotlin, Swift and Dart harnesses also compile every rule that loads to bytecode, which may only
 fail with `unsupported`. The Swift one runs under AddressSanitizer.
 Every harness registers the same host functions (`limit`, `count_keys`,
-`bad_result`, `boom`), so rules that call them load everywhere.
+`bad_result`, `boom`), so rules that call them load everywhere. They evaluate with a limit of 100,000 on
+[work](../SPEC.md#work), which keeps every input fast.
 
 ## Comparing the runtimes
 

@@ -44,7 +44,8 @@ String? check(Uint8List data) {
   }
   final JetProgram program;
   try {
-    program = JetProgram(text, functions: functions);
+    // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+    program = JetProgram(text, functions: functions, maxWork: 100000);
   } on JetException catch (e) {
     return problems.isEmpty ? 'loading failed but validate found no problems: $e' : null;
   } catch (e, stack) {

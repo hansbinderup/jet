@@ -31,7 +31,8 @@ public func fuzz(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {
     let problems = JetProgram.validate(text, functions: functions)
     let program: JetProgram
     do {
-        program = try JetProgram(text, functions: functions)
+        // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+        program = try JetProgram(text, functions: functions, maxWork: 100_000)
     } catch let e as JetError {
         if problems.isEmpty { fatalError("loading failed but validate found no problems: \(e)") }
         return 0

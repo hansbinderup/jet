@@ -85,7 +85,8 @@ fuzz_target!(|data: &[u8]| {
         Err(e) => panic!("validate returned Err: {e}"),
     };
     let program = match Program::with_functions(&text, functions()) {
-        Ok(program) => program,
+        // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+        Ok(program) => program.with_max_work(100_000),
         Err(e) => {
             assert!(!problems.is_empty(), "Program failed to load but validate found no problems: {e}");
             return;

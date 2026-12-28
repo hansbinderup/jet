@@ -34,7 +34,8 @@ object Fuzz {
             throw FuzzBug("validate threw", e)
         }
         val program = try {
-            JetProgram(text, functions)
+            // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+            JetProgram(text, functions, maxWork = 100_000)
         } catch (e: JetException) {
             if (problems.isEmpty()) throw FuzzBug("loading failed but validate found no problems", e)
             return

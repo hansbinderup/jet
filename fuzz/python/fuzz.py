@@ -45,7 +45,8 @@ def test_one(data: bytes) -> None:
         raise FuzzBug(f"validate raised {type(e).__name__}: {e}") from e
 
     try:
-        program = jet.Program(source, FUNCTIONS)
+        # A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+        program = jet.Program(source, FUNCTIONS, max_work=100_000)
     except jet.JetError as e:
         if not problems:
             raise FuzzBug(f"Program() failed but validate found no problems: {e}") from e

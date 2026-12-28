@@ -119,10 +119,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (loaded != MICROJET_OK && loaded != MICROJET_ERR_LOAD && loaded != MICROJET_ERR_NO_MEMORY)
         bug("load returned an unexpected status", microjet_status_name(loaded));
 
+    // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+    constexpr std::uint32_t max_work = 100'000;
+    prog.max_work = max_work;
+
     std::optional<jet::Program> full;
     std::string full_error;
     try {
-        full.emplace(jet::Program::parse(text, functions()));
+        full.emplace(jet::Program::parse(text, functions(), max_work));
     } catch (const jet::Error& e) {
         full_error = e.what();
     }
@@ -174,6 +178,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         microjet_program pooled;
         microjet_status s = microjet_load_json_alloc(&pooled, text.data(), text.size(), micro_functions, 4, &allocator, &problem);
         static char pooled_out[sizeof outputs];
+        pooled.max_work = max_work;
         if (s == MICROJET_OK) s = microjet_evaluate_json(&pooled, in.data(), in.size(), pooled_out, sizeof pooled_out);
         else if (s != MICROJET_ERR_NO_MEMORY || budget == static_cast<std::size_t>(-1))
             bug("an allocator changed the load", microjet_status_name(s));

@@ -46,7 +46,8 @@ static class Harness
         JetProgram program;
         try
         {
-            program = new JetProgram(text, Functions);
+            // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+            program = new JetProgram(text, Functions, maxWork: 100_000);
         }
         catch (JetException e)
         {

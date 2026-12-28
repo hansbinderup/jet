@@ -113,7 +113,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     std::optional<jet::Program> program;
     try {
-        program.emplace(jet::Program::parse(text, functions()));
+        // A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+        program.emplace(jet::Program::parse(text, functions(), 100'000));
     } catch (const jet::Error& e) {
         if (problems.empty()) bug("parse failed but validate found no problems", e.what());
         return 0;

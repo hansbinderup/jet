@@ -68,6 +68,9 @@ void check_problem(microjet_status s, const microjet_problem& problem) {
     if (s == MICROJET_ERR_LOAD && !problem.code[0]) bug("a failed load names no problem code", "");
 }
 
+// A low limit on work keeps every input fast: at the default, an instrumented runtime can take many seconds.
+constexpr std::uint32_t max_work = 100'000;
+
 // Loads the bytecode, and evaluates it with the inputs if it loads.
 void fuzz_bytecode(const std::uint8_t* data, std::size_t size, const char* inputs, std::size_t inputs_len) {
     microjet_program prog;
@@ -95,6 +98,7 @@ void fuzz_bytecode(const std::uint8_t* data, std::size_t size, const char* input
     // Load again into the big buffer: the small one above may have been too small.
     s = microjet_load_bytecode_with(&prog, data, size, functions, n_functions, buf, sizeof buf, &problem);
     if (s != MICROJET_OK) bug("bytecode loaded once but not twice", microjet_status_name(s));
+    prog.max_work = max_work;
     const microjet_status got = microjet_evaluate_json(&prog, inputs, inputs_len, out_json, sizeof out_json);
     // Again in an arena of some smaller size: it must fail cleanly or give the same result.
     microjet_run run;
@@ -133,6 +137,7 @@ void fuzz_rule(const std::uint8_t* data, std::size_t size) {
     s = microjet_load_bytecode_with(&from_code, code, len, functions, n_functions, buf2, sizeof buf2, &problem);
     if (s != MICROJET_OK) bug("compiled bytecode does not load", std::string(microjet_status_name(s)) + " " + problem.code);
 
+    from_json.max_work = from_code.max_work = max_work;
     const microjet_status a = microjet_evaluate_json(&from_json, inputs.data(), inputs.size(), out_json, sizeof out_json);
     const microjet_status b = microjet_evaluate_json(&from_code, inputs.data(), inputs.size(), out_bytecode, sizeof out_bytecode);
     if (a != b) bug("bytecode evaluates differently", std::string(microjet_status_name(a)) + " vs " + microjet_status_name(b));
