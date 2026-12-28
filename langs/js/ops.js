@@ -225,11 +225,11 @@ function avg_double(xs) { return nonEmpty(xs, "avg()").reduce((s, x) => s + x, 0
 // jet:op min_list_int
 function min_list_int(xs) { return extreme(xs, "min()", Math.min); }
 // jet:op min_list_double
-function min_list_double(xs) { return extreme(xs, "min()", Math.min); }
+function min_list_double(xs) { return extreme(xs, "min()", min_double); }
 // jet:op max_list_int
 function max_list_int(xs) { return extreme(xs, "max()", Math.max); }
 // jet:op max_list_double
-function max_list_double(xs) { return extreme(xs, "max()", Math.max); }
+function max_list_double(xs) { return extreme(xs, "max()", max_double); }
 
 // jet:op join
 function join(xs, sep) { return xs.join(sep); }
@@ -469,12 +469,13 @@ function abs_double(a) { return Math.abs(a); }
 
 // jet:op min_int
 function min_int(a, b) { return Math.min(a, b); }
+// Of 0 and -0, which are equal, these give the first; Math.min and Math.max tell them apart.
 // jet:op min_double
-function min_double(a, b) { return Math.min(a, b); }
+function min_double(a, b) { return Number.isNaN(a) || Number.isNaN(b) ? NaN : b < a ? b : a; }
 // jet:op max_int
 function max_int(a, b) { return Math.max(a, b); }
 // jet:op max_double
-function max_double(a, b) { return Math.max(a, b); }
+function max_double(a, b) { return Number.isNaN(a) || Number.isNaN(b) ? NaN : b > a ? b : a; }
 
 // jet:op clamp_int
 function clamp_int(x, lo, hi) {
@@ -484,7 +485,7 @@ function clamp_int(x, lo, hi) {
 // jet:op clamp_double
 function clamp_double(x, lo, hi) {
   if (lo > hi) fail(Msg.clamp_range(lo, hi));
-  return Math.min(Math.max(x, lo), hi);
+  return min_double(max_double(x, lo), hi);
 }
 
 /** Round half away from zero (Math.round rounds -2.5 to -2, the spec wants -3). */

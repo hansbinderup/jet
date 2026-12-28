@@ -445,7 +445,7 @@ std::int64_t min_list_int(const Xs& xs) {
 // jet:op min_list_double
 template <class Xs>
 double min_list_double(const Xs& xs) {
-    return extreme(xs, "min()", [](double a, double b) { return a < b ? a : b; });
+    return extreme(xs, "min()", [](double a, double b) { return b < a ? b : a; });
 }
 // jet:op max_list_int
 template <class Xs>
@@ -455,7 +455,7 @@ std::int64_t max_list_int(const Xs& xs) {
 // jet:op max_list_double
 template <class Xs>
 double max_list_double(const Xs& xs) {
-    return extreme(xs, "max()", [](double a, double b) { return a > b ? a : b; });
+    return extreme(xs, "max()", [](double a, double b) { return b > a ? b : a; });
 }
 
 // jet:op join
@@ -883,12 +883,13 @@ inline double abs_double(double a) { return std::fabs(a); }
 
 // jet:op min_int
 inline std::int64_t min_int(std::int64_t a, std::int64_t b) { return a < b ? a : b; }
+// Of 0 and -0, which are equal, these give the first.
 // jet:op min_double
-inline double min_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (a < b ? a : b); }
+inline double min_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (b < a ? b : a); }
 // jet:op max_int
 inline std::int64_t max_int(std::int64_t a, std::int64_t b) { return a > b ? a : b; }
 // jet:op max_double
-inline double max_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (a > b ? a : b); }
+inline double max_double(double a, double b) { return std::isnan(a) || std::isnan(b) ? std::nan("") : (b > a ? b : a); }
 
 // jet:op clamp_int
 inline std::int64_t clamp_int(std::int64_t x, std::int64_t lo, std::int64_t hi) {
@@ -898,7 +899,7 @@ inline std::int64_t clamp_int(std::int64_t x, std::int64_t lo, std::int64_t hi) 
 // jet:op clamp_double
 inline double clamp_double(double x, double lo, double hi) {
     if (lo > hi) fail(msg::clamp_range(number_text(lo), number_text(hi)));
-    return max_double(lo, min_double(x, hi));
+    return min_double(max_double(x, lo), hi);
 }
 
 // jet:op floor_to_int

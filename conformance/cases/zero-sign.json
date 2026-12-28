@@ -1,0 +1,53 @@
+{
+  "name": "min(), max() and clamp() give the first of 0 and -0",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double"
+    },
+    "steps": {
+      "min_first": "1.0 / min(zero, -zero) > 0.0",
+      "min_second": "1.0 / min(-zero, zero) < 0.0",
+      "max_first": "1.0 / max(zero, -zero) > 0.0",
+      "max_second": "1.0 / max(-zero, zero) < 0.0",
+      "clamp_keeps_x": "1.0 / (-zero).clamp(zero, 1.0) < 0.0",
+      "clamp_keeps_x_at_hi": "1.0 / zero.clamp(-1.0, -zero) > 0.0",
+      "min_list_first": "1.0 / [zero, -zero, zero].min() > 0.0",
+      "min_list_minus_first": "1.0 / [-zero, zero].min() < 0.0",
+      "max_list_first": "1.0 / [zero, -zero].max() > 0.0",
+      "max_list_minus_first": "1.0 / [-zero, zero, -zero].max() < 0.0"
+    },
+    "outputs": [
+      "min_first",
+      "min_second",
+      "max_first",
+      "max_second",
+      "clamp_keeps_x",
+      "clamp_keeps_x_at_hi",
+      "min_list_first",
+      "min_list_minus_first",
+      "max_list_first",
+      "max_list_minus_first"
+    ]
+  },
+  "cases": [
+    {
+      "name": "zero",
+      "inputs": {
+        "zero": 0.0
+      },
+      "outputs": {
+        "min_first": true,
+        "min_second": true,
+        "max_first": true,
+        "max_second": true,
+        "clamp_keeps_x": true,
+        "clamp_keeps_x_at_hi": true,
+        "min_list_first": true,
+        "min_list_minus_first": true,
+        "max_list_first": true,
+        "max_list_minus_first": true
+      }
+    }
+  ]
+}
