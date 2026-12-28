@@ -272,7 +272,9 @@ for (;;) {
 The free part of the buffer holds one run at a time. A loaded program is
 read-only, so to evaluate it in two tasks at once, give the second run an
 arena of its own: `microjet_begin_in(&run, &prog, arena, sizeof arena)`
-(`microjet::Run run(rules, arena)`).
+(`microjet::Run run(rules, arena)`). Runs that take their memory from an
+allocator can also go on at once, if the allocator is thread-safe. A run itself belongs to
+one task at a time.
 
 ### A memory pool
 
