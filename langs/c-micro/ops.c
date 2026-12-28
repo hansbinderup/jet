@@ -453,12 +453,13 @@ static int microjet__scmp(const microjet__val* a, const microjet__val* b) {
 #endif
 
 #if MICROJET_LISTS
-/* Ascending order as the other runtimes sort: numbers as doubles with NaN last, strings by bytes. */
+/* Ascending order: ints, doubles with NaN last, or strings by bytes. */
 static int microjet__before(microjet__val a, microjet__val b, int order) {
     double x, y;
     if (order == MICROJET__ORDER_STRING) return microjet__scmp(a.p, b.p) < 0;
-    x = order == MICROJET__ORDER_INT ? (double)a.i : a.d;
-    y = order == MICROJET__ORDER_INT ? (double)b.i : b.d;
+    if (order == MICROJET__ORDER_INT) return a.i < b.i;
+    x = a.d;
+    y = b.d;
     if (x != x) return 0;
     return y != y || x < y;
 }
