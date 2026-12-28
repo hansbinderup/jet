@@ -60,9 +60,18 @@ that gives a wrong answer passes them. `compare/compare.py` looks for that: it r
 runtime, and each must give the same outputs, the same runtime error or the same list of problems, down
 to the message and the column.
 
-`compare/rules.py` makes the rules. It knows the types in `spec/jet.spec.json`, so most rules load and get
-to the operators, and a new operator is used without a change there. About one in seven is damaged on
-purpose, to compare the problems. The shared seeds run first.
+The shared seeds run first, and then three kinds of random rules in turn:
+
+* **Valid rules** (`compare/rules.py`). They follow the types in `spec/jet.spec.json`, so they load and get to the
+  operators, and a new operator is used without a change there.
+* **Broken rules** (also `compare/rules.py`), with one or more things wrong: a syntax error, a wrong type, a misspelt name, a
+  cycle, a bad section, too much nesting, text that isn't JSON, or inputs that don't fit. Every runtime must
+  report the same problems at the same places. The run ends with the messages of `spec/messages.json` that never came up, if any.
+* **Rules with a known answer** (`compare/laws.py`), for bugs that every runtime has, which look like agreement.
+  For each overload it has a small model written from SPEC.md, such as "`sort` gives the same elements in ascending order", and what it must fail
+  with. A few more cover what isn't one operator, such as `&&` leaving out its right side. Valid rules
+  help here too: some have each step twice, the second time with every operand in parentheses, `if` for
+  `?:` and `f(x)` for `x.f()`, which must not change the answer.
 
 When runtimes disagree, the rule is cut down as far as possible and printed with what each runtime said:
 
@@ -75,6 +84,9 @@ The runtimes disagree, saved as build/fuzz/crashes/compare-2b8c815a:
   -> cpp: {"error": "integer overflow"}
 ```
 
+A rule that breaks a law is shown the same way, with what the answer should be: `Every runtime breaks
+law_sort_int: the answer is [1, 2]`.
+
 `python3 fuzz/compare/compare.py --replay <file>` runs a saved case again and shows every answer,
 `--seed N` makes the same rules again, and `--runtimes js,rust` compares only those (and Python). On a new runtime, add
 a small program to `compare/runners/`; `compare.py` explains what it reads and writes.
@@ -85,10 +97,10 @@ A few differences are allowed, and `compare.py` says why at each:
 * The last digit of a rounded `pow` depends on the platform's math library, so rules with one aren't
   compared in JavaScript, Dart and Kotlin.
 * micro-jet has shorter messages and stops at the first problem, so only the kind of error and the step are compared.
+  It also checks an input that is there twice both times, where the others only see the last.
 * The reason after "not valid JSON" comes from each platform's own parser, and so does what it does with half a
-  surrogate pair (`"\ud83c"`).
-
-A bug that every runtime shares looks like agreement. That is what the conformance cases are for.
+  surrogate pair (`"\ud83c"`), with a number too large for a double (`1e999`) and with text nested past 500 levels.
+* A C++ runtime error ends at a NUL character, because `what()` is a C string.
 
 ## Input format
 

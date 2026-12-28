@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Runs the same random rules in every runtime and reports where they disagree.
+"""Runs the same random rules in every runtime and reports where they disagree, or are all wrong.
 
     python3 generator/generate.py && python3 fuzz/compare/compare.py --seconds 60
     python3 fuzz/compare/compare.py --runtimes js,rust --seed 7
     python3 fuzz/compare/compare.py --replay build/fuzz/crashes/compare-1a2b3c4d
 
-First it runs the seeds of the other fuzzers (fuzz/make-seeds.py), then rules made by rules.py. When
-runtimes disagree, the rule is made as small as it can be while they still do, printed with what each
-runtime said, and saved in the format the other fuzzers use (fuzz/README.md).
+First it runs the seeds of the other fuzzers (fuzz/make-seeds.py), then rules made by rules.py, valid and
+broken, and by laws.py, which knows what the answer must be: that finds a bug that every runtime has.
+When runtimes disagree or an answer breaks a law, the rule is made as small as it can be while that is so,
+printed with what each runtime said, and saved in the format the other fuzzers use (fuzz/README.md).
 
 Each runtime has a small program in runners/ that keeps running. It reads one case per line, the rule
 and the inputs as JSON with a tab between them, and answers each with one line of JSON:
@@ -24,6 +25,7 @@ the last digit can differ. That can change anything after it, so those aren't co
 """
 import argparse
 import hashlib
+import itertools
 import json
 import math
 import os
@@ -39,7 +41,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import laws
 import rules
+from rules import text_of
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -218,6 +222,8 @@ def comparable(answer):
         return answer | {"problems": [p | {"message": "not valid JSON"} if p["code"] == "invalid_json" else p for p in answer["problems"]]}
     if answer.get("error", "").startswith("inputs: not valid JSON"):
         return answer | {"error": "inputs: not valid JSON"}
+    if "error" in answer:  # C++ has it from what(), a C string, which ends at a NUL character
+        return answer | {"error": answer["error"].split("\0")[0]}
     return dict(answer)
 
 
@@ -232,15 +238,21 @@ def round_ints(v):
     return v
 
 
-def micro_agrees(micro, other):
+def micro_agrees(micro, other, repeated=()):
     """micro-jet has its own, shorter messages, and stops at the first problem it finds. That can be
-    another one in the same expression: it checks the parts as it reads them."""
+    another one in the same expression: it checks the parts as it reads them. For the same reason it
+    may refuse an input that is there again, which the others don't look at."""
     if "unsupported" in micro:
         return True
     if "problems" in micro:
-        return micro["problems"][0]["path"] in [p["path"] for p in other.get("problems", [])]
+        # A step that uses one with a problem isn't looked at, but micro-jet sees a call without arguments
+        # before it knows that.
+        if micro["problems"][0]["code"] == "invalid_call" and any(p["path"].startswith("steps.") for p in other.get("problems", [])):
+            return True
+        # In C a name ends at a NUL character.
+        return micro["problems"][0]["path"] in [p["path"].split("\0")[0] for p in other.get("problems", [])]
     if "error" in micro:
-        return "error" in other
+        return "error" in other or micro["error"].startswith(tuple(f"{key}: expected" for key in repeated))
     return same(micro, other)
 
 
@@ -249,11 +261,37 @@ def micro_agrees(micro, other):
 LONE_SURROGATE = re.compile(r"\\\\|\\u[dD][89abAB]\w\w\\u[dD][c-fC-F]\w\w|(\\u[dD][89a-fA-F]\w\w)")
 
 
-def has_lone_surrogate(case):
-    return any(m[1] for part in case for m in LONE_SURROGATE.finditer(part))
+# Two limits that are a parser's own, as RFC 8259 allows. The C++ and Rust readers refuse a number too large
+# for a double, which the others read as infinity; and text nested past 512 levels is refused by some.
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
 
-def disagreement(answers):
+def up_to_the_parser(case):
+    return any(
+        any(m[1] for m in LONE_SURROGATE.finditer(part))
+        or any(math.isinf(float(n)) for n in NUMBER.findall(part) if len(n) > 300 or "e" in n.lower())
+        or part.count("[") + part.count("{") > 500
+        for part in case
+    )
+
+
+def repeated_inputs(case):
+    """The inputs that are there more than once."""
+    found = []
+
+    def note(pairs):
+        nonlocal found
+        found = pairs  # the last object to end is the outermost
+        return None
+
+    try:
+        json.loads(case[1], object_pairs_hook=note)
+    except ValueError:
+        return set()
+    return {key for key, n in Counter(key for key, _ in found).items() if n > 1}
+
+
+def disagreement(answers, repeated=()):
     """The runtimes in groups that agree, the largest first, or None if there is one group."""
     answers = {name: comparable(a) for name, a in answers.items()}
     inexact = any([a.pop("inexact", False) for a in answers.values()])
@@ -274,7 +312,7 @@ def disagreement(answers):
     if "js" in answers and not small and not inexact:
         if not same(round_ints(answers["js"]), round_ints(answers[JS_REFERENCE])):
             groups.append(["js"])
-    if groups and "c-micro" in answers and not micro_agrees(answers["c-micro"], answers[groups[0][0]]):
+    if groups and "c-micro" in answers and not micro_agrees(answers["c-micro"], answers[groups[0][0]], repeated):
         groups.append(["c-micro"])
     crashed = any("crash" in a for a in answers.values())
     return groups if crashed or len(groups) > 1 else None
@@ -294,6 +332,25 @@ def signature(answers, groups):
     return " | ".join(f"{','.join(g)}: {kind(answers[g[0]])}" for g in groups)
 
 
+def judge(case, answers):
+    """(signature, groups, headline) of what is wrong with the answers to a case, or None."""
+    groups = disagreement(answers, repeated_inputs(case))
+    if groups and (any("crash" in a for a in answers.values()) or not up_to_the_parser(case)):
+        return signature(answers, groups), groups, "The runtimes disagree"
+    if groups or not ('"law_' in case[0] or '"twin_' in case[0]):
+        return None
+    # They agree, so one answer is enough: JavaScript's differs only where its ints end.
+    try:
+        program, inputs = map(json.loads, case)
+    except ValueError:
+        return None
+    verdict = laws.broken(program, inputs, answers["python"], same)
+    if not verdict:
+        return None
+    law, why = verdict
+    return f"{law}: {kind(answers['python'])}", None, f"Every runtime breaks {law}: {why}"
+
+
 # ---------------------------------------------------------------- cases
 
 def line_of(case):
@@ -302,14 +359,34 @@ def line_of(case):
     return "\t".join(re.sub(r"[\t\r\n]", " ", part) for part in case) + "\n"
 
 
-def text_of(program, inputs):
-    """A case is the rule and the inputs, both as JSON text."""
-    return json.dumps(program, ensure_ascii=False), json.dumps(inputs, ensure_ascii=False)
-
-
 def read_case(path):
     program, _, inputs = path.read_bytes().decode(errors="replace").partition("\0")
     return program, inputs or "{}"
+
+
+# In turn: the same rules in every runtime, broken ones, and ones with a known answer.
+MAKERS = [rules.make, rules.make_broken, laws.make]
+
+
+class Messages:
+    """Which of the messages in spec/messages.json have come up, to see what the random rules don't reach."""
+
+    # The host functions here are the same for every rule, and are registered well. The parser only takes a
+    # lambda where the checker allows one, so unexpected_lambda is a second line of defence.
+    ELSEWHERE = {"function_name", "function_builtin", "function_signature", "function_parameters", "unexpected_lambda"}
+
+    def __init__(self):
+        spec = json.loads((ROOT / "spec" / "messages.json").read_text(encoding="utf-8"))
+        groups = [*(g for g in spec["load"].values() if isinstance(g, dict)), spec["runtime"]]
+        self.templates = {}
+        for name, template in ((n, t) for g in groups for n, t in g.items() if n != "$comment" and n not in self.ELSEWHERE):
+            parts = re.split(r"\{\w+(?::int)?\}", template.replace("{{", "\1").replace("}}", "\2"))
+            self.templates[name] = re.compile(".*".join(re.escape(p.replace("\1", "{").replace("\2", "}")) for p in parts) + r"\Z", re.S)
+        self.missed = set(self.templates)
+
+    def note(self, answer):
+        for text in [p["message"] for p in answer.get("problems", [])] + ([answer["error"]] if "error" in answer else []):
+            self.missed -= {name for name in self.missed if self.templates[name].search(text)}
 
 
 class Fuzzer:
@@ -327,33 +404,50 @@ class Fuzzer:
         every = self.pool.map(lambda r: r.run(lines), self.runners)
         return [dict(zip([r.name for r in self.runners], one)) for one in zip(*every)]
 
-    def differs(self, case):
-        """The signature of what the runtimes disagree about, or None."""
-        answers = self.run([case])[0]
-        groups = disagreement(answers)
-        return groups and signature(answers, groups)
+    def finding(self, case):
+        """The signature of what is wrong with the answers, or None."""
+        found = judge(case, self.run([case])[0])
+        return found and found[0]
 
     def shrink(self, case, seconds=20):
-        """The smallest case found in a while on which the runtimes still disagree in the same way."""
-        want = self.differs(case)
+        """The smallest case found in a while with the same thing wrong."""
+        want = self.finding(case)
         try:
             program, inputs = map(json.loads, case)
         except ValueError:
-            return case
-        if text_of(program, inputs) != case and self.differs(text_of(program, inputs)) != want:
+            return self.shrink_text(case, want, seconds)
+        if text_of(program, inputs) != case and self.finding(text_of(program, inputs)) != want:
             return case
         until = time.monotonic() + seconds
         progress = want is not None
         while progress and time.monotonic() < until:
             progress = False
-            for smaller in simpler(program, inputs):
-                if time.monotonic() > until:
-                    break
-                if self.differs(text_of(*smaller)) == want:
-                    program, inputs = smaller
+            candidates = simpler(program, inputs)
+            while time.monotonic() < until and (some := list(itertools.islice(candidates, 32))):  # many at a time is much faster
+                texts = [text_of(*c) for c in some]
+                good = [c for c, text, answers in zip(some, texts, self.run(texts)) if (judge(text, answers) or [None])[0] == want]
+                if good:
+                    program, inputs = good[0]
                     progress = True
                     break
         return text_of(program, inputs)
+
+    def shrink_text(self, case, want, seconds):
+        """The same for text that isn't JSON: leaves parts out."""
+        until = time.monotonic() + seconds
+        for which in 0, 1:
+            size = len(case[which]) // 2
+            while size:
+                i = 0
+                while i < len(case[which]) and time.monotonic() < until:
+                    smaller = list(case)
+                    smaller[which] = case[which][:i] + case[which][i + size :]
+                    if self.finding(smaller) == want:
+                        case = tuple(smaller)
+                    else:
+                        i += size
+                size //= 2
+        return case
 
     def close(self):
         for r in self.runners:
@@ -377,8 +471,9 @@ def simpler(program, inputs):
             for i in range(len(program["outputs"])):
                 yield program | {"outputs": program["outputs"][:i] + program["outputs"][i + 1 :]}, inputs
         if isinstance(program.get("steps"), dict):
+            frozen = laws.frozen(program)
             for name, text in program["steps"].items():
-                if isinstance(text, str):
+                if isinstance(text, str) and name not in frozen:
                     for shorter in simpler_text(text):
                         yield program | {"steps": program["steps"] | {name: shorter}}, inputs
         if isinstance(program.get("types"), dict):
@@ -495,9 +590,9 @@ def main():
         for path in a.replay:
             case = read_case(path)
             answers = fuzzer.run([case])[0]
-            groups = disagreement(answers)
-            failed |= groups is not None
-            print(f"{path}: {'the runtimes disagree' if groups else 'every runtime agrees'}\n{show(case, answers, groups)}")
+            _, groups, headline = judge(case, answers) or (None, None, None)
+            failed |= headline is not None
+            print(f"{path}: {headline or 'Every runtime agrees'}\n{show(case, answers, groups)}")
         fuzzer.close()
         return int(failed)
 
@@ -507,37 +602,39 @@ def main():
     a.crashes.mkdir(parents=True, exist_ok=True)
 
     started = time.monotonic()
+    messages = Messages()
     found, kinds, runs, made = set(), Counter(), 0, 0
     while len(found) < a.max_bugs and (seeds or time.monotonic() - started < a.seconds):
         if seeds:
             cases, seeds = seeds[:BATCH], seeds[BATCH:]
         else:
-            cases = [text_of(*rules.make(random.Random(f"{seed}/{made + i}"))) for i in range(BATCH)]
+            cases = [MAKERS[i % len(MAKERS)](random.Random(f"{seed}/{made + i}")) for i in range(BATCH)]
             made += BATCH
         for case, answers in zip(cases, fuzzer.run(cases)):
             runs += 1
             kinds[next(iter(answers[names[0]]))] += 1
             kinds["micro"] += "c-micro" in answers and "unsupported" not in answers["c-micro"]
-            groups = disagreement(answers)
-            if groups and has_lone_surrogate(case) and not any("crash" in x for x in answers.values()):
+            messages.note(answers["python"])
+            finding = judge(case, answers)
+            if not finding or finding[0] in found:
                 continue
-            if not groups or signature(answers, groups) in found:
-                continue
-            found.add(signature(answers, groups))
-            case = fuzzer.shrink(case)
-            answers = fuzzer.run([case])[0]
-            groups = disagreement(answers)
-            data = "\0".join(case).encode()
+            found.add(finding[0])
+            smaller = fuzzer.shrink(case)
+            answers = fuzzer.run([smaller])[0]
+            _, groups, headline = judge(smaller, answers) or finding
+            data = "\0".join(smaller).encode()
             path = a.crashes / f"compare-{hashlib.sha1(data).hexdigest()[:8]}"
             path.write_bytes(data)
-            print(f"\nThe runtimes disagree, saved as {path}:\n{show(case, answers, groups)}", flush=True)
+            print(f"\n{headline}, saved as {path}:\n{show(smaller, answers, groups)}", flush=True)
             if len(found) >= a.max_bugs:
                 break
     seconds = time.monotonic() - started
     fuzzer.close()
     share = {k: f"{100 * v / runs:.0f}%" for k, v in kinds.items()}
-    print(f"\n{len(found)} disagreements. Of the rules, {share.get('outputs', '0%')} gave outputs, {share.get('error', '0%')} a runtime "
+    print(f"\n{len(found)} findings. Of the rules, {share.get('outputs', '0%')} gave outputs, {share.get('error', '0%')} a runtime "
           f"error and {share.get('problems', '0%')} didn't load; micro-jet could run {share.get('micro', '0%')}.")
+    if messages.missed:
+        print(f"Of the {len(messages.templates)} error messages, these didn't come up: {', '.join(sorted(messages.missed))}.")
     # As libFuzzer says it, for scripts/fuzz-totals.py.
     print(f"Done {runs} runs in {seconds:.0f} second(s)")
     return int(bool(found))
