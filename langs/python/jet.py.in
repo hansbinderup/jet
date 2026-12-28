@@ -626,7 +626,7 @@ class _Checker:
         if not ok:
             got = _call_types([x.t for x in args])
             raise _load_error(_Msg.no_host_method(name, got, f"{params[0]}.{name}({', '.join(params[1:])})"), pos)
-        return _Node("custom", name=name, fn=fn, records=self.records, args=args, t=ret)
+        return _Node("custom", name=name, fn=fn, params=params, records=self.records, args=args, t=ret)
 
     def resolve(self, kind, token, arg_asts, scope, pos):
         """Look the call up in the generated RESOLVE table and apply its result rule."""
@@ -722,7 +722,8 @@ def _parse_custom_sig(name, sig, records):
 
 
 def _call_custom(n, args_fns, env, lc):
-    args = [copy.deepcopy(a(env, lc)) for a in args_fns]
+    # A double may still be an int here (min(a, b) of an int step, ...): the function gets a float.
+    args = [copy.deepcopy(_output(t, a(env, lc), n.records)) for t, a in zip(n.params, args_fns)]
     try:
         result = n.fn(args)
     except JetRuntimeError:
