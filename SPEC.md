@@ -204,7 +204,7 @@ Gregorian calendar for years 0000 to 9999.
 
 | Function | Result | Meaning |
 |----------|--------|---------|
-| `time(s)` | int | parses ISO 8601: `'2026-12-18'`, `'2026-12-18T09:30'`, `'2026-12-18T09:30:15Z'`, `'2026-12-18T10:30:15+01:00'`; no zone means UTC, fractions of a second are dropped; error on anything else |
+| `time(s)` | int | parses ISO 8601: `'2026-12-18'`, `'2026-12-18T09:30'`, `'2026-12-18T09:30:15Z'`, `'2026-12-18T10:30:15+01:00'`; a space may stand for the `T`, no zone means UTC, fractions of a second are dropped; error on anything else |
 | `date(t)` | string | `'YYYY-MM-DD'` |
 | `datetime(t)` | string | `'YYYY-MM-DDTHH:MM:SSZ'` |
 | `year(t)`, `month(t)`, `day(t)` | int | calendar parts (month and day start at 1) |
@@ -233,7 +233,7 @@ argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
 | `round(x, n)` | double | `n` decimal places (-15..15), computed as `round(x * 10^n) / 10^n` |
 | `pow(a, b)` | int or double | int version needs `b >= 0`; doubles work like JavaScript's `Math.pow`, so `pow(1.0, b)` is nan when `b` is nan or infinite |
 | `sqrt(x)` | double | error if negative |
-| `int(x)` | int | from double (truncates) or string (`'-42'`, no spaces) |
+| `int(x)` | int | from double (truncates) or string (`'-42'`, no spaces); error if not finite or beyond 2^53 |
 | `double(x)` | double | from int or string (`'3.5'`, `'1e3'`, `'.5'`) |
 | `string(x)` | string | from bool, int or double; doubles use the shortest text that reads back exactly, formatted like JavaScript (`3.0 -> '3'`, `1e21 -> '1e+21'`) |
 
@@ -408,6 +408,8 @@ before evaluation: a missing required input or a value of the wrong type is a
 runtime error. Unknown input keys and unknown record fields are ignored, so a
 caller can send more data than a rule needs. An `int` input must be a whole
 number (`3` and `3.0` are both accepted); a `double` input accepts any number.
+An int that doesn't fit in 64 bits is an error, never rounded to one that does. A number too large for
+a double is infinity or an error, depending on the platform's JSON parser.
 
 ## 9. Conformance
 
