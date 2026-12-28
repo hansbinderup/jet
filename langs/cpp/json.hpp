@@ -185,8 +185,8 @@ public:
     friend bool operator==(const Json& a, const Json& b) { return a.equals(b); }
     friend bool operator!=(const Json& a, const Json& b) { return !a.equals(b); }
 
-    /** Whether d is a whole number that fits in 64 bits. */
-    static bool whole(double d) { return std::trunc(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0; }
+    /** Whether d is a whole number that fits in 64 bits. Not -2^63, which is also what -2^63 - 1 is rounded to. */
+    static bool whole(double d) { return std::trunc(d) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0; }
 
 private:
     friend class JsonReader;

@@ -1,0 +1,20 @@
+{
+  "name": "validate() counts characters, not bytes, for a hint",
+  "program": {
+    "jé": "0.1",
+    "inputs": {},
+    "steps": {
+      "a": "1"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "path": "program",
+      "message": "unknown key 'jé'"
+    }
+  ]
+}
