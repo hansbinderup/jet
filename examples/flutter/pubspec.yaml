@@ -1,0 +1,27 @@
+name: jet_flutter_demo
+description: A small shop whose prices come from a Jet rule you can edit while it runs.
+publish_to: none
+
+environment:
+  sdk: ^3.13.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Built from this repository by generator/package.py. In your own app: flutter pub add jet_lang_runtime
+  jet_lang_runtime:
+    path: ../../dist/packages/dart
+  material_ui: ^1.14.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/rules/
+  fonts:
+    - family: JetBrains Mono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf

@@ -8,6 +8,8 @@
 # every build: scripts/coverage.py measures main, and scripts/fuzz-totals.py adds the Fuzz runs
 # since the last build to the totals already on the site, and scripts/stats-card.py draws the card.
 #
+# flutter/ is the web build of the Flutter demo (examples/flutter), from main.
+#
 # It runs after the Release workflow (which runs on every push to main), so a new release
 # tag already exists when the site is built.
 name: Pages
@@ -83,6 +85,16 @@ jobs:
         run: |
           npm run test:js
           python3 demo/build_site.py --out _site
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.4"
+          cache: true
+      - name: Build the Flutter demo
+        run: |
+          python3 generator/package.py dart
+          cd examples/flutter
+          flutter build web --base-href /jet/flutter/ --no-web-resources-cdn
+          cp -r build/web ../../_site/flutter
       - uses: actions/download-artifact@v4
         with:
           name: coverage

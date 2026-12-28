@@ -75,7 +75,8 @@ Maven Central, Swift packages and pub.dev have no public total.
 Then load a rule once, and evaluate it as often as you like.
 [Use in your app](https://hansbinderup.github.io/jet/#use) has complete programs for every language,
 [How Jet runs](docs/guide/how-jet-runs.md) covers loading and caching, and
-[Use cases](docs/guide/use-cases.md) shows where Jet fits.
+[Use cases](docs/guide/use-cases.md) shows where Jet fits. To see a rule drive an app, edit the prices in the
+[Flutter demo](https://hansbinderup.github.io/jet/flutter/) ([code](examples/flutter)).
 
 ## What's in the language
 
