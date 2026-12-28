@@ -44,8 +44,11 @@ c_pow = math.pow
 def noting_pow(a, b):
     """math.pow, noting when the result is rounded: see "inexact" in compare.py."""
     global inexact
+    a, b = float(a), float(b)
     r = c_pow(a, b)
-    inexact |= math.isfinite(r) and not (r.is_integer() and abs(r) < 2**53)
+    # A rounded one can come out whole too: only a whole number to a whole power is exact by itself.
+    exact = a.is_integer() and b.is_integer() and b >= 0 and abs(r) < 2**53
+    inexact |= math.isfinite(r) and not exact
     return r
 
 
