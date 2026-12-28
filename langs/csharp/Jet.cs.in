@@ -477,6 +477,10 @@ internal static class Data
             case null: w.WriteNullValue(); break;
             case bool b: w.WriteBooleanValue(b); break;
             case long l: w.WriteNumberValue(l); break;
+            // Read back as a long, these must be the same number: .NET may write a double past 2^53 with other last
+            // digits than it has (-66046984956219770 for ...768), and -0 without a sign for an int to lose.
+            case double d when Math.Abs(d) >= 1L << 53 && WholeInt(d): w.WriteNumberValue((long)d); break;
+            case double d when d == 0 && double.IsNegative(d): w.WriteRawValue("-0.0"); break;
             case double d: w.WriteNumberValue(d); break;
             case string s: w.WriteStringValue(s); break;
             case List<object?> xs:
