@@ -15,9 +15,13 @@
 // The return value is wrapped in a Value. Untagged helpers are fine.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 // jet:ide-only:begin
 #pragma once
 #include "value.hpp"
@@ -279,18 +283,29 @@ inline List sorted(const Items& xs, bool (*before)(const Value&, const Value&) =
     return out;
 }
 
-/** Keeps the first of each value. Equal means ==, except that NaN equals NaN. */
-template <class Eq>
-List unique(const Items& xs, Eq eq) {
+/** Keeps the first of each value, by what key(x) gives. A short list compares them all, as a set costs more. */
+template <class Key>
+List unique(const Items& xs, Key key) {
     List out;
+    if (xs.size() <= 64) {
+        for (const auto& x : xs)
+            if (std::none_of(out.begin(), out.end(), [&](const Value& y) { return key(x) == key(y); })) out.push_back(x);
+        return out;
+    }
+    std::unordered_set<decltype(key(xs[0]))> seen;
     for (const auto& x : xs)
-        if (std::none_of(out.begin(), out.end(), [&](const Value& y) { return eq(x, y); })) out.push_back(x);
+        if (seen.insert(key(x)).second) out.push_back(x);
     return out;
 }
 
-inline bool same_double(const Value& a, const Value& b) {
-    double x = a.as_double(), y = b.as_double();
-    return x == y || (std::isnan(x) && std::isnan(y));
+/** The bits of a double, the same for 0 and -0 and for every NaN: distinct() keeps one of them. */
+inline std::uint64_t double_key(const Value& x) {
+    double d = x.as_double();
+    if (d == 0) d = 0;
+    if (std::isnan(d)) d = std::numeric_limits<double>::quiet_NaN();
+    std::uint64_t bits;
+    std::memcpy(&bits, &d, sizeof bits);
+    return bits;
 }
 
 template <class Xs, class Pick>
@@ -398,17 +413,17 @@ List sort_by(const Items& xs, F f) {
 
 // jet:op distinct_bool
 inline List distinct_bool(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_bool() == b.as_bool(); });
+    return unique(xs, [](const Value& x) { return x.as_bool(); });
 }
 // jet:op distinct_int
 inline List distinct_int(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_int() == b.as_int(); });
+    return unique(xs, [](const Value& x) { return x.as_int(); });
 }
 // jet:op distinct_double
-inline List distinct_double(const Items& xs) { return unique(xs, same_double); }
+inline List distinct_double(const Items& xs) { return unique(xs, double_key); }
 // jet:op distinct_string
 inline List distinct_string(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_string() == b.as_string(); });
+    return unique(xs, [](const Value& x) { return std::string_view(x.as_string()); });
 }
 
 // jet:op avg_int
