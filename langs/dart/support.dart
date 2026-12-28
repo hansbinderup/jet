@@ -36,12 +36,13 @@ double _num(Object? x) => (x as num).toDouble();
 
 List<Object?> _list(Object? x) => x as List<Object?>;
 
-/// The int a number holds, or null if it isn't whole or doesn't fit.
+/// The int a number holds, or null if it isn't whole or doesn't fit. The double -2^63 doesn't, as it is
+/// also what -2^63 - 1 is rounded to.
 int? _wholeInt(num v) {
   if (!_js && v is int) return v;
   final d = v.toDouble();
   if (!d.isFinite || d != d.truncateToDouble()) return null;
-  if (_js ? d.abs() > _maxExact : (d < -9223372036854775808.0 || d >= 9223372036854775808.0)) return null;
+  if (_js ? d.abs() > _maxExact : (d <= -9223372036854775808.0 || d >= 9223372036854775808.0)) return null;
   return d == 0 ? 0 : d.toInt(); // no -0 in JavaScript
 }
 

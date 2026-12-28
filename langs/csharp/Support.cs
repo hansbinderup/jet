@@ -49,9 +49,9 @@ internal static class Support
         return a.Length - b.Length;
     }
 
-    /// <summary>A double holding a whole number that fits in a 64-bit int.</summary>
+    /// <summary>A double holding a whole number that fits in a 64-bit int. Not -2^63, which is also what -2^63 - 1 is rounded to.</summary>
     internal static bool WholeInt(double d) =>
-        double.IsFinite(d) && Math.Floor(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0;
+        double.IsFinite(d) && Math.Floor(d) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0;
 
     /// <summary>Shortest text that reads back exactly, formatted like JavaScript (3.0 -> "3", 1e21 -> "1e+21").</summary>
     internal static string StringOfNumber(double d)
