@@ -1,0 +1,29 @@
+{
+  "name": "A host function gets -0 and can return it",
+  "functions": [
+    "limit"
+  ],
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "zero": "double"
+    },
+    "steps": {
+      "minus_zero_result": "1.0 / (-zero).limit(-1.0, 1.0) < 0.0"
+    },
+    "outputs": [
+      "minus_zero_result"
+    ]
+  },
+  "cases": [
+    {
+      "name": "minus zero",
+      "inputs": {
+        "zero": 0
+      },
+      "outputs": {
+        "minus_zero_result": true
+      }
+    }
+  ]
+}

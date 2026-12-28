@@ -5692,6 +5692,10 @@ static void microjet__put_double(microjet__writer* w, double d) {
         microjet__put(w, "null", 4);
         return;
     }
+    if (d == 0 && signbit(d)) {  /* many parsers read "-0" as an int, which has no sign */
+        microjet__put(w, "-0.0", 4);
+        return;
+    }
     for (prec = 1; prec <= 17; ++prec) {
         snprintf(buf, sizeof buf, "%.*g", prec, d);
         if (strtod(buf, NULL) == d) break;
