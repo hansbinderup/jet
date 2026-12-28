@@ -6,12 +6,15 @@
 --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 --target full|numeric|minimal compiles for that micro-jet preset.
+--threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 """
 import copy
 import importlib.util
 import json
 import re
 import sys
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,6 +32,7 @@ def flag(name):
 
 write_dir = flag("--write-bytecode")
 target_name = flag("--target") or "full"
+threads, seconds = int(flag("--threads") or 0), float(flag("--seconds") or 10)
 runtime = Path(args[0]) if len(args) > 0 else ROOT / "dist" / "python" / "jet_runtime.py"
 name_filter = args[1] if len(args) > 1 else None
 
@@ -36,13 +40,14 @@ spec = importlib.util.spec_from_file_location("jet_runtime", runtime)
 jet = importlib.util.module_from_spec(spec)
 sys.modules["jet_runtime"] = jet
 spec.loader.exec_module(jet)
-if write_dir:
+if write_dir or threads:
     spec = importlib.util.spec_from_file_location("jet_bytecode", runtime.parent / "jet_bytecode.py")
     jet_bytecode = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(jet_bytecode)
     if target_name not in ("full", "numeric", "minimal"):
         sys.exit(f"--target: expected full, numeric or minimal, got {target_name}")
-    Path(write_dir).mkdir(parents=True, exist_ok=True)
+    if write_dir:
+        Path(write_dir).mkdir(parents=True, exist_ok=True)
 compiled, not_compiled = 0, []
 
 FETCH_URL = "https://api.example/items"
@@ -133,16 +138,121 @@ def show(v):
     return json.dumps(v, allow_nan=True)
 
 
-passed = 0
-failures = []
-for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
-    file = path.name
-    if name_filter and name_filter not in file:
-        continue
-    suite = json.loads(path.read_text(encoding="utf-8"))
+def suite_functions(suite):
+    """Every host function a suite's program calls."""
     functions = {f: TEST_FUNCTIONS[f] for f in suite.get("functions", [])}
     for name, f in suite.get("fixed_functions", {}).items():
         functions[name] = {"sig": f["sig"], "fn": lambda a, returns=f["returns"]: copy.deepcopy(returns)}
+    return functions
+
+
+def suite_runs(suite):
+    """Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text."""
+    runs = []
+    for c in suite.get("cases", []):
+        if "inputs_text" in c:
+            runs.append((c, "text", c["inputs_text"]))
+        else:
+            runs += [(c, "values", copy.deepcopy(c["inputs"])), (c, "text", json.dumps(c["inputs"]))]
+    return runs
+
+
+def check_case(program, c, inputs):
+    """Runs one case; returns what is wrong, or None if it gave the expected result."""
+    try:
+        out = program.evaluate(inputs)
+    except jet.JetRuntimeError as e:
+        return None if c.get("error") else f"raised JetRuntimeError: {e}"
+    except Exception as e:  # noqa: BLE001 - a Python error is a runtime bug
+        return f"raised {type(e).__name__}: {e}"
+    if c.get("error"):
+        return f"expected an error, got {show(out)}"
+    return None if same(out, c["outputs"]) else f"expected {show(c['outputs'])}, got {show(out)}"
+
+
+def run_threads(paths):
+    """--threads: every thread loads every program and runs every case, on programs that all threads share.
+
+    A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+    """
+    suites = []
+    for path in paths:
+        suite = json.loads(path.read_text(encoding="utf-8"))
+        source = suite["source"] if "source" in suite else json.dumps(suite["program"])
+        suites.append((path.name, suite, suite_functions(suite), source, suite_runs(suite)))
+    programs, failures = {}, []
+    loads, evaluations = [0] * threads, [0] * threads
+    start, stop = threading.Barrier(threads), threading.Event()
+
+    def check(file, why):
+        if why:
+            failures.append(f"{file}: {why}")
+            if len(failures) >= 20:
+                stop.set()
+
+    def load(i, file, suite, functions, source, runs):
+        problems = jet.validate(source, functions)
+        check(file, check_problems(suite, problems))
+        try:
+            programs[file] = jet.Program(source, functions)
+        except jet.JetError as e:
+            check(file, check_error(e, problems) if problems else f"JetError: {e}")
+        try:
+            jet_bytecode.to_bytecode(source, functions)
+        except jet.JetError as e:
+            if not problems and e.code != "unsupported":
+                check(file, f"to_bytecode: {e}")
+        loads[i] += 1
+
+    def evaluate(i, file, suite, functions, source, runs):
+        program = programs.get(file)
+        if program:
+            for c, how, inputs in runs:
+                check(file, check_case(program, c, inputs))
+            evaluations[i] += len(runs)
+
+    def work(i):
+        try:
+            start.wait()
+            # Together and in the same order, so that the first use of everything happens on many threads.
+            for s in suites:
+                if stop.is_set():
+                    return
+                load(i, *s)
+                evaluate(i, *s)
+            end = time.monotonic() + seconds
+            n = i
+            while not stop.is_set() and time.monotonic() < end:
+                s = suites[n % len(suites)]
+                if n % 50 == 0:
+                    load(i, *s)
+                evaluate(i, *s)
+                n += 1
+        except Exception as e:  # noqa: BLE001 - a Python error is a runtime bug
+            check("a thread", f"raised {type(e).__name__}: {e}")
+
+    sys.setswitchinterval(1e-5)  # with a GIL: switch threads as often as possible
+    pool = [threading.Thread(target=work, args=(i,)) for i in range(threads)]
+    for t in pool:
+        t.start()
+    for t in pool:
+        t.join()
+    for f in failures:
+        print(f"FAIL {f}")
+    gil = "with" if getattr(sys, "_is_gil_enabled", lambda: True)() else "without"
+    print(f"python: {threads} threads {gil} a GIL, {sum(loads)} loads, {sum(evaluations)} evaluations, {len(failures)} failed")
+    return not failures
+
+
+passed = 0
+failures = []
+paths = [p for p in sorted((ROOT / "conformance" / "cases").glob("*.json")) if not name_filter or name_filter in p.name]
+if threads:
+    sys.exit(0 if run_threads(paths) else 1)
+for path in paths:
+    file = path.name
+    suite = json.loads(path.read_text(encoding="utf-8"))
+    functions = suite_functions(suite)
     source = suite["source"] if "source" in suite else suite["program"]  # "source": raw text, for invalid JSON
 
     for f in suite.get("bad_functions", []):
@@ -193,30 +303,10 @@ for path in sorted((ROOT / "conformance" / "cases").glob("*.json")):
                 not_compiled.append(f"{file}: {e.message}")
             else:
                 failures.append(f"{file}: to_bytecode: {e.code}: {e.message}")
-    # Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-    runs = []
-    for c in suite["cases"]:
-        if "inputs_text" in c:
-            runs.append((c, "text", c["inputs_text"]))
-        else:
-            runs += [(c, "values", copy.deepcopy(c["inputs"])), (c, "text", json.dumps(c["inputs"]))]
-    for c, how, inputs in runs:
-        where = f"{file} [{c['name']}] ({how})"
-        try:
-            out = program.evaluate(inputs)
-        except jet.JetRuntimeError as e:
-            if c.get("error"):
-                passed += 1
-            else:
-                failures.append(f"{where}: raised JetRuntimeError: {e}")
-            continue
-        except Exception as e:  # noqa: BLE001 - a Python error is a runtime bug
-            failures.append(f"{where}: raised {type(e).__name__}: {e}")
-            continue
-        if c.get("error"):
-            failures.append(f"{where}: expected an error, got {show(out)}")
-        elif not same(out, c["outputs"]):
-            failures.append(f"{where}: expected {show(c['outputs'])}, got {show(out)}")
+    for c, how, inputs in suite_runs(suite):
+        why = check_case(program, c, inputs)
+        if why:
+            failures.append(f"{file} [{c['name']}] ({how}): {why}")
         else:
             passed += 1
 

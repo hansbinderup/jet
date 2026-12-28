@@ -5,8 +5,12 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
+// --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Functions, HostResult, JetError, Json, Problem, Program, Target, VERSION};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Barrier, Mutex};
+use std::time::{Duration, Instant};
 
 mod json;
 
@@ -127,12 +131,155 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Every host function a suite's program calls.
+fn suite_functions(suite: &Json) -> Functions {
+    let mut functions = Functions::new();
+    for f in suite.get("functions").and_then(Json::as_array).into_iter().flatten() {
+        functions = test_function(functions, f.as_str().unwrap());
+    }
+    for (name, f) in suite.get("fixed_functions").and_then(Json::as_object).into_iter().flat_map(|o| o.iter()) {
+        let returns = f["returns"].clone();
+        functions = functions.add(name, f["sig"].as_str().unwrap(), move |_| Ok(returns.clone()));
+    }
+    functions
+}
+
+/// A suite's program as text. "source" is raw text, for invalid JSON.
+fn suite_source(suite: &Json) -> String {
+    match suite.get("source").and_then(Json::as_str) {
+        Some(raw) => raw.to_string(),
+        None => suite["program"].to_string(),
+    }
+}
+
+/// Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+fn suite_runs(suite: &Json) -> Vec<(&Json, Option<String>)> {
+    let cases = suite.get("cases").and_then(Json::as_array).into_iter().flatten();
+    cases
+        .flat_map(|c| match c.get("inputs_text").and_then(Json::as_str) {
+            Some(text) => vec![(c, Some(text.to_string()))],
+            None => vec![(c, None), (c, Some(c["inputs"].to_string()))],
+        })
+        .collect()
+}
+
+/// Runs one case; returns what is wrong, if anything.
+fn check_case(program: &Program, case: &Json, text: Option<&str>) -> Option<String> {
+    let want_error = case.get("error").and_then(Json::as_bool).unwrap_or(false);
+    let result = match text {
+        Some(text) => program.evaluate_text(text).map(|out| Json::parse(&out).expect("evaluate_text returns JSON")),
+        None => program.evaluate(&case["inputs"]).map(Json::Object),
+    };
+    match result {
+        Err(_) if want_error => None,
+        Err(e) => Some(format!("JetRuntimeError: {e}")),
+        Ok(out) if want_error => Some(format!("expected an error, got {out}")),
+        Ok(out) if out != case["outputs"] => Some(format!("expected {}, got {out}", case["outputs"])),
+        Ok(_) => None,
+    }
+}
+
+/// --threads: every thread loads every program and runs every case, on programs that all threads share.
+/// A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+fn run_threads(paths: &[PathBuf], threads: usize, seconds: f64) -> bool {
+    struct Suite {
+        file: String,
+        suite: Json,
+        functions: Functions,
+        source: String,
+        program: Mutex<Option<Arc<Program>>>,
+    }
+    let suites: Vec<Suite> = paths
+        .iter()
+        .map(|path| {
+            let suite = Json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let file = path.file_name().unwrap().to_string_lossy().to_string();
+            Suite { file, functions: suite_functions(&suite), source: suite_source(&suite), suite, program: Mutex::new(None) }
+        })
+        .collect();
+    let failures = Mutex::new(Vec::<String>::new());
+    let (stop, loads, evaluations) = (AtomicBool::new(false), AtomicUsize::new(0), AtomicUsize::new(0));
+    let stopped = || stop.load(Ordering::Relaxed);
+    let check = |s: &Suite, why: Option<String>| {
+        if let Some(why) = why {
+            let mut failures = failures.lock().unwrap();
+            failures.push(format!("{}: {why}", s.file));
+            if failures.len() >= 20 {
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+    };
+    let load = |s: &Suite| {
+        let problems = validate(&s.source, &s.functions).unwrap();
+        check(s, check_problems(&s.suite, &problems));
+        match Program::with_functions(&s.source, &s.functions) {
+            Ok(p) => {
+                let old = s.program.lock().unwrap().replace(Arc::new(p));
+                drop(old);
+            }
+            Err(e) => check(s, check_error(&e, &problems)),
+        }
+        match to_bytecode_with(&s.source, &BytecodeOptions { functions: Some(&s.functions), target: Target::FULL }) {
+            Err(e) if problems.is_empty() && e.code != "unsupported" => check(s, Some(format!("to_bytecode: {e}"))),
+            _ => {}
+        }
+        loads.fetch_add(1, Ordering::Relaxed);
+    };
+    let evaluate = |s: &Suite, runs: &[(&Json, Option<String>)]| {
+        let program = s.program.lock().unwrap().clone();
+        let Some(program) = program else { return };
+        for (case, text) in runs {
+            check(s, check_case(&program, case, text.as_deref()));
+        }
+        evaluations.fetch_add(runs.len(), Ordering::Relaxed);
+    };
+    let start = Barrier::new(threads);
+    std::thread::scope(|scope| {
+        for i in 0..threads {
+            let (suites, start, load, evaluate, stopped) = (&suites, &start, &load, &evaluate, &stopped);
+            scope.spawn(move || {
+                let runs: Vec<_> = suites.iter().map(|s| suite_runs(&s.suite)).collect();
+                start.wait();
+                // Together and in the same order, so that the first use of everything happens on many threads.
+                for (s, runs) in suites.iter().zip(&runs) {
+                    if stopped() {
+                        return;
+                    }
+                    load(s);
+                    evaluate(s, runs);
+                }
+                let end = Instant::now() + Duration::from_secs_f64(seconds);
+                let mut n = i;
+                while !stopped() && Instant::now() < end {
+                    let at = n % suites.len();
+                    if n % 50 == 0 {
+                        load(&suites[at]);
+                    }
+                    evaluate(&suites[at], &runs[at]);
+                    n += 1;
+                }
+            });
+        }
+    });
+    let failures = failures.into_inner().unwrap();
+    for f in &failures {
+        println!("FAIL {f}");
+    }
+    println!("rust: {threads} threads, {} loads, {} evaluations, {} failed", loads.into_inner(), evaluations.into_inner(), failures.len());
+    failures.is_empty()
+}
+
 fn main() {
     let (mut filter, mut write_dir, mut target) = (None, None, Target::FULL);
+    let (mut threads, mut seconds) = (None, 10.0);
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--write-bytecode" {
             write_dir = args.next().map(PathBuf::from);
+        } else if a == "--threads" {
+            threads = args.next().map(|n| n.parse().expect("--threads: a number"));
+        } else if a == "--seconds" {
+            seconds = args.next().and_then(|n| n.parse().ok()).expect("--seconds: a number");
         } else if a == "--target" {
             target = match args.next().as_deref() {
                 Some("full") => Target::FULL,
@@ -153,29 +300,19 @@ fn main() {
         .unwrap()
         .map(|e| e.unwrap().path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| !filter.as_ref().is_some_and(|f| !p.file_name().unwrap().to_string_lossy().contains(f.as_str())))
         .collect();
     paths.sort();
+    if let Some(threads) = threads {
+        std::process::exit(if run_threads(&paths, threads, seconds) { 0 } else { 1 });
+    }
     let (mut passed, mut failures) = (0, json::check());
 
     for path in paths {
         let file = path.file_name().unwrap().to_string_lossy().to_string();
-        if filter.as_ref().is_some_and(|f| !file.contains(f.as_str())) {
-            continue;
-        }
         let suite: Json = Json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let mut functions = Functions::new();
-        for f in suite.get("functions").and_then(Json::as_array).into_iter().flatten() {
-            functions = test_function(functions, f.as_str().unwrap());
-        }
-        for (name, f) in suite.get("fixed_functions").and_then(Json::as_object).into_iter().flat_map(|o| o.iter()) {
-            let returns = f["returns"].clone();
-            functions = functions.add(name, f["sig"].as_str().unwrap(), move |_| Ok(returns.clone()));
-        }
-        // "source": raw text, for invalid JSON
-        let source = match suite.get("source").and_then(Json::as_str) {
-            Some(raw) => raw.to_string(),
-            None => suite["program"].to_string(),
-        };
+        let functions = suite_functions(&suite);
+        let source = suite_source(&suite);
 
         for f in suite.get("bad_functions").and_then(Json::as_array).into_iter().flatten() {
             let (name, sig) = (f["name"].as_str().unwrap(), f["sig"].as_str().unwrap());
@@ -242,34 +379,12 @@ fn main() {
                 Err(e) => failures.push(format!("{file}: to_bytecode: {}: {}", e.code, e.message)),
             }
         }
-        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-        let runs = suite["cases"].as_array().unwrap().iter().flat_map(|c| match c.get("inputs_text").and_then(Json::as_str) {
-            Some(text) => vec![(c, Some(text.to_string()))],
-            None => vec![(c, None), (c, Some(c["inputs"].to_string()))],
-        });
-        for (case, text) in runs {
-            let at = format!("{file} [{}] ({})", case["name"].as_str().unwrap(), if text.is_some() { "text" } else { "values" });
-            let want_error = case.get("error").and_then(Json::as_bool).unwrap_or(false);
-            let result = match &text {
-                Some(text) => program.evaluate_text(text).map(|out| Json::parse(&out).expect("evaluate_text returns JSON")),
-                None => program.evaluate(&case["inputs"]).map(Json::Object),
-            };
-            match result {
-                Err(e) => {
-                    if want_error {
-                        passed += 1;
-                    } else {
-                        failures.push(format!("{at}: JetRuntimeError: {e}"));
-                    }
-                }
-                Ok(out) => {
-                    if want_error {
-                        failures.push(format!("{at}: expected an error, got {out}"));
-                    } else if out != case["outputs"] {
-                        failures.push(format!("{at}: expected {}, got {out}", case["outputs"]));
-                    } else {
-                        passed += 1;
-                    }
+        for (case, text) in suite_runs(&suite) {
+            match check_case(&program, case, text.as_deref()) {
+                None => passed += 1,
+                Some(why) => {
+                    let how = if text.is_some() { "text" } else { "values" };
+                    failures.push(format!("{file} [{}] ({how}): {why}", case["name"].as_str().unwrap()));
                 }
             }
         }

@@ -25,6 +25,16 @@ if(JET_SANITIZE)
   target_link_options(options INTERFACE ${JET_SANITIZE_FLAGS})
 endif()
 
+# -DJET_TSAN=ON builds with ThreadSanitizer instead, for run-cpp --threads (scripts/test-threads.sh).
+option(JET_TSAN "Build with ThreadSanitizer" OFF)
+if(JET_TSAN)
+  target_compile_options(options INTERFACE -fsanitize=thread -g -O1)
+  target_link_options(options INTERFACE -fsanitize=thread)
+endif()
+
+find_package(Threads REQUIRED)
+target_link_libraries(options INTERFACE Threads::Threads)
+
 foreach(name run json-test)
   add_executable(${name} ${name}.cpp)
   target_link_libraries(${name} PRIVATE options)

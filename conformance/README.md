@@ -64,5 +64,21 @@ micro-jet has a C API of its own, so its runner only runs the programs and cases
 reports one problem per load, so a file with several problems in `steps` also loads
 once per problem, without the other bad steps.
 
+## Threads
+
+`--threads N [--seconds S]` runs the cases from N threads at once instead, in every
+runtime whose threads can share a program (all but JavaScript and Dart). `scripts/test-threads.sh` builds
+and runs them, under ThreadSanitizer where the language has it (C++, micro-jet, Rust and Swift), and CI
+does that for every pull request.
+
+1. All threads start together, and each validates, loads, compiles to bytecode and evaluates every
+   file in the same order. So whatever a runtime sets up on first use, it sets up on many threads at once.
+2. For S seconds after that, each thread goes around the files from a place of its own and runs
+   their cases. All threads evaluate the same loaded programs. Now and then a thread loads one again and
+   swaps it in, while others may be evaluating the old one.
+
+Every result must be what the case says, as in a normal run. C#, Kotlin and Python have no race detector,
+so there a race is only found when it gives a wrong result or an error.
+
 Runners: `run-js.mjs` (JavaScript), `cpp/` (C++), `run-py.py` (Python), `csharp/` (C#), `rust/` (Rust), `kotlin/` (Kotlin), `swift/` (Swift), `dart/` (Dart: `run.dart`
 natively, and `run-web.mjs` compiled to JavaScript and to WebAssembly).

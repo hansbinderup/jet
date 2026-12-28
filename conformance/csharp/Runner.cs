@@ -5,13 +5,16 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
+// --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Threading;
 using Jet;
 
 const string FetchUrl = "https://api.example/items";
@@ -48,6 +51,8 @@ string? Flag(string name)
     return value;
 }
 string? writeDir = Flag("--write-bytecode");
+int threads = int.Parse(Flag("--threads") ?? "0");
+double seconds = double.Parse(Flag("--seconds") ?? "10", System.Globalization.CultureInfo.InvariantCulture);
 JetTarget target = (Flag("--target") ?? "full") switch
 {
     "full" => JetTarget.Full,
@@ -62,17 +67,16 @@ string? filter = argv.Count > 0 ? argv[0] : null;
 int passed = 0;
 var failures = new List<string>();
 
-foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases"), "*.json").OrderBy(p => p, StringComparer.Ordinal))
+var paths = Directory.GetFiles(Path.Combine(root, "conformance", "cases"), "*.json")
+    .Where(p => filter == null || Path.GetFileName(p).Contains(filter)).OrderBy(p => p, StringComparer.Ordinal).ToList();
+if (threads > 0) return RunThreads() ? 0 : 1;
+
+foreach (var path in paths)
 {
     string file = Path.GetFileName(path);
-    if (filter != null && !file.Contains(filter)) continue;
-    var suite = JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { MaxDepth = 512 })!.AsObject();
-    var functions = (suite["functions"]?.AsArray() ?? new JsonArray())
-        .Select(f => (string)f!).ToDictionary(f => f, f => testFunctions[f]);
-    foreach (var (name, f) in suite["fixed_functions"]?.AsObject() ?? new JsonObject())
-        functions[name] = new JetFunction((string)f!["sig"]!, _ => f["returns"]?.DeepClone());
-    // "source": raw text, for invalid JSON
-    string source = suite["source"] is JsonNode raw ? (string)raw! : suite["program"]!.ToJsonString();
+    var suite = ReadSuite(path);
+    var functions = SuiteFunctions(suite);
+    string source = SuiteSource(suite);
 
     foreach (var f in suite["bad_functions"]?.AsArray() ?? new JsonArray())
     {
@@ -136,33 +140,11 @@ foreach (var path in Directory.GetFiles(Path.Combine(root, "conformance", "cases
             else failures.Add($"{file}: ToBytecode: {e.Code}: {e.Message}");
         }
     }
-    // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-    var runs = suite["cases"]!.AsArray().SelectMany(c => c!["inputs_text"] != null ? new[] { (c, true) } : new[] { (c, false), (c, true) });
-    foreach (var (c, asText) in runs)
+    foreach (var (c, asText) in SuiteRuns(suite))
     {
-        string where = $"{file} [{(string)c["name"]!}] ({(asText ? "text" : "values")})";
-        bool wantError = c["error"] is JsonNode err && (bool)err;
-        JsonObject output;
-        try
-        {
-            output = asText
-                ? program.Evaluate((string?)c["inputs_text"] ?? c["inputs"]!.ToJsonString())
-                : program.Evaluate(c["inputs"]!.DeepClone());
-        }
-        catch (JetRuntimeException e)
-        {
-            if (wantError) passed++;
-            else failures.Add($"{where}: threw JetRuntimeException: {e.Message}");
-            continue;
-        }
-        catch (Exception e)  // any other exception is a runtime bug
-        {
-            failures.Add($"{where}: threw {e.GetType().Name}: {e.Message}");
-            continue;
-        }
-        if (wantError) failures.Add($"{where}: expected an error, got {Show(output)}");
-        else if (!Same(output, c["outputs"])) failures.Add($"{where}: expected {Show(c["outputs"])}, got {Show(output)}");
-        else passed++;
+        string? why = CheckCase(program, c, asText);
+        if (why == null) passed++;
+        else failures.Add($"{file} [{(string)c["name"]!}] ({(asText ? "text" : "values")}): {why}");
     }
 }
 
@@ -170,6 +152,116 @@ foreach (var f in failures) Console.WriteLine($"FAIL {f}");
 Console.WriteLine($"csharp: {passed} passed, {failures.Count} failed");
 if (writeDir != null) Console.WriteLine($"bytecode: {compiled} programs compiled to {writeDir}, {notCompiled} not supported by micro-jet");
 return failures.Count > 0 ? 1 : 0;
+
+// Every host function a suite's program calls.
+Dictionary<string, JetFunction> SuiteFunctions(JsonObject suite)
+{
+    var functions = (suite["functions"]?.AsArray() ?? new JsonArray())
+        .Select(f => (string)f!).ToDictionary(f => f, f => testFunctions[f]);
+    foreach (var (name, node) in suite["fixed_functions"]?.AsObject() ?? new JsonObject())
+    {
+        var f = node!.AsObject();
+        string? returns = f["returns"]?.ToJsonString();
+        functions[name] = new JetFunction((string)f["sig"]!, _ => returns == null ? null : JsonNode.Parse(returns));
+    }
+    return functions;
+}
+
+// --threads: every thread loads every program and runs every case, on programs that all threads share.
+// A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+bool RunThreads()
+{
+    var programs = new ConcurrentDictionary<string, JetProgram>();
+    ConcurrentQueue<string> wrong = new();
+    long loads = 0, evaluations = 0;
+    bool stop = false;
+    using var start = new Barrier(threads);
+
+    void Check(string file, string? why)
+    {
+        if (why == null) return;
+        wrong.Enqueue($"{file}: {why}");
+        if (wrong.Count >= 20) Volatile.Write(ref stop, true);
+    }
+
+    void Load(string file, JsonObject suite, string source, Dictionary<string, JetFunction> functions)
+    {
+        var problems = JetProgram.Validate(source, functions);
+        Check(file, CheckProblems(suite, problems));
+        try { programs[file] = new JetProgram(source, functions); }
+        catch (JetException e) { Check(file, CheckError(e, problems)); }
+        try { JetBytecode.ToBytecode(source, functions, JetTarget.Full); }
+        catch (JetException e) when (problems.Count > 0 || e.Code == "unsupported") { }
+        Interlocked.Increment(ref loads);
+    }
+
+    // The functions are shared. A JsonNode isn't made for that, so each thread has its own cases.
+    var functions = paths.Select(p => SuiteFunctions(ReadSuite(p))).ToList();
+    void Work(int i)
+    {
+        var suites = paths.Select(p => (File: Path.GetFileName(p), Suite: ReadSuite(p))).Select((s, at) =>
+            (s.File, s.Suite, Source: SuiteSource(s.Suite), Functions: functions[at], Runs: s.Suite["cases"] == null ? new() : SuiteRuns(s.Suite).ToList())).ToList();
+        void Evaluate(int at)
+        {
+            var s = suites[at];
+            if (!programs.TryGetValue(s.File, out var program)) return;
+            foreach (var (c, asText) in s.Runs) Check(s.File, CheckCase(program, c, asText));
+            Interlocked.Add(ref evaluations, s.Runs.Count);
+        }
+        start.SignalAndWait();
+        // Together and in the same order, so that the first use of everything happens on many threads.
+        for (int at = 0; at < suites.Count && !Volatile.Read(ref stop); at++)
+        {
+            Load(suites[at].File, suites[at].Suite, suites[at].Source, suites[at].Functions);
+            Evaluate(at);
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        for (int n = i; !Volatile.Read(ref stop) && clock.Elapsed.TotalSeconds < seconds; n++)
+        {
+            int at = n % suites.Count;
+            if (n % 50 == 0) Load(suites[at].File, suites[at].Suite, suites[at].Source, suites[at].Functions);
+            Evaluate(at);
+        }
+    }
+
+    var pool = Enumerable.Range(0, threads).Select(i => new Thread(() =>
+    {
+        try { Work(i); }
+        catch (Exception e) { Check("a thread", $"threw {e}"); }  // any other exception is a runtime bug
+    })).ToList();
+    foreach (var t in pool) t.Start();
+    foreach (var t in pool) t.Join();
+    foreach (var f in wrong) Console.WriteLine($"FAIL {f}");
+    Console.WriteLine($"csharp: {threads} threads, {loads} loads, {evaluations} evaluations, {wrong.Count} failed");
+    return wrong.IsEmpty;
+}
+
+static JsonObject ReadSuite(string path) =>
+    JsonNode.Parse(File.ReadAllText(path), documentOptions: new JsonDocumentOptions { MaxDepth = 512 })!.AsObject();
+
+// A suite's program as text. "source" is raw text, for invalid JSON.
+static string SuiteSource(JsonObject suite) => suite["source"] is JsonNode raw ? (string)raw! : suite["program"]!.ToJsonString();
+
+// Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
+static IEnumerable<(JsonNode Case, bool AsText)> SuiteRuns(JsonObject suite) =>
+    suite["cases"]!.AsArray().SelectMany(c => c!["inputs_text"] != null ? new[] { (c, true) } : new[] { (c, false), (c, true) });
+
+// Runs one case; returns what is wrong, or null if it gave the expected result.
+static string? CheckCase(JetProgram program, JsonNode c, bool asText)
+{
+    bool wantError = c["error"] is JsonNode err && (bool)err;
+    JsonObject output;
+    try
+    {
+        output = asText
+            ? program.Evaluate((string?)c["inputs_text"] ?? c["inputs"]!.ToJsonString())
+            : program.Evaluate(c["inputs"]!.DeepClone());
+    }
+    catch (JetRuntimeException e) { return wantError ? null : $"threw JetRuntimeException: {e.Message}"; }
+    catch (Exception e) { return $"threw {e.GetType().Name}: {e.Message}"; }  // any other exception is a runtime bug
+    if (wantError) return $"expected an error, got {Show(output)}";
+    return Same(output, c["outputs"]) ? null : $"expected {Show(c["outputs"])}, got {Show(output)}";
+}
 
 static string FindRoot()
 {

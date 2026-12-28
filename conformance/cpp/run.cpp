@@ -2,20 +2,28 @@
 // Build: see conformance/cpp/CMakeLists.txt, or
 //   c++ -std=c++17 -I dist/cpp/include conformance/cpp/run.cpp -o run-cpp
 // Usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target full|numeric|minimal]
+//        run-cpp <cases dir> [filter] --threads N [--seconds S]
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
+// --threads N runs the cases from N threads at once, for S seconds: see "Threads" in conformance/README.md.
 #include <jet/bytecode.hpp>
 #include <jet/jet.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <regex>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <locale>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -111,6 +119,144 @@ static std::string check_names(const jet::Program& program, const json& rules) {
     return json(program.output_names()) == outputs ? "" : "expected the output names " + outputs.dump() + ", got " + json(program.output_names()).dump();
 }
 
+/** Every host function a suite's program calls. */
+static jet::Functions suite_functions(const json& suite) {
+    jet::Functions functions = test_functions(suite.contains("functions") ? suite["functions"] : json::array());
+    const json fixed = suite.contains("fixed_functions") ? suite["fixed_functions"] : json::object();
+    for (const auto& [name, f] : fixed.items())
+        functions.add(name, f["sig"].get<std::string>(), [returns = f["returns"]](const json&) { return returns; });
+    return functions;
+}
+
+/** A suite's program as text. "source" is raw text, for invalid JSON; otherwise it's in declaration order. */
+static std::string suite_text(const json& suite) {
+    return suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
+}
+
+/** Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text. */
+static std::vector<std::pair<const json*, bool>> suite_runs(const json& suite) {
+    std::vector<std::pair<const json*, bool>> runs;
+    for (const auto& c : suite["cases"]) {
+        if (!c.contains("inputs_text")) runs.emplace_back(&c, false);
+        runs.emplace_back(&c, true);
+    }
+    return runs;
+}
+
+/** Runs one case; returns what is wrong, or "" if it gave the expected result. */
+static std::string check_case(const jet::Program& program, const json& c, bool as_text) {
+    const bool expect_error = c.contains("error") && c["error"] == true;
+    json out;
+    try {
+        if (!as_text) out = program.evaluate(c["inputs"]);
+        else out = json::parse(program.evaluate_text(c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump()));
+    } catch (const jet::RuntimeError& e) {
+        return expect_error ? "" : std::string("threw: ") + e.what();
+    } catch (const std::exception& e) {
+        return std::string("threw unexpected exception: ") + e.what();
+    }
+    if (expect_error) return "expected an error, got " + out.dump();
+    return out == c["outputs"] ? "" : "expected " + c["outputs"].dump() + ", got " + out.dump();
+}
+
+/**
+ * --threads: every thread loads every program and runs every case, on programs that all threads share.
+ * A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+ */
+static int run_threads(const std::vector<fs::path>& files, int threads, double seconds) {
+    struct Suite {
+        std::string file;
+        json suite;
+        jet::Functions functions;
+        std::string text;
+        std::vector<std::pair<const json*, bool>> runs;
+        std::mutex mutex;
+        std::shared_ptr<const jet::Program> program;
+    };
+    std::vector<std::unique_ptr<Suite>> suites;
+    for (const auto& path : files) {
+        auto s = std::make_unique<Suite>();
+        std::ifstream in(path, std::ios::binary);
+        s->file = path.filename().string();
+        s->suite = json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+        s->functions = suite_functions(s->suite);
+        s->text = suite_text(s->suite);
+        if (s->suite.contains("cases")) s->runs = suite_runs(s->suite);
+        suites.push_back(std::move(s));
+    }
+
+    std::mutex mutex;
+    std::vector<std::string> failures;
+    std::atomic<bool> go{false}, stop{false};
+    std::atomic<long> loads{0}, evaluations{0};
+    const auto check = [&](const Suite& s, const std::string& why) {
+        if (why.empty()) return;
+        const std::lock_guard<std::mutex> lock(mutex);
+        failures.push_back(s.file + ": " + why);
+        if (failures.size() >= 20) stop = true;
+    };
+    const auto load = [&](Suite& s) {
+        const std::vector<jet::Problem> problems = jet::validate_text(s.text, s.functions);
+        check(s, check_problems(s.suite, problems));
+        try {
+            auto program = std::make_shared<const jet::Program>(jet::Program::parse(s.text, s.functions));
+            const std::lock_guard<std::mutex> lock(s.mutex);
+            s.program.swap(program);
+        } catch (const jet::Error& e) {
+            check(s, check_error(e, problems));
+        }
+        try {
+            jet::to_bytecode(s.text, s.functions, jet::Target::full);
+        } catch (const jet::Error& e) {
+            if (problems.empty() && e.problem.code != "unsupported") check(s, std::string("to_bytecode: ") + e.what());
+        }
+        ++loads;
+    };
+    const auto evaluate = [&](Suite& s) {
+        std::shared_ptr<const jet::Program> program;
+        {
+            const std::lock_guard<std::mutex> lock(s.mutex);
+            program = s.program;
+        }
+        if (!program) return;
+        for (const auto& [c, as_text] : s.runs) check(s, check_case(*program, *c, as_text));
+        evaluations += static_cast<long>(s.runs.size());
+    };
+    // std::regex, in the host function matches, has a race of its own in libstdc++: it caches every character
+    // it narrows or widens, without a lock (GCC bug 77704). Fill that cache first; it isn't what we test.
+    const auto& ctype = std::use_facet<std::ctype<char>>(std::locale());
+    for (int c = 1; c < 256; ++c) ctype.narrow(ctype.widen(static_cast<char>(c)), '\0');
+
+    std::vector<std::thread> pool;
+    for (int i = 0; i < threads; ++i)
+        pool.emplace_back([&, i] {
+            while (!go) std::this_thread::yield();
+            // Together and in the same order, so that the first use of everything happens on many threads.
+            for (auto& s : suites) {
+                if (stop) return;
+                load(*s);
+                evaluate(*s);
+            }
+            for (std::size_t n = static_cast<std::size_t>(i); !stop; ++n) {
+                Suite& s = *suites[n % suites.size()];
+                if (n % 50 == 0) load(s);
+                evaluate(s);
+            }
+        });
+    go = true;
+    // The time starts when every program was loaded once by every thread, however slow a sanitizer makes that.
+    const long all = static_cast<long>(suites.size()) * threads;
+    while (!stop && loads < all) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!stop && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    stop = true;
+    for (auto& t : pool) t.join();
+
+    for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
+    std::cout << "cpp: " << threads << " threads, " << loads << " loads, " << evaluations << " evaluations, " << failures.size() << " failed\n";
+    return failures.empty() ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     auto flag = [&](const std::string& name) {
@@ -122,6 +268,7 @@ int main(int argc, char** argv) {
     };
     const std::string write_dir = flag("--write-bytecode");
     const std::string target_name = flag("--target");
+    const std::string threads = flag("--threads"), seconds = flag("--seconds");
     jet::Target target = jet::Target::full;
     if (target_name == "numeric") target = jet::Target::numeric;
     else if (target_name == "minimal") target = jet::Target::minimal;
@@ -130,7 +277,7 @@ int main(int argc, char** argv) {
         return 2;
     }
     if (args.empty()) {
-        std::cerr << "usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target PRESET]\n";
+        std::cerr << "usage: run-cpp <cases dir> [filter] [--write-bytecode DIR] [--target PRESET] [--threads N [--seconds S]]\n";
         return 2;
     }
     if (!write_dir.empty()) fs::create_directories(write_dir);
@@ -141,6 +288,7 @@ int main(int argc, char** argv) {
         if (e.path().extension() == ".json" && e.path().filename().string().find(filter) != std::string::npos)
             files.push_back(e.path());
     std::sort(files.begin(), files.end());
+    if (!threads.empty()) return run_threads(files, std::stoi(threads), seconds.empty() ? 10 : std::stod(seconds));
 
     int passed = 0;
     std::vector<std::string> failures;
@@ -148,14 +296,9 @@ int main(int argc, char** argv) {
         const std::string file = path.filename().string();
         std::ifstream in(path, std::ios::binary);
         const json suite = json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
-        // "source": raw text, for invalid JSON; otherwise the program's text in declaration order.
-        const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
+        const std::string text = suite_text(suite);
         const auto list = [&](const char* key) { return suite.contains(key) ? suite[key] : json::array(); };
-        jet::Functions functions = test_functions(list("functions"));
-        const json fixed = suite.contains("fixed_functions") ? suite["fixed_functions"] : json::object();
-        for (const auto& [name, f] : fixed.items())
-            functions.add(name, f["sig"].get<std::string>(), [returns = f["returns"]](const json&) { return returns; });
-
+        const jet::Functions functions = suite_functions(suite);
         const json bad_functions = list("bad_functions");
         for (const auto& f : bad_functions) {
             const std::string name = f["name"].get<std::string>(), want = "function '" + name + "': " + f["error"].get<std::string>();
@@ -208,31 +351,10 @@ int main(int argc, char** argv) {
                 else failures.push_back(file + ": to_bytecode: " + e.problem.code + ": " + e.what());
             }
         }
-        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-        std::vector<std::pair<const json*, bool>> runs;
-        for (const auto& c : suite["cases"]) {
-            if (!c.contains("inputs_text")) runs.emplace_back(&c, false);
-            runs.emplace_back(&c, true);
-        }
-        for (const auto& [case_, as_text] : runs) {
-            const json& c = *case_;
-            const std::string where = file + " [" + c["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + ")";
-            const bool expect_error = c.contains("error") && c["error"] == true;
-            json out;
-            try {
-                if (!as_text) out = program->evaluate(c["inputs"]);
-                else out = json::parse(program->evaluate_text(c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump()));
-            } catch (const jet::RuntimeError& e) {
-                if (expect_error) ++passed;
-                else failures.push_back(where + ": threw: " + e.what());
-                continue;
-            } catch (const std::exception& e) {
-                failures.push_back(where + ": threw unexpected exception: " + e.what());
-                continue;
-            }
-            if (expect_error) failures.push_back(where + ": expected an error, got " + out.dump());
-            else if (out != c["outputs"]) failures.push_back(where + ": expected " + c["outputs"].dump() + ", got " + out.dump());
-            else ++passed;
+        for (const auto& [c, as_text] : suite_runs(suite)) {
+            const std::string problem = check_case(*program, *c, as_text);
+            if (problem.empty()) ++passed;
+            else failures.push_back(file + " [" + (*c)["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + "): " + problem);
         }
     }
     for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
