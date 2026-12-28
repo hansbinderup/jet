@@ -14,7 +14,9 @@ let inexact = false;
 const pow = Math.pow;
 Math.pow = (a, b) => {
   const r = pow(a, b);
-  if (Number.isFinite(r) && !Number.isSafeInteger(r)) inexact = true;
+  // A rounded one can come out whole too: only a whole number to a whole power is exact by itself.
+  const exact = Number.isInteger(a) && Number.isInteger(b) && b >= 0 && Number.isSafeInteger(r);
+  if (Number.isFinite(r) && !exact) inexact = true;
   return r;
 };
 
