@@ -1,5 +1,6 @@
 // Shared helpers for the Rust runtime. Spliced into jet.rs by the generator.
 // jet:ide-only:begin
+use std::cell::Cell;
 use std::rc::Rc;
 // jet:ide-only:end
 
@@ -43,6 +44,79 @@ fn fail<T>(msg: impl Into<String>) -> R<T> {
 #[cold]
 fn fail_missing<T>(msg: impl Into<String>) -> R<T> {
     Err(Box::new(Fail { msg: msg.into(), missing: true }))
+}
+
+// ------------------------------------------------------------------ work
+
+const WORK_TEXT: i64 = @@WORK_TEXT@@; // characters that count as one
+
+/// What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing.
+struct Work {
+    left: Cell<i64>,
+    limit: i64,
+    chains: Cell<Chains>,
+}
+
+/// How chains of map and filter are evaluated: see direct().
+#[derive(Clone, Copy, PartialEq)]
+enum Chains {
+    Direct,
+    InDirect,
+    WithLists,
+}
+
+impl Work {
+    fn new(limit: i64) -> Self {
+        Work { left: Cell::new(limit), limit, chains: Cell::new(Chains::Direct) }
+    }
+
+    #[inline]
+    fn spend(&self, n: i64) -> R<()> {
+        let left = self.left.get() - n;
+        self.left.set(left);
+        if left < 0 {
+            return fail(msg::too_much_work(self.limit));
+        }
+        Ok(())
+    }
+
+    /// What a text counts.
+    #[inline]
+    fn of(text: &str) -> i64 {
+        match text.len() < WORK_TEXT as usize {
+            true => 0,
+            false => text.chars().count() as i64 / WORK_TEXT,
+        }
+    }
+
+    // Each counts an operator's argument and returns it.
+    fn text<'a>(&self, text: Str<'a>) -> R<Str<'a>> {
+        self.spend(Self::of(&text))?;
+        Ok(text)
+    }
+    fn items<'a>(&self, xs: List<'a>) -> R<List<'a>> {
+        self.spend(xs.len() as i64)?;
+        Ok(xs)
+    }
+    fn texts<'a>(&self, xs: List<'a>) -> R<List<'a>> {
+        self.spend(xs.len() as i64)?;
+        xs.iter().try_for_each(|x| self.spend(Self::of(x.text())))?;
+        Ok(xs)
+    }
+
+    /// For the operators that catch an error, `??`: one that comes out of a chain of map and filter in
+    /// `f` must be the right one, even in the middle of another chain. See direct().
+    fn catching<T>(&self, f: impl FnOnce() -> R<T>) -> R<T> {
+        let inside = self.chains.get() == Chains::InDirect;
+        if inside {
+            self.chains.set(Chains::Direct);
+        }
+        let result = f();
+        if inside && self.chains.get() == Chains::Direct {
+            self.chains.set(Chains::InDirect);
+        }
+        result
+    }
 }
 
 // ------------------------------------------------------------------ values

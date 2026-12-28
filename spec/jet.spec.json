@@ -10,7 +10,8 @@
     "false",
     "in"
   ],
-  "limits": { "max_depth": 100, "$comment": "Deepest nesting an expression may have: each (...), [...], if, lambda body, unary operator, binary operator in a chain and .member or [index] in a chain counts one level. Deeper expressions are a syntax error, so no runtime runs out of stack on uploaded rules." },
+  "limits": { "max_depth": 100, "$comment": "Deepest nesting an expression may have: each (...), [...], if, lambda body, unary operator, binary operator in a chain and .member or [index] in a chain counts one level. Deeper expressions are a syntax error, so no runtime runs out of stack on uploaded rules.",
+              "max_work": 10000000, "work_text": 10, "$work": "The most work one evaluation may do unless the app sets another limit, and how many characters of text count as one (SPEC.md, Work). An overload counts the items and the text of the arguments it is given. \"work\": \"free\" on an overload: it doesn't look at the items. \"work\": \"own\": its implementations count something more themselves." },
   "example_inputs": {
     "$comment": "json inputs that examples may read. Every example is checked by conformance/cases/spec-examples.json (generator/spec_examples.py).",
     "order": {"id": 7, "customer": {"name": "Ada", "email": null}, "items": [{"sku": "A1", "qty": 2}, {"sku": "B2", "qty": 1}], "paid": true, "total": 59.5}
@@ -52,6 +53,7 @@
         },
         {
           "id": "coalesce_string",
+          "work": "own",
           "sig": "json, string -> string",
           "doc": "The left value as string, or the right one if the left is null or missing.",
           "errors": [
@@ -435,6 +437,7 @@
     "overloads": [
       {
         "id": "index",
+        "work": "free",
         "sig": "list<T>, int -> T",
         "doc": "Zero-based element access.",
         "errors": [
@@ -472,6 +475,7 @@
       "overloads": [
         {
           "id": "size",
+          "work": "free",
           "sig": "list<T> -> int",
           "doc": "Number of elements."
         },
@@ -585,6 +589,7 @@
       "overloads": [
         {
           "id": "first",
+          "work": "free",
           "sig": "list<T> -> T",
           "doc": "First element.",
           "errors": [
@@ -601,6 +606,7 @@
       "overloads": [
         {
           "id": "last",
+          "work": "free",
           "sig": "list<T> -> T",
           "doc": "Last element.",
           "errors": [
@@ -688,6 +694,7 @@
       "overloads": [
         {
           "id": "sort_by",
+          "work": "own",
           "sig": "list<T>, fn<T, int|double|string> -> list<T>",
           "doc": "Ascending by the lambda's result; stable, so equal keys keep their order."
         }
@@ -755,6 +762,7 @@
       "overloads": [
         {
           "id": "join",
+          "work": "own",
           "sig": "list<string>, string -> string",
           "doc": "Concatenates the strings with the separator between them."
         }
@@ -821,6 +829,7 @@
       "overloads": [
         {
           "id": "contains",
+          "work": "own",
           "sig": "string, string -> bool",
           "doc": "True if the second string occurs in the first."
         }
@@ -860,6 +869,7 @@
       "overloads": [
         {
           "id": "index_of",
+          "work": "own",
           "sig": "string, string -> int",
           "doc": "Character index of the first occurrence, or -1."
         }
@@ -899,6 +909,7 @@
       "overloads": [
         {
           "id": "replace",
+          "work": "own",
           "sig": "string, string, string -> string",
           "doc": "Replaces every occurrence of the second string with the third, left to right.",
           "errors": [
@@ -915,6 +926,7 @@
       "overloads": [
         {
           "id": "split",
+          "work": "own",
           "sig": "string, string -> list<string>",
           "doc": "Pieces between separators; an empty separator splits into characters."
         }
@@ -1154,6 +1166,7 @@
       "overloads": [
         {
           "id": "json_keys",
+          "work": "own",
           "sig": "json -> list<string>",
           "doc": "Keys of a JSON object, sorted by code point.",
           "errors": [
@@ -1228,6 +1241,7 @@
       "overloads": [
         {
           "id": "json_as_string",
+          "work": "own",
           "sig": "json -> string",
           "errors": [
             "not a string"
@@ -1243,6 +1257,7 @@
       "overloads": [
         {
           "id": "json_as_list",
+          "work": "own",
           "sig": "json -> list<json>",
           "doc": "Elements of a JSON array, so map/filter/... work.",
           "errors": [

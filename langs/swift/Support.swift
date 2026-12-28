@@ -26,6 +26,44 @@ struct Missing: Error {
 
 func fail(_ message: String) -> JetRuntimeError { JetRuntimeError(message) }
 
+/// What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing.
+final class Work {
+    private static let perText: Int64 = @@WORK_TEXT@@  // characters
+    private var left: Int64
+    private let limit: Int64
+
+    init(_ limit: Int64) {
+        left = limit
+        self.limit = limit
+    }
+
+    @inline(__always)
+    func spend(_ n: Int64) throws {
+        left -= n
+        if left < 0 { throw fail(Msg.too_much_work(limit)) }
+    }
+
+    /// What a text counts.
+    static func of(_ s: String) -> Int64 {
+        if s.utf8.count < perText { return 0 }
+        return Int64(s.unicodeScalars.count) / perText
+    }
+
+    // Each counts an operator's argument and returns it.
+    func text(_ s: String) throws -> String {
+        try spend(Work.of(s))
+        return s
+    }
+    func items(_ xs: [Value]) throws -> [Value] {
+        try spend(Int64(xs.count))
+        return xs
+    }
+    func texts(_ xs: [Value]) throws -> [Value] {
+        for x in try items(xs) { try spend(Work.of(x.string)) }
+        return xs
+    }
+}
+
 // Swift compares strings by canonical equivalence: "é" equals "e\u{301}". Jet compares code points,
 // as every other runtime does, so nothing here may use == or < on strings that come from a rule or an input.
 

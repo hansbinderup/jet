@@ -594,16 +594,6 @@ static microjet__val microjet__op_max_list_double(microjet__vm* vm, const microj
 #define MICROJET__SLEN(p) ((size_t)MICROJET__LEN(p))
 
 #if MICROJET_STRINGS
-static int microjet__is_continuation(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
-
-static int64_t microjet__code_points(const char* s, size_t bytes) {
-    int64_t n = 0;
-    size_t i;
-    for (i = 0; i < bytes; ++i)
-        if (!microjet__is_continuation(s[i])) ++n;
-    return n;
-}
-
 /* Byte offset of code point number cp (cp may equal the length: the end). */
 static size_t microjet__byte_offset(const char* s, size_t n, int64_t cp) {
     size_t i = 0;
@@ -619,6 +609,12 @@ static size_t microjet__find(const char* s, size_t n, const char* part, size_t p
     for (i = from; i + pn <= n; ++i)
         if (memcmp(s + i, part, pn) == 0) return i;
     return (size_t)-1;
+}
+
+/* Counts looking for a text in s, on top of reading both. */
+static void microjet__search_work(microjet__vm* vm, const microjet__val* s, const microjet__val* part) {
+    uint64_t n = microjet__text_work(part);
+    if (n) microjet__spend(vm, n * microjet__text_work(s));
 }
 #endif
 
@@ -663,6 +659,8 @@ static microjet__val microjet__op_join(microjet__vm* vm, const microjet__val* xs
     size_t n = 0, at = 0;
     int64_t k;
     microjet__val* s;
+    microjet__spend(vm, (uint64_t)MICROJET__LEN(xs) * microjet__text_work(sep));
+    if (vm->failed) return MICROJET__I(0);
     for (k = 1; k <= MICROJET__LEN(xs); ++k) n += MICROJET__SLEN(xs[k].p) + (k > 1 ? MICROJET__SLEN(sep) : 0);
     s = microjet__str_new(vm, n);
     if (!s) return MICROJET__I(0);
@@ -713,7 +711,8 @@ static microjet__val microjet__op_trim(microjet__vm* vm, const microjet__val* s)
 
 // jet:op contains
 static microjet__val microjet__op_contains(microjet__vm* vm, const microjet__val* s, const microjet__val* part) {
-    (void)vm;
+    microjet__search_work(vm, s, part);
+    if (vm->failed) return MICROJET__I(0);
     return MICROJET__B(microjet__find(MICROJET__SDATA(s), MICROJET__SLEN(s), MICROJET__SDATA(part), MICROJET__SLEN(part), 0) != (size_t)-1);
 }
 // jet:op starts_with
@@ -729,8 +728,10 @@ static microjet__val microjet__op_ends_with(microjet__vm* vm, const microjet__va
 }
 // jet:op index_of
 static microjet__val microjet__op_index_of(microjet__vm* vm, const microjet__val* s, const microjet__val* part) {
-    size_t at = microjet__find(MICROJET__SDATA(s), MICROJET__SLEN(s), MICROJET__SDATA(part), MICROJET__SLEN(part), 0);
-    (void)vm;
+    size_t at;
+    microjet__search_work(vm, s, part);
+    if (vm->failed) return MICROJET__I(0);
+    at = microjet__find(MICROJET__SDATA(s), MICROJET__SLEN(s), MICROJET__SDATA(part), MICROJET__SLEN(part), 0);
     return MICROJET__I(at == (size_t)-1 ? -1 : microjet__code_points(MICROJET__SDATA(s), at));
 }
 
@@ -761,7 +762,11 @@ static microjet__val microjet__op_replace(microjet__vm* vm, const microjet__val*
     size_t n = MICROJET__SLEN(s), fn = MICROJET__SLEN(from), tn = MICROJET__SLEN(to), count = 0, pos, at, o = 0;
     microjet__val* out;
     if (fn == 0) return microjet__fail(vm, "replace(): empty search string");
+    microjet__search_work(vm, s, from);
+    if (vm->failed) return MICROJET__I(0);
     for (pos = 0; (at = microjet__find(d, n, MICROJET__SDATA(from), fn, pos)) != (size_t)-1; pos = at + fn) ++count;
+    microjet__spend(vm, count * (1 + microjet__text_work(to)));
+    if (vm->failed) return MICROJET__I(0);
     out = microjet__str_new(vm, n - count * fn + count * tn);
     if (!out) return MICROJET__I(0);
     for (pos = 0; (at = microjet__find(d, n, MICROJET__SDATA(from), fn, pos)) != (size_t)-1; pos = at + fn) {
@@ -782,6 +787,8 @@ static microjet__val microjet__op_split(microjet__vm* vm, const microjet__val* s
     microjet__val* out;
     if (sn == 0) { /* one string per code point */
         count = microjet__code_points(d, n);
+        microjet__spend(vm, (uint64_t)count);
+        if (vm->failed) return MICROJET__I(0);
         out = microjet__list_new(vm, count);
         if (!out) return MICROJET__I(0);
         for (i = 0; i < n;) {
@@ -793,7 +800,11 @@ static microjet__val microjet__op_split(microjet__vm* vm, const microjet__val* s
         }
         return MICROJET__L(out);
     }
+    microjet__search_work(vm, s, sep);
+    if (vm->failed) return MICROJET__I(0);
     for (pos = 0; (at = microjet__find(d, n, MICROJET__SDATA(sep), sn, pos)) != (size_t)-1; pos = at + sn) ++count;
+    microjet__spend(vm, (uint64_t)count + 1);
+    if (vm->failed) return MICROJET__I(0);
     out = microjet__list_new(vm, count + 1);
     if (!out) return MICROJET__I(0);
     for (pos = 0; (at = microjet__find(d, n, MICROJET__SDATA(sep), sn, pos)) != (size_t)-1; pos = at + sn) {

@@ -100,6 +100,23 @@ function checkNames(program, rules) {
   return got === want ? undefined : `expected the names ${want}, got ${got}`;
 }
 
+/** "work" in a case: evaluating passes with that as its limit, and not with one less. */
+function checkWork({ work }, inputs, load) {
+  if (work === undefined) return undefined;
+  try {
+    load(work).evaluate(inputs);
+  } catch (e) {
+    return `with ${work} as its limit: ${e.message}`;
+  }
+  if (work === 0) return undefined;
+  try {
+    load(work - 1).evaluate(inputs);
+  } catch (e) {
+    return e instanceof JetRuntimeError && e.message.includes(`more work than its limit of ${work - 1}`) ? undefined : `with ${work - 1} as its limit: ${e.message}`;
+  }
+  return `passes with ${work - 1} as its limit too`;
+}
+
 let passed = 0;
 const failures = [];
 const dir = join(root, "conformance/cases");
@@ -171,7 +188,11 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
     }
     if (c.error) failures.push(`${where}: expected an error, got ${JSON.stringify(out)}`);
     else if (!same(out, c.outputs)) failures.push(`${where}: expected ${JSON.stringify(c.outputs)}, got ${JSON.stringify(out)}`);
-    else passed++;
+    else {
+      const why = checkWork(c, inputs, (maxWork) => new Program(source, { functions, maxWork }));
+      if (why) failures.push(`${where}: ${why}`);
+      else passed++;
+    }
   }
 }
 for (const f of failures) console.log(`FAIL ${f}`);

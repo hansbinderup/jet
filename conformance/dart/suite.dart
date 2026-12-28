@@ -141,6 +141,8 @@ class Suite {
             problem = 'expected an error, got $out';
           } else if (!same(out, c['outputs'])) {
             problem = 'expected ${c['outputs']}, got $out';
+          } else if (how == 'values') {
+            problem = _checkWork(c, source, functions);
           }
         } on JetRuntimeException catch (e) {
           if (!wantError) problem = 'threw $e';
@@ -150,6 +152,26 @@ class Suite {
         check('$file [${c['name']}] ($how)', problem);
       }
     }
+  }
+
+  /// "work" in a case: evaluating passes with that as its limit, and not with one less.
+  String? _checkWork(Json c, String source, Map<String, JetFunction> functions) {
+    final work = c['work'] as int?;
+    if (work == null) return null;
+    String? error(int limit) {
+      try {
+        JetProgram(source, functions: functions, maxWork: limit).evaluate(c['inputs'] as Json);
+        return null;
+      } on JetRuntimeException catch (e) {
+        return e.message;
+      }
+    }
+
+    final at = error(work);
+    if (at != null) return 'with $work as its limit: $at';
+    if (work == 0) return null;
+    final below = error(work - 1) ?? 'passes too';
+    return below.contains('more work than its limit of ${work - 1}') ? null : 'with ${work - 1} as its limit: $below';
   }
 
   void _compile(String file, String source, Map<String, JetFunction> functions) {

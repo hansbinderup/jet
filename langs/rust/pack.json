@@ -39,6 +39,8 @@
     "op_ref": "Op::{id}",
     "micro_op": "    (Op::{id}, {micro}, {sig}, {join}, {features}),",
     "resolve": "    ({key}, {op}, {rule}, {fnret}),",
+    "work": {"items": "env.work.items({v})?", "text": "env.work.text({v})?", "texts": "env.work.texts({v})?", "own": "env.work"},
+    "eval_case_catch": "        {op} => |a, env, lc| env.work.catching(|| {result}.ret()),",
     "eval_case": "        {op} => |a, env, lc| {result}.ret(),",
     "arg_bind": "",
     "arg_ref": "&a[{i}], env, lc",

@@ -257,6 +257,26 @@ static int run_threads(const std::vector<fs::path>& files, int threads, double s
     return failures.empty() ? 0 : 1;
 }
 
+/** "work" in a case: evaluating passes with that as its limit, and not with one less. */
+static std::string check_work(const json& c, const std::string& text, const jet::Functions& functions) {
+    if (!c.contains("work")) return "";
+    const auto work = c["work"].get<std::uint64_t>();
+    const auto error = [&](std::uint64_t limit) -> std::string {
+        try {
+            jet::Program::parse(text, functions, limit).evaluate(c["inputs"]);
+            return "";
+        } catch (const jet::RuntimeError& e) {
+            return e.what();
+        }
+    };
+    const std::string at = error(work);
+    if (!at.empty()) return "with " + std::to_string(work) + " as its limit: " + at;
+    if (work == 0) return "";
+    const std::string limit = std::to_string(work - 1), below = error(work - 1);
+    if (below.find("more work than its limit of " + limit) != std::string::npos) return "";
+    return "with " + limit + " as its limit: " + (below.empty() ? "passes too" : below);
+}
+
 int main(int argc, char** argv) {
     std::vector<std::string> args(argv + 1, argv + argc);
     auto flag = [&](const std::string& name) {
@@ -288,7 +308,11 @@ int main(int argc, char** argv) {
         if (e.path().extension() == ".json" && e.path().filename().string().find(filter) != std::string::npos)
             files.push_back(e.path());
     std::sort(files.begin(), files.end());
-    if (!threads.empty()) return run_threads(files, std::stoi(threads), seconds.empty() ? 10 : std::stod(seconds));
+    if (!threads.empty()) {
+        // work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+        files.erase(std::remove_if(files.begin(), files.end(), [](const fs::path& p) { return p.filename().string().rfind("work-limit-", 0) == 0; }), files.end());
+        return run_threads(files, std::stoi(threads), seconds.empty() ? 10 : std::stod(seconds));
+    }
 
     int passed = 0;
     std::vector<std::string> failures;
@@ -352,7 +376,8 @@ int main(int argc, char** argv) {
             }
         }
         for (const auto& [c, as_text] : suite_runs(suite)) {
-            const std::string problem = check_case(*program, *c, as_text);
+            std::string problem = check_case(*program, *c, as_text);
+            if (problem.empty() && !as_text) problem = check_work(*c, text, functions);
             if (problem.empty()) ++passed;
             else failures.push_back(file + " [" + (*c)["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + "): " + problem);
         }

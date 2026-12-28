@@ -1,0 +1,79 @@
+{
+  "name": "What leaves a rule counts as work, as often as it is there",
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "name": "string",
+        "tags": "list<string>"
+      }
+    },
+    "inputs": {
+      "items": "list<Item>",
+      "xs": "list<int>"
+    },
+    "steps": {
+      "grid": "xs.map(x => xs)",
+      "one": "items[0]"
+    },
+    "outputs": [
+      "items",
+      "xs",
+      "grid",
+      "one"
+    ]
+  },
+  "cases": [
+    {
+      "name": "lists, text and records",
+      "inputs": {
+        "items": [
+          {
+            "name": "0123456789",
+            "tags": [
+              "0123456789ab",
+              "x"
+            ]
+          }
+        ],
+        "xs": [
+          1,
+          2
+        ]
+      },
+      "outputs": {
+        "items": [
+          {
+            "name": "0123456789",
+            "tags": [
+              "0123456789ab",
+              "x"
+            ]
+          }
+        ],
+        "xs": [
+          1,
+          2
+        ],
+        "grid": [
+          [
+            1,
+            2
+          ],
+          [
+            1,
+            2
+          ]
+        ],
+        "one": {
+          "name": "0123456789",
+          "tags": [
+            "0123456789ab",
+            "x"
+          ]
+        }
+      },
+      "work": 19
+    }
+  ]
+}

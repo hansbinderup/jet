@@ -2,6 +2,7 @@
 // jet:ide-only:begin
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 
@@ -23,6 +24,36 @@ internal sealed class JetMissing : JetRuntimeException
     public JetMissing(string message) : base(message) { }
 }
 
+/// <summary>What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing.</summary>
+internal sealed class Work
+{
+    const int PerText = @@WORK_TEXT@@;  // characters
+
+    long _left;
+    readonly long _limit;
+    internal Work(long limit) => _left = _limit = limit;
+
+    internal void Spend(long n)
+    {
+        _left -= n;
+        if (_left < 0) Support.Fail(Msg.too_much_work(_limit));
+    }
+
+    /// <summary>What a text counts.</summary>
+    internal static long Of(string s) => s.Length < PerText ? 0 : Support.CpCount(s, s.Length) / PerText;
+
+    internal void Text(string s)
+    {
+        if (s.Length >= PerText) Spend(Of(s));
+    }
+    internal void Items(List<object?> xs) => Spend(xs.Count);
+    internal void Texts(List<object?> xs)
+    {
+        Items(xs);
+        foreach (var x in xs) Text((string)x!);
+    }
+}
+
 internal static class Support
 {
     [DoesNotReturn]
@@ -32,6 +63,15 @@ internal static class Support
     internal static void FailMissing(string message) => throw new JetMissing(message);
 
     internal static JetRuntimeException Error(string message) => new(message);
+
+    /// <summary>The number of code points in the first `units` UTF-16 units of s.</summary>
+    internal static int CpCount(string s, int units)
+    {
+        int n = 0;
+        for (int i = 0; i < units; i++, n++)
+            if (char.IsHighSurrogate(s[i]) && i + 1 < units && char.IsLowSurrogate(s[i + 1])) i++;
+        return n;
+    }
 
     /// <summary>Compare by Unicode code point (not UTF-16 unit), as the spec requires.</summary>
     internal static int CmpStr(string? a, string? b)

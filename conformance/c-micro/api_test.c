@@ -524,6 +524,24 @@ static void test_small_stack(void) {
     pthread_attr_destroy(&attr);
 }
 
+/* The limit on work: set after loading, and each evaluation starts from zero. */
+static void test_work(void) {
+    static unsigned char work_buf[1 << 13];
+    const char* rule = "{\"jet\": \"0.1\", \"steps\": {\"n\": \"[1, 2, 3].map(x => x * 2).sum()\"}, \"outputs\": [\"n\"]}";
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    int k;
+    CHECK(microjet_load_json(&prog, rule, strlen(rule), work_buf, sizeof work_buf, &problem) == MICROJET_OK);
+    CHECK(prog.max_work == MICROJET_MAX_WORK);
+    prog.max_work = 6; /* 3 rounds, and the 3 items of sum() */
+    CHECK(microjet_begin(&run, &prog) == MICROJET_OK);
+    for (k = 0; k < 3; ++k) CHECK(microjet_eval(&run) == MICROJET_OK);
+    prog.max_work = 5;
+    CHECK(microjet_eval(&run) == MICROJET_ERR_RUNTIME);
+    CHECK(strcmp(microjet_run_error(&run), "the rule does more work than its limit of 5") == 0);
+}
+
 int main(void) {
     test_typed();
     test_buffers();
@@ -532,6 +550,7 @@ int main(void) {
     test_lists();
     test_strings_and_hosts();
     test_long_lived();
+    test_work();
 #if MICROJET_ALLOCATOR
     test_allocator();
 #endif

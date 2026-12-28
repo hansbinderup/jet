@@ -53,6 +53,21 @@ fn test_function(functions: Functions, name: &str) -> Functions {
     }
 }
 
+/// "work" in a case: evaluating passes with that as its limit, and not with one less.
+fn check_work(case: &Json, source: &str, functions: &Functions) -> Option<String> {
+    let work = case.get("work")?.as_i64().unwrap() as u64;
+    let run = |limit: u64| Program::with_functions(source, functions).unwrap().with_max_work(limit).evaluate(&case["inputs"]);
+    if let Err(e) = run(work) {
+        return Some(format!("with {work} as its limit: {e}"));
+    }
+    let less = work.checked_sub(1)?;
+    match run(less) {
+        Ok(_) => Some(format!("passes with {less} as its limit too")),
+        Err(e) if e.message.contains(&format!("more work than its limit of {less}")) => None,
+        Err(e) => Some(format!("with {less} as its limit: {e}")),
+    }
+}
+
 fn show(problems: &[Problem]) -> String {
     let list: Vec<Json> = problems
         .iter()
@@ -304,6 +319,8 @@ fn main() {
         .collect();
     paths.sort();
     if let Some(threads) = threads {
+        // work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+        paths.retain(|p| !p.file_name().unwrap().to_string_lossy().starts_with("work-limit-"));
         std::process::exit(if run_threads(&paths, threads, seconds) { 0 } else { 1 });
     }
     let (mut passed, mut failures) = (0, json::check());
@@ -380,7 +397,8 @@ fn main() {
             }
         }
         for (case, text) in suite_runs(&suite) {
-            match check_case(&program, case, text.as_deref()) {
+            let why = check_case(&program, case, text.as_deref());
+            match why.or_else(|| text.is_none().then(|| check_work(case, &source, &functions)).flatten()) {
                 None => passed += 1,
                 Some(why) => {
                     let how = if text.is_some() { "text" } else { "values" };

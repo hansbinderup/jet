@@ -59,6 +59,8 @@ named `api-*`:
 5. Every case gives the same result with its inputs as values and as JSON text.
    A case with `inputs_text` instead of `inputs` has only the text, which need
    not be valid JSON.
+   A case with `work` also runs with that as its limit, where it must pass, and with one less, where it must
+   fail with the error for too much [work](../SPEC.md#work).
 
 micro-jet has a C API of its own, so its runner only runs the programs and cases. It
 reports one problem per load, so a file with several problems in `steps` also loads
@@ -76,6 +78,9 @@ does that for every pull request.
 2. For S seconds after that, each thread goes around the files from a place of its own and runs
    their cases. All threads evaluate the same loaded programs. Now and then a thread loads one again and
    swaps it in, while others may be evaluating the old one.
+
+`work-limit-*.json` are left out: each does as much work as the default limit allows, which takes too much
+memory when many threads do it at once.
 
 Every result must be what the case says, as in a normal run. C#, Kotlin and Python have no race detector,
 so there a race is only found when it gives a wrong result or an error.

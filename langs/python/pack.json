@@ -39,6 +39,7 @@
     "op_enum": "    {id} = {index}",
     "op_ref": "Op.{id}",
     "resolve": "    ({key}, {op}, {rule}, {fnret}),",
+    "work": {"items": "_items({v}, lc)", "text": "(s{i} if len(s{i} := {v}) < {per} else _text(s{i}, lc))", "texts": "_texts({v}, lc)", "own": "lc"},
     "eval_case": "    {op}: lambda c: lambda env, lc: {result},",
     "arg_bind": "",
     "arg_ref": "c[{i}](env, lc)",

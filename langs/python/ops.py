@@ -9,6 +9,7 @@
 #   json -> any JSON value (None, bool, int, float, str, list, dict)
 #   lazy right-hand side -> a function returning the value
 #   fn<T, R> -> a function taking one element
+#   lc, for overloads that count work themselves ("work": "own"): what _spend counts in
 #
 # Untagged helpers are fine. Everything here is private to the runtime: the
 # generator places this file inside a function, so names such as `map`, `all`
@@ -18,7 +19,7 @@
 import math
 import re
 
-from support import JetMissing, fail, fail_missing, to_double
+from support import _WORK_TEXT, JetMissing, _items, _spend, _text, _texts, fail, fail_missing, to_double
 # jet:ide-only:end
 
 # ---------------------------------------------------------------- helpers
@@ -307,8 +308,11 @@ def sort_string(xs): return sorted(xs)
 
 
 # jet:op sort_by
-def sort_by(xs, f):
-    keys = [f(x) for x in xs]
+def sort_by(xs, f, lc):
+    keys = []
+    for x in xs:
+        key = f(x)
+        keys.append(_text(key, lc) if isinstance(key, str) else key)
     if {type(k) for k in keys} == {int, float}:
         keys = doubles(keys)
     order = sorted(range(len(xs)), key=lambda i: ascending(keys[i]))  # sorted is stable
@@ -340,7 +344,9 @@ def max_list_int(xs): return extreme(xs, "max()", False)
 def max_list_double(xs): return extreme(doubles(xs), "max()", False)
 
 # jet:op join
-def join(xs, sep): return sep.join(xs)
+def join(xs, sep, lc):
+    _spend(len(xs) * (len(sep) // _WORK_TEXT), lc)
+    return sep.join(xs)
 
 # ---------------------------------------------------------------- strings
 # Python strings are sequences of code points, which is what Jet counts.
@@ -357,14 +363,29 @@ def upper(s): return s.translate(UPPER)  # ASCII only, like every runtime
 def lower(s): return s.translate(LOWER)
 # jet:op trim
 def trim(s): return s.strip(SPACE)
+
+def search(s, part, lc):
+    """Counts looking for a text in s, on top of reading both."""
+    _spend((len(s) // _WORK_TEXT) * (len(part) // _WORK_TEXT), lc)
+
+
 # jet:op contains
-def contains(s, part): return part in s
+def contains(s, part, lc):
+    search(s, part, lc)
+    return part in s
+
+
+
 # jet:op starts_with
 def starts_with(s, prefix): return s.startswith(prefix)
 # jet:op ends_with
 def ends_with(s, suffix): return s.endswith(suffix)
+
+
 # jet:op index_of
-def index_of(s, part): return s.find(part)
+def index_of(s, part, lc):
+    search(s, part, lc)
+    return s.find(part)
 
 
 # jet:op substring_from
@@ -379,14 +400,20 @@ def substring(s, start, end):
 
 
 # jet:op replace
-def replace(s, old, new):
+def replace(s, old, new, lc):
     if old == "":
         fail(_Msg.empty_search())
+    search(s, old, lc)
+    _spend(s.count(old) * (1 + len(new) // _WORK_TEXT), lc)
     return s.replace(old, new)
 
 
 # jet:op split
-def split(s, sep): return list(s) if sep == "" else s.split(sep)
+def split(s, sep, lc):
+    search(s, sep, lc)
+    if sep == "":
+        return list(_items(s, lc))
+    return _items(s.split(sep), lc)
 
 # ---------------------------------------------------------------- dates
 # Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
@@ -555,10 +582,10 @@ def json_has(j, k): return isinstance(j, dict) and k in j
 
 
 # jet:op json_keys
-def json_keys(j):
+def json_keys(j, lc):
     if not isinstance(j, dict):
         fail(_Msg.json_keys_type(kind(j)))
-    return sorted(j)
+    return sorted(_texts(j, lc))
 
 
 # jet:op json_is_null
@@ -589,17 +616,17 @@ def json_as_double(j):
 
 
 # jet:op json_as_string
-def json_as_string(j):
+def json_as_string(j, lc):
     if not isinstance(j, str):
         fail(_Msg.json_conversion("as_string", kind(j)))
-    return j
+    return _text(j, lc)
 
 
 # jet:op json_as_list
-def json_as_list(j):
+def json_as_list(j, lc):
     if not isinstance(j, list):
         fail(_Msg.json_conversion("as_list", kind(j)))
-    return j
+    return _items(j, lc)
 
 # ---------------------------------------------------------------- ?? (fallback)
 
@@ -641,9 +668,9 @@ def coalesce_double(left, right):
 
 
 # jet:op coalesce_string
-def coalesce_string(left, right):
+def coalesce_string(left, right, lc):
     v = present(left)
-    return right() if v is ABSENT else json_as_string(v)
+    return _text(right(), lc) if v is ABSENT else json_as_string(v, lc)
 
 # ---------------------------------------------------------------- math
 

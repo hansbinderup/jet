@@ -389,25 +389,39 @@ public struct JetProgram: Sendable {
     /// The language version this runtime reads: every program must say `"jet": version`.
     public static let version = @@VERSION@@
 
+    /// The work one evaluation may do, unless the program is loaded with another limit.
+    public static let defaultMaxWork = @@MAX_WORK@@
+
     let loaded: Loaded
+    private let maxWork: Int64
 
     /// Loads a program from its JSON text.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameters:
+    ///   - functions: functions of the app's own that the rules can call, by name.
+    ///   - maxWork: how much work one evaluation may do before it throws ``JetRuntimeError``, so that no rule
+    ///     can freeze the app (SPEC.md, "Work").
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ json: String, functions: [String: JetFunction] = [:]) throws {
-        self.init(try JetProgram.load(json, functions).get())
+    public init(_ json: String, functions: [String: JetFunction] = [:], maxWork: Int = defaultMaxWork) throws {
+        self.init(try JetProgram.load(json, functions).get(), maxWork)
     }
 
     /// Loads a program from JSON that is already parsed.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameters:
+    ///   - functions: functions of the app's own that the rules can call, by name.
+    ///   - maxWork: how much work one evaluation may do before it throws ``JetRuntimeError``, so that no rule
+    ///     can freeze the app (SPEC.md, "Work").
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ program: JetObject, functions: [String: JetFunction] = [:]) throws {
-        self.init(try Loader(functions).load(.object(program)).get())
+    public init(_ program: JetObject, functions: [String: JetFunction] = [:], maxWork: Int = defaultMaxWork) throws {
+        self.init(try Loader(functions).load(.object(program)).get(), maxWork)
     }
 
-    private init(_ loaded: Loaded) { self.loaded = loaded }
+    private init(_ loaded: Loaded, _ maxWork: Int) {
+        precondition(maxWork >= 0, "Jet: maxWork must be 0 or more")
+        self.loaded = loaded
+        self.maxWork = Int64(maxWork)
+    }
 
     /// Names of the declared inputs, in declaration order.
     public var inputNames: [String] { loaded.inputs.map(\.name) }
@@ -429,7 +443,7 @@ public struct JetProgram: Sendable {
     ///
     /// - Throws: ``JetRuntimeError`` if an input is missing or has the wrong type, or a step fails.
     public func evaluate(_ inputs: JetObject = [:]) throws -> JetObject {
-        let frame = Frame(globals: loaded.inputs.count + loaded.steps.count, locals: loaded.locals)
+        let frame = Frame(globals: loaded.inputs.count + loaded.steps.count, locals: loaded.locals, work: Work(maxWork))
         do {
             for (slot, input) in loaded.inputs.enumerated() {
                 if let v = inputs[input.name] {
@@ -444,7 +458,7 @@ public struct JetProgram: Sendable {
         } catch let e as Missing {
             throw fail(e.message)
         }
-        return JetObject(shape: loaded.outputShape, values: loaded.outputs.map { $0.conv.write(frame.globals[$0.slot]) })
+        return JetObject(shape: loaded.outputShape, values: try loaded.outputs.map { try $0.conv.write(frame.globals[$0.slot], frame.work) })
     }
 
     /// Evaluates the program with its inputs as JSON text. The outputs' ``JetObject/json`` is JSON text again.
@@ -587,12 +601,14 @@ enum Value {
     static func of(_ v: Value) -> Value { v }
 }
 
-/// One evaluation's values: the inputs and steps, and the lambda parameters.
+/// One evaluation's values: the inputs and steps, and the lambda parameters. And the work it has left.
 final class Frame {
     var globals: [Value]
     var locals: [Value]
+    let work: Work
 
-    init(globals: Int, locals: Int) {
+    init(globals: Int, locals: Int, work: Work) {
+        self.work = work
         self.globals = Array(repeating: .bool(false), count: globals)
         self.locals = Array(repeating: .bool(false), count: locals)
     }
@@ -699,6 +715,7 @@ final class OpNode: Node {
     /// Calls the lambda argument i with x.
     func call(_ i: Int, _ x: Value, _ f: Frame) throws -> Value {
         let lambda = unsafeDowncast(args[i], to: LambdaNode.self)
+        try f.work.spend(1)
         f.locals[lambda.slot] = x
         return try lambda.body.ev(f)
     }
@@ -729,7 +746,7 @@ final class HostNode: Node {
     }
 
     override func ev(_ f: Frame) throws -> Value {
-        let given = try zip(args, params).map { arg, conv in conv.write(try arg.ev(f)) }
+        let given = try zip(args, params).map { arg, conv in try conv.write(try arg.ev(f), f.work) }
         let result: JetValue
         do {
             result = try fn.body(given)
@@ -778,6 +795,8 @@ final class Conv {
     private var element: Conv!
     private var shape: JetObject.Shape!
     private var fields: [Conv] = []
+    /// Whether values of this type have no work to count when they leave the rule: no list, text or json.
+    private var countless = false
 
     private init(_ type: String) { self.type = type }
 
@@ -835,14 +854,48 @@ final class Conv {
         if depth > Lang.maxDepth { throw BadValue(problem: Msg.value_too_deep(Lang.maxDepth)) }
     }
 
-    /// The value as the app gets it: records as objects, and ints in double places as doubles.
-    func write(_ v: Value) -> JetValue {
+    private func count(_ v: Value, _ work: Work) throws {
+        if countless { return }
+        switch kind {
+        case .string: _ = try work.text(v.string)
+        case .list:
+            let xs = try work.items(v.list)
+            if !element.countless { for x in xs { try element.count(x, work) } }
+        case .record: for (field, x) in zip(fields, v.fields) { try field.count(x, work) }
+        default: try Conv.countJSON(v.json, work)
+        }
+    }
+
+    private static func countJSON(_ j: JetValue, _ work: Work) throws {
+        switch j {
+        case .string(let s): _ = try work.text(s)
+        case .list(let xs):
+            try work.spend(Int64(xs.count))
+            for x in xs { try countJSON(x, work) }
+        case .object(let o):
+            try work.spend(Int64(o.count))
+            for (key, x) in o {
+                _ = try work.text(key)
+                try countJSON(x, work)
+            }
+        default: break
+        }
+    }
+
+    /// A value that leaves the rule, an output or an argument of a host function, as the app gets it: records
+    /// as objects, and ints in double places as doubles.
+    func write(_ v: Value, _ work: Work) throws -> JetValue {
+        try count(v, work)  // first, as the rule may say to write more than fits in memory
+        return write(v)
+    }
+
+    private func write(_ v: Value) -> JetValue {
         switch kind {
         case .bool: return .bool(v.bool)
         case .int: return .int(v.int)
         case .double: return .double(v.num)
         case .string: return .string(v.string)
-        case .list: return .list(v.list.map(element.write))
+        case .list: return .list(v.list.map { element.write($0) })
         case .record: return .object(JetObject(shape: shape, values: zip(fields, v.fields).map { $0.write($1) }))
         case .json: return v.json
         }
@@ -884,6 +937,7 @@ final class Conv {
                     c.fields = fields.map { of($0.type) }
                 }
             }
+            c.countless = c.kind == .bool || c.kind == .int || c.kind == .double || c.kind == .record && c.fields.allSatisfy(\.countless)
             return c
         }
     }

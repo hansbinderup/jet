@@ -178,11 +178,25 @@ typedef struct microjet_allocator {
 #endif
 #endif
 
+/**
+ * How much work one evaluation may do before it fails with MICROJET_ERR_RUNTIME, so that a rule
+ * can't keep the device busy forever: roughly 1 per round of a loop and per list item an
+ * operation reads (SPEC.md, "Work", has the whole table). This is the default in every Jet
+ * runtime, and at a million a second it is 10 seconds. Set a lower one for the build here, or for
+ * one rule in its microjet_program.
+ */
+#ifndef MICROJET_MAX_WORK
+#define MICROJET_MAX_WORK @@MAX_WORK@@
+#endif
+
 /** A loaded rule. Its contents live at the start of the buffer given to microjet_load_json, or
  * in a block from the allocator given to microjet_load_json_alloc. */
 typedef struct microjet_program {
+    /** The limit on the work of one evaluation. Loading sets it to MICROJET_MAX_WORK; change it after that. */
+    uint32_t max_work;
+    /* private */
     const void* impl_;
-    /* private: the rest of the buffer, where microjet_begin evaluates */
+    /* the rest of the buffer, where microjet_begin evaluates */
     unsigned char* spare_;
     size_t spare_size_;
 #if MICROJET_ALLOCATOR
@@ -211,6 +225,7 @@ typedef struct microjet_run {
     size_t taken_;
 #endif
     int evaluated_;
+    uint32_t work_left_;
 #if MICROJET_ERROR_STRINGS
     char error[128];
 #endif
@@ -3541,6 +3556,7 @@ static microjet_status microjet__load(microjet__ld* ld, const char* json, size_t
     ld->out->code_len = (uint32_t)ld->code_len;
     ld->out->size = ld->prog.used;
     program->impl_ = ld->out;
+    program->max_work = MICROJET_MAX_WORK;
     return MICROJET_OK;
 }
 
@@ -4609,6 +4625,7 @@ microjet_status microjet_load_bytecode_with(microjet_program* program, const voi
     p->n_hosts = n_hosts;
     p->size = a.used;
     program->impl_ = p;
+    program->max_work = MICROJET_MAX_WORK;
     {
         size_t at = a.used + (size_t)(-(intptr_t)(a.base + a.used) & 7);
         if (at < a.size) {
@@ -4747,6 +4764,99 @@ static int microjet__widen(microjet__vm* vm, microjet__val* v, int depth) {
 static int microjet__call_host(microjet_run* run, int hi, const microjet__val* args, int argc, microjet__val* result);
 #endif
 
+#if MICROJET_LISTS && MICROJET_STRINGS
+/* Counts the string keys of sort_by, whose rounds are counted already. */
+MICROJET__NOINLINE static void microjet__key_work(microjet__vm* vm, const microjet__val* keys) {
+    int64_t k;
+    for (k = 1; k <= MICROJET__LEN(keys) && !vm->failed; ++k) microjet__text(vm, keys[k].p);
+}
+#endif
+
+#if MICROJET_LISTS || MICROJET_STRINGS
+/* Counts a value that leaves the rule: each list's items, and the text of each string. Lists of
+ * lists, and of records, need an explicit stack, from the free part of the arena. */
+typedef struct microjet__cnt {
+    const microjet__val* rows; /* `width` values each: a record's fields, or one item */
+    const int* flat;           /* their types; NULL: all of type `el` */
+    int64_t left;              /* rows to go, this one included */
+    int el;
+    int width;
+    int col;
+    int refs; /* rows points to a pointer to each row, as a list of records does */
+} microjet__cnt;
+
+static void microjet__count_out(microjet__vm* vm, const microjet__type* types, int type, const microjet__val* v) {
+    microjet__arena tmp = vm->heap;
+    microjet__cnt first, *st = &first;
+    int sp = 0, record = microjet__kind(types, type) == MICROJET_TYPE_RECORD;
+    first.rows = record ? v->p : v;
+    first.flat = record ? types[type].flat : NULL;
+    first.left = 1;
+    first.el = type;
+    first.width = record ? types[type].size : 1;
+    first.col = 0;
+    first.refs = 0;
+    while (sp >= 0 && !vm->failed) {
+        microjet__cnt* f = &st[sp];
+        microjet__val x;
+        int t;
+        if (f->col == f->width) {
+            f->col = 0;
+            f->rows += f->refs ? 1 : f->width;
+            if (--f->left == 0) --sp;
+            continue;
+        }
+        x = f->refs ? f->rows->p[f->col] : f->rows[f->col];
+        t = f->flat ? f->flat[f->col] : f->el;
+        ++f->col;
+#if MICROJET_STRINGS
+        if (t == MICROJET_TYPE_STRING) microjet__text(vm, x.p);
+#endif
+#if MICROJET_LISTS
+        if (MICROJET__DEPTH(t)) {
+            int el = microjet__el(t), kind = microjet__kind(types, el);
+            microjet__items(vm, x.p);
+            if (vm->failed || !MICROJET__LEN(x.p)) continue;
+            if (kind != MICROJET_TYPE_LIST && kind != MICROJET_TYPE_RECORD && kind != MICROJET_TYPE_STRING) continue;
+            if (st == &first) { /* the first list with more to count in it */
+                st = (microjet__cnt*)microjet__alloc(&tmp, (size_t)(microjet__height(types, type) + 1) * sizeof(microjet__cnt));
+                if (!st) {
+                    microjet__no_room(vm);
+                    break;
+                }
+                st[0] = first;
+            }
+            f = &st[++sp];
+            record = kind == MICROJET_TYPE_RECORD;
+            f->rows = x.p + 1;
+            f->flat = record ? types[el].flat : NULL;
+            f->left = MICROJET__LEN(x.p);
+            f->el = el;
+            f->width = record ? types[el].size : 1;
+            f->col = 0;
+            f->refs = record;
+        }
+#endif
+    }
+    microjet__drop(&tmp, MICROJET__CHUNK(vm->heap));
+}
+
+MICROJET__NOINLINE static void microjet__count_outputs(microjet__vm* vm, const microjet__prog* p, const microjet__val* slots) {
+    int k;
+    for (k = 0; k < p->n_outputs && !vm->failed; ++k) microjet__count_out(vm, p->types, p->outputs[k].type, &slots[p->outputs[k].slot]);
+}
+
+#if MICROJET_HOST_FUNCTIONS
+MICROJET__NOINLINE static void microjet__count_args(microjet__vm* vm, const microjet__prog* p, const microjet__host* h, const microjet__val* args, int argc) {
+    int k;
+    for (k = 0; k < argc && !vm->failed; ++k) microjet__count_out(vm, p->types, h->params[k], &args[k]);
+}
+#endif
+#else
+#define microjet__count_outputs(vm, p, slots) ((void)0)
+#define microjet__count_args(vm, p, h, args, argc) ((void)0)
+#endif
+
 /* Runs code from pc until RET: 0, or -1 for a runtime error, -2 when the arena runs out. */
 static int microjet__exec(microjet_run* run, uint32_t pc) {
     const microjet__prog* p = MICROJET__PROG(run->program);
@@ -4755,6 +4865,7 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
     microjet__val* sp = (microjet__val*)run->stack_;
     microjet__vm state, *vm = &state;
     int result = 0;
+    const uint32_t start = pc;
     size_t mark_used; /* the arena after the last step that keeps memory */
     void* mark_chunk;
     state.failed = 0;
@@ -4765,6 +4876,8 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
     state.error = NULL;
     state.error_size = 0;
 #endif
+    state.max_work = run->program->max_work;
+    state.work_left = run->work_left_;
     state.heap = microjet__run_arena(run);
     mark_used = state.heap.used;
     mark_chunk = MICROJET__CHUNK(state.heap);
@@ -4772,7 +4885,10 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
     for (;;) {
         unsigned ins = code[pc++];
         switch (ins) {
-        case MICROJET__I_RET: goto done;
+        case MICROJET__I_RET:
+            if (start == p->main_pc) microjet__count_outputs(vm, p, slots);
+            if (vm->failed) goto failed;
+            goto done;
         case MICROJET__I_TRUE: (sp++)->i = 1; break;
         case MICROJET__I_FALSE: (sp++)->i = 0; break;
         case MICROJET__I_CONST_I: memcpy(&(sp++)->i, code + pc, 8); pc += 8; break;
@@ -4859,6 +4975,8 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
             unsigned argc = code[pc + 2];
             microjet__val* a = sp - argc;
             int r;
+            microjet__count_args(vm, p, &p->hosts[MICROJET__U16(pc)], a, (int)argc);
+            if (vm->failed) goto failed;
             microjet__run_keep(run, &state.heap);
             r = microjet__call_host(run, (int)MICROJET__U16(pc), a, (int)argc, a);
             state.heap = microjet__run_arena(run);
@@ -4907,6 +5025,11 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
         }
         case MICROJET__I_ITER_NEXT:
             if (sp[-2].i < MICROJET__LEN(sp[-3].p)) {
+                if (!vm->work_left) {
+                    microjet__spend(vm, 1); /* fails */
+                    goto failed;
+                }
+                --vm->work_left;
                 slots[MICROJET__U16(pc)] = sp[-3].p[1 + sp[-2].i];
                 pc += 4;
             } else {
@@ -4945,7 +5068,12 @@ static int microjet__exec(microjet_run* run, uint32_t pc) {
         case MICROJET__I_ITER_END: { /* xs, i, acc -> result */
             microjet__val acc = sp[-1];
             if (code[pc] == MICROJET__IT_SORT_BY) {
-                microjet__val out = microjet__slice(vm, sp[-3].p, 0, MICROJET__LEN(sp[-3].p));
+                microjet__val out;
+#if MICROJET_STRINGS
+                if (code[pc + 1] == MICROJET__ORDER_STRING) microjet__key_work(vm, acc.p);
+                if (vm->failed) goto failed;
+#endif
+                out = microjet__slice(vm, sp[-3].p, 0, MICROJET__LEN(sp[-3].p));
                 if (vm->failed || microjet__sort(vm, (microjet__val*)acc.p, (microjet__val*)out.p, MICROJET__LEN(out.p), code[pc + 1])) goto failed;
                 acc = out;
             }
@@ -4963,6 +5091,7 @@ failed:
 done:
 #undef MICROJET__U16
     microjet__run_keep(run, &state.heap);
+    run->work_left_ = state.work_left;
     return result;
 }
 
@@ -5564,6 +5693,7 @@ microjet_status microjet_eval(microjet_run* run) {
     int i, k;
     if (!p || !run->slots_) return MICROJET_ERR_LOAD;
     run->evaluated_ = 0;
+    run->work_left_ = run->program->max_work;
     microjet__run_rewind(run, MICROJET__INPUTS_CHUNK(run), run->inputs_end_); /* what an earlier evaluation made is gone */
 #if MICROJET_ERROR_STRINGS
     run->error[0] = '\0';

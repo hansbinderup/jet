@@ -389,8 +389,25 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
     unary = [fill(fmt["unary"], token=string_literal(u["token"])) for u in spec["unary"]]
     methods = [fill(fmt["method"], name=string_literal(m["name"])) for m in spec["methods"]]
 
+    # Counting work (SPEC.md, Work): the pack's "work" formats wrap an argument {v} in the call that
+    # counts its items ("items"), its text ("text") or both ("texts", for a list of strings). "own" is
+    # one more argument for the overloads that count more themselves. Packs that evaluate the arguments
+    # before the call ("arg_bind") count each right after its evaluation, so that the order is the same. A pack without them, micro-jet's,
+    # would have no limit, so all are required.
+    work = fmt["work"]
+
+    def counted(r: Row, i: int, value: str) -> str:
+        p = params(r.op["sig"])[i]
+        has_lambda = any(param_kind(q) == "fn" for q in params(r.op["sig"]))
+        how = "text" if p == "string" else "texts" if p == "list<string>" else "items" if p.startswith("list<") else None
+        if how is None or r.op.get("work") == "free" or has_lambda:  # each call of a lambda counts itself
+            return value
+        return fill(work[how], v=value, i=i, per=spec["limits"]["work_text"])
+
     cases = []
     for r in all_rows:
+        if r.op.get("work") not in (None, "free", "own"):
+            raise GenError(f"spec: '{r.op['id']}' has an unknown \"work\"")
         ps = params(r.op["sig"])
         binds, args = [], []
         for i, p in enumerate(ps):
@@ -404,12 +421,20 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
                 value = pack["extract"][kind].replace("{v}", fill(fmt["arg_lazy"], i=i))
                 args.append(fill(fmt["thunk"], expr=value))
             else:
-                binds.append(fill(fmt["arg_bind"], i=i))
-                args.append(pack["extract"][kind].replace("{v}", fill(fmt["arg_ref"], i=i)))
+                value = pack["extract"][kind].replace("{v}", fill(fmt["arg_ref"], i=i))
+                bind, count = fill(fmt["arg_bind"], i=i), counted(r, i, value)
+                binds.append(bind)
+                if bind and count != value:
+                    binds.append(count + ";")
+                args.append(value if bind else count)
+        if r.op.get("work") == "own" and work["own"]:
+            args.append(work["own"])
 
         call = fill(fmt["call"], id=r.op["id"], args=", ".join(args))
         # Only compiled when the features the overload needs are built in.
-        cases.append(guarded(fill(fmt["eval_case"], op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call), r))
+        # "eval_case_catch" is for "lazy": "all", which can catch an error of its operands.
+        case = fmt.get("eval_case_catch", fmt["eval_case"]) if r.lazy == "all" else fmt["eval_case"]
+        cases.append(guarded(fill(case, op=op_ref(r), index=r.index, id=r.op["id"], bind=" ".join(binds), result=call), r))
 
     # micro-jet's overloads as its bytecode numbers them (spec/micro.json's ops in spec order), for
     # runtimes that compile rules to micro-jet bytecode ("micro_op"; see SPEC.md, Bytecode).
@@ -436,6 +461,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "VERSION": string_literal(spec["version"]),
         "KEYWORDS": ", ".join(string_literal(k) for k in spec["keywords"]),
         "MAX_DEPTH": str(spec["limits"]["max_depth"]),
+        "MAX_WORK": str(spec["limits"]["max_work"]),
+        "WORK_TEXT": str(spec["limits"]["work_text"]),
         "BINARY": fmt.get("binary_sep", "\n").join(binary),
         "UNARY": fmt.get("unary_sep", ", ").join(unary),
         "METHODS": fmt.get("method_sep", ", ").join(methods),

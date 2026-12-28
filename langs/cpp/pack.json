@@ -38,6 +38,8 @@
     "op_enum": "    {id} = {index},",
     "op_ref": "Op::{id}",
     "resolve": "        {{{key}, {{{op}, {rule}, {fnret}}}}},",
+    "work": {"items": "c.work.items({v})", "text": "c.work.text({v})", "texts": "c.work.texts({v})", "own": "c.work"},
+    "eval_case_catch": "        case {op}: {{ const CatchScope scope(c.work); return Value({result}); }}",
     "eval_case": "        case {op}: {{ {bind} return Value({result}); }}",
     "arg_bind": "const Arg a{i}(n.args[{i}], c);",
     "arg_ref": "(*a{i})",

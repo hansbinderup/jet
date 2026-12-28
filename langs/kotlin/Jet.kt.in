@@ -114,7 +114,11 @@ public data class JetProblem(
 public class JetFunction(public val signature: String, public val body: (List<Any?>) -> Any?)
 
 /** A loaded, checked Jet program. Load once, evaluate many times; one instance can evaluate on many threads at once. */
-public class JetProgram private constructor(result: LoadResult) {
+public class JetProgram private constructor(result: LoadResult, private val maxWork: Long) {
+    init {
+        require(maxWork >= 0) { "maxWork must be 0 or more" }
+    }
+
     internal val loaded: Loaded = result.program ?: throw result.problems.first().also { first ->
         first.problems = result.problems.map { it.toProblem() }
     }
@@ -123,19 +127,25 @@ public class JetProgram private constructor(result: LoadResult) {
      * Loads a program from its JSON text.
      *
      * @param functions host functions the rules can call, by name
+     * @param maxWork how much work one evaluation may do before it throws [JetRuntimeException], so that no rule
+     * can freeze the app (SPEC.md, "Work")
      * @throws JetException if the program is invalid
      */
     @JvmOverloads
-    public constructor(source: String, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+    public constructor(source: String, functions: Map<String, JetFunction> = emptyMap(), maxWork: Long = MAX_WORK) :
+        this(load(source, functions), maxWork)
 
     /**
      * Loads a program from JSON that is already parsed into maps, lists and plain values.
      *
      * @param functions host functions the rules can call, by name
+     * @param maxWork how much work one evaluation may do before it throws [JetRuntimeException], so that no rule
+     * can freeze the app (SPEC.md, "Work")
      * @throws JetException if the program is invalid
      */
     @JvmOverloads
-    public constructor(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+    public constructor(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap(), maxWork: Long = MAX_WORK) :
+        this(load(source, functions), maxWork)
 
     /** Names of the declared inputs, in declaration order. */
     public val inputNames: List<String> get() = loaded.inputs.map { it.name }
@@ -159,7 +169,7 @@ public class JetProgram private constructor(result: LoadResult) {
      * @throws JetRuntimeException if an input is missing or has the wrong type, or a step fails
      */
     public fun evaluate(inputs: Map<String, Any?>): Map<String, Any?> {
-        val frame = Frame(arrayOfNulls(loaded.inputs.size + loaded.steps.size), arrayOfNulls(loaded.locals))
+        val frame = Frame(arrayOfNulls(loaded.inputs.size + loaded.steps.size), arrayOfNulls(loaded.locals), Work(maxWork))
         loaded.inputs.forEachIndexed { slot, input ->
             val v = inputs[input.name]
             frame.globals[slot] = when {
@@ -170,7 +180,7 @@ public class JetProgram private constructor(result: LoadResult) {
         }
         loaded.steps.forEachIndexed { i, step -> frame.globals[loaded.inputs.size + i] = step.ev(frame) }
         val out = LinkedHashMap<String, Any?>()
-        for (o in loaded.outputs) out[o.name] = o.conv.write(frame.globals[o.slot])
+        for (o in loaded.outputs) out[o.name] = o.conv.write(frame.globals[o.slot], frame.work)
         return out
     }
 
@@ -192,6 +202,9 @@ public class JetProgram private constructor(result: LoadResult) {
     public companion object {
         /** The language version this runtime reads: every program must say `"jet": VERSION`. */
         public const val VERSION: String = @@VERSION@@
+
+        /** The work one evaluation may do, unless the program is loaded with another limit. */
+        public const val MAX_WORK: Long = @@MAX_WORK@@
 
         /**
          * Checks a program and returns every problem, sorted by path and position, instead of stopping at the
@@ -327,8 +340,8 @@ internal class Loaded(val records: Map<String, List<Field>>, val inputs: List<In
                       val outputs: List<Output>, val locals: Int)
 internal class LoadResult(val program: Loaded?, val problems: List<JetException>)
 
-/** One evaluation's values: the inputs and steps, and the lambda parameters. */
-internal class Frame(@JvmField val globals: Array<Any?>, @JvmField val locals: Array<Any?>)
+/** One evaluation's values: the inputs and steps, and the lambda parameters. And the work it has left. */
+internal class Frame(@JvmField val globals: Array<Any?>, @JvmField val locals: Array<Any?>, @JvmField val work: Work)
 
 /** A record value: its fields in declaration order. */
 internal class Rec(@JvmField val values: Array<Any?>)
@@ -375,6 +388,7 @@ internal class LambdaNode(@JvmField val slot: Int, @JvmField val body: Node) : N
 /** A lambda that the operators in Ops.kt can call. */
 internal class Fn(private val lambda: LambdaNode, private val f: Frame) {
     operator fun invoke(x: Any?): Any? {
+        f.work.spend(1)
         f.locals[lambda.slot] = x
         return lambda.body.ev(f)
     }
@@ -389,7 +403,7 @@ internal class OpNode(@JvmField val op: Op, @JvmField val args: Array<Node>, typ
 internal class HostNode(val name: String, val fn: JetFunction, val args: List<Node>, private val params: List<Conv>,
                         private val ret: Conv, type: String) : Node(type) {
     override fun ev(f: Frame): Any? {
-        val given = args.mapIndexed { i, a -> params[i].write(a.ev(f)) }
+        val given = args.mapIndexed { i, a -> params[i].write(a.ev(f), f.work) }
         val result = try {
             fn.body(given)
         } catch (e: JetRuntimeException) {
@@ -513,8 +527,53 @@ internal class Conv private constructor(private val type: String) {
         if (depth > Lang.MAX_DEPTH) throw BadValue(Msg.value_too_deep(Lang.MAX_DEPTH))
     }
 
-    /** The value as the app gets it: records as maps, and ints in double places as doubles. */
-    fun write(v: Any?): Any? = when (kind) {
+    /** Whether values of this type have no work to count when they leave the rule: no list, text or json. */
+    private val countless: Boolean by lazy {
+        when (kind) {
+            Kind.Bool, Kind.Int, Kind.Double -> true
+            Kind.Record -> fields.all { it.countless }
+            else -> false
+        }
+    }
+
+    private fun count(v: Any?, work: Work) {
+        if (countless) return
+        when (kind) {
+            Kind.Str -> work.text(v as String)
+            Kind.List -> {
+                val xs = work.items(Ops.list(v))
+                val el = element!!
+                if (!el.countless) for (x in xs) el.count(x, work)
+            }
+            Kind.Record -> (v as Rec).values.forEachIndexed { i, x -> fields[i].count(x, work) }
+            else -> countJson(v, work)
+        }
+    }
+
+    private fun countJson(v: Any?, work: Work) {
+        when (v) {
+            is String -> work.text(v)
+            is List<*> -> for (x in work.items(v)) countJson(x, work)
+            is Map<*, *> -> {
+                work.spend(v.size.toLong())
+                for ((key, x) in v) {
+                    work.text(key as String)
+                    countJson(x, work)
+                }
+            }
+        }
+    }
+
+    /**
+     * A value that leaves the rule, an output or an argument of a host function, as the app gets it: records as
+     * maps, and ints in double places as doubles.
+     */
+    fun write(v: Any?, work: Work): Any? {
+        count(v, work)  // first, as the rule may say to write more than fits in memory
+        return write(v)
+    }
+
+    private fun write(v: Any?): Any? = when (kind) {
         Kind.Double -> Ops.num(v)
         Kind.List -> element!!.let { el -> if (el.writesAsIs) v else Ops.list(v).map { el.write(it) } }
         Kind.Record -> {

@@ -94,6 +94,7 @@
     "expected_value": "expected {expected}",
     "missing_field": "missing field '{name}'",
     "value_too_deep": "nested too deeply (more than {levels:int} levels)",
+    "too_much_work": "the rule does more work than its limit of {limit:int}",
     "function_failed": "{name}() failed: {reason}",
     "integer_overflow": "integer overflow",
     "division_by_zero": "division by zero",

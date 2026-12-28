@@ -11,6 +11,7 @@
 //   T (type variable) -> const Value&
 //   lazy right-hand side -> a callable returning the value
 //   fn<T, R> -> a callable taking const Value& and returning Value
+//   Work&, for overloads that count work themselves ("work": "own")
 //
 // The return value is wrapped in a Value. Untagged helpers are fine.
 #include <algorithm>
@@ -18,9 +19,11 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <unordered_set>
 // jet:ide-only:begin
 #pragma once
-#include "value.hpp"
+#include "work.hpp"
 // jet:ide-only:end
 
 namespace jet::detail::ops {
@@ -279,18 +282,14 @@ inline List sorted(const Items& xs, bool (*before)(const Value&, const Value&) =
     return out;
 }
 
-/** Keeps the first of each value. Equal means ==, except that NaN equals NaN. */
-template <class Eq>
-List unique(const Items& xs, Eq eq) {
+/** Keeps the first of each value, by what key(x) gives. */
+template <class Key>
+List unique(const Items& xs, Key key) {
     List out;
+    std::unordered_set<decltype(key(xs[0]))> seen;
     for (const auto& x : xs)
-        if (std::none_of(out.begin(), out.end(), [&](const Value& y) { return eq(x, y); })) out.push_back(x);
+        if (seen.insert(key(x)).second) out.push_back(x);
     return out;
-}
-
-inline bool same_double(const Value& a, const Value& b) {
-    double x = a.as_double(), y = b.as_double();
-    return x == y || (std::isnan(x) && std::isnan(y));
 }
 
 template <class Xs, class Pick>
@@ -382,10 +381,13 @@ inline List sort_string(const Items& xs) { return sorted(xs); }
 
 // jet:op sort_by
 template <class F>
-List sort_by(const Items& xs, F f) {
+List sort_by(const Items& xs, F f, Work& work) {
     std::vector<std::pair<Value, std::size_t>> keyed;
     keyed.reserve(xs.size());
-    for (std::size_t i = 0; i < xs.size(); ++i) keyed.emplace_back(f(xs[i]), i);
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+        keyed.emplace_back(f(xs[i]), i);
+        if (keyed.back().first.is_string()) work.text(keyed.back().first.as_string());
+    }
     // Ints past 2^53 can be equal as doubles, which is how they compare when there are doubles among the keys.
     const bool ints = std::all_of(keyed.begin(), keyed.end(), [](const auto& k) { return k.first.is_int(); });
     const auto before = ints ? ascending_int : ascending;
@@ -398,17 +400,26 @@ List sort_by(const Items& xs, F f) {
 
 // jet:op distinct_bool
 inline List distinct_bool(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_bool() == b.as_bool(); });
+    return unique(xs, [](const Value& x) { return x.as_bool(); });
 }
 // jet:op distinct_int
 inline List distinct_int(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_int() == b.as_int(); });
+    return unique(xs, [](const Value& x) { return x.as_int(); });
 }
 // jet:op distinct_double
-inline List distinct_double(const Items& xs) { return unique(xs, same_double); }
+inline List distinct_double(const Items& xs) {
+    bool nan = false;  // NaN isn't equal to itself, but only one is kept
+    List out;
+    std::unordered_set<double> seen;
+    for (const auto& x : xs) {
+        const double d = x.as_double();
+        if (std::isnan(d) ? !std::exchange(nan, true) : seen.insert(d).second) out.push_back(x);
+    }
+    return out;
+}
 // jet:op distinct_string
 inline List distinct_string(const Items& xs) {
-    return unique(xs, [](const Value& a, const Value& b) { return a.as_string() == b.as_string(); });
+    return unique(xs, [](const Value& x) { return std::string_view(x.as_string()); });
 }
 
 // jet:op avg_int
@@ -444,21 +455,13 @@ double max_list_double(const Xs& xs) {
 }
 
 // jet:op join
-inline std::string join(const Items& xs, const std::string& sep) {
+inline std::string join(const Items& xs, const std::string& sep, Work& work) {
+    work.spend(static_cast<std::int64_t>(xs.size()) * Work::of(sep));
     return join_each(xs, sep, [](const Value& x, std::string& out) { out += x.as_string(); });
 }
 
 // ---------------------------------------------------------------- strings
 // Strings are UTF-8. Positions and lengths count Unicode code points.
-
-inline bool is_continuation(char c) { return (static_cast<unsigned char>(c) & 0xC0) == 0x80; }
-
-inline std::int64_t code_points(const std::string& s, std::size_t bytes) {
-    std::int64_t n = 0;
-    for (std::size_t i = 0; i < bytes; ++i)
-        if (!is_continuation(s[i])) ++n;
-    return n;
-}
 
 /** Byte offset of code point number cp (cp may equal the length: the end). */
 inline std::size_t byte_offset(const std::string& s, std::int64_t cp) {
@@ -504,8 +507,14 @@ inline std::string trim(const std::string& s) {
     return s.substr(a, b - a);
 }
 
+/** Counts looking for a text in s, on top of reading both. */
+inline void search(const std::string& s, const std::string& part, Work& work) { work.spend(Work::of(s) * Work::of(part)); }
+
 // jet:op contains
-inline bool contains(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
+inline bool contains(const std::string& s, const std::string& part, Work& work) {
+    search(s, part, work);
+    return s.find(part) != std::string::npos;
+}
 
 // jet:op starts_with
 inline bool starts_with(const std::string& s, const std::string& prefix) { return s.compare(0, prefix.size(), prefix) == 0; }
@@ -516,7 +525,8 @@ inline bool ends_with(const std::string& s, const std::string& suffix) {
 }
 
 // jet:op index_of
-inline std::int64_t index_of(const std::string& s, const std::string& part) {
+inline std::int64_t index_of(const std::string& s, const std::string& part, Work& work) {
+    search(s, part, work);
     std::size_t at = s.find(part);
     return at == std::string::npos ? -1 : code_points(s, at);
 }
@@ -534,18 +544,25 @@ inline std::string substring(const std::string& s, std::int64_t start, std::int6
 inline std::string substring_from(const std::string& s, std::int64_t start) { return substring(s, start, length(s)); }
 
 // jet:op replace
-inline std::string replace(const std::string& s, const std::string& from, const std::string& to) {
+inline std::string replace(const std::string& s, const std::string& from, const std::string& to, Work& work) {
     if (from.empty()) fail(msg::empty_search());
+    search(s, from, work);
+    const std::int64_t each = 1 + Work::of(to);
     std::string out;
     std::size_t pos = 0;
-    for (std::size_t at; (at = s.find(from, pos)) != std::string::npos; pos = at + from.size()) out.append(s, pos, at - pos).append(to);
+    for (std::size_t at; (at = s.find(from, pos)) != std::string::npos; pos = at + from.size()) {
+        work.spend(each);
+        out.append(s, pos, at - pos).append(to);
+    }
     return out.append(s, pos, std::string::npos);
 }
 
 // jet:op split
-inline List split(const std::string& s, const std::string& sep) {
+inline List split(const std::string& s, const std::string& sep, Work& work) {
+    search(s, sep, work);
     List out;
     if (sep.empty()) {
+        work.spend(length(s));
         for (std::size_t i = 0; i < s.size();) {
             std::size_t j = i + 1;
             while (j < s.size() && is_continuation(s[j])) ++j;
@@ -555,7 +572,11 @@ inline List split(const std::string& s, const std::string& sep) {
         return out;
     }
     std::size_t pos = 0;
-    for (std::size_t at; (at = s.find(sep, pos)) != std::string::npos; pos = at + sep.size()) out.push_back(Value(s.substr(pos, at - pos)));
+    work.spend(1);
+    for (std::size_t at; (at = s.find(sep, pos)) != std::string::npos; pos = at + sep.size()) {
+        work.spend(1);
+        out.push_back(Value(s.substr(pos, at - pos)));
+    }
     out.push_back(Value(s.substr(pos)));
     return out;
 }
@@ -752,12 +773,16 @@ inline Value json_get(const Value& v, const std::string& k) {
 inline bool json_has(const Value& v, const std::string& k) { return v.as_json().contains(k); }
 
 // jet:op json_keys
-inline List json_keys(const Value& v) {
+inline List json_keys(const Value& v, Work& work) {
     const Json& j = v.as_json();
     if (!j.is_object()) fail(msg::json_keys_type(j.type_name()));
+    work.spend(static_cast<std::int64_t>(j.size()));
     List out;
     out.reserve(j.size());
-    for (const JsonMember& m : j.items()) out.push_back(Value(m.key));
+    for (const JsonMember& m : j.items()) {
+        work.text(m.key);
+        out.push_back(Value(m.key));
+    }
     std::sort(out.begin(), out.end(), ascending);
     return out;
 }
@@ -788,16 +813,18 @@ inline double json_as_double(const Value& v) {
 }
 
 // jet:op json_as_string
-inline std::string json_as_string(const Value& v) {
+inline std::string json_as_string(const Value& v, Work& work) {
     const Json& j = v.as_json();
     if (!j.is_string()) fail(msg::json_conversion("as_string", j.type_name()));
+    work.text(j.string());
     return j.string();
 }
 
 // jet:op json_as_list
-inline List json_as_list(const Value& v) {
+inline List json_as_list(const Value& v, Work& work) {
     const Json& j = v.as_json();
     if (!j.is_array()) fail(msg::json_conversion("as_list", j.type_name()));
+    work.spend(static_cast<std::int64_t>(j.size()));
     List out;
     out.reserve(j.size());
     for (const Json& x : j) out.push_back(v.part(x));
@@ -843,9 +870,12 @@ double coalesce_double(L left, R right) {
 }
 // jet:op coalesce_string
 template <class L, class R>
-std::string coalesce_string(L left, R right) {
+std::string coalesce_string(L left, R right, Work& work) {
     auto v = present(left);
-    return v ? json_as_string(*v) : right();
+    if (v) return json_as_string(*v, work);
+    std::string s = right();
+    work.text(s);
+    return s;
 }
 
 // ---------------------------------------------------------------- math

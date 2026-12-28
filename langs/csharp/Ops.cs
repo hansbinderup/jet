@@ -11,6 +11,7 @@
 //   T (any element) -> object?
 //   lazy operand -> a Func returning the value
 //   fn<T, R> -> Func<object?, object?> taking one element
+//   Work, for overloads that count work themselves ("work": "own")
 //
 // A list<double> can hold longs (an int list widened to double), so read its
 // elements with D(x). Untagged helpers are fine. Everything here is private to
@@ -340,10 +341,14 @@ static List<object?> sort_double(List<object?> xs) => StableSort(xs.Select(x => 
 static List<object?> sort_string(List<object?> xs) => StableSort(xs);
 
 // jet:op sort_by
-static List<object?> sort_by(List<object?> xs, Func<object?, object?> f)
+static List<object?> sort_by(List<object?> xs, Func<object?, object?> f, Work work)
 {
     var keys = new object?[xs.Count];
-    for (int i = 0; i < keys.Length; i++) keys[i] = f(xs[i]);
+    for (int i = 0; i < keys.Length; i++)
+    {
+        keys[i] = f(xs[i]);
+        if (keys[i] is string key) work.Text(key);
+    }
     return SortByKeys(xs, keys);
 }
 
@@ -371,7 +376,11 @@ static long max_list_int(List<object?> xs) => ExtremeInt(xs, "max()", false);
 static double max_list_double(List<object?> xs) => ExtremeDouble(xs, "max()", false);
 
 // jet:op join
-static string join(List<object?> xs, string sep) => string.Join(sep, xs.Select(x => (string)x!));
+static string join(List<object?> xs, string sep, Work work)
+{
+    work.Spend(xs.Count * Work.Of(sep));
+    return string.Join(sep, xs.Select(x => (string)x!));
+}
 
 // ---------------------------------------------------------------- strings
 // Positions and lengths count Unicode code points, not UTF-16 units.
@@ -390,14 +399,6 @@ static List<string> Chars(string s)
         else out_.Add(s[i].ToString());
     }
     return out_;
-}
-
-static int CpCount(string s, int units)
-{
-    int n = 0;
-    for (int i = 0; i < units; i++, n++)
-        if (char.IsHighSurrogate(s[i]) && i + 1 < units && char.IsLowSurrogate(s[i + 1])) i++;
-    return n;
 }
 
 static bool IsSpace(char c) => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
@@ -423,15 +424,23 @@ static string trim(string s)
     while (b > a && IsSpace(s[b - 1])) b--;
     return s.Substring(a, b - a);
 }
+/// <summary>Counts looking for a text in s, on top of reading both.</summary>
+static void Search(string s, string part, Work work) => work.Spend(Work.Of(s) * Work.Of(part));
+
 // jet:op contains
-static bool contains(string s, string part) => s.Contains(part, StringComparison.Ordinal);
+static bool contains(string s, string part, Work work)
+{
+    Search(s, part, work);
+    return s.Contains(part, StringComparison.Ordinal);
+}
 // jet:op starts_with
 static bool starts_with(string s, string prefix) => s.StartsWith(prefix, StringComparison.Ordinal);
 // jet:op ends_with
 static bool ends_with(string s, string suffix) => s.EndsWith(suffix, StringComparison.Ordinal);
 // jet:op index_of
-static long index_of(string s, string part)
+static long index_of(string s, string part, Work work)
 {
+    Search(s, part, work);
     int i = s.IndexOf(part, StringComparison.Ordinal);
     return i < 0 ? -1 : CpCount(s, i);
 }
@@ -449,15 +458,23 @@ static string substring(string s, long start, long end)
 }
 
 // jet:op replace
-static string replace(string s, string from, string to)
+static string replace(string s, string from, string to, Work work)
 {
     if (from.Length == 0) Fail(Msg.empty_search());
+    Search(s, from, work);
+    long each = 1 + Work.Of(to);
+    for (int i = s.IndexOf(from, StringComparison.Ordinal); i >= 0; i = s.IndexOf(from, i + from.Length, StringComparison.Ordinal)) work.Spend(each);
     return s.Replace(from, to, StringComparison.Ordinal);
 }
 
 // jet:op split
-static List<object?> split(string s, string sep) =>
-    sep.Length == 0 ? L(Chars(s)) : L(s.Split(sep, StringSplitOptions.None));
+static List<object?> split(string s, string sep, Work work)
+{
+    Search(s, sep, work);
+    var parts = sep.Length == 0 ? L(Chars(s)) : L(s.Split(sep, StringSplitOptions.None));
+    work.Items(parts);
+    return parts;
+}
 
 // ---------------------------------------------------------------- dates
 // Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
@@ -624,9 +641,11 @@ static object? json_get(object? j, string k)
 static bool json_has(object? j, string k) => j is Dictionary<string, object?> o && o.ContainsKey(k);
 
 // jet:op json_keys
-static List<object?> json_keys(object? j)
+static List<object?> json_keys(object? j, Work work)
 {
     if (j is not Dictionary<string, object?> o) throw Error(Msg.json_keys_type(Kind(j)));
+    work.Spend(o.Count);
+    foreach (var key in o.Keys) work.Text(key);
     var keys = o.Keys.ToList();
     keys.Sort(CmpStr);  // keys are unique, so an unstable sort is fine
     return L(keys);
@@ -650,10 +669,20 @@ static long json_as_int(object? j)
 static double json_as_double(object? j) => j is long or double ? D(j) : throw Error(Msg.json_conversion("as_double", Kind(j)));
 
 // jet:op json_as_string
-static string json_as_string(object? j) => j is string s ? s : throw Error(Msg.json_conversion("as_string", Kind(j)));
+static string json_as_string(object? j, Work work)
+{
+    if (j is not string s) throw Error(Msg.json_conversion("as_string", Kind(j)));
+    work.Text(s);
+    return s;
+}
 
 // jet:op json_as_list
-static List<object?> json_as_list(object? j) => j is List<object?> xs ? xs : throw Error(Msg.json_conversion("as_list", Kind(j)));
+static List<object?> json_as_list(object? j, Work work)
+{
+    if (j is not List<object?> xs) throw Error(Msg.json_conversion("as_list", Kind(j)));
+    work.Items(xs);
+    return xs;
+}
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -674,7 +703,13 @@ static long coalesce_int(Func<object?> left, Func<long> right) => Present(left, 
 // jet:op coalesce_double
 static double coalesce_double(Func<object?> left, Func<double> right) => Present(left, out var v) ? json_as_double(v) : right();
 // jet:op coalesce_string
-static string coalesce_string(Func<object?> left, Func<string> right) => Present(left, out var v) ? json_as_string(v) : right();
+static string coalesce_string(Func<object?> left, Func<string> right, Work work)
+{
+    if (Present(left, out var v)) return json_as_string(v, work);
+    string s = right();
+    work.Text(s);
+    return s;
+}
 
 // ---------------------------------------------------------------- math
 

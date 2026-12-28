@@ -66,7 +66,7 @@ public static class JetBytecode
 
     /// <summary>
     /// <see cref="ToBytecode(string, IReadOnlyDictionary{string, JetFunction}?, JetTarget?)"/> for a parsed JSON node,
-    /// like <see cref="JetProgram(JsonNode?, IReadOnlyDictionary{string, JetFunction}?)"/>. The bytecode records the hash of
+    /// like <see cref="JetProgram(JsonNode?, IReadOnlyDictionary{string, JetFunction}?, long)"/>. The bytecode records the hash of
     /// the node as compact JSON text; pass the text you store instead to record its hash.
     /// </summary>
     public static byte[] ToBytecode(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null, JetTarget? target = null) =>

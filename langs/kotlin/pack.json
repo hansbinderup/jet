@@ -39,6 +39,7 @@
     "op_enum": "    {id},",
     "op_ref": "Op.{id}",
     "resolve": "        put({key}, Overload({op}, {rule}, {fnret}))",
+    "work": {"items": "f.work.items({v})", "text": "f.work.text({v})", "texts": "f.work.texts({v})", "own": "f.work"},
     "eval_case": "        {op} -> {result}",
     "arg_bind": "",
     "arg_ref": "n.arg({i}, f)",

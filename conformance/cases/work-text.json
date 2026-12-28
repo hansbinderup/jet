@@ -1,0 +1,110 @@
+{
+  "name": "What text counts as work",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "s": "string",
+      "t": "string"
+    },
+    "steps": {
+      "same": "s == t",
+      "both": "(s + t).length()",
+      "found": "s.contains(t)",
+      "at": "s.index_of(t)",
+      "swapped": "s.replace(t, '0123456789').length()",
+      "parts": "s.split(t).size()",
+      "in_list": "s in ['x', '0123456789', t]",
+      "joined": "[s, t, s].join('----------').length()",
+      "sorted": "[s, t].sort_by(x => x)[0].length()"
+    },
+    "outputs": [
+      "same",
+      "both",
+      "found",
+      "at",
+      "swapped",
+      "parts",
+      "in_list",
+      "joined",
+      "sorted"
+    ]
+  },
+  "cases": [
+    {
+      "name": "short text",
+      "inputs": {
+        "s": "abcabc",
+        "t": "b"
+      },
+      "outputs": {
+        "same": false,
+        "both": 7,
+        "found": true,
+        "at": 1,
+        "swapped": 24,
+        "parts": 3,
+        "in_list": false,
+        "joined": 33,
+        "sorted": 6
+      },
+      "work": 26
+    },
+    {
+      "name": "longer text",
+      "inputs": {
+        "s": "abcdefghijklmnopqrstuvwxy",
+        "t": "abcdefghijklmnopqrst"
+      },
+      "outputs": {
+        "same": false,
+        "both": 45,
+        "found": true,
+        "at": 0,
+        "swapped": 15,
+        "parts": 2,
+        "in_list": false,
+        "joined": 90,
+        "sorted": 20
+      },
+      "work": 88
+    },
+    {
+      "name": "characters, not bytes",
+      "inputs": {
+        "s": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀",
+        "t": "😀😀😀😀😀😀😀😀😀"
+      },
+      "outputs": {
+        "same": false,
+        "both": 28,
+        "found": true,
+        "at": 0,
+        "swapped": 21,
+        "parts": 3,
+        "in_list": false,
+        "joined": 67,
+        "sorted": 9
+      },
+      "work": 41
+    },
+    {
+      "name": "not found",
+      "inputs": {
+        "s": "aéaéaéaéaéaéaéaéaéaé",
+        "t": "zzzzzzzzzz"
+      },
+      "outputs": {
+        "same": false,
+        "both": 30,
+        "found": false,
+        "at": -1,
+        "swapped": 20,
+        "parts": 1,
+        "in_list": false,
+        "joined": 70,
+        "sorted": 20
+      },
+      "work": 66
+    }
+  ]
+}

@@ -39,6 +39,7 @@
     "op_enum": "    {id} = {index},",
     "op_ref": "Op.{id}",
     "resolve": "            ({key}, {op}, {rule}, {fnret}),",
+    "work": {"items": "env.Work.Items({v})", "text": "env.Work.Text({v})", "texts": "env.Work.Texts({v})", "own": "env.Work"},
     "eval_case": "            case {op}: {{ {bind} return {result}; }}",
     "arg_bind": "var a{i} = Ev(n.Args[{i}], env, lc);",
     "arg_ref": "a{i}",

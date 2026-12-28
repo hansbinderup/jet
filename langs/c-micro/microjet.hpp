@@ -212,6 +212,10 @@ public:
     std::size_t size() const { return microjet_program_size(&program_); }
     std::size_t run_size() const { return microjet_run_size(&program_); }
 
+    /** How much work one evaluation may do before it fails: MICROJET_MAX_WORK unless you set another. */
+    std::uint32_t max_work() const { return program_.max_work; }
+    void set_max_work(std::uint32_t limit) { program_.max_work = limit; }
+
     int input_count() const { return microjet_input_count(&program_); }
     int output_count() const { return microjet_output_count(&program_); }
     /** An input's or output's index, or -1. */

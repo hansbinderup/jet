@@ -73,6 +73,8 @@ const ops = (() => {
 
 const KEYWORDS = new Set([@@KEYWORDS@@]);
 const MAX_DEPTH = @@MAX_DEPTH@@;
+const MAX_WORK = @@MAX_WORK@@;  // unless the app sets another limit
+const WORK_TEXT = @@WORK_TEXT@@;  // characters
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 // Binary operators: [token, precedence, non-associative]. Unary operators and method names.
@@ -393,6 +395,7 @@ class Checker {
     this.customs = customs;   // name -> { params, ret, fn } registered by the host
     this.locals = 0;          // number of lambda slots allocated
     this.constant = false;    // true while checking an input default
+    this.counters = new Map();  // see counter()
     this.values = new Set();  // every input and step name, checked or not, for hints
   }
 
@@ -464,7 +467,8 @@ class Checker {
       const signature = `${custom.params[0]}.${name}(${custom.params.slice(1).join(", ")})`;
       throw loadError(Msg.no_host_method(name, callTypes(args.map((x) => x.t)), signature), pos);
     }
-    return { k: "custom", name, fn: custom.fn, records: this.records, args, t: custom.ret };
+    const counts = args.map((x) => counter(x.t, this.records, this.counters));
+    return { k: "custom", name, fn: custom.fn, records: this.records, args, counts, t: custom.ret };
   }
 
   /** Look the call up in the generated RESOLVE table and apply its result rule. */
@@ -542,8 +546,9 @@ function parseCustomSig(name, sig, records) {
 }
 
 function callCustom(n, env, locals) {
-  const args = n.args.map((a) => {
+  const args = n.args.map((a, i) => {
     const v = ev(a, env, locals);
+    n.counts[i]?.(v);
     return typeof v === "object" ? structuredClone(v) : v;
   });
   let result;
@@ -560,6 +565,7 @@ function callCustom(n, env, locals) {
 
 function lambda(l, env, locals) {
   return (x) => {
+    spend(1);
     locals[l.slot] = x;
     return ev(l.body, env, locals);
   };
@@ -666,6 +672,32 @@ function converter(t, records, cache) {
   }
   cache.set(t, conv);
   return conv;
+}
+
+/**
+ * Makes, once at load time, a function that counts the work of a value of type t that leaves the rule: as
+ * an output, or an argument of a host function. undefined for a type that has nothing to count.
+ */
+function counter(t, records, cache) {
+  if (cache.has(t)) return cache.get(t);
+  let count;
+  if (t === "string") count = text;
+  else if (t === "json") count = jsonWork;
+  else if (isList(t)) {
+    // Cached before its items' counter is known, so a record that contains a list of itself finds it.
+    let each;
+    count = (xs) => {
+      items(xs);
+      if (each) for (const x of xs) each(x);
+    };
+    cache.set(t, count);
+    each = counter(el(t), records, cache);
+  } else if (records.has(t)) {
+    const fields = records.get(t).map((f) => [f.name, counter(f.type, records, cache)]).filter(([, c]) => c);
+    if (fields.length) count = (r) => { for (const [name, c] of fields) c(r[name]); };
+  }
+  cache.set(t, count);
+  return count;
 }
 
 // ------------------------------------------------------------------ program
@@ -935,6 +967,8 @@ export class Program {
    * @param options.functions host functions callable from the rules as methods, e.g.
    *   { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } }.
    *   `fn` receives the arguments as an array of JSON values and returns a JSON value.
+   * @param options.maxWork how much work one evaluation may do before it fails with JetRuntimeError, so
+   *   that no rule can freeze the app (SPEC.md, "Work"). Default @@MAX_WORK@@.
    */
   constructor(source, options = {}) {
     const loaded = load(source, options);
@@ -943,9 +977,13 @@ export class Program {
       first.problems = loaded.problems;
       throw first;
     }
+    this.maxWork = options.maxWork ?? MAX_WORK;
+    if (!(this.maxWork >= 0)) throw new RangeError("maxWork must be a number, 0 or more");
     Object.assign(this, loaded.program);
     const cache = new Map();
     this.convs = this.inputs.map((inp) => converter(inp.type, this.records, cache));
+    const counters = new Map();
+    this.counts = this.outputs.map((o) => counter(o.type, this.records, counters));
   }
 
   /** Names of the declared inputs, in declaration order. */
@@ -971,6 +1009,17 @@ export class Program {
       }
     }
     if (!isObject(inputs)) fail(Msg.inputs_not_object());
+    // A host function may evaluate another program, or this one, in the middle of an evaluation.
+    const saved = [workLeft, workLimit];
+    workLeft = workLimit = this.maxWork;
+    try {
+      return this.#run(inputs);
+    } finally {
+      [workLeft, workLimit] = saved;
+    }
+  }
+
+  #run(inputs) {
     const env = [];
     const locals = new Array(this.localCount);
     for (let i = 0; i < this.inputs.length; i++) {
@@ -982,7 +1031,10 @@ export class Program {
     }
     for (const s of this.steps) env.push(ev(s, env, locals));
     const out = {};
-    for (const o of this.outputs) out[o.name] = env[o.slot];
+    this.outputs.forEach((o, i) => {
+      this.counts[i]?.(env[o.slot]);
+      out[o.name] = env[o.slot];
+    });
     return out;
   }
 }

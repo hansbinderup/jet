@@ -11,7 +11,7 @@
 //
 // Untagged helpers are fine. Everything here is private to the runtime.
 // jet:ide-only:begin
-import { fail } from "./support.js";
+import { fail, spend, text, texts, textWork } from "./support.js";
 // jet:ide-only:end
 
 // ---------------------------------------------------------------- helpers
@@ -203,7 +203,10 @@ function sort_double(xs) { return sorted(xs); }
 function sort_string(xs) { return sorted(xs); }
 // jet:op sort_by
 function sort_by(xs, f) {
-  const keyed = xs.map((x) => [f(x), x]);
+  const keyed = xs.map((x) => {
+    const key = f(x);
+    return [typeof key === "string" ? text(key) : key, x];
+  });
   keyed.sort((a, b) => ascending(a[0], b[0]));  // Array#sort is stable
   return keyed.map(([, x]) => x);
 }
@@ -232,7 +235,10 @@ function max_list_int(xs) { return extreme(xs, "max()", Math.max); }
 function max_list_double(xs) { return extreme(xs, "max()", Math.max); }
 
 // jet:op join
-function join(xs, sep) { return xs.join(sep); }
+function join(xs, sep) {
+  spend(xs.length * textWork(sep));
+  return xs.join(sep);
+}
 
 // ---------------------------------------------------------------- strings
 // Positions and lengths count Unicode code points, not UTF-16 units.
@@ -254,14 +260,23 @@ function trim(s) {
   while (b > a && isSpace(s[b - 1])) b--;
   return s.slice(a, b);
 }
+/** Counts looking for a text in s, on top of reading both. */
+const search = (s, part) => spend(textWork(s) * textWork(part));
+
 // jet:op contains
-function contains(s, part) { return s.includes(part); }
+function contains(s, part) {
+  search(s, part);
+  return s.includes(part);
+}
 // jet:op starts_with
 function starts_with(s, prefix) { return s.startsWith(prefix); }
 // jet:op ends_with
 function ends_with(s, suffix) { return s.endsWith(suffix); }
 // jet:op index_of
-function index_of(s, part) { return cpIndex(s, s.indexOf(part)); }
+function index_of(s, part) {
+  search(s, part);
+  return cpIndex(s, s.indexOf(part));
+}
 
 // jet:op substring_from
 function substring_from(s, start) { return substring(s, start, length(s)); }
@@ -277,10 +292,18 @@ function substring(s, start, end) {
 // jet:op replace
 function replace(s, from, to) {
   if (from === "") fail(Msg.empty_search());
-  return s.split(from).join(to);
+  search(s, from);
+  const parts = s.split(from);
+  spend((parts.length - 1) * (1 + textWork(to)));
+  return parts.join(to);
 }
 // jet:op split
-function split(s, sep) { return sep === "" ? chars(s) : s.split(sep); }
+function split(s, sep) {
+  search(s, sep);
+  const parts = sep === "" ? chars(s) : s.split(sep);
+  spend(parts.length);
+  return parts;
+}
 
 // ---------------------------------------------------------------- dates
 // Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
@@ -409,7 +432,7 @@ function json_has(j, k) { return isObject(j) && Object.prototype.hasOwnProperty.
 // jet:op json_keys
 function json_keys(j) {
   if (!isObject(j)) fail(Msg.json_keys_type(kind(j)));
-  return Object.keys(j).sort(cmpStr);
+  return texts(Object.keys(j)).sort(cmpStr);
 }
 
 // jet:op json_is_null
@@ -425,10 +448,10 @@ function json_as_int(j) { return Number.isSafeInteger(j) ? j : fail(Msg.json_con
 function json_as_double(j) { return typeof j === "number" ? j : fail(Msg.json_conversion("as_double", kind(j))); }
 
 // jet:op json_as_string
-function json_as_string(j) { return typeof j === "string" ? j : fail(Msg.json_conversion("as_string", kind(j))); }
+function json_as_string(j) { return typeof j === "string" ? text(j) : fail(Msg.json_conversion("as_string", kind(j))); }
 
 // jet:op json_as_list
-function json_as_list(j) { return Array.isArray(j) ? j : fail(Msg.json_conversion("as_list", kind(j))); }
+function json_as_list(j) { return Array.isArray(j) ? items(j) : fail(Msg.json_conversion("as_list", kind(j))); }
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -452,7 +475,7 @@ function coalesce_int(left, right) { const v = present(left); return v === undef
 // jet:op coalesce_double
 function coalesce_double(left, right) { const v = present(left); return v === undefined ? right() : json_as_double(v); }
 // jet:op coalesce_string
-function coalesce_string(left, right) { const v = present(left); return v === undefined ? right() : json_as_string(v); }
+function coalesce_string(left, right) { const v = present(left); return v === undefined ? text(right()) : json_as_string(v); }
 
 // ---------------------------------------------------------------- math
 

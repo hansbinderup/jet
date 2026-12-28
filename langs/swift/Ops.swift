@@ -9,6 +9,7 @@
 //   T (any element) -> Value
 //   lazy operand -> a closure returning the value
 //   fn<T, R> -> Fn, called with one element
+//   Work, for overloads that count work themselves ("work": "own")
 //
 // The result is any of these types too. A list<double> can hold ints (an int list
 // widened to double), so read its elements with x.num. Untagged helpers are fine.
@@ -250,8 +251,12 @@ static func sort_double(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
 // jet:op sort_string
 static func sort_string(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
 // jet:op sort_by
-static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] {
-    let keys = try xs.map(f)
+static func sort_by(_ xs: [Value], _ f: Fn, _ work: Work) throws -> [Value] {
+    let keys = try xs.map { x in
+        let key = try f(x)
+        if case .string(let s) = key { try work.spend(Work.of(s)) }
+        return key
+    }
     // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
     let doubles = keys.contains { if case .double = $0 { return true } else { return false } }
     return sorted(xs, by: doubles ? keys.map { .double($0.num) } : keys)
@@ -287,7 +292,10 @@ static func max_list_int(_ xs: [Value]) throws -> Int64 { try nonEmpty(xs, "max(
 static func max_list_double(_ xs: [Value]) throws -> Double { try extreme(xs, "max()", >) }
 
 // jet:op join
-static func join(_ xs: [Value], _ sep: String) -> String { xs.map(\.string).joined(separator: sep) }
+static func join(_ xs: [Value], _ sep: String, _ work: Work) throws -> String {
+    try work.spend(Int64(xs.count) * Work.of(sep))
+    return xs.map(\.string).joined(separator: sep)
+}
 
 // ---------------------------------------------------------------- strings
 // Positions and lengths count Unicode code points (scalars), not Characters.
@@ -339,14 +347,18 @@ static func trim(_ s: String) -> String {
     guard let start = bytes.firstIndex(where: { !isSpace($0) }), let end = bytes.lastIndex(where: { !isSpace($0) }) else { return "" }
     return String(decoding: bytes[start...end], as: UTF8.self)
 }
+/// Counts looking for a text in s, on top of reading both.
+private static func search(_ s: String, _ part: String, _ work: Work) throws { try work.spend(Work.of(s) * Work.of(part)) }
+
 // jet:op contains
-static func contains(_ s: String, _ part: String) -> Bool { index_of(s, part) >= 0 }
+static func contains(_ s: String, _ part: String, _ work: Work) throws -> Bool { try index_of(s, part, work) >= 0 }
 // jet:op starts_with
 static func starts_with(_ s: String, _ prefix: String) -> Bool { s.utf8.starts(with: prefix.utf8) }
 // jet:op ends_with
 static func ends_with(_ s: String, _ suffix: String) -> Bool { s.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8) }
 // jet:op index_of
-static func index_of(_ s: String, _ part: String) -> Int64 {
+static func index_of(_ s: String, _ part: String, _ work: Work) throws -> Int64 {
+    try search(s, part, work)
     if part.isEmpty { return 0 }
     let bytes = Array(s.utf8)
     guard let i = find(Array(part.utf8), in: bytes, limit: 1).first else { return -1 }
@@ -366,14 +378,18 @@ static func substring(_ s: String, _ start: Int64, _ end: Int64) throws -> Strin
 }
 
 // jet:op replace
-static func replace(_ s: String, _ from: String, _ to: String) throws -> String {
+static func replace(_ s: String, _ from: String, _ to: String, _ work: Work) throws -> String {
     if from.isEmpty { throw fail(Msg.empty_search()) }
-    return pieces(s, from).joined(separator: to)
+    try search(s, from, work)
+    let parts = pieces(s, from)
+    try work.spend(Int64(parts.count - 1) * (1 + Work.of(to)))
+    return parts.joined(separator: to)
 }
 
 // jet:op split
-static func split(_ s: String, _ sep: String) -> [Value] {
-    sep.isEmpty ? s.unicodeScalars.map { .string(String($0)) } : pieces(s, sep).map { .string($0) }
+static func split(_ s: String, _ sep: String, _ work: Work) throws -> [Value] {
+    try search(s, sep, work)
+    return try work.items(sep.isEmpty ? s.unicodeScalars.map { .string(String($0)) } : pieces(s, sep).map { .string($0) })
 }
 
 // ---------------------------------------------------------------- dates
@@ -560,9 +576,9 @@ static func json_get(_ j: JetValue, _ k: String) throws -> JetValue {
 static func json_has(_ j: JetValue, _ k: String) -> Bool { j[k] != nil }
 
 // jet:op json_keys
-static func json_keys(_ j: JetValue) throws -> [Value] {
+static func json_keys(_ j: JetValue, _ work: Work) throws -> [Value] {
     guard case .object(let o) = j else { throw fail(Msg.json_keys_type(kind(j))) }
-    return o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) }
+    return try work.texts(o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) })
 }
 
 // jet:op json_is_null
@@ -594,14 +610,15 @@ static func json_as_double(_ j: JetValue) throws -> Double {
 }
 
 // jet:op json_as_string
-static func json_as_string(_ j: JetValue) throws -> String {
+static func json_as_string(_ j: JetValue, _ work: Work) throws -> String {
     guard case .string(let s) = j else { throw fail(Msg.json_conversion("as_string", kind(j))) }
-    return s
+    return try work.text(s)
 }
 
 // jet:op json_as_list
-static func json_as_list(_ j: JetValue) throws -> [Value] {
+static func json_as_list(_ j: JetValue, _ work: Work) throws -> [Value] {
     guard case .list(let xs) = j else { throw fail(Msg.json_conversion("as_list", kind(j))) }
+    try work.spend(Int64(xs.count))
     return xs.map { .json($0) }
 }
 
@@ -626,7 +643,10 @@ static func coalesce_int(_ left: () throws -> JetValue, _ right: () throws -> In
 // jet:op coalesce_double
 static func coalesce_double(_ left: () throws -> JetValue, _ right: () throws -> Double) throws -> Double { try present(left).map(json_as_double) ?? right() }
 // jet:op coalesce_string
-static func coalesce_string(_ left: () throws -> JetValue, _ right: () throws -> String) throws -> String { try present(left).map(json_as_string) ?? right() }
+static func coalesce_string(_ left: () throws -> JetValue, _ right: () throws -> String, _ work: Work) throws -> String {
+    if let j = try present(left) { return try json_as_string(j, work) }
+    return try work.text(right())
+}
 
 // ---------------------------------------------------------------- math
 

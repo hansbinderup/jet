@@ -305,8 +305,29 @@ struct Runner {
         if let parsed = suite["program"]?.objectValue { _ = try JetProgram(parsed, functions: functions) }
 
         for c in suite["cases"]!.listValue! {
-            for (how, problem) in runCase(program, c) { check("\(file) [\(c["name"] ?? "?")] (\(how))", problem) }
+            for (how, problem) in runCase(program, c) {
+                let problem = try problem ?? (how == "values" ? checkWork(c, source, functions) : nil)
+                check("\(file) [\(c["name"] ?? "?")] (\(how))", problem)
+            }
         }
+    }
+
+    /// "work" in a case: evaluating passes with that as its limit, and not with one less.
+    func checkWork(_ c: JetValue, _ source: String, _ functions: [String: JetFunction]) throws -> String? {
+        guard let work = c["work"]?.intValue.map({ Int($0) }) else { return nil }
+        func error(_ limit: Int) throws -> String? {
+            let program = try JetProgram(source, functions: functions, maxWork: limit)
+            do {
+                _ = try program.evaluate(c["inputs"]!.objectValue!)
+                return nil
+            } catch let e as JetRuntimeError {
+                return e.message
+            }
+        }
+        if let at = try error(work) { return "with \(work) as its limit: \(at)" }
+        if work == 0 { return nil }
+        let below = try error(work - 1) ?? "passes too"
+        return below.contains("more work than its limit of \(work - 1)") ? nil : "with \(work - 1) as its limit: \(below)"
     }
 
     mutating func writeBytecode(_ dir: URL, _ file: String, _ source: String, _ functions: [String: JetFunction]) throws {
@@ -391,7 +412,8 @@ struct Runner {
 let thread = Thread {
     do {
         var runner = try Runner()
-        if let threads = runner.threads { exit(ThreadRunner(try runner.suites(), seconds: runner.seconds).run(threads: threads) ? 0 : 1) }
+        // work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+        if let threads = runner.threads { exit(ThreadRunner(try runner.suites().filter { !$0.0.hasPrefix("work-limit-") }, seconds: runner.seconds).run(threads: threads) ? 0 : 1) }
         try runner.run()
         for f in runner.failures { print("FAIL \(f)") }
         print("swift: \(runner.passed) passed, \(runner.failures.count) failed")

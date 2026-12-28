@@ -374,6 +374,43 @@ run out of stack. Nesting is capped at 100 levels (`limits.max_depth` in
   without end. Each list and record in an input or a host function result
   counts one level; deeper data is a runtime error.
 
+### Work
+
+A rule always ends, but nested loops multiply: three over the same 1,000 items are a billion rounds, and
+`s + s` a few dozen steps in a row is more text than fits in memory. So every evaluation counts its
+**work**, and a rule that does more than the limit fails with a runtime error, `the rule does more work
+than its limit of 10000000`. The limit is 10,000,000 (`limits.max_work` in
+[`spec/jet.spec.json`](spec/jet.spec.json)) unless the app sets another when it loads the rule; see
+[Runtime API](#11-runtime-api).
+
+Work is counted the same way in every runtime, so a rule fails with the same inputs everywhere:
+
+| What | Work |
+|------|------|
+| Each time the lambda of `map`, `filter`, `all`, `any`, `count` or `sort_by` runs | 1 |
+| A list given to any other operator or method, except `xs[i]`, `size`, `first` and `last` | 1 per item |
+| Text | 1 per 10 whole characters (`'DK'` is 0, a text of 25 characters 2) |
+
+Text counts for every string given to an operator or method, `json` keys included, for each string in a
+`list<string>` given to one, and for each string key of `sort_by`. A few methods count more, as they do more:
+
+* `contains`, `index_of`, `replace` and `split` may compare what they look for at every position, so the
+  text of `s` counts again for each 10 whole characters of the text they look for.
+* `replace` counts 1 for each replacement, and the text put in. `split` counts 1 for each piece it gives.
+  `join` counts the text of the separator again for each item.
+* `keys()` counts the keys as a list of strings given to it, `as_list()` 1 per item, and `as_string()` and
+  `??` with a string the text of the result.
+
+What leaves the rule counts too, since one list or text can be in it many times: each output, and each
+argument of a host function, counts 1 per list item, and its text. In `json`, it is 1 per array element and
+object member, and the text of keys and strings. What a host function does itself isn't counted.
+
+Everything else is free: arithmetic, comparisons of numbers, names, fields and the steps themselves. It
+is done at most once per round, so it is bounded by the size of the rule. An app that takes rules from
+people it doesn't trust should also limit how long their text may be.
+
+`??` doesn't catch this error.
+
 ## 7. How operators are defined
 
 Every operator and method is defined once, in
@@ -422,12 +459,15 @@ a double is infinity or an error, depending on the platform's JSON parser.
   "cases": [
     { "name": "...", "inputs": { ... }, "outputs": { ... } },
     { "name": "...", "inputs": { ... }, "error": true },
-    { "name": "...", "inputs_text": "{\"a\": 1", "error": true }
+    { "name": "...", "inputs_text": "{\"a\": 1", "error": true },
+    { "name": "...", "inputs": { ... }, "outputs": { ... }, "work": 12 }
   ]
 }
 ```
 
-or, for programs that must fail to load, `"compile_error": "substring of the
+`work` is what the case counts as [work](#work): it passes with that as its limit, and fails with one less.
+
+For programs that must fail to load, there is `"compile_error": "substring of the
 message"` instead of `cases`. Every runtime must pass every case. Numbers
 compare by value, so `3` equals `3.0`.
 
@@ -580,6 +620,7 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 | Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_text(text)` | `evaluate(text)` | `evaluate(json: text)` | `evaluateText(text)` |
 | Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` | `inputNames` |
 | Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` | `outputNames` |
+| Limit the [work](#work) | `{ maxWork }` | `max_work=` | `Program(…, max_work)` | `maxWork:` | `with_max_work` | `maxWork =` | `maxWork:` | `maxWork:` |
 | Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` | `JetFunction` |
 | Load error | `JetError` | `JetError` | `Error` | `JetException` | `JetError` | `JetException` | `JetError` | `JetException` |
 | Runtime error | `JetRuntimeError` | `JetRuntimeError` | `RuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` |

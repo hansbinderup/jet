@@ -69,6 +69,8 @@ var failures = new List<string>();
 
 var paths = Directory.GetFiles(Path.Combine(root, "conformance", "cases"), "*.json")
     .Where(p => filter == null || Path.GetFileName(p).Contains(filter)).OrderBy(p => p, StringComparer.Ordinal).ToList();
+// work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+if (threads > 0) paths = paths.Where(p => !Path.GetFileName(p).StartsWith("work-limit-")).ToList();
 if (threads > 0) return RunThreads() ? 0 : 1;
 
 foreach (var path in paths)
@@ -142,7 +144,7 @@ foreach (var path in paths)
     }
     foreach (var (c, asText) in SuiteRuns(suite))
     {
-        string? why = CheckCase(program, c, asText);
+        string? why = CheckCase(program, c, asText) ?? (asText ? null : CheckWork(c, source, functions));
         if (why == null) passed++;
         else failures.Add($"{file} [{(string)c["name"]!}] ({(asText ? "text" : "values")}): {why}");
     }
@@ -261,6 +263,29 @@ static string? CheckCase(JetProgram program, JsonNode c, bool asText)
     catch (Exception e) { return $"threw {e.GetType().Name}: {e.Message}"; }  // any other exception is a runtime bug
     if (wantError) return $"expected an error, got {Show(output)}";
     return Same(output, c["outputs"]) ? null : $"expected {Show(c["outputs"])}, got {Show(output)}";
+}
+
+// "work" in a case: evaluating passes with that as its limit, and not with one less.
+static string? CheckWork(JsonNode c, string source, Dictionary<string, JetFunction> functions)
+{
+    if (c["work"] == null) return null;
+    long work = (long)c["work"]!;
+    string? Error(long limit)
+    {
+        try
+        {
+            new JetProgram(source, functions, limit).Evaluate(c["inputs"]!.DeepClone());
+            return null;
+        }
+        catch (JetRuntimeException e)
+        {
+            return e.Message;
+        }
+    }
+    if (Error(work) is string at) return $"with {work} as its limit: {at}";
+    if (work == 0) return null;
+    string below = Error(work - 1) ?? "passes too";
+    return below.Contains($"more work than its limit of {work - 1}") ? null : $"with {work - 1} as its limit: {below}";
 }
 
 static string FindRoot()

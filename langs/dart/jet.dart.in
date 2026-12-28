@@ -131,21 +131,32 @@ class JetFunction {
 class JetProgram {
   /// Loads a program from its JSON text. The rules can call [functions] by name.
   ///
-  /// Throws a [JetException] if the program is invalid.
-  JetProgram(String source, {Map<String, JetFunction> functions = const {}}) : this._(_load(source, functions));
-
-  /// Loads a program from JSON that is already decoded, as `jsonDecode` gives it.
+  /// [maxWork] is how much work one evaluation may do before it throws a [JetRuntimeException], so that
+  /// no rule can freeze the app (SPEC.md, "Work").
   ///
   /// Throws a [JetException] if the program is invalid.
-  JetProgram.fromJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}})
-      : this._(_loadJson(source, functions));
+  JetProgram(String source, {Map<String, JetFunction> functions = const {}, int maxWork = defaultMaxWork})
+      : this._(_load(source, functions), maxWork);
 
-  JetProgram._(_LoadResult result) : _loaded = result.program ?? (throw JetException._(result.problems.first, result.list()));
+  /// Loads a program from JSON that is already decoded, as `jsonDecode` gives it. The options are those of the
+  /// other constructor.
+  ///
+  /// Throws a [JetException] if the program is invalid.
+  JetProgram.fromJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}, int maxWork = defaultMaxWork})
+      : this._(_loadJson(source, functions), maxWork);
+
+  JetProgram._(_LoadResult result, int maxWork)
+      : _maxWork = RangeError.checkNotNegative(maxWork, 'maxWork'),
+        _loaded = result.program ?? (throw JetException._(result.problems.first, result.list()));
 
   final _Loaded _loaded;
+  final int _maxWork;
 
   /// The language version this runtime reads: every program must say `"jet": version`.
   static const String version = @@VERSION@@;
+
+  /// The work one evaluation may do, unless the program is loaded with another limit.
+  static const int defaultMaxWork = @@MAX_WORK@@;
 
   /// Names of the declared inputs, in declaration order.
   List<String> get inputNames => [for (final i in _loaded.inputs) i.name];
@@ -170,8 +181,8 @@ class JetProgram {
   /// Throws a [JetRuntimeException] if an input is missing or has the wrong type, or a step fails.
   Map<String, Object?> evaluate(Map<String, Object?> inputs) {
     final p = _loaded;
-    final frame = _Frame(
-        List.filled(p.inputs.length + p.steps.length, null), p.locals == 0 ? const [] : List.filled(p.locals, null));
+    final frame = _Frame(List.filled(p.inputs.length + p.steps.length, null),
+        p.locals == 0 ? const [] : List.filled(p.locals, null), _Work(_maxWork));
     var slot = 0;
     for (final input in p.inputs) {
       final v = inputs[input.name];
@@ -182,7 +193,7 @@ class JetProgram {
     for (final step in p.steps) {
       frame.globals[slot++] = step.ev(frame);
     }
-    return {for (final o in p.outputs) o.name: o.conv.write(frame.globals[o.slot])};
+    return {for (final o in p.outputs) o.name: o.conv.write(frame.globals[o.slot], frame.work)};
   }
 
   /// Evaluates the program with its inputs as JSON text; see [evaluate].
@@ -324,10 +335,11 @@ class _LoadResult {
   List<JetProblem> list() => [for (final p in problems) JetProblem._(p)];
 }
 
-/// One evaluation's values: the inputs and steps, and the lambda parameters.
+/// One evaluation's values: the inputs and steps, and the lambda parameters. And the work it has left.
 class _Frame {
-  _Frame(this.globals, this.locals);
+  _Frame(this.globals, this.locals, this.work);
   final List<Object?> globals, locals;
+  final _Work work;
 }
 
 /// A record value: its fields in declaration order.
@@ -401,6 +413,7 @@ class _LambdaNode extends _Node {
   final _Node body;
   @override
   _Fn ev(_Frame f) => (x) {
+        f.work.spend(1);
         f.locals[slot] = x;
         return body.ev(f);
       };
@@ -431,7 +444,7 @@ class _HostNode extends _Node {
 
   @override
   Object? ev(_Frame f) {
-    final given = <Object?>[for (var i = 0; i < args.length; i++) params[i].write(args[i].ev(f))];
+    final given = <Object?>[for (var i = 0; i < args.length; i++) params[i].write(args[i].ev(f), f.work)];
     final Object? result;
     try {
       result = fn.body(given);
@@ -580,12 +593,61 @@ class _Conv {
     if (depth > _Lang.maxDepth) throw _BadValue(_Msg.value_too_deep(_Lang.maxDepth));
   }
 
-  /// The value as the app gets it: records as maps, and ints in double places as doubles.
-  Object? write(Object? v) => switch (kind) {
+  /// Whether values of this type have no work to count when they leave the rule: no list, text or json.
+  late final bool _countless = switch (kind) {
+    _Kind.bool || _Kind.int || _Kind.double => true,
+    _Kind.record => fieldConvs.every((c) => c._countless),
+    _ => false,
+  };
+
+  void _count(Object? v, _Work work) {
+    if (_countless) return;
+    switch (kind) {
+      case _Kind.string:
+        work.text(v as String);
+      case _Kind.list:
+        final xs = work.items(_list(v));
+        if (element._countless) return;
+        for (final x in xs) {
+          element._count(x, work);
+        }
+      case _Kind.record:
+        for (var i = 0; i < fields.length; i++) {
+          fieldConvs[i]._count((v as _Rec).values[i], work);
+        }
+      default:
+        _countJson(v, work);
+    }
+  }
+
+  static void _countJson(Object? v, _Work work) {
+    if (v is String) {
+      work.text(v);
+    } else if (v is List) {
+      for (final x in work.items(v)) {
+        _countJson(x, work);
+      }
+    } else if (v is Map) {
+      work.spend(v.length);
+      for (final MapEntry(:key, :value) in v.entries) {
+        work.text(key as String);
+        _countJson(value, work);
+      }
+    }
+  }
+
+  /// A value that leaves the rule, an output or an argument of a host function, as the app gets it: records
+  /// as maps, and ints in double places as doubles.
+  Object? write(Object? v, _Work work) {
+    _count(v, work); // first, as the rule may say to write more than fits in memory
+    return _write(v);
+  }
+
+  Object? _write(Object? v) => switch (kind) {
         _Kind.double => _num(v),
-        _Kind.list => element.writesAsIs ? v : <Object?>[for (final x in _list(v)) element.write(x)],
+        _Kind.list => element.writesAsIs ? v : <Object?>[for (final x in _list(v)) element._write(x)],
         _Kind.record => <String, Object?>{
-            for (var i = 0; i < fields.length; i++) fields[i].name: fieldConvs[i].write((v as _Rec).values[i])
+            for (var i = 0; i < fields.length; i++) fields[i].name: fieldConvs[i]._write((v as _Rec).values[i])
           },
         _ => v,
       };

@@ -216,13 +216,16 @@ static void counting_free(void* user, void* p) {
 }
 #endif
 
-/** Evaluates one case in a run that microjet_begin... started with the status `s`; returns what is wrong, or "". */
-static std::string check_case(microjet_run* run, microjet_status s, const json& c) {
+/**
+ * Evaluates one case in a run that microjet_begin... started with the status `s`; returns what is wrong, or "".
+ * `may_fill`: lists and strings that double may fill a fixed buffer before they reach the work limit.
+ */
+static std::string check_case(microjet_run* run, microjet_status s, const json& c, bool may_fill = false) {
     const bool expect_error = c.value("error", false);
     const std::string inputs = c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump();
     if (s == MICROJET_OK) s = microjet_set_inputs_json(run, inputs.data(), inputs.size());
     if (s == MICROJET_OK) s = microjet_eval(run);
-    if (s == MICROJET_ERR_NO_MEMORY) return microjet_status_name(s);
+    if (s == MICROJET_ERR_NO_MEMORY && !(may_fill && expect_error)) return microjet_status_name(s);
     if (s != MICROJET_OK) return expect_error ? "" : std::string(microjet_status_name(s)) + ": " + microjet_run_error(run);
     static thread_local char out[1 << 16];
     std::size_t len = 0;
@@ -370,6 +373,31 @@ static int run_threads(const std::vector<fs::path>& files, int threads, double s
 }
 #endif
 
+/** "work" in a case: evaluating passes with that as its limit, and not with one less. */
+static std::string check_work(const json& c, microjet_program program) {
+    if (!c.contains("work")) return "";
+    const std::string inputs = c["inputs"].dump();
+    const auto work = c["work"].get<std::uint32_t>();
+    const auto status = [&](std::uint32_t limit, std::string& error) {
+        program.max_work = limit;
+        microjet_run run;
+        microjet_status s = microjet_begin(&run, &program);
+        if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
+        if (s == MICROJET_OK) s = microjet_eval(&run);
+        error = std::string(microjet_status_name(s)) + ": " + microjet_run_error(&run);
+        microjet_end(&run);
+        return s;
+    };
+    std::string error;
+    if (status(work, error) != MICROJET_OK) return "with " + std::to_string(work) + " as its limit: " + error;
+    if (work == 0) return "";
+    const std::string limit = std::to_string(work - 1);
+    if (status(work - 1, error) == MICROJET_ERR_RUNTIME &&
+        (!MICROJET_ERROR_STRINGS || error.find("more work than its limit of " + limit) != std::string::npos))
+        return "";
+    return "with " + limit + " as its limit: " + error;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir] [--threads N [--seconds S]]\n";
@@ -414,6 +442,8 @@ int main(int argc, char** argv) {
     std::sort(files.begin(), files.end());
     if (threads > 0) {
 #if MICROJET_LOAD_JSON && MICROJET_ALLOCATOR && MICROJET_BYTECODE
+        // work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+        files.erase(std::remove_if(files.begin(), files.end(), [](const fs::path& p) { return p.filename().string().rfind("work-limit-", 0) == 0; }), files.end());
         return run_threads(files, threads, seconds);
 #else
         (void)seconds;
@@ -541,7 +571,8 @@ int main(int argc, char** argv) {
                 microjet_run* r;
                 ~RunEnd() { microjet_end(r); }
             } run_end{&run};
-            const std::string why = check_case(&run, s, c);
+            std::string why = check_case(&run, s, c, !use_alloc && file.rfind("work-limit-", 0) == 0);
+            if (why.empty()) why = check_work(c, *evaluated);
             if (why.empty()) ++passed;
             else failures.push_back(where + ": " + why);
         }

@@ -104,6 +104,7 @@ ops = _make_ops()
 
 KEYWORDS = frozenset([@@KEYWORDS@@])
 MAX_DEPTH = @@MAX_DEPTH@@
+MAX_WORK = @@MAX_WORK@@  # unless the app sets another limit
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
@@ -722,7 +723,11 @@ def _parse_custom_sig(name, sig, records):
 
 
 def _call_custom(n, args_fns, env, lc):
-    args = [copy.deepcopy(a(env, lc)) for a in args_fns]
+    args = []
+    for a, node in zip(args_fns, n.args):
+        v = a(env, lc)
+        _count(node.t, v, n.records, lc)
+        args.append(copy.deepcopy(v))
     try:
         result = n.fn(args)
     except JetRuntimeError:
@@ -742,6 +747,9 @@ def _lambda(lam, env, lc):
     slot, body = lam
 
     def call(x):
+        lc[-1] -= 1
+        if lc[-1] < 0:
+            _spend(0, lc)  # fails
         lc[slot] = x
         return body(env, lc)
 
@@ -916,6 +924,28 @@ def _converter(t, records, cache):
         return conv
     cache[t] = conv
     return conv
+
+
+def _countless(t, records):
+    """Whether values of type t have no work to count when they leave the rule: no list, text or json."""
+    return t in ("bool", "int", "double") or t in records and all(_countless(ft, records) for _, ft in records[t])
+
+
+def _count(t, v, records, lc):
+    """Counts the work of a value that leaves the rule: an output, or an argument of a host function."""
+    if t == "string":
+        _text(v, lc)
+    elif t == "json":
+        _json_work(v, lc)
+    elif _is_list(t):
+        _items(v, lc)
+        e = _el(t)
+        if e != "?" and not _countless(e, records):
+            for x in v:
+                _count(e, x, records, lc)
+    elif t in records:
+        for f, ft in records[t]:
+            _count(ft, v[f], records, lc)
 
 
 def _output(t, v, records):
@@ -1260,14 +1290,21 @@ def _load(source, functions):
 class Program:
     """A loaded, checked Jet program. Load once, evaluate many times."""
 
-    def __init__(self, source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Functions] = None) -> None:
+    def __init__(self, source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Functions] = None,
+                 max_work: int = MAX_WORK) -> None:
         """Load a Jet program: a parsed dict or a JSON string. Raises JetError if it is invalid.
 
         `functions` registers host functions callable from the rules as methods, e.g.
         {"matches": {"sig": "string, string -> bool", "fn": lambda args: re.search(args[1], args[0]) is not None}}.
         `fn` receives the arguments as a list of JSON values and returns a JSON value.
         A (sig, fn) tuple works too.
+
+        `max_work` is how much work one evaluation may do before it raises JetRuntimeError, so that no
+        rule can freeze the app (SPEC.md, "Work").
         """
+        if max_work < 0:
+            raise ValueError("max_work must be 0 or more")
+        self._max_work = max_work
         program, problems = _load(source, functions)
         if problems:
             first = problems[0]
@@ -1303,7 +1340,7 @@ class Program:
         if not isinstance(inputs, Mapping):
             fail(_Msg.inputs_not_object())
         env = []
-        lc = [None] * self._local_count
+        lc = [None] * self._local_count + [self._max_work, self._max_work]
         for (name, _, _), conv, fallback in zip(self._inputs, self._convs, self._fallbacks):
             if name in inputs:
                 env.append(conv(inputs[name], None, name, 1))
@@ -1313,4 +1350,8 @@ class Program:
                 fail(_Msg.missing_input(name))
         for step in self._step_fns:
             env.append(step(env, lc))
-        return {name: _output(t, env[slot], self._records) for name, slot, t in self._outputs}
+        out = {}
+        for name, slot, t in self._outputs:
+            _count(t, env[slot], self._records, lc)
+            out[name] = _output(t, env[slot], self._records)
+        return out

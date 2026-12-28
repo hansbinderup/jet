@@ -1,0 +1,63 @@
+{
+  "name": "What a host function is given counts as work",
+  "functions": [
+    "total_qty",
+    "count_keys",
+    "matches"
+  ],
+  "program": {
+    "jet": "0.1",
+    "types": {
+      "Item": {
+        "name": "string",
+        "qty": "int"
+      }
+    },
+    "inputs": {
+      "items": "list<Item>",
+      "j": "json"
+    },
+    "steps": {
+      "qty": "items.total_qty()",
+      "keys": "j.count_keys()",
+      "typed": "items.count_keys()",
+      "each": "items.map(i => i.name.matches('0123456789')).size()"
+    },
+    "outputs": [
+      "qty",
+      "keys",
+      "typed",
+      "each"
+    ]
+  },
+  "cases": [
+    {
+      "name": "arguments",
+      "inputs": {
+        "items": [
+          {
+            "name": "x0123456789y",
+            "qty": 2
+          },
+          {
+            "name": "a",
+            "qty": 3
+          }
+        ],
+        "j": {
+          "a": [
+            1,
+            2
+          ]
+        }
+      },
+      "outputs": {
+        "qty": 5,
+        "keys": 1,
+        "typed": 2,
+        "each": 2
+      },
+      "work": 14
+    }
+  ]
+}

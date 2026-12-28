@@ -249,7 +249,23 @@ fun runSuite(file: String, suite: Json) {
     if ("source" !in suite) JetProgram(obj(suite["program"]), functions)
 
     for (c in suite["cases"] as List<*>)
-        for ((how, problem) in runCase(program, obj(c))) check("$file [${obj(c)["name"]}] ($how)", problem)
+        for ((how, problem) in runCase(program, obj(c)))
+            check("$file [${obj(c)["name"]}] ($how)", problem ?: if (how == "values") checkWork(obj(c), source, functions) else null)
+}
+
+/** "work" in a case: evaluating passes with that as its limit, and not with one less. */
+fun checkWork(case: Map<String, Any?>, source: String, functions: Map<String, JetFunction>): String? {
+    val work = case["work"] as Long? ?: return null
+    fun error(limit: Long): String? = try {
+        JetProgram(source, functions, limit).evaluate(obj(case["inputs"]))
+        null
+    } catch (e: JetRuntimeException) {
+        e.message
+    }
+    error(work)?.let { return "with $work as its limit: $it" }
+    if (work == 0L) return null
+    val below = error(work - 1) ?: "passes too"
+    return if ("more work than its limit of ${work - 1}" in below) null else "with ${work - 1} as its limit: $below"
 }
 
 fun main(argv: Array<String>) {
@@ -271,7 +287,8 @@ fun main(argv: Array<String>) {
     val seconds = flag("--seconds")?.toDouble() ?: 10.0
     val filter = args.firstOrNull() ?: ""
     val files = File("conformance/cases").listFiles()!!.filter { it.extension == "json" && filter in it.name }.sorted()
-    if (threads != null) exitProcess(if (runThreads(files, threads, seconds)) 0 else 1)
+    // work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+    if (threads != null) exitProcess(if (runThreads(files.filter { !it.name.startsWith("work-limit-") }, threads, seconds)) 0 else 1)
     for (file in files)
         runSuite(file.name, obj(JetJson.parse(file.readText())))
     for (f in failures) println("FAIL $f")

@@ -45,10 +45,14 @@ namespace msg {
 
 }  // namespace jet::detail
 
+@@INCLUDE:work.hpp@@
 @@OPS@@
 namespace jet {
 
 inline constexpr const char* VERSION = @@VERSION@@;
+
+/** The work one evaluation may do, unless the app gives Program another limit (SPEC.md, "Work"). */
+inline constexpr std::uint64_t MAX_WORK = @@MAX_WORK@@;
 
 /**
  * One problem in a program, as reported by validate(). `code` is a stable category (see SPEC.md,
@@ -736,6 +740,7 @@ struct Conv {
     enum Kind { Bool, Int, Double, String, Any, List, Record } k = Any;
     Ty type;                     // for error messages
     const Conv* elem = nullptr;  // List: the element type
+    bool counts = false;         // values of this type can count as work
     std::vector<std::pair<std::string, const Conv*>> fields;  // Record: fields in declaration order
 };
 
@@ -751,14 +756,23 @@ public:
         if (t == "bool") c->k = Conv::Bool;
         else if (t == "int") c->k = Conv::Int;
         else if (t == "double") c->k = Conv::Double;
-        else if (t == "string") c->k = Conv::String;
-        else if (t == "json" || t == "?") c->k = Conv::Any;  // "?": the items of an empty list
-        else if (is_list(t)) {
+        else if (t == "string") {
+            c->k = Conv::String;
+            c->counts = true;
+        }
+        else if (t == "json" || t == "?") {  // "?": the items of an empty list
+            c->k = Conv::Any;
+            c->counts = true;
+        } else if (is_list(t)) {
             c->k = Conv::List;
+            c->counts = true;
             c->elem = get(el(t), records);
         } else {
             c->k = Conv::Record;
-            for (const auto& f : records.at(t)) c->fields.emplace_back(f.name, get(f.type, records));
+            for (const auto& f : records.at(t)) {
+                c->fields.emplace_back(f.name, get(f.type, records));
+                c->counts = c->counts || c->fields.back().second->counts;
+            }
         }
         return c;
     }
@@ -1035,7 +1049,7 @@ struct Path {
 
 template <class Into>
 Value from_json(const Conv& t, const Json& v, const Path& path, Into& into, int depth = 1);
-inline Json to_json(const Conv& t, const Value& v);
+inline Json to_json(const Conv& t, const Value& v, Work& work);
 
 /** Where from_json puts the inputs: they outlive the evaluation, so their strings are borrowed. */
 struct Borrowed {
@@ -1078,6 +1092,7 @@ struct Context {
     const FixedArray<const Value*, 8>& locals;
     const std::vector<HostFn>& hosts;
     const Convs& convs;
+    Work work;
 };
 
 inline Value eval(const Node& n, Context& c);
@@ -1087,6 +1102,7 @@ struct Fn {
     const Node& lambda;
     Context& c;
     Value operator()(const Value& x) const {
+        c.work.spend(1);
         c.locals[lambda.index] = &x;
         return eval(lambda.args[0], c);
     }
@@ -1125,6 +1141,26 @@ private:
     const Value* at_;
 };
 
+/**
+ * For the operators that catch an error, `??`: one that comes out of a chain of map and filter in here
+ * must be the right one, even in the middle of another chain. See eval_direct().
+ */
+class CatchScope {
+public:
+    explicit CatchScope(Work& work) : work_(work), inside_(work.chains == Work::InDirect) {
+        if (inside_) work_.chains = Work::Direct;
+    }
+    CatchScope(const CatchScope&) = delete;
+    CatchScope& operator=(const CatchScope&) = delete;
+    ~CatchScope() {
+        if (inside_ && work_.chains == Work::Direct) work_.chains = Work::InDirect;
+    }
+
+private:
+    Work& work_;
+    bool inside_;
+};
+
 inline Value eval_op(const Node& n, Context& c) {
     switch (static_cast<Op>(n.index)) {
 @@EVAL_CASES@@
@@ -1135,14 +1171,11 @@ inline Value eval_op(const Node& n, Context& c) {
 /**
  * The elements that a chain of map and filter gives, one at a time instead of as a list:
  * orders.filter(...).map(...).sum() then makes neither of its two lists.
- *
- * What fails, and with which message, is the same as with the lists: they are made one after the
- * other, so a failure in an earlier step comes first, even if it is at a later element.
  */
 class Stream {
 public:
-    /** The chain that ends in n; n itself can be any list. */
-    Stream(const Node& n, Context& c) : c_(c), from_(&n) {
+    /** The chain that ends in n; n itself can be any list. Each element it gives counts as `work`. */
+    Stream(const Node& n, Context& c, std::int64_t work) : c_(c), from_(&n), work_(work) {
         while (count_ < max_steps && from_->k == Node::Op && (is(*from_, Op::map) || is(*from_, Op::filter))) {
             steps_[count_++] = from_;
             from_ = &from_->args[0];
@@ -1152,19 +1185,7 @@ public:
     template <class F>
     friend void each(const Stream& s, F f) {
         const Arg list(*s.from_, s.c_);
-        State<F> state{s, f, 0, -1};
-        std::exception_ptr error;
-        for (const Value& x : (*list).as_list()) {
-            try {
-                state.visit(s.count_, x);
-            } catch (const RuntimeError&) {
-                // The steps before the one that failed still have to see the rest of the elements.
-                error = std::current_exception();
-                state.failed = state.at;
-                if (state.failed == s.count_) break;
-            }
-        }
-        if (error) std::rethrow_exception(error);
+        for (const Value& x : (*list).as_list()) s.visit(s.count_, x, f);
     }
 
 private:
@@ -1173,102 +1194,140 @@ private:
     const Node* from_;
     const Node* steps_[max_steps]{};  // last one first
     int count_ = 0;
+    std::int64_t work_;
 
     static bool is(const Node& n, Op op) { return n.index == static_cast<std::size_t>(op); }
 
+    /** Passes x through the last `step` steps, and what they give to f. */
     template <class F>
-    struct State {
-        const Stream& s;
-        F& f;
-        int at;      // how many steps come after the one that runs; 0 is f
-        int failed;  // the same for the step that failed, or -1
-
-        void visit(int step, const Value& x) {
-            if (step <= failed) return;
-            at = step;
-            if (step == 0) {
-                f(x);
-                return;
-            }
-            const Node& n = *s.steps_[step - 1];
-            const Value y = Fn{n.args[1], s.c_}(x);
-            if (!is(n, Op::filter)) visit(step - 1, y);
-            else if (y.as_bool()) visit(step - 1, x);
+    void visit(int step, const Value& x, F& f) const {
+        if (step == 0) {
+            c_.work.spend(work_);
+            f(x);
+            return;
         }
-    };
+        const Node& n = *steps_[step - 1];
+        const Value y = Fn{n.args[1], c_}(x);
+        if (!is(n, Op::filter)) visit(step - 1, y, f);
+        else if (y.as_bool()) visit(step - 1, x, f);
+    }
 };
 
-/** Appends a string expression's value to out, without a string for each of its parts. */
-inline void append(const Node& n, Context& c, std::string& out) {
+/**
+ * Appends a string expression's value to out, without a string for each of its parts. Returns how many
+ * characters it has. Counts the same work as with the strings, at the same places.
+ */
+inline std::int64_t append(const Node& n, Context& c, std::string& out) {
+    // An operand, which counts as the text it is.
+    const auto operand = [&](const Node& x) {
+        const std::int64_t length = append(x, c, out);
+        c.work.spend(length / Work::per_text);
+        return length;
+    };
     if (n.k == Node::Op) {
         const std::size_t start = out.size();
         switch (static_cast<Op>(n.index)) {
-        case Op::concat_string:
-            append(n.args[0], c, out);
-            append(n.args[1], c, out);
-            return;
-        case Op::upper:
-            append(n.args[0], c, out);
+        case Op::concat_string: {
+            const std::int64_t left = operand(n.args[0]);
+            return left + operand(n.args[1]);
+        }
+        case Op::upper: {
+            const std::int64_t length = operand(n.args[0]);
             ops::make_upper(out, start);
-            return;
-        case Op::lower:
-            append(n.args[0], c, out);
+            return length;
+        }
+        case Op::lower: {
+            const std::int64_t length = operand(n.args[0]);
             ops::make_lower(out, start);
-            return;
-        case Op::string_of_string: append(n.args[0], c, out); return;
+            return length;
+        }
+        case Op::string_of_string: return operand(n.args[0]);
         case Op::string_of_int: {
             const Arg a(n.args[0], c);
-            out += ops::string_of_int((*a).as_int());
-            return;
+            const std::string s = ops::string_of_int((*a).as_int());
+            out += s;
+            return static_cast<std::int64_t>(s.size());
         }
         default: break;
         }
     }
     const Arg a(n, c);
-    out += (*a).as_string();
+    const std::string& s = (*a).as_string();
+    out += s;
+    return code_points(s, s.size());
 }
 
-/** Evaluates an operator that Checker::can_be_direct() picked. */
-inline Value eval_direct(const Node& n, Context& c) {
-    const auto collect = [&] {
-        List out;
-        each(Stream(n, c), [&](const Value& x) { out.push_back(x); });
-        return Value(std::move(out));
-    };
+/** Evaluates an operator on a chain of map and filter, without the chain's lists. */
+inline Value eval_chain(const Node& n, Context& c) {
     const Node& xs = n.args[0];
+    const auto items = [&](std::int64_t work = 1) { return Stream(xs, c, work); };
     switch (static_cast<Op>(n.index)) {
-    case Op::concat_string: {
-        std::string out;
-        append(n, c, out);
+    case Op::map:
+    case Op::filter: {
+        List out;
+        each(Stream(n, c, 0), [&](const Value& x) { out.push_back(x); });
         return Value(std::move(out));
     }
-    case Op::map:
-    case Op::filter: return collect();
-    case Op::size: return Value(ops::size(Stream(xs, c)));
-    case Op::count: return Value(ops::count(Stream(xs, c), Fn{n.args[1], c}));
-    case Op::sum_int: return Value(ops::sum_int(Stream(xs, c)));
-    case Op::sum_double: return Value(ops::sum_double(Stream(xs, c)));
-    case Op::avg_int: return Value(ops::avg_int(Stream(xs, c)));
-    case Op::avg_double: return Value(ops::avg_double(Stream(xs, c)));
-    case Op::min_list_int: return Value(ops::min_list_int(Stream(xs, c)));
-    case Op::min_list_double: return Value(ops::min_list_double(Stream(xs, c)));
-    case Op::max_list_int: return Value(ops::max_list_int(Stream(xs, c)));
-    case Op::max_list_double: return Value(ops::max_list_double(Stream(xs, c)));
+    case Op::size: return Value(ops::size(items(0)));
+    case Op::count: return Value(ops::count(items(0), Fn{n.args[1], c}));
+    case Op::sum_int: return Value(ops::sum_int(items()));
+    case Op::sum_double: return Value(ops::sum_double(items()));
+    case Op::avg_int: return Value(ops::avg_int(items()));
+    case Op::avg_double: return Value(ops::avg_double(items()));
+    case Op::min_list_int: return Value(ops::min_list_int(items()));
+    case Op::min_list_double: return Value(ops::min_list_double(items()));
+    case Op::max_list_int: return Value(ops::max_list_int(items()));
+    case Op::max_list_double: return Value(ops::max_list_double(items()));
     case Op::join: {
         const std::string& sep = ref(n.args[1], c)->as_string();
+        const std::int64_t between = Work::of(sep);
+        c.work.spend(between);
         if (xs.index == static_cast<std::size_t>(Op::map)) {
-            // The last map makes the texts: append them where they belong.
+            // The last map makes the texts: append them where they belong. Each counts for its lambda,
+            // as an item, and for its text.
             const Node& text = xs.args[1];
-            return Value(ops::join_each(Stream(xs.args[0], c), sep, [&](const Value& x, std::string& out) {
+            return Value(ops::join_each(Stream(xs.args[0], c, 2 + between), sep, [&](const Value& x, std::string& out) {
                 c.locals[text.index] = &x;
-                append(text.args[0], c, out);
+                c.work.spend(append(text.args[0], c, out) / Work::per_text);
             }));
         }
-        return Value(ops::join_each(Stream(xs, c), sep, [](const Value& x, std::string& out) { out += x.as_string(); }));
+        return Value(ops::join_each(items(1 + between), sep, [&](const Value& x, std::string& out) {
+            c.work.text(x.as_string());
+            out += x.as_string();
+        }));
     }
     default: break;
     }
     throw std::logic_error("jet: not a direct op");
+}
+
+/**
+ * Evaluates an operator that Checker::can_be_direct() picked.
+ *
+ * What fails, and with which message, must be the same as with the lists of a chain: they are made one
+ * after the other, so a failure in an earlier step comes first, even if it is at a later element. So when
+ * something fails in the outermost chain, it is evaluated again with lists, which finds the right error.
+ * From then on the evaluation uses lists, so that rules can't make this happen over and over.
+ */
+inline Value eval_direct(const Node& n, Context& c) {
+    if (n.index == static_cast<std::size_t>(Op::concat_string)) {
+        std::string out;
+        append(n, c, out);
+        return Value(std::move(out));
+    }
+    if (c.work.chains == Work::WithLists) return eval_op(n, c);
+    if (c.work.chains == Work::InDirect) return eval_chain(n, c);
+    const std::int64_t left = c.work.left;
+    c.work.chains = Work::InDirect;
+    try {
+        Value v = eval_chain(n, c);
+        if (c.work.chains == Work::InDirect) c.work.chains = Work::Direct;
+        return v;
+    } catch (const RuntimeError&) {
+        c.work.chains = Work::WithLists;
+        c.work.left = left;
+    }
+    return eval_op(n, c);
 }
 
 inline Value eval(const Node& n, Context& c) {
@@ -1296,7 +1355,7 @@ inline Value eval(const Node& n, Context& c) {
         args.reserve(n.args.size());
         for (std::size_t i = 0; i < n.args.size(); ++i) {
             const Ty& t = h.params[i] == "json" ? n.args[i].t : h.params[i];
-            args.push_back(to_json(c.convs.at(t), eval(n.args[i], c)));
+            args.push_back(to_json(c.convs.at(t), eval(n.args[i], c), c.work));
         }
         Json result;
         try {
@@ -1363,7 +1422,23 @@ Value from_json(const Conv& t, const Json& v, const Path& at, Into& into, int de
     return out.done();
 }
 
-inline Json to_json(const Conv& t, const Value& v) {
+/** Counts the work of a value that leaves the rule. */
+inline void count_work(const Conv& t, const Value& v, Work& work) {
+    if (!t.counts) return;
+    if (t.k == Conv::String) {
+        work.text(v.as_string());
+    } else if (t.k == Conv::Any) {
+        work.json(v.as_json());
+    } else if (t.k == Conv::List) {
+        work.items(v.as_list());
+        if (t.elem->counts)
+            for (const Value& x : v.as_list()) count_work(*t.elem, x, work);
+    } else {
+        for (std::size_t i = 0; i < t.fields.size(); ++i) count_work(*t.fields[i].second, v.as_list()[i], work);
+    }
+}
+
+inline Json make_json(const Conv& t, const Value& v) {
     switch (t.k) {
     case Conv::Bool: return v.as_bool();
     case Conv::Int: return v.as_int();
@@ -1373,15 +1448,21 @@ inline Json to_json(const Conv& t, const Value& v) {
     case Conv::List: {
         Json::Array out;
         out.reserve(v.as_list().size());
-        for (const Value& x : v.as_list()) out.push_back(to_json(*t.elem, x));
+        for (const Value& x : v.as_list()) out.push_back(make_json(*t.elem, x));
         return out;
     }
     case Conv::Record: break;
     }
     Json out = Json::object();
     const Items& xs = v.as_list();
-    for (std::size_t i = 0; i < t.fields.size(); ++i) out[t.fields[i].first] = to_json(*t.fields[i].second, xs[i]);
+    for (std::size_t i = 0; i < t.fields.size(); ++i) out[t.fields[i].first] = make_json(*t.fields[i].second, xs[i]);
     return out;
+}
+
+/** A value that leaves the rule: an output, or an argument of a host function. */
+inline Json to_json(const Conv& t, const Value& v, Work& work) {
+    count_work(t, v, work);  // first, as the rule may say to write more than fits in memory
+    return make_json(t, v);
 }
 
 /**
@@ -1554,8 +1635,13 @@ inline std::vector<Problem> validate(const Json& p, const Functions& functions =
 /** A loaded, checked Jet program. Load once, evaluate many times. */
 class Program {
 public:
-    /** Load a Jet program from parsed JSON. Throws jet::Error (the first problem) if it is invalid. */
-    explicit Program(const Json& p, const Functions& functions = {}) {
+    /**
+     * Load a Jet program from parsed JSON. Throws jet::Error (the first problem) if it is invalid.
+     * `max_work` is how much work one evaluation may do before it throws jet::RuntimeError, so that no
+     * rule can freeze the app (SPEC.md, "Work").
+     */
+    explicit Program(const Json& p, const Functions& functions = {}, std::uint64_t max_work = MAX_WORK)
+        : max_work_(static_cast<std::int64_t>(std::min<std::uint64_t>(max_work, std::numeric_limits<std::int64_t>::max()))) {
         const std::vector<Error> problems = load(p, functions);
         if (!problems.empty()) {
             Error first = problems.front();
@@ -1565,7 +1651,7 @@ public:
     }
 
     /** Load a Jet program from JSON text. */
-    static Program parse(std::string_view text, const Functions& functions = {}) {
+    static Program parse(std::string_view text, const Functions& functions = {}, std::uint64_t max_work = MAX_WORK) {
         Json json;
         try {
             json = Json::parse(text);
@@ -1577,7 +1663,7 @@ public:
             err.problems = {err.problem};
             throw err;
         }
-        return Program(json, functions);
+        return Program(json, functions, max_work);
     }
 
     /** Names of the declared inputs, in declaration order. */
@@ -1653,6 +1739,7 @@ private:
     std::vector<detail::Node> steps_;
     std::vector<Output> outputs_;
     std::size_t local_count_ = 0;
+    std::int64_t max_work_ = MAX_WORK;
     std::vector<detail::HostFn> hosts_;
     std::shared_ptr<detail::Convs> convs_ = std::make_shared<detail::Convs>();
 
@@ -1662,7 +1749,7 @@ private:
         using namespace detail;
         const FixedArray<Value, 16> env(inputs_.size() + steps_.size());
         const FixedArray<const Value*, 8> locals(local_count_);
-        Context c{env, locals, hosts_, *convs_};
+        Context c{env, locals, hosts_, *convs_, Work{max_work_, max_work_}};
         for (std::size_t i = 0; i < inputs_.size(); ++i) {
             const Input& in = inputs_[i];
             give(i, env[i]);
@@ -1672,7 +1759,7 @@ private:
         }
         for (std::size_t i = 0; i < steps_.size(); ++i) env[inputs_.size() + i] = eval(steps_[i], c);
         Json out = Json::object();
-        for (const auto& o : outputs_) out[o.name] = to_json(*o.conv, env[o.slot]);
+        for (const auto& o : outputs_) out[o.name] = to_json(*o.conv, env[o.slot], c.work);
         return out;
     }
 

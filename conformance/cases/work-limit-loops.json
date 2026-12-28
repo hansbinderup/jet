@@ -1,0 +1,22 @@
+{
+  "name": "Nested loops stop at the default limit",
+  "program": {
+    "jet": "0.1",
+    "steps": {
+      "ten": "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]",
+      "xs": "ten + ten + ten + ten + ten + ten + ten + ten + ten + ten",
+      "ys": "xs + xs + xs + xs + xs + xs + xs + xs + xs + xs",
+      "n": "ys.map(a => ys.map(b => ys.map(c => ys.map(d => ys.sum()).sum()).sum()).sum()).sum()"
+    },
+    "outputs": [
+      "n"
+    ]
+  },
+  "cases": [
+    {
+      "name": "Nested loops stop at the default limit",
+      "inputs": {},
+      "error": true
+    }
+  ]
+}

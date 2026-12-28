@@ -37,6 +37,7 @@
     "op_enum": "    case {id}",
     "op_ref": ".{id}",
     "resolve": "        t[{key}] = Overload(op: {op}, rule: {rule}, fnret: {fnret})",
+    "work": {"items": "f.work.items({v})", "text": "f.work.text({v})", "texts": "f.work.texts({v})", "own": "f.work"},
     "eval_case": "        case {op}: return {{ n, f in try .of(Ops.{result}) }}",
     "arg_bind": "",
     "arg_ref": "n.arg({i}, f)",

@@ -10,6 +10,9 @@
 #define MICROJET_ERROR_STRINGS 1
 #define MICROJET_ALLOCATOR 1
 #define MICROJET_CHUNK_SIZE 1024
+#define MICROJET_DOUBLES 1
+#define MICROJET_STRINGS 1
+#define MICROJET_LISTS 1
 typedef struct microjet_allocator {
     void* (*alloc)(void* user, size_t size);
     void (*free)(void* user, void* ptr);
@@ -121,6 +124,8 @@ typedef struct microjet__vm {
     int failed; /* 1: a runtime error, 2: the arena ran out */
     char* error;
     size_t error_size;
+    uint32_t max_work;  /* the limit, for its message */
+    uint32_t work_left; /* what this evaluation may still do (SPEC.md, Work) */
     microjet__arena heap;
 } microjet__vm;
 
@@ -141,8 +146,10 @@ static microjet__val MICROJET__D(double d) {
     return v;
 }
 
-/* Stop the evaluation with a runtime error. Returns a dummy value for the op to return. */
+/* Stop the evaluation with a runtime error; the first one stays. Returns a dummy value for the op
+ * to return. */
 static microjet__val microjet__fail(microjet__vm* vm, const char* message) {
+    if (vm->failed) return MICROJET__I(0);
     vm->failed = 1;
 #if MICROJET_ERROR_STRINGS
     if (vm->error && vm->error_size) {
@@ -176,6 +183,7 @@ static size_t microjet__i64(int64_t v, char* buf) {
 
 #if MICROJET_DOUBLES || MICROJET_STRINGS || MICROJET_LISTS || MICROJET_DATES
 static microjet__val microjet__failf(microjet__vm* vm, const char* format, ...) {
+    if (vm->failed) return MICROJET__I(0);
     vm->failed = 1;
 #if MICROJET_ERROR_STRINGS
     if (vm->error && vm->error_size) {
@@ -191,14 +199,19 @@ static microjet__val microjet__failf(microjet__vm* vm, const char* format, ...) 
 }
 #endif
 
+static void microjet__no_room(microjet__vm* vm) {
+    if (vm->failed) return;
+    microjet__fail(vm, "the arena is too small for this evaluation");
+    vm->failed = 2;
+}
+
 /* A new list of n items (uninitialised) from the arena, or NULL with vm->failed set. */
 static microjet__val* microjet__list_new(microjet__vm* vm, int64_t n) {
     microjet__val* l = NULL;
     if (n >= 0 && (uint64_t)n < (uint64_t)(SIZE_MAX / sizeof(microjet__val)) - 1)
         l = (microjet__val*)microjet__alloc(&vm->heap, (size_t)(n + 1) * sizeof(microjet__val));
     if (!l) {
-        microjet__fail(vm, "the arena is too small for this evaluation");
-        vm->failed = 2;
+        microjet__no_room(vm);
         return NULL;
     }
     l[0].i = n;
@@ -223,8 +236,7 @@ static microjet__val* microjet__str_new(microjet__vm* vm, size_t n) {
     microjet__val* s = NULL;
     if (n < SIZE_MAX - sizeof(microjet__val) - 1) s = (microjet__val*)microjet__alloc(&vm->heap, sizeof(microjet__val) + n + 1);
     if (!s) {
-        microjet__fail(vm, "the arena is too small for this evaluation");
-        vm->failed = 2;
+        microjet__no_room(vm);
         return NULL;
     }
     s[0].i = (int64_t)n;
@@ -238,5 +250,75 @@ static microjet__val microjet__str(microjet__vm* vm, const char* data, size_t n)
     if (!s) return MICROJET__I(0);
     if (n) memcpy(s + 1, data, n);
     return MICROJET__L(s);
+}
+#endif
+
+#if MICROJET_STRINGS
+static int microjet__is_continuation(char c) { return ((unsigned char)c & 0xC0) == 0x80; }
+
+static int64_t microjet__code_points(const char* s, size_t bytes) {
+    int64_t n = 0;
+    size_t i;
+    for (i = 0; i < bytes; ++i)
+        if (!microjet__is_continuation(s[i])) ++n;
+    return n;
+}
+#endif
+
+/* Kept out of the evaluator's loop, which compilers make slower when they inline these there. */
+#if defined(__GNUC__)
+#define MICROJET__NOINLINE __attribute__((noinline))
+#else
+#define MICROJET__NOINLINE
+#endif
+
+#if MICROJET_LISTS || MICROJET_STRINGS
+/* Counts n more work, and fails when that is more than the limit. */
+MICROJET__NOINLINE static void microjet__spend(microjet__vm* vm, uint64_t n) {
+    if (n <= vm->work_left) {
+        vm->work_left -= (uint32_t)n;
+        return;
+    }
+    vm->work_left = 0;
+    {
+        char limit[21];
+        microjet__i64((int64_t)vm->max_work, limit);
+        microjet__failf(vm, "the rule does more work than its limit of %s", limit);
+    }
+}
+
+/* What an op gets instead of an argument that was too much work to give it: an empty list or string. */
+static const microjet__val microjet__nothing[2] = {{0}, {0}};
+#endif
+
+#if MICROJET_STRINGS
+/* What a text counts: 1 per @@WORK_TEXT@@ whole characters. */
+static uint64_t microjet__text_work(const microjet__val* s) {
+    size_t n = (size_t)MICROJET__LEN(s);
+    return n < @@WORK_TEXT@@ ? 0 : (uint64_t)microjet__code_points(MICROJET__SDATA(s), n) / @@WORK_TEXT@@;
+}
+
+/* The arguments of an op as it gets them, counted: a string, */
+static const microjet__val* microjet__text(microjet__vm* vm, const microjet__val* s) {
+    microjet__spend(vm, microjet__text_work(s));
+    return vm->failed ? microjet__nothing : s;
+}
+#endif
+
+#if MICROJET_LISTS
+/* a list, */
+static const microjet__val* microjet__items(microjet__vm* vm, const microjet__val* xs) {
+    microjet__spend(vm, (uint64_t)MICROJET__LEN(xs));
+    return vm->failed ? microjet__nothing : xs;
+}
+#endif
+
+#if MICROJET_LISTS && MICROJET_STRINGS
+/* and a list of strings. */
+static const microjet__val* microjet__texts(microjet__vm* vm, const microjet__val* xs) {
+    int64_t k;
+    xs = microjet__items(vm, xs);
+    for (k = 1; k <= MICROJET__LEN(xs) && !vm->failed; ++k) microjet__text(vm, xs[k].p);
+    return vm->failed ? microjet__nothing : xs;
 }
 #endif

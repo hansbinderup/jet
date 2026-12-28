@@ -423,6 +423,7 @@ enum Msg {
     static func expected_value(_ expected: Any) -> String { "expected \(expected)" }
     static func missing_field(_ name: Any) -> String { "missing field '\(name)'" }
     static func value_too_deep(_ levels: some BinaryInteger) -> String { "nested too deeply (more than \(levels) levels)" }
+    static func too_much_work(_ limit: some BinaryInteger) -> String { "the rule does more work than its limit of \(limit)" }
     static func function_failed(_ name: Any, _ reason: Any) -> String { "\(name)() failed: \(reason)" }
     static func integer_overflow() -> String { "integer overflow" }
     static func division_by_zero() -> String { "division by zero" }
@@ -480,6 +481,44 @@ struct Missing: Error {
 }
 
 func fail(_ message: String) -> JetRuntimeError { JetRuntimeError(message) }
+
+/// What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing.
+final class Work {
+    private static let perText: Int64 = 10  // characters
+    private var left: Int64
+    private let limit: Int64
+
+    init(_ limit: Int64) {
+        left = limit
+        self.limit = limit
+    }
+
+    @inline(__always)
+    func spend(_ n: Int64) throws {
+        left -= n
+        if left < 0 { throw fail(Msg.too_much_work(limit)) }
+    }
+
+    /// What a text counts.
+    static func of(_ s: String) -> Int64 {
+        if s.utf8.count < perText { return 0 }
+        return Int64(s.unicodeScalars.count) / perText
+    }
+
+    // Each counts an operator's argument and returns it.
+    func text(_ s: String) throws -> String {
+        try spend(Work.of(s))
+        return s
+    }
+    func items(_ xs: [Value]) throws -> [Value] {
+        try spend(Int64(xs.count))
+        return xs
+    }
+    func texts(_ xs: [Value]) throws -> [Value] {
+        for x in try items(xs) { try spend(Work.of(x.string)) }
+        return xs
+    }
+}
 
 // Swift compares strings by canonical equivalence: "é" equals "e\u{301}". Jet compares code points,
 // as every other runtime does, so nothing here may use == or < on strings that come from a rule or an input.
@@ -588,25 +627,39 @@ public struct JetProgram: Sendable {
     /// The language version this runtime reads: every program must say `"jet": version`.
     public static let version = "0.1"
 
+    /// The work one evaluation may do, unless the program is loaded with another limit.
+    public static let defaultMaxWork = 10000000
+
     let loaded: Loaded
+    private let maxWork: Int64
 
     /// Loads a program from its JSON text.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameters:
+    ///   - functions: functions of the app's own that the rules can call, by name.
+    ///   - maxWork: how much work one evaluation may do before it throws ``JetRuntimeError``, so that no rule
+    ///     can freeze the app (SPEC.md, "Work").
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ json: String, functions: [String: JetFunction] = [:]) throws {
-        self.init(try JetProgram.load(json, functions).get())
+    public init(_ json: String, functions: [String: JetFunction] = [:], maxWork: Int = defaultMaxWork) throws {
+        self.init(try JetProgram.load(json, functions).get(), maxWork)
     }
 
     /// Loads a program from JSON that is already parsed.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameters:
+    ///   - functions: functions of the app's own that the rules can call, by name.
+    ///   - maxWork: how much work one evaluation may do before it throws ``JetRuntimeError``, so that no rule
+    ///     can freeze the app (SPEC.md, "Work").
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ program: JetObject, functions: [String: JetFunction] = [:]) throws {
-        self.init(try Loader(functions).load(.object(program)).get())
+    public init(_ program: JetObject, functions: [String: JetFunction] = [:], maxWork: Int = defaultMaxWork) throws {
+        self.init(try Loader(functions).load(.object(program)).get(), maxWork)
     }
 
-    private init(_ loaded: Loaded) { self.loaded = loaded }
+    private init(_ loaded: Loaded, _ maxWork: Int) {
+        precondition(maxWork >= 0, "Jet: maxWork must be 0 or more")
+        self.loaded = loaded
+        self.maxWork = Int64(maxWork)
+    }
 
     /// Names of the declared inputs, in declaration order.
     public var inputNames: [String] { loaded.inputs.map(\.name) }
@@ -628,7 +681,7 @@ public struct JetProgram: Sendable {
     ///
     /// - Throws: ``JetRuntimeError`` if an input is missing or has the wrong type, or a step fails.
     public func evaluate(_ inputs: JetObject = [:]) throws -> JetObject {
-        let frame = Frame(globals: loaded.inputs.count + loaded.steps.count, locals: loaded.locals)
+        let frame = Frame(globals: loaded.inputs.count + loaded.steps.count, locals: loaded.locals, work: Work(maxWork))
         do {
             for (slot, input) in loaded.inputs.enumerated() {
                 if let v = inputs[input.name] {
@@ -643,7 +696,7 @@ public struct JetProgram: Sendable {
         } catch let e as Missing {
             throw fail(e.message)
         }
-        return JetObject(shape: loaded.outputShape, values: loaded.outputs.map { $0.conv.write(frame.globals[$0.slot]) })
+        return JetObject(shape: loaded.outputShape, values: try loaded.outputs.map { try $0.conv.write(frame.globals[$0.slot], frame.work) })
     }
 
     /// Evaluates the program with its inputs as JSON text. The outputs' ``JetObject/json`` is JSON text again.
@@ -786,12 +839,14 @@ enum Value {
     static func of(_ v: Value) -> Value { v }
 }
 
-/// One evaluation's values: the inputs and steps, and the lambda parameters.
+/// One evaluation's values: the inputs and steps, and the lambda parameters. And the work it has left.
 final class Frame {
     var globals: [Value]
     var locals: [Value]
+    let work: Work
 
-    init(globals: Int, locals: Int) {
+    init(globals: Int, locals: Int, work: Work) {
+        self.work = work
         self.globals = Array(repeating: .bool(false), count: globals)
         self.locals = Array(repeating: .bool(false), count: locals)
     }
@@ -1033,6 +1088,7 @@ final class OpNode: Node {
     /// Calls the lambda argument i with x.
     func call(_ i: Int, _ x: Value, _ f: Frame) throws -> Value {
         let lambda = unsafeDowncast(args[i], to: LambdaNode.self)
+        try f.work.spend(1)
         f.locals[lambda.slot] = x
         return try lambda.body.ev(f)
     }
@@ -1045,37 +1101,37 @@ final class OpNode: Node {
         case .coalesce_bool: return { n, f in try .of(Ops.coalesce_bool({ try n.arg(0, f).json }, { try n.arg(1, f).bool })) }
         case .coalesce_int: return { n, f in try .of(Ops.coalesce_int({ try n.arg(0, f).json }, { try n.arg(1, f).int })) }
         case .coalesce_double: return { n, f in try .of(Ops.coalesce_double({ try n.arg(0, f).json }, { try n.arg(1, f).num })) }
-        case .coalesce_string: return { n, f in try .of(Ops.coalesce_string({ try n.arg(0, f).json }, { try n.arg(1, f).string })) }
+        case .coalesce_string: return { n, f in try .of(Ops.coalesce_string({ try n.arg(0, f).json }, { try n.arg(1, f).string }, f.work)) }
         case .logical_or: return { n, f in try .of(Ops.logical_or(n.arg(0, f).bool, { try n.arg(1, f).bool })) }
         case .logical_and: return { n, f in try .of(Ops.logical_and(n.arg(0, f).bool, { try n.arg(1, f).bool })) }
         case .eq_bool: return { n, f in try .of(Ops.eq_bool(n.arg(0, f).bool, n.arg(1, f).bool)) }
         case .eq_int: return { n, f in try .of(Ops.eq_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .eq_double: return { n, f in try .of(Ops.eq_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .eq_string: return { n, f in try .of(Ops.eq_string(n.arg(0, f).string, n.arg(1, f).string)) }
+        case .eq_string: return { n, f in try .of(Ops.eq_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
         case .ne_bool: return { n, f in try .of(Ops.ne_bool(n.arg(0, f).bool, n.arg(1, f).bool)) }
         case .ne_int: return { n, f in try .of(Ops.ne_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .ne_double: return { n, f in try .of(Ops.ne_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .ne_string: return { n, f in try .of(Ops.ne_string(n.arg(0, f).string, n.arg(1, f).string)) }
+        case .ne_string: return { n, f in try .of(Ops.ne_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
         case .lt_int: return { n, f in try .of(Ops.lt_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .lt_double: return { n, f in try .of(Ops.lt_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .lt_string: return { n, f in try .of(Ops.lt_string(n.arg(0, f).string, n.arg(1, f).string)) }
+        case .lt_string: return { n, f in try .of(Ops.lt_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
         case .le_int: return { n, f in try .of(Ops.le_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .le_double: return { n, f in try .of(Ops.le_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .le_string: return { n, f in try .of(Ops.le_string(n.arg(0, f).string, n.arg(1, f).string)) }
+        case .le_string: return { n, f in try .of(Ops.le_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
         case .gt_int: return { n, f in try .of(Ops.gt_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .gt_double: return { n, f in try .of(Ops.gt_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .gt_string: return { n, f in try .of(Ops.gt_string(n.arg(0, f).string, n.arg(1, f).string)) }
+        case .gt_string: return { n, f in try .of(Ops.gt_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
         case .ge_int: return { n, f in try .of(Ops.ge_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .ge_double: return { n, f in try .of(Ops.ge_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .ge_string: return { n, f in try .of(Ops.ge_string(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .in_bool: return { n, f in try .of(Ops.in_bool(n.arg(0, f).bool, n.arg(1, f).list)) }
-        case .in_int: return { n, f in try .of(Ops.in_int(n.arg(0, f).int, n.arg(1, f).list)) }
-        case .in_double: return { n, f in try .of(Ops.in_double(n.arg(0, f).num, n.arg(1, f).list)) }
-        case .in_string: return { n, f in try .of(Ops.in_string(n.arg(0, f).string, n.arg(1, f).list)) }
+        case .ge_string: return { n, f in try .of(Ops.ge_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
+        case .in_bool: return { n, f in try .of(Ops.in_bool(n.arg(0, f).bool, f.work.items(n.arg(1, f).list))) }
+        case .in_int: return { n, f in try .of(Ops.in_int(n.arg(0, f).int, f.work.items(n.arg(1, f).list))) }
+        case .in_double: return { n, f in try .of(Ops.in_double(n.arg(0, f).num, f.work.items(n.arg(1, f).list))) }
+        case .in_string: return { n, f in try .of(Ops.in_string(f.work.text(n.arg(0, f).string), f.work.texts(n.arg(1, f).list))) }
         case .add_int: return { n, f in try .of(Ops.add_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .add_double: return { n, f in try .of(Ops.add_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .concat_string: return { n, f in try .of(Ops.concat_string(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .concat_list: return { n, f in try .of(Ops.concat_list(n.arg(0, f).list, n.arg(1, f).list)) }
+        case .concat_string: return { n, f in try .of(Ops.concat_string(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
+        case .concat_list: return { n, f in try .of(Ops.concat_list(f.work.items(n.arg(0, f).list), f.work.items(n.arg(1, f).list))) }
         case .sub_int: return { n, f in try .of(Ops.sub_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .sub_double: return { n, f in try .of(Ops.sub_double(n.arg(0, f).num, n.arg(1, f).num)) }
         case .mul_int: return { n, f in try .of(Ops.mul_int(n.arg(0, f).int, n.arg(1, f).int)) }
@@ -1089,11 +1145,11 @@ final class OpNode: Node {
         case .neg_double: return { n, f in try .of(Ops.neg_double(n.arg(0, f).num)) }
         case .index: return { n, f in try .of(Ops.index(n.arg(0, f).list, n.arg(1, f).int)) }
         case .json_at: return { n, f in try .of(Ops.json_at(n.arg(0, f).json, n.arg(1, f).int)) }
-        case .json_key: return { n, f in try .of(Ops.json_key(n.arg(0, f).json, n.arg(1, f).string)) }
+        case .json_key: return { n, f in try .of(Ops.json_key(n.arg(0, f).json, f.work.text(n.arg(1, f).string))) }
         case .size: return { n, f in try .of(Ops.size(n.arg(0, f).list)) }
         case .size_json: return { n, f in try .of(Ops.size_json(n.arg(0, f).json)) }
-        case .sum_int: return { n, f in try .of(Ops.sum_int(n.arg(0, f).list)) }
-        case .sum_double: return { n, f in try .of(Ops.sum_double(n.arg(0, f).list)) }
+        case .sum_int: return { n, f in try .of(Ops.sum_int(f.work.items(n.arg(0, f).list))) }
+        case .sum_double: return { n, f in try .of(Ops.sum_double(f.work.items(n.arg(0, f).list))) }
         case .map: return { n, f in try .of(Ops.map(n.arg(0, f).list, { x in try n.call(1, x, f) })) }
         case .filter: return { n, f in try .of(Ops.filter(n.arg(0, f).list, { x in try n.call(1, x, f) })) }
         case .all: return { n, f in try .of(Ops.all(n.arg(0, f).list, { x in try n.call(1, x, f) })) }
@@ -1101,33 +1157,33 @@ final class OpNode: Node {
         case .count: return { n, f in try .of(Ops.count(n.arg(0, f).list, { x in try n.call(1, x, f) })) }
         case .first: return { n, f in try .of(Ops.first(n.arg(0, f).list)) }
         case .last: return { n, f in try .of(Ops.last(n.arg(0, f).list)) }
-        case .reverse: return { n, f in try .of(Ops.reverse(n.arg(0, f).list)) }
-        case .take: return { n, f in try .of(Ops.take(n.arg(0, f).list, n.arg(1, f).int)) }
-        case .skip: return { n, f in try .of(Ops.skip(n.arg(0, f).list, n.arg(1, f).int)) }
-        case .sort_int: return { n, f in try .of(Ops.sort_int(n.arg(0, f).list)) }
-        case .sort_double: return { n, f in try .of(Ops.sort_double(n.arg(0, f).list)) }
-        case .sort_string: return { n, f in try .of(Ops.sort_string(n.arg(0, f).list)) }
-        case .sort_by: return { n, f in try .of(Ops.sort_by(n.arg(0, f).list, { x in try n.call(1, x, f) })) }
-        case .distinct_bool: return { n, f in try .of(Ops.distinct_bool(n.arg(0, f).list)) }
-        case .distinct_int: return { n, f in try .of(Ops.distinct_int(n.arg(0, f).list)) }
-        case .distinct_double: return { n, f in try .of(Ops.distinct_double(n.arg(0, f).list)) }
-        case .distinct_string: return { n, f in try .of(Ops.distinct_string(n.arg(0, f).list)) }
-        case .avg_int: return { n, f in try .of(Ops.avg_int(n.arg(0, f).list)) }
-        case .avg_double: return { n, f in try .of(Ops.avg_double(n.arg(0, f).list)) }
-        case .join: return { n, f in try .of(Ops.join(n.arg(0, f).list, n.arg(1, f).string)) }
-        case .length: return { n, f in try .of(Ops.length(n.arg(0, f).string)) }
-        case .upper: return { n, f in try .of(Ops.upper(n.arg(0, f).string)) }
-        case .lower: return { n, f in try .of(Ops.lower(n.arg(0, f).string)) }
-        case .trim: return { n, f in try .of(Ops.trim(n.arg(0, f).string)) }
-        case .contains: return { n, f in try .of(Ops.contains(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .starts_with: return { n, f in try .of(Ops.starts_with(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .ends_with: return { n, f in try .of(Ops.ends_with(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .index_of: return { n, f in try .of(Ops.index_of(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .substring_from: return { n, f in try .of(Ops.substring_from(n.arg(0, f).string, n.arg(1, f).int)) }
-        case .substring: return { n, f in try .of(Ops.substring(n.arg(0, f).string, n.arg(1, f).int, n.arg(2, f).int)) }
-        case .replace: return { n, f in try .of(Ops.replace(n.arg(0, f).string, n.arg(1, f).string, n.arg(2, f).string)) }
-        case .split: return { n, f in try .of(Ops.split(n.arg(0, f).string, n.arg(1, f).string)) }
-        case .time_of_string: return { n, f in try .of(Ops.time_of_string(n.arg(0, f).string)) }
+        case .reverse: return { n, f in try .of(Ops.reverse(f.work.items(n.arg(0, f).list))) }
+        case .take: return { n, f in try .of(Ops.take(f.work.items(n.arg(0, f).list), n.arg(1, f).int)) }
+        case .skip: return { n, f in try .of(Ops.skip(f.work.items(n.arg(0, f).list), n.arg(1, f).int)) }
+        case .sort_int: return { n, f in try .of(Ops.sort_int(f.work.items(n.arg(0, f).list))) }
+        case .sort_double: return { n, f in try .of(Ops.sort_double(f.work.items(n.arg(0, f).list))) }
+        case .sort_string: return { n, f in try .of(Ops.sort_string(f.work.texts(n.arg(0, f).list))) }
+        case .sort_by: return { n, f in try .of(Ops.sort_by(n.arg(0, f).list, { x in try n.call(1, x, f) }, f.work)) }
+        case .distinct_bool: return { n, f in try .of(Ops.distinct_bool(f.work.items(n.arg(0, f).list))) }
+        case .distinct_int: return { n, f in try .of(Ops.distinct_int(f.work.items(n.arg(0, f).list))) }
+        case .distinct_double: return { n, f in try .of(Ops.distinct_double(f.work.items(n.arg(0, f).list))) }
+        case .distinct_string: return { n, f in try .of(Ops.distinct_string(f.work.texts(n.arg(0, f).list))) }
+        case .avg_int: return { n, f in try .of(Ops.avg_int(f.work.items(n.arg(0, f).list))) }
+        case .avg_double: return { n, f in try .of(Ops.avg_double(f.work.items(n.arg(0, f).list))) }
+        case .join: return { n, f in try .of(Ops.join(f.work.texts(n.arg(0, f).list), f.work.text(n.arg(1, f).string), f.work)) }
+        case .length: return { n, f in try .of(Ops.length(f.work.text(n.arg(0, f).string))) }
+        case .upper: return { n, f in try .of(Ops.upper(f.work.text(n.arg(0, f).string))) }
+        case .lower: return { n, f in try .of(Ops.lower(f.work.text(n.arg(0, f).string))) }
+        case .trim: return { n, f in try .of(Ops.trim(f.work.text(n.arg(0, f).string))) }
+        case .contains: return { n, f in try .of(Ops.contains(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string), f.work)) }
+        case .starts_with: return { n, f in try .of(Ops.starts_with(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
+        case .ends_with: return { n, f in try .of(Ops.ends_with(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string))) }
+        case .index_of: return { n, f in try .of(Ops.index_of(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string), f.work)) }
+        case .substring_from: return { n, f in try .of(Ops.substring_from(f.work.text(n.arg(0, f).string), n.arg(1, f).int)) }
+        case .substring: return { n, f in try .of(Ops.substring(f.work.text(n.arg(0, f).string), n.arg(1, f).int, n.arg(2, f).int)) }
+        case .replace: return { n, f in try .of(Ops.replace(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string), f.work.text(n.arg(2, f).string), f.work)) }
+        case .split: return { n, f in try .of(Ops.split(f.work.text(n.arg(0, f).string), f.work.text(n.arg(1, f).string), f.work)) }
+        case .time_of_string: return { n, f in try .of(Ops.time_of_string(f.work.text(n.arg(0, f).string))) }
         case .date_of_time: return { n, f in try .of(Ops.date_of_time(n.arg(0, f).int)) }
         case .datetime_of_time: return { n, f in try .of(Ops.datetime_of_time(n.arg(0, f).int)) }
         case .year: return { n, f in try .of(Ops.year(n.arg(0, f).int)) }
@@ -1140,25 +1196,25 @@ final class OpNode: Node {
         case .add_days: return { n, f in try .of(Ops.add_days(n.arg(0, f).int, n.arg(1, f).int)) }
         case .add_months: return { n, f in try .of(Ops.add_months(n.arg(0, f).int, n.arg(1, f).int)) }
         case .days_between: return { n, f in try .of(Ops.days_between(n.arg(0, f).int, n.arg(1, f).int)) }
-        case .json_get: return { n, f in try .of(Ops.json_get(n.arg(0, f).json, n.arg(1, f).string)) }
-        case .json_has: return { n, f in try .of(Ops.json_has(n.arg(0, f).json, n.arg(1, f).string)) }
-        case .json_keys: return { n, f in try .of(Ops.json_keys(n.arg(0, f).json)) }
+        case .json_get: return { n, f in try .of(Ops.json_get(n.arg(0, f).json, f.work.text(n.arg(1, f).string))) }
+        case .json_has: return { n, f in try .of(Ops.json_has(n.arg(0, f).json, f.work.text(n.arg(1, f).string))) }
+        case .json_keys: return { n, f in try .of(Ops.json_keys(n.arg(0, f).json, f.work)) }
         case .json_is_null: return { n, f in try .of(Ops.json_is_null(n.arg(0, f).json)) }
         case .json_as_bool: return { n, f in try .of(Ops.json_as_bool(n.arg(0, f).json)) }
         case .json_as_int: return { n, f in try .of(Ops.json_as_int(n.arg(0, f).json)) }
         case .json_as_double: return { n, f in try .of(Ops.json_as_double(n.arg(0, f).json)) }
-        case .json_as_string: return { n, f in try .of(Ops.json_as_string(n.arg(0, f).json)) }
-        case .json_as_list: return { n, f in try .of(Ops.json_as_list(n.arg(0, f).json)) }
+        case .json_as_string: return { n, f in try .of(Ops.json_as_string(n.arg(0, f).json, f.work)) }
+        case .json_as_list: return { n, f in try .of(Ops.json_as_list(n.arg(0, f).json, f.work)) }
         case .abs_int: return { n, f in try .of(Ops.abs_int(n.arg(0, f).int)) }
         case .abs_double: return { n, f in try .of(Ops.abs_double(n.arg(0, f).num)) }
         case .min_int: return { n, f in try .of(Ops.min_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .min_double: return { n, f in try .of(Ops.min_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .min_list_int: return { n, f in try .of(Ops.min_list_int(n.arg(0, f).list)) }
-        case .min_list_double: return { n, f in try .of(Ops.min_list_double(n.arg(0, f).list)) }
+        case .min_list_int: return { n, f in try .of(Ops.min_list_int(f.work.items(n.arg(0, f).list))) }
+        case .min_list_double: return { n, f in try .of(Ops.min_list_double(f.work.items(n.arg(0, f).list))) }
         case .max_int: return { n, f in try .of(Ops.max_int(n.arg(0, f).int, n.arg(1, f).int)) }
         case .max_double: return { n, f in try .of(Ops.max_double(n.arg(0, f).num, n.arg(1, f).num)) }
-        case .max_list_int: return { n, f in try .of(Ops.max_list_int(n.arg(0, f).list)) }
-        case .max_list_double: return { n, f in try .of(Ops.max_list_double(n.arg(0, f).list)) }
+        case .max_list_int: return { n, f in try .of(Ops.max_list_int(f.work.items(n.arg(0, f).list))) }
+        case .max_list_double: return { n, f in try .of(Ops.max_list_double(f.work.items(n.arg(0, f).list))) }
         case .clamp_int: return { n, f in try .of(Ops.clamp_int(n.arg(0, f).int, n.arg(1, f).int, n.arg(2, f).int)) }
         case .clamp_double: return { n, f in try .of(Ops.clamp_double(n.arg(0, f).num, n.arg(1, f).num, n.arg(2, f).num)) }
         case .floor_to_int: return { n, f in try .of(Ops.floor_to_int(n.arg(0, f).num)) }
@@ -1170,13 +1226,13 @@ final class OpNode: Node {
         case .sqrt_double: return { n, f in try .of(Ops.sqrt_double(n.arg(0, f).num)) }
         case .int_of_int: return { n, f in try .of(Ops.int_of_int(n.arg(0, f).int)) }
         case .int_of_double: return { n, f in try .of(Ops.int_of_double(n.arg(0, f).num)) }
-        case .int_of_string: return { n, f in try .of(Ops.int_of_string(n.arg(0, f).string)) }
+        case .int_of_string: return { n, f in try .of(Ops.int_of_string(f.work.text(n.arg(0, f).string))) }
         case .double_of_double: return { n, f in try .of(Ops.double_of_double(n.arg(0, f).num)) }
-        case .double_of_string: return { n, f in try .of(Ops.double_of_string(n.arg(0, f).string)) }
+        case .double_of_string: return { n, f in try .of(Ops.double_of_string(f.work.text(n.arg(0, f).string))) }
         case .string_of_bool: return { n, f in try .of(Ops.string_of_bool(n.arg(0, f).bool)) }
         case .string_of_int: return { n, f in try .of(Ops.string_of_int(n.arg(0, f).int)) }
         case .string_of_double: return { n, f in try .of(Ops.string_of_double(n.arg(0, f).num)) }
-        case .string_of_string: return { n, f in try .of(Ops.string_of_string(n.arg(0, f).string)) }
+        case .string_of_string: return { n, f in try .of(Ops.string_of_string(f.work.text(n.arg(0, f).string))) }
         }
     }
 }
@@ -1198,7 +1254,7 @@ final class HostNode: Node {
     }
 
     override func ev(_ f: Frame) throws -> Value {
-        let given = try zip(args, params).map { arg, conv in conv.write(try arg.ev(f)) }
+        let given = try zip(args, params).map { arg, conv in try conv.write(try arg.ev(f), f.work) }
         let result: JetValue
         do {
             result = try fn.body(given)
@@ -1226,6 +1282,7 @@ enum Ops {
     //   T (any element) -> Value
     //   lazy operand -> a closure returning the value
     //   fn<T, R> -> Fn, called with one element
+    //   Work, for overloads that count work themselves ("work": "own")
     //
     // The result is any of these types too. A list<double> can hold ints (an int list
     // widened to double), so read its elements with x.num. Untagged helpers are fine.
@@ -1462,8 +1519,12 @@ enum Ops {
     // jet:op sort_string
     static func sort_string(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
     // jet:op sort_by
-    static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] {
-        let keys = try xs.map(f)
+    static func sort_by(_ xs: [Value], _ f: Fn, _ work: Work) throws -> [Value] {
+        let keys = try xs.map { x in
+            let key = try f(x)
+            if case .string(let s) = key { try work.spend(Work.of(s)) }
+            return key
+        }
         // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
         let doubles = keys.contains { if case .double = $0 { return true } else { return false } }
         return sorted(xs, by: doubles ? keys.map { .double($0.num) } : keys)
@@ -1499,7 +1560,10 @@ enum Ops {
     static func max_list_double(_ xs: [Value]) throws -> Double { try extreme(xs, "max()", >) }
 
     // jet:op join
-    static func join(_ xs: [Value], _ sep: String) -> String { xs.map(\.string).joined(separator: sep) }
+    static func join(_ xs: [Value], _ sep: String, _ work: Work) throws -> String {
+        try work.spend(Int64(xs.count) * Work.of(sep))
+        return xs.map(\.string).joined(separator: sep)
+    }
 
     // ---------------------------------------------------------------- strings
     // Positions and lengths count Unicode code points (scalars), not Characters.
@@ -1551,14 +1615,18 @@ enum Ops {
         guard let start = bytes.firstIndex(where: { !isSpace($0) }), let end = bytes.lastIndex(where: { !isSpace($0) }) else { return "" }
         return String(decoding: bytes[start...end], as: UTF8.self)
     }
+    /// Counts looking for a text in s, on top of reading both.
+    private static func search(_ s: String, _ part: String, _ work: Work) throws { try work.spend(Work.of(s) * Work.of(part)) }
+
     // jet:op contains
-    static func contains(_ s: String, _ part: String) -> Bool { index_of(s, part) >= 0 }
+    static func contains(_ s: String, _ part: String, _ work: Work) throws -> Bool { try index_of(s, part, work) >= 0 }
     // jet:op starts_with
     static func starts_with(_ s: String, _ prefix: String) -> Bool { s.utf8.starts(with: prefix.utf8) }
     // jet:op ends_with
     static func ends_with(_ s: String, _ suffix: String) -> Bool { s.utf8.suffix(suffix.utf8.count).elementsEqual(suffix.utf8) }
     // jet:op index_of
-    static func index_of(_ s: String, _ part: String) -> Int64 {
+    static func index_of(_ s: String, _ part: String, _ work: Work) throws -> Int64 {
+        try search(s, part, work)
         if part.isEmpty { return 0 }
         let bytes = Array(s.utf8)
         guard let i = find(Array(part.utf8), in: bytes, limit: 1).first else { return -1 }
@@ -1578,14 +1646,18 @@ enum Ops {
     }
 
     // jet:op replace
-    static func replace(_ s: String, _ from: String, _ to: String) throws -> String {
+    static func replace(_ s: String, _ from: String, _ to: String, _ work: Work) throws -> String {
         if from.isEmpty { throw fail(Msg.empty_search()) }
-        return pieces(s, from).joined(separator: to)
+        try search(s, from, work)
+        let parts = pieces(s, from)
+        try work.spend(Int64(parts.count - 1) * (1 + Work.of(to)))
+        return parts.joined(separator: to)
     }
 
     // jet:op split
-    static func split(_ s: String, _ sep: String) -> [Value] {
-        sep.isEmpty ? s.unicodeScalars.map { .string(String($0)) } : pieces(s, sep).map { .string($0) }
+    static func split(_ s: String, _ sep: String, _ work: Work) throws -> [Value] {
+        try search(s, sep, work)
+        return try work.items(sep.isEmpty ? s.unicodeScalars.map { .string(String($0)) } : pieces(s, sep).map { .string($0) })
     }
 
     // ---------------------------------------------------------------- dates
@@ -1772,9 +1844,9 @@ enum Ops {
     static func json_has(_ j: JetValue, _ k: String) -> Bool { j[k] != nil }
 
     // jet:op json_keys
-    static func json_keys(_ j: JetValue) throws -> [Value] {
+    static func json_keys(_ j: JetValue, _ work: Work) throws -> [Value] {
         guard case .object(let o) = j else { throw fail(Msg.json_keys_type(kind(j))) }
-        return o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) }
+        return try work.texts(o.keys.sorted { compareStrings($0, $1) < 0 }.map { .string($0) })
     }
 
     // jet:op json_is_null
@@ -1806,14 +1878,15 @@ enum Ops {
     }
 
     // jet:op json_as_string
-    static func json_as_string(_ j: JetValue) throws -> String {
+    static func json_as_string(_ j: JetValue, _ work: Work) throws -> String {
         guard case .string(let s) = j else { throw fail(Msg.json_conversion("as_string", kind(j))) }
-        return s
+        return try work.text(s)
     }
 
     // jet:op json_as_list
-    static func json_as_list(_ j: JetValue) throws -> [Value] {
+    static func json_as_list(_ j: JetValue, _ work: Work) throws -> [Value] {
         guard case .list(let xs) = j else { throw fail(Msg.json_conversion("as_list", kind(j))) }
+        try work.spend(Int64(xs.count))
         return xs.map { .json($0) }
     }
 
@@ -1838,7 +1911,10 @@ enum Ops {
     // jet:op coalesce_double
     static func coalesce_double(_ left: () throws -> JetValue, _ right: () throws -> Double) throws -> Double { try present(left).map(json_as_double) ?? right() }
     // jet:op coalesce_string
-    static func coalesce_string(_ left: () throws -> JetValue, _ right: () throws -> String) throws -> String { try present(left).map(json_as_string) ?? right() }
+    static func coalesce_string(_ left: () throws -> JetValue, _ right: () throws -> String, _ work: Work) throws -> String {
+        if let j = try present(left) { return try json_as_string(j, work) }
+        return try work.text(right())
+    }
 
     // ---------------------------------------------------------------- math
 
@@ -2016,6 +2092,8 @@ final class Conv {
     private var element: Conv!
     private var shape: JetObject.Shape!
     private var fields: [Conv] = []
+    /// Whether values of this type have no work to count when they leave the rule: no list, text or json.
+    private var countless = false
 
     private init(_ type: String) { self.type = type }
 
@@ -2073,14 +2151,48 @@ final class Conv {
         if depth > Lang.maxDepth { throw BadValue(problem: Msg.value_too_deep(Lang.maxDepth)) }
     }
 
-    /// The value as the app gets it: records as objects, and ints in double places as doubles.
-    func write(_ v: Value) -> JetValue {
+    private func count(_ v: Value, _ work: Work) throws {
+        if countless { return }
+        switch kind {
+        case .string: _ = try work.text(v.string)
+        case .list:
+            let xs = try work.items(v.list)
+            if !element.countless { for x in xs { try element.count(x, work) } }
+        case .record: for (field, x) in zip(fields, v.fields) { try field.count(x, work) }
+        default: try Conv.countJSON(v.json, work)
+        }
+    }
+
+    private static func countJSON(_ j: JetValue, _ work: Work) throws {
+        switch j {
+        case .string(let s): _ = try work.text(s)
+        case .list(let xs):
+            try work.spend(Int64(xs.count))
+            for x in xs { try countJSON(x, work) }
+        case .object(let o):
+            try work.spend(Int64(o.count))
+            for (key, x) in o {
+                _ = try work.text(key)
+                try countJSON(x, work)
+            }
+        default: break
+        }
+    }
+
+    /// A value that leaves the rule, an output or an argument of a host function, as the app gets it: records
+    /// as objects, and ints in double places as doubles.
+    func write(_ v: Value, _ work: Work) throws -> JetValue {
+        try count(v, work)  // first, as the rule may say to write more than fits in memory
+        return write(v)
+    }
+
+    private func write(_ v: Value) -> JetValue {
         switch kind {
         case .bool: return .bool(v.bool)
         case .int: return .int(v.int)
         case .double: return .double(v.num)
         case .string: return .string(v.string)
-        case .list: return .list(v.list.map(element.write))
+        case .list: return .list(v.list.map { element.write($0) })
         case .record: return .object(JetObject(shape: shape, values: zip(fields, v.fields).map { $0.write($1) }))
         case .json: return v.json
         }
@@ -2122,6 +2234,7 @@ final class Conv {
                     c.fields = fields.map { of($0.type) }
                 }
             }
+            c.countless = c.kind == .bool || c.kind == .int || c.kind == .double || c.kind == .record && c.fields.allSatisfy(\.countless)
             return c
         }
     }

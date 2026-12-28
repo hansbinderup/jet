@@ -29,6 +29,7 @@
     "op_ref": "MICROJET__OP_{id}",
     "op_sig": "    {sig}",
     "resolve": "    {{{key}, {op}, {rule}, {fnret}}},",
+    "work": {"items": "microjet__items(vm, {v})", "text": "microjet__text(vm, {v})", "texts": "microjet__texts(vm, {v})", "own": ""},
     "eval_case": "        case {op}: r = {result}; break;",
     "arg_bind": "",
     "arg_ref": "a[{i}]",

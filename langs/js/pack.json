@@ -38,6 +38,7 @@
     "op_enum": "  {id}: {index},",
     "op_ref": "Op.{id}",
     "resolve": "  [{key}, {op}, {rule}, {fnret}],",
+    "work": {"items": "items({v})", "text": "text({v})", "texts": "texts({v})", "own": ""},
     "eval_case": "    case {index}: {{ {bind} return {result}; }} // {op}",
     "arg_bind": "const a{i} = ev(n.args[{i}], env, locals);",
     "arg_ref": "a{i}",

@@ -94,22 +94,30 @@ public sealed class JetProgram
     /// <summary>The language version this runtime reads: every program must say <c>"jet": Version</c>.</summary>
     public const string Version = @@VERSION@@;
 
+    /// <summary>The work one evaluation may do, unless the program is loaded with another limit.</summary>
+    public const long DefaultMaxWork = @@MAX_WORK@@;
+
     private readonly Loaded _p;
     internal Loaded Loaded => _p;  // for JetBytecode
     private readonly Conv[] _convs;  // one per input, made once at load time
+    private readonly long _maxWork;
 
     /// <summary>Load a Jet program from JSON text. Throws <see cref="JetException"/> if it is invalid.</summary>
     /// <param name="source">The Jet program as JSON text.</param>
     /// <param name="functions">Host functions callable from the rules as methods.</param>
-    public JetProgram(string source, IReadOnlyDictionary<string, JetFunction>? functions = null)
-        : this(Loader.Load(Data.Parse(source, out var error), error, functions)) { }
+    /// <param name="maxWork">How much work one evaluation may do before it throws <see cref="JetRuntimeException"/>,
+    /// so that no rule can freeze the app (SPEC.md, "Work").</param>
+    public JetProgram(string source, IReadOnlyDictionary<string, JetFunction>? functions = null, long maxWork = DefaultMaxWork)
+        : this(Loader.Load(Data.Parse(source, out var error), error, functions), maxWork) { }
 
     /// <summary>Load a Jet program from a parsed JSON node. Throws <see cref="JetException"/> if it is invalid.</summary>
-    public JetProgram(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null)
-        : this(Loader.Load(Data.FromNode(source), null, functions)) { }
+    public JetProgram(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null, long maxWork = DefaultMaxWork)
+        : this(Loader.Load(Data.FromNode(source), null, functions), maxWork) { }
 
-    private JetProgram((Loaded? Program, List<JetException> Problems) loaded)
+    private JetProgram((Loaded? Program, List<JetException> Problems) loaded, long maxWork)
     {
+        if (maxWork < 0) throw new ArgumentOutOfRangeException(nameof(maxWork), "must be 0 or more");
+        _maxWork = maxWork;
         if (loaded.Problems.Count > 0)
         {
             var first = loaded.Problems[0];
@@ -143,7 +151,7 @@ public sealed class JetProgram
     public JsonObject Evaluate(JsonNode? inputs)
     {
         if (inputs is not JsonObject given) throw Error(Msg.inputs_not_object());
-        var env = new List<object?>(_p.Inputs.Count + _p.Steps.Count);
+        var env = new Env(_p.Inputs.Count + _p.Steps.Count, new Work(_maxWork));
         var lc = new object?[_p.LocalCount];
         for (int i = 0; i < _p.Inputs.Count; i++)
         {
@@ -166,7 +174,7 @@ public sealed class JetProgram
     private JsonObject Run(object? data)
     {
         if (data is not Dictionary<string, object?> inputs) throw Error(Msg.inputs_not_object());
-        var env = new List<object?>(_p.Inputs.Count + _p.Steps.Count);
+        var env = new Env(_p.Inputs.Count + _p.Steps.Count, new Work(_maxWork));
         var lc = new object?[_p.LocalCount];
         foreach (var inp in _p.Inputs)
         {
@@ -177,11 +185,11 @@ public sealed class JetProgram
         return Finish(env, lc);
     }
 
-    private JsonObject Finish(List<object?> env, object?[] lc)
+    private JsonObject Finish(Env env, object?[] lc)
     {
         foreach (var s in _p.Steps) env.Add(Ops.Ev(s, env, lc));
         var out_ = new JsonObject();
-        foreach (var o in _p.Outputs) out_[o.Name] = Data.Output(o.Type, env[o.Slot], _p.Records);
+        foreach (var o in _p.Outputs) out_[o.Name] = Data.Output(o.Type, env[o.Slot], _p.Records, env.Work);
         return out_;
     }
 
@@ -291,6 +299,13 @@ internal sealed class TNode
 
 // ------------------------------------------------------------------ operators and evaluator
 
+/// <summary>The values of the inputs, then those of the steps evaluated so far, and the work left to do.</summary>
+internal sealed class Env : List<object?>
+{
+    internal readonly Work Work;
+    internal Env(int size, Work work) : base(size) => Work = work;
+}
+
 // Operator implementations from langs/csharp/Ops.cs, and the evaluator that calls them.
 internal static class Ops
 {
@@ -300,7 +315,7 @@ internal static class Ops
     // Values: null, bool, long, double, string, List<object?> (lists and json arrays) and
     // Dictionary<string, object?> (records and json objects).
 
-    internal static object? Ev(TNode n, List<object?> env, object?[] lc)
+    internal static object? Ev(TNode n, Env env, object?[] lc)
     {
         switch (n.K)
         {
@@ -321,16 +336,22 @@ internal static class Ops
         throw new InvalidOperationException($"unreachable: {n.K}");
     }
 
-    static Func<object?, object?> Lambda(TNode l, List<object?> env, object?[] lc) => x =>
+    static Func<object?, object?> Lambda(TNode l, Env env, object?[] lc) => x =>
     {
+        env.Work.Spend(1);
         lc[l.Slot] = x;
         return Ev(l.Body!, env, lc);
     };
 
-    static object? CallCustom(TNode n, List<object?> env, object?[] lc)
+    static object? CallCustom(TNode n, Env env, object?[] lc)
     {
         var args = new JsonArray();
-        for (int i = 0; i < n.Args.Count; i++) args.Add(Data.Output(n.ParamTypes![i], Ev(n.Args[i], env, lc), n.Records!));
+        for (int i = 0; i < n.Args.Count; i++)
+        {
+            // A json parameter takes any value: its own type says how to write it.
+            string t = n.ParamTypes![i] == "json" ? n.Args[i].T : n.ParamTypes[i];
+            args.Add(Data.Output(t, Ev(n.Args[i], env, lc), n.Records!, env.Work));
+        }
         JsonNode? result;
         try
         {
@@ -347,7 +368,7 @@ internal static class Ops
         return Data.Check(n.T, Data.FromNode(result), $"{n.Name}() result", n.Records!);
     }
 
-    static object? EvOp(TNode n, List<object?> env, object?[] lc)
+    static object? EvOp(TNode n, Env env, object?[] lc)
     {
         switch (n.Op)
         {
@@ -509,9 +530,57 @@ internal static class Data
         _ => throw new InvalidOperationException($"unexpected value {v.GetType()}"),
     };
 
-    /// <summary>A value of type t as JSON: doubles stay doubles even when computed from ints.</summary>
-    internal static JsonNode? Output(string t, object? v, Dictionary<string, List<Field>> records) =>
-        ToNode(Widen(t, v, records));
+    /// <summary>
+    /// A value of type t that leaves the rule as JSON: an output, or an argument of a host function.
+    /// Doubles stay doubles even when computed from ints.
+    /// </summary>
+    internal static JsonNode? Output(string t, object? v, Dictionary<string, List<Field>> records, Work work)
+    {
+        Count(t, v, records, work);  // first, as the rule may say to write more than fits in memory
+        return ToNode(Widen(t, v, records));
+    }
+
+    /// <summary>Whether values of type t have no work to count when they leave the rule: no list, text or json.</summary>
+    static bool Countless(string t, Dictionary<string, List<Field>> records) =>
+        t is "bool" or "int" or "double" || records.TryGetValue(t, out var fields) && fields.All(f => Countless(f.Type, records));
+
+    static void Count(string t, object? v, Dictionary<string, List<Field>> records, Work work)
+    {
+        if (t == "string") work.Text((string)v!);
+        else if (t == "json") CountJson(v, work);
+        else if (Lang.IsList(t))
+        {
+            var xs = (List<object?>)v!;
+            work.Items(xs);
+            string e = Lang.El(t);
+            if (e == "?" || Countless(e, records)) return;
+            foreach (var x in xs) Count(e, x, records, work);
+        }
+        else if (records.TryGetValue(t, out var fields))
+        {
+            var o = (Dictionary<string, object?>)v!;
+            foreach (var f in fields) Count(f.Type, o[f.Name], records, work);
+        }
+    }
+
+    static void CountJson(object? v, Work work)
+    {
+        if (v is string s) work.Text(s);
+        else if (v is List<object?> xs)
+        {
+            work.Items(xs);
+            foreach (var x in xs) CountJson(x, work);
+        }
+        else if (v is Dictionary<string, object?> o)
+        {
+            work.Spend(o.Count);
+            foreach (var (key, x) in o)
+            {
+                work.Text(key);
+                CountJson(x, work);
+            }
+        }
+    }
 
     /// <summary>v with every int in a double place (a list of doubles, a double field, ...) made a double.</summary>
     static object? Widen(string t, object? v, Dictionary<string, List<Field>> records)

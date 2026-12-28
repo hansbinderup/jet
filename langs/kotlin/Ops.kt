@@ -11,6 +11,7 @@
 //   T (any element) -> Any?
 //   lazy operand -> a function returning the value
 //   fn<T, R> -> Fn, called with one element
+//   Work, for overloads that count work themselves ("work": "own")
 //
 // A list<double> can hold Longs (an int list widened to double), so read its
 // elements with num(x). Untagged helpers are fine. Everything here is private to
@@ -261,8 +262,8 @@ private fun sort_double(xs: List<Any?>): List<Any?> = xs.map { num(it) }.sortedW
 private fun sort_string(xs: List<Any?>): List<Any?> = xs.sortedWith(::compareKeys)
 
 // jet:op sort_by
-private fun sort_by(xs: List<Any?>, f: Fn): List<Any?> {
-    var keys = xs.map { f(it) }  // once per element, in order
+private fun sort_by(xs: List<Any?>, f: Fn, work: Work): List<Any?> {
+    var keys = xs.map { x -> f(x).also { if (it is String) work.text(it) } }  // once per element, in order
     // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
     if (keys.any { it is Double }) keys = keys.map { num(it) }
     return xs.indices.sortedWith { i, j -> compareKeys(keys[i], keys[j]) }.map { xs[it] }
@@ -292,7 +293,10 @@ private fun max_list_int(xs: List<Any?>): Long = nonEmpty(xs, "max()").maxOf { i
 private fun max_list_double(xs: List<Any?>): Double = smallest(xs, "max()", -1)
 
 // jet:op join
-private fun join(xs: List<Any?>, sep: String): String = xs.joinToString(sep)
+private fun join(xs: List<Any?>, sep: String, work: Work): String {
+    work.spend(xs.size * Work.of(sep))
+    return xs.joinToString(sep)
+}
 
 // ---------------------------------------------------------------- strings
 // Positions and lengths count Unicode code points, not UTF-16 units.
@@ -329,14 +333,21 @@ private fun upper(s: String): String = mapChars(s) { if (it in 'a'..'z') it - 32
 private fun lower(s: String): String = mapChars(s) { if (it in 'A'..'Z') it + 32 else it }
 // jet:op trim
 private fun trim(s: String): String = s.trim { isSpace(it) }
+/** Counts looking for a text in s, on top of reading both. */
+private fun search(s: String, part: String, work: Work) = work.spend(Work.of(s) * Work.of(part))
+
 // jet:op contains
-private fun contains(s: String, part: String): Boolean = s.contains(part)
+private fun contains(s: String, part: String, work: Work): Boolean {
+    search(s, part, work)
+    return s.contains(part)
+}
 // jet:op starts_with
 private fun starts_with(s: String, prefix: String): Boolean = s.startsWith(prefix)
 // jet:op ends_with
 private fun ends_with(s: String, suffix: String): Boolean = s.endsWith(suffix)
 // jet:op index_of
-private fun index_of(s: String, part: String): Long {
+private fun index_of(s: String, part: String, work: Work): Long {
+    search(s, part, work)
     val i = s.indexOf(part)
     return if (i < 0) -1 else codePoints(s, i)
 }
@@ -353,13 +364,23 @@ private fun substring(s: String, start: Long, end: Long): String {
 }
 
 // jet:op replace
-private fun replace(s: String, from: String, to: String): String {
+private fun replace(s: String, from: String, to: String, work: Work): String {
     if (from.isEmpty()) fail(Msg.empty_search())
+    search(s, from, work)
+    val each = 1 + Work.of(to)
+    var i = s.indexOf(from)
+    while (i >= 0) {
+        work.spend(each)
+        i = s.indexOf(from, i + from.length)
+    }
     return s.replace(from, to)
 }
 
 // jet:op split
-private fun split(s: String, sep: String): List<Any?> = if (sep.isEmpty()) chars(s) else s.split(sep)
+private fun split(s: String, sep: String, work: Work): List<Any?> {
+    search(s, sep, work)
+    return work.items(if (sep.isEmpty()) chars(s) else s.split(sep))
+}
 
 // ---------------------------------------------------------------- dates
 // Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
@@ -509,8 +530,8 @@ private fun json_get(j: Any?, k: String): Any? = (j as? Map<*, *> ?: fail(Msg.js
 private fun json_has(j: Any?, k: String): Boolean = j is Map<*, *> && j.containsKey(k)
 
 // jet:op json_keys
-private fun json_keys(j: Any?): List<Any?> =
-    (j as? Map<*, *> ?: fail(Msg.json_keys_type(kind(j)))).keys.sortedWith(::compareKeys)
+private fun json_keys(j: Any?, work: Work): List<Any?> =
+    work.texts((j as? Map<*, *> ?: fail(Msg.json_keys_type(kind(j)))).keys.toList()).sortedWith(::compareKeys)
 
 // jet:op json_is_null
 private fun json_is_null(j: Any?): Boolean = j == null
@@ -529,10 +550,12 @@ private fun json_as_int(j: Any?): Long = when {
 private fun json_as_double(j: Any?): Double = (j as? Number ?: fail(Msg.json_conversion("as_double", kind(j)))).toDouble()
 
 // jet:op json_as_string
-private fun json_as_string(j: Any?): String = j as? String ?: fail(Msg.json_conversion("as_string", kind(j)))
+private fun json_as_string(j: Any?, work: Work): String =
+    work.text(j as? String ?: fail(Msg.json_conversion("as_string", kind(j))))
 
 // jet:op json_as_list
-private fun json_as_list(j: Any?): List<Any?> = j as? List<Any?> ?: fail(Msg.json_conversion("as_list", kind(j)))
+private fun json_as_list(j: Any?, work: Work): List<Any?> =
+    work.items(j as? List<Any?> ?: fail(Msg.json_conversion("as_list", kind(j))))
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -552,7 +575,8 @@ private fun coalesce_int(left: () -> Any?, right: () -> Long): Long = present(le
 // jet:op coalesce_double
 private fun coalesce_double(left: () -> Any?, right: () -> Double): Double = present(left)?.let { json_as_double(it) } ?: right()
 // jet:op coalesce_string
-private fun coalesce_string(left: () -> Any?, right: () -> String): String = present(left)?.let { json_as_string(it) } ?: right()
+private fun coalesce_string(left: () -> Any?, right: () -> String, work: Work): String =
+    present(left)?.let { json_as_string(it, work) } ?: work.text(right())
 
 // ---------------------------------------------------------------- math
 

@@ -14,12 +14,16 @@
 #![allow(clippy::result_large_err)] // JetError carries every problem; it is only built when loading fails
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 /// The language version this runtime reads: every program must say `"jet": VERSION`.
 pub const VERSION: &str = @@VERSION@@;
+
+/// The work one evaluation may do unless [`Program::with_max_work`] sets another limit.
+pub const MAX_WORK: u64 = @@MAX_WORK@@;
 
 // ------------------------------------------------------------------ public API
 
@@ -119,6 +123,7 @@ pub struct Program {
     steps: Vec<TNode>,
     outputs: Vec<Output>,
     convs: Vec<Conv>,
+    max_work: i64,
 }
 
 impl std::fmt::Debug for Program {
@@ -150,6 +155,12 @@ impl Program {
             Ok(p) => Ok(p),
             Err(problems) => Err(first_error(problems)),
         }
+    }
+
+    /// This program with another limit on the work one evaluation may do before it fails, so that no
+    /// rule can freeze the app (SPEC.md, "Work"). It is [`MAX_WORK`] otherwise.
+    pub fn with_max_work(self, max_work: u64) -> Program {
+        Program { max_work: i64::try_from(max_work).unwrap_or(i64::MAX), ..self }
     }
 
     /// Names of the declared inputs, in declaration order.
@@ -207,6 +218,7 @@ impl Program {
     /// Evaluate with the inputs given, in declaration order. `bad` is the first one that has the
     /// wrong type and why; a default before it may fail first.
     fn run<'a>(&'a self, arena: &'a Arena<'a>, given: &[Raw<'a>], mut bad: Option<(usize, Box<Fail>)>) -> R<Object> {
+        let work = Work::new(self.max_work);
         let mut env: Vec<V<'a>> = Vec::with_capacity(self.inputs.len() + self.steps.len());
         for (i, inp) in self.inputs.iter().enumerate() {
             bad = match bad {
@@ -214,17 +226,18 @@ impl Program {
                 later => later,
             };
             let v = match (&given[i], &inp.fallback) {
-                (Raw::Unset, Some(f)) => ev(f, &env, None)?,
+                (Raw::Unset, Some(f)) => ev(f, Env { values: &env, work: &work }, None)?,
                 (Raw::Unset, None) => return fail(msg::missing_input(&inp.name)),
                 (v, _) => arena.get(v),
             };
             env.push(v);
         }
         for s in &self.steps {
-            let v = ev(s, &env, None)?;
+            let v = ev(s, Env { values: &env, work: &work }, None)?;
             env.push(v);
         }
-        Ok(self.outputs.iter().map(|o| (o.name.as_str(), to_json(&o.ty, &env[o.slot], &self.records))).collect())
+        let value = |o: &'a Output| Ok((o.name.as_str(), to_json(&o.ty, &env[o.slot], &self.records, &work)?));
+        self.outputs.iter().map(value).collect()
     }
 }
 
@@ -1078,8 +1091,9 @@ enum N {
     /// A record field, by its position in the record's declared fields.
     Field(Box<TNode>, usize),
     Cond(Box<[TNode; 3]>),
-    /// An overload, and the function that evaluates it. Only the bytecode compiler needs to know which.
-    Op(#[cfg_attr(not(feature = "bytecode"), allow(dead_code))] Op, Eval, Vec<TNode>),
+    /// An overload, the function that evaluates it, and one that does so without the lists in between,
+    /// if there is one: see direct(). Only the bytecode compiler needs to know which overload.
+    Op(#[cfg_attr(not(feature = "bytecode"), allow(dead_code))] Op, Eval, Option<Eval>, Vec<TNode>),
     Custom(Box<CustomCall>),
     Lambda(usize, Box<TNode>),
 }
@@ -1182,7 +1196,7 @@ impl Checker<'_> {
                     // j.key is sugar for j['key'].
                     let (op, rule, _) = resolve_table()["index:[](json,string)"];
                     let key = TNode { k: N::Lit(Lit::Str(name.to_string())), t: "string".into() };
-                    return Ok(TNode { k: N::Op(op, eval_of(op), vec![obj, key]), t: Cow::Borrowed(rule) });
+                    return Ok(TNode { k: N::Op(op, eval_of(op), None, vec![obj, key]), t: Cow::Borrowed(rule) });
                 }
                 let fields = self.records.get(&*obj.t).map_or(&[][..], |f| f);
                 match fields.iter().position(|f| f.name == *name) {
@@ -1316,13 +1330,23 @@ impl Checker<'_> {
             _ => Some(Cow::Borrowed(rule)),
         };
         match t {
-            Some(t) => Ok(TNode { k: N::Op(op, direct_eval_of(op, &out).unwrap_or_else(|| eval_of(op)), out), t }),
+            Some(t) => {
+                let direct = direct_eval_of(op, &out);
+                Ok(TNode { k: N::Op(op, eval_of(op), direct, out), t })
+            }
             None => Err(no_match(&out)),
         }
     }
 }
 
 // ------------------------------------------------------------------ evaluator
+
+/// The values of the inputs, then those of the steps evaluated so far, and the work left to do.
+#[derive(Clone, Copy)]
+struct Env<'l, 'a> {
+    values: &'l [V<'a>],
+    work: &'l Work,
+}
 
 /// Lambda parameters in scope: a chain of frames on the Rust stack, innermost first. A frame
 /// borrows the element its lambda is visiting, so calling a lambda copies nothing.
@@ -1344,29 +1368,33 @@ fn local<'l, 'a>(mut lc: Locals<'l, 'a>, slot: usize) -> &'l V<'a> {
     unreachable!("lambda parameter {slot} is not in scope")
 }
 
-fn lambda<'l, 'a>(n: &'a TNode, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> impl for<'x> Fn(&'x V<'a>) -> R<V<'a>> + 'l {
+fn lambda<'l, 'a>(n: &'a TNode, env: Env<'l, 'a>, lc: Locals<'l, 'a>) -> impl for<'x> Fn(&'x V<'a>) -> R<V<'a>> + 'l {
     let N::Lambda(slot, body) = &n.k else { unreachable!("expected a lambda") };
     let slot = *slot;
-    move |x| ev(body, env, Some(&Frame { slot, v: x, up: lc }))
+    move |x| {
+        env.work.spend(1)?;
+        ev(body, env, Some(&Frame { slot, v: x, up: lc }))
+    }
 }
 
 #[inline]
-fn ev<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
+fn ev<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<V<'a>> {
     match &n.k {
-        N::Op(_, eval, args) => eval(args, env, lc),
+        N::Op(_, eval, None, args) => eval(args, env, lc),
+        N::Op(_, eval, Some(chain), args) => direct(*chain, *eval, args, env, lc),
         _ => ev_other(n, env, lc),
     }
 }
 
-fn ev_other<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
+fn ev_other<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<V<'a>> {
     match &n.k {
         N::Op(..) => ev(n, env, lc),
-        N::Global(slot) => Ok(env[*slot].clone()),
+        N::Global(slot) => Ok(env.values[*slot].clone()),
         N::Local(slot) => Ok(local(lc, *slot).clone()),
         N::Lit(v) => Ok(v.value()),
         N::Field(obj, i) => match &obj.k {
             N::Local(slot) => Ok(local(lc, *slot).field(*i)),
-            N::Global(slot) => Ok(env[*slot].field(*i)),
+            N::Global(slot) => Ok(env.values[*slot].field(*i)),
             _ => Ok(ev(obj, env, lc)?.field(*i)),
         },
         N::Cond(parts) => {
@@ -1384,11 +1412,11 @@ fn ev_other<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
     }
 }
 
-fn call_custom<'a>(c: &'a CustomCall, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<V<'a>> {
+fn call_custom<'a>(c: &'a CustomCall, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<V<'a>> {
     let mut args = Vec::with_capacity(c.args.len());
     for (a, p) in c.args.iter().zip(&c.params) {
         // A json parameter takes any value: its own type says how to write it.
-        args.push(to_json(if p == "json" { &a.t } else { p }, &ev(a, env, lc)?, &c.records));
+        args.push(to_json(if p == "json" { &a.t } else { p }, &ev(a, env, lc)?, &c.records, env.work)?);
     }
     let result = match (c.f)(&args) {
         Ok(v) => v,
@@ -1430,7 +1458,7 @@ fn owned(raw: &Raw, arena: &Arena) -> V<'static> {
 
 /// Evaluates one overload: its arguments, the values of the inputs and steps, and the lambda
 /// parameters in scope.
-type Eval = for<'l, 'a> fn(&'a [TNode], &[V<'a>], Locals<'l, 'a>) -> R<V<'a>>;
+type Eval = for<'l, 'a> fn(&'a [TNode], Env<'l, 'a>, Locals<'l, 'a>) -> R<V<'a>>;
 
 // A lazy operand is generated as `Ok(ev(..)?)`, whatever its type.
 #[allow(clippy::needless_question_mark)]
@@ -1442,15 +1470,14 @@ fn eval_of(op: Op) -> Eval {
 
 /// The elements that a chain of map and filter gives, one at a time instead of as a list:
 /// orders.filter(...).map(...).sum() then makes neither of its two lists.
-///
-/// What fails, and with which message, is the same as with the lists: they are made one after the
-/// other, so a failure in an earlier step comes first, even if it is at a later element.
 struct Stream<'l, 'a> {
     /// The steps' lambdas and whether each is a filter's, the last step first.
     steps: [Option<(&'a TNode, bool)>; Stream::MAX_STEPS],
     count: usize,
     from: &'a TNode,
-    env: &'l [V<'a>],
+    /// What each element it gives counts.
+    work: i64,
+    env: Env<'l, 'a>,
     lc: Locals<'l, 'a>,
 }
 
@@ -1460,9 +1487,9 @@ impl Stream<'_, '_> {
 
 impl<'l, 'a> Stream<'l, 'a> {
     /// The chain that ends in n; n itself can be any list.
-    fn new(n: &'a TNode, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> Self {
-        let mut s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: n, env, lc };
-        while let N::Op(op @ (Op::map | Op::filter), _, args) = &s.from.k {
+    fn new(n: &'a TNode, work: i64, env: Env<'l, 'a>, lc: Locals<'l, 'a>) -> Self {
+        let mut s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: n, work, env, lc };
+        while let N::Op(op @ (Op::map | Op::filter), _, _, args) = &s.from.k {
             if s.count == Stream::MAX_STEPS {
                 break;
             }
@@ -1473,18 +1500,16 @@ impl<'l, 'a> Stream<'l, 'a> {
         s
     }
 
-    /// Passes x to the step that has `step - 1` others after it, or to f if that is 0. Skips the
-    /// steps from `failed` on; `at` is the one that ran last.
-    fn visit(&self, step: usize, x: V<'a>, f: &mut dyn FnMut(V<'a>) -> R<()>, failed: Option<usize>, at: &mut usize) -> R<()> {
-        if failed.is_some_and(|failed| step <= failed) {
-            return Ok(());
-        }
-        *at = step;
-        let Some((n, filter)) = step.checked_sub(1).and_then(|i| self.steps[i]) else { return f(x) };
+    /// Passes x to the step that has `step - 1` others after it, or to f if that is 0.
+    fn visit(&self, step: usize, x: V<'a>, f: &mut dyn FnMut(V<'a>) -> R<()>) -> R<()> {
+        let Some((n, filter)) = step.checked_sub(1).and_then(|i| self.steps[i]) else {
+            self.env.work.spend(self.work)?;
+            return f(x);
+        };
         let y = lambda(n, self.env, self.lc)(&x)?;
         match filter {
-            false => self.visit(step - 1, y, f, failed, at),
-            true if y.bool() => self.visit(step - 1, x, f, failed, at),
+            false => self.visit(step - 1, y, f),
+            true if y.bool() => self.visit(step - 1, x, f),
             true => Ok(()),
         }
     }
@@ -1493,24 +1518,43 @@ impl<'l, 'a> Stream<'l, 'a> {
 impl<'a> Elements<'a> for Stream<'_, 'a> {
     fn each(self, f: &mut dyn FnMut(V<'a>) -> R<()>) -> R<()> {
         let list = ev(self.from, self.env, self.lc)?.into_list();
-        let (mut at, mut failed, mut result) = (0, None, Ok(()));
-        for x in list.iter() {
-            if let Err(e) = self.visit(self.count, x, f, failed, &mut at) {
-                // The steps before the one that failed still have to see the rest of the elements.
-                result = Err(e);
-                failed = Some(at);
-                if at == self.count {
-                    break;
-                }
-            }
-        }
-        result
+        list.iter().try_for_each(|x| self.visit(self.count, x, f))
     }
+}
+
+/// Evaluates an operator on a chain of map and filter with `chain`, which makes none of its lists.
+///
+/// What fails, and with which message, must be the same as with the lists: they are made one after the
+/// other, so a failure in an earlier step comes first, even if it is at a later element. So when
+/// something fails in the outermost chain, it is evaluated again with lists, by `eval`, which finds the
+/// right error. From then on the evaluation uses lists, so that rules can't make this happen over and over.
+fn direct<'a>(chain: Eval, eval: Eval, args: &'a [TNode], env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<V<'a>> {
+    let work = env.work;
+    match work.chains.get() {
+        Chains::WithLists => return eval(args, env, lc),
+        Chains::InDirect => return chain(args, env, lc),
+        Chains::Direct => {}
+    }
+    let left = work.left.get();
+    work.chains.set(Chains::InDirect);
+    if let Ok(v) = chain(args, env, lc) {
+        if work.chains.get() == Chains::InDirect {
+            work.chains.set(Chains::Direct);
+        }
+        return Ok(v);
+    }
+    work.chains.set(Chains::WithLists);
+    work.left.set(left);
+    eval(args, env, lc)
 }
 
 /// How to evaluate an overload with these arguments without the lists and strings in between, if
 /// there is a way.
 fn direct_eval_of(op: Op, args: &[TNode]) -> Option<Eval> {
+    /// The elements of the chain that is the first argument, each of which counts as `work`.
+    fn xs<'l, 'a>(a: &'a [TNode], work: i64, env: Env<'l, 'a>, lc: Locals<'l, 'a>) -> Stream<'l, 'a> {
+        Stream::new(&a[0], work, env, lc)
+    }
     fn collect<'a>(xs: Stream<'_, 'a>) -> R<V<'a>> {
         let mut out = Vec::new();
         xs.each(&mut |x| {
@@ -1520,10 +1564,10 @@ fn direct_eval_of(op: Op, args: &[TNode]) -> Option<Eval> {
         Ok(V::List(Rc::new(out)))
     }
     /// The same operator, as a step of a stream.
-    fn step<'l, 'a>(a: &'a [TNode], filter: bool, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> Stream<'l, 'a> {
-        let mut s = Stream::new(&a[0], env, lc);
+    fn step<'l, 'a>(a: &'a [TNode], filter: bool, env: Env<'l, 'a>, lc: Locals<'l, 'a>) -> Stream<'l, 'a> {
+        let mut s = xs(a, 0, env, lc);
         if s.count == Stream::MAX_STEPS {
-            s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: &a[0], env, lc };
+            s = Stream { steps: [None; Stream::MAX_STEPS], count: 0, from: &a[0], work: 0, env, lc };
         }
         s.steps.copy_within(0..Stream::MAX_STEPS - 1, 1);
         s.steps[0] = Some((&a[1], filter));
@@ -1533,8 +1577,8 @@ fn direct_eval_of(op: Op, args: &[TNode]) -> Option<Eval> {
     if let Op::concat_string = op {
         return Some(|a, env, lc| {
             let mut out = String::new();
-            append(&a[0], env, lc, &mut out)?;
-            append(&a[1], env, lc, &mut out)?;
+            append_operand(&a[0], env, lc, &mut out)?;
+            append_operand(&a[1], env, lc, &mut out)?;
             Ok(V::Text(out.into()))
         });
     }
@@ -1546,27 +1590,31 @@ fn direct_eval_of(op: Op, args: &[TNode]) -> Option<Eval> {
     Some(match op {
         Op::map => |a, env, lc| collect(step(a, false, env, lc)),
         Op::filter => |a, env, lc| collect(step(a, true, env, lc)),
-        Op::size => |a, env, lc| ops::size_of(Stream::new(&a[0], env, lc)).ret(),
-        Op::count => |a, env, lc| ops::count(Stream::new(&a[0], env, lc), &lambda(&a[1], env, lc)).ret(),
-        Op::sum_int => |a, env, lc| ops::sum_int(Stream::new(&a[0], env, lc)).ret(),
-        Op::sum_double => |a, env, lc| ops::sum_double(Stream::new(&a[0], env, lc)).ret(),
-        Op::avg_int => |a, env, lc| ops::avg_int(Stream::new(&a[0], env, lc)).ret(),
-        Op::avg_double => |a, env, lc| ops::avg_double(Stream::new(&a[0], env, lc)).ret(),
-        Op::min_list_int => |a, env, lc| ops::min_list_int(Stream::new(&a[0], env, lc)).ret(),
-        Op::min_list_double => |a, env, lc| ops::min_list_double(Stream::new(&a[0], env, lc)).ret(),
-        Op::max_list_int => |a, env, lc| ops::max_list_int(Stream::new(&a[0], env, lc)).ret(),
-        Op::max_list_double => |a, env, lc| ops::max_list_double(Stream::new(&a[0], env, lc)).ret(),
+        Op::size => |a, env, lc| ops::size_of(xs(a, 0, env, lc)).ret(),
+        Op::count => |a, env, lc| ops::count(xs(a, 0, env, lc), &lambda(&a[1], env, lc)).ret(),
+        Op::sum_int => |a, env, lc| ops::sum_int(xs(a, 1, env, lc)).ret(),
+        Op::sum_double => |a, env, lc| ops::sum_double(xs(a, 1, env, lc)).ret(),
+        Op::avg_int => |a, env, lc| ops::avg_int(xs(a, 1, env, lc)).ret(),
+        Op::avg_double => |a, env, lc| ops::avg_double(xs(a, 1, env, lc)).ret(),
+        Op::min_list_int => |a, env, lc| ops::min_list_int(xs(a, 1, env, lc)).ret(),
+        Op::min_list_double => |a, env, lc| ops::min_list_double(xs(a, 1, env, lc)).ret(),
+        Op::max_list_int => |a, env, lc| ops::max_list_int(xs(a, 1, env, lc)).ret(),
+        Op::max_list_double => |a, env, lc| ops::max_list_double(xs(a, 1, env, lc)).ret(),
         // The separator is evaluated first, so it has to be something that can't fail.
         Op::join if matches!(args[1].k, N::Lit(_) | N::Global(_) | N::Local(_)) => |a, env, lc| {
             let sep = ev(&a[1], env, lc)?.into_str();
-            let xs = Stream::new(&a[0], env, lc);
+            let between = Work::of(&sep);
+            env.work.spend(between)?;
             match &a[0].k {
-                // The last map makes the texts: append them where they belong.
-                N::Op(Op::map, _, map) => {
+                // The last map makes the texts: append them where they belong. Each counts for its
+                // lambda, as an item, and for its text.
+                N::Op(Op::map, _, _, map) => {
                     let N::Lambda(slot, body) = &map[1].k else { unreachable!("expected a lambda") };
-                    ops::join_each(Stream::new(&map[0], env, lc), &sep, &|x, out| append(body, env, Some(&Frame { slot: *slot, v: x, up: lc }), out)).ret()
+                    let text = |x: &V<'_>, out: &mut String| append_operand(body, env, Some(&Frame { slot: *slot, v: x, up: lc }), out).map(drop);
+                    ops::join_each(Stream::new(&map[0], 2 + between, env, lc), &sep, &text).ret()
                 }
-                _ => ops::join_each(xs, &sep, &|x, out| {
+                _ => ops::join_each(xs(a, 1 + between, env, lc), &sep, &|x, out| {
+                    env.work.spend(Work::of(x.text()))?;
                     out.push_str(x.text());
                     Ok(())
                 })
@@ -1581,52 +1629,61 @@ fn calls_host(n: &TNode) -> bool {
     match &n.k {
         N::Custom(_) => true,
         N::Lit(_) | N::Global(_) | N::Local(_) => false,
-        N::List(xs) | N::Op(_, _, xs) => xs.iter().any(calls_host),
+        N::List(xs) | N::Op(_, _, _, xs) => xs.iter().any(calls_host),
         N::Field(x, _) | N::Lambda(_, x) => calls_host(x),
         N::Cond(parts) => parts.iter().any(calls_host),
     }
 }
 
-/// Appends a string expression's value to out, without a string for each of its parts.
-fn append<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>, out: &mut String) -> R<()> {
+/// Appends a string expression's value to out, without a string for each of its parts. Returns how many
+/// characters it has. Counts the same work as with the strings, at the same places.
+fn append<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>, out: &mut String) -> R<i64> {
     let start = out.len();
-    if let N::Op(op, _, args) = &n.k {
+    if let N::Op(op, _, _, args) = &n.k {
         match op {
             Op::concat_string => {
-                append(&args[0], env, lc, out)?;
-                return append(&args[1], env, lc, out);
+                let left = append_operand(&args[0], env, lc, out)?;
+                return Ok(left + append_operand(&args[1], env, lc, out)?);
             }
             Op::upper => {
-                append(&args[0], env, lc, out)?;
+                let length = append_operand(&args[0], env, lc, out)?;
                 out[start..].make_ascii_uppercase();
-                return Ok(());
+                return Ok(length);
             }
             Op::lower => {
-                append(&args[0], env, lc, out)?;
+                let length = append_operand(&args[0], env, lc, out)?;
                 out[start..].make_ascii_lowercase();
-                return Ok(());
+                return Ok(length);
             }
-            Op::string_of_string => return append(&args[0], env, lc, out),
+            Op::string_of_string => return append_operand(&args[0], env, lc, out),
             Op::string_of_int => {
                 let i = ev_int(&args[0], env, lc)?;
                 // Writing to a String can't fail.
                 let _ = std::fmt::Write::write_fmt(out, format_args!("{i}"));
-                return Ok(());
+                return Ok((out.len() - start) as i64);
             }
             _ => {}
         }
     }
-    out.push_str(ev(n, env, lc)?.text());
-    Ok(())
+    let v = ev(n, env, lc)?;
+    out.push_str(v.text());
+    Ok(v.text().chars().count() as i64)
+}
+
+/// The same for an operand, which counts as the text it is.
+fn append_operand<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>, out: &mut String) -> R<i64> {
+    let length = append(n, env, lc, out)?;
+    env.work.spend(length / WORK_TEXT)?;
+    Ok(length)
 }
 
 /// What `f` or `raw` reads from the value of a name, a literal or a lambda parameter's field,
 /// without copying the value; None for any other expression.
 #[inline]
-fn in_place<'a, T>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>, f: impl Fn(&V<'a>) -> T, raw: impl Fn(&Raw<'a>) -> T) -> Option<T> {
+fn in_place<'a, T>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>, f: impl Fn(&V<'a>) -> T, raw: impl Fn(&Raw<'a>) -> T) -> Option<T> {
     match &n.k {
         N::Local(slot) => Some(f(local(lc, *slot))),
-        N::Global(slot) => Some(f(&env[*slot])),
+        N::Global(slot) => Some(f(&env.values[*slot])),
         N::Lit(v) => Some(f(&v.value())),
         N::Field(obj, i) => match &obj.k {
             N::Local(slot) => match local(lc, *slot) {
@@ -1639,7 +1696,7 @@ fn in_place<'a, T>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>, f: impl Fn(&
     }
 }
 
-fn ev_bool<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<bool> {
+fn ev_bool<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<bool> {
     match in_place(n, env, lc, V::bool, |r| matches!(r, Raw::Bool(true))) {
         Some(b) => Ok(b),
         None => match ev(n, env, lc)? {
@@ -1649,7 +1706,7 @@ fn ev_bool<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<bool> {
     }
 }
 
-fn ev_int<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<i64> {
+fn ev_int<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<i64> {
     let raw = |r: &Raw| if let Raw::Int(i) = r { *i } else { unreachable!("expected int") };
     match in_place(n, env, lc, V::int, raw) {
         Some(i) => Ok(i),
@@ -1660,7 +1717,7 @@ fn ev_int<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<i64> {
     }
 }
 
-fn ev_num<'a>(n: &'a TNode, env: &[V<'a>], lc: Locals<'_, 'a>) -> R<f64> {
+fn ev_num<'a>(n: &'a TNode, env: Env<'_, 'a>, lc: Locals<'_, 'a>) -> R<f64> {
     let raw = |r: &Raw| match r {
         Raw::Int(i) => *i as f64,
         Raw::Double(d) => *d,
@@ -1702,8 +1759,61 @@ fn plain_json(v: &V) -> Json {
     }
 }
 
+/// Whether values of type t have no work to count when they leave the rule: no list, text or json.
+fn countless(t: &str, records: &Records) -> bool {
+    matches!(t, "bool" | "int" | "double") || records.get(t).is_some_and(|fields| fields.iter().all(|f| countless(&f.ty, records)))
+}
+
+/// Counts the work of a value of type t that leaves the rule.
+fn count_work(t: &str, v: &V, records: &Records, work: &Work) -> R<()> {
+    if t == "string" {
+        return work.spend(Work::of(v.text()));
+    }
+    if t == "json" {
+        return count_json(v, work);
+    }
+    if is_list(t) {
+        let xs = work.items(v.clone().into_list())?;
+        let e = el(t);
+        if e != "?" && !countless(e, records) {
+            xs.iter().try_for_each(|x| count_work(e, &x, records, work))?;
+        }
+        return Ok(());
+    }
+    match records.get(t) {
+        Some(fields) => fields.iter().enumerate().try_for_each(|(i, f)| match countless(&f.ty, records) {
+            true => Ok(()),
+            false => count_work(&f.ty, &v.field(i), records, work),
+        }),
+        None => Ok(()),
+    }
+}
+
+fn count_json(v: &V, work: &Work) -> R<()> {
+    match v {
+        V::Str(_) | V::Text(_) => work.spend(Work::of(v.text())),
+        V::In(_) | V::List(_) | V::Const(_) => work.items(v.clone().into_list())?.iter().try_for_each(|x| count_json(&x, work)),
+        V::InObj(_) | V::Obj(_) => {
+            let n = v.members().unwrap_or(0);
+            work.spend(n as i64)?;
+            (0..n).try_for_each(|i| {
+                let (key, x) = v.member(i);
+                work.text(key)?;
+                count_json(&x, work)
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A value of type t that leaves the rule as JSON: an output, or an argument of a host function.
+fn to_json(t: &str, v: &V, records: &Records, work: &Work) -> R<Json> {
+    count_work(t, v, records, work)?; // first, as the rule may say to write more than fits in memory
+    Ok(make_json(t, v, records))
+}
+
 /// A value of type t as JSON: doubles stay doubles even when computed from ints.
-fn to_json(t: &str, v: &V, records: &Records) -> Json {
+fn make_json(t: &str, v: &V, records: &Records) -> Json {
     if t == "double" {
         return Json::Double(v.num());
     }
@@ -1712,9 +1822,9 @@ fn to_json(t: &str, v: &V, records: &Records) -> Json {
     }
     if is_list(t) {
         let e = el(t);
-        return Json::Array(v.clone().into_list().iter().map(|x| to_json(e, &x, records)).collect());
+        return Json::Array(v.clone().into_list().iter().map(|x| make_json(e, &x, records)).collect());
     }
-    Json::Object(records[t].iter().enumerate().map(|(i, f)| (f.name.as_str(), to_json(&f.ty, &v.field(i), records))).collect())
+    Json::Object(records[t].iter().enumerate().map(|(i, f)| (f.name.as_str(), make_json(&f.ty, &v.field(i), records))).collect())
 }
 
 /// How to turn JSON of one type into a value, worked out once at load time instead of for every
@@ -2478,7 +2588,7 @@ fn load_unsorted<'p>(p: &'p Json, functions: &Functions, empty: &'p Object) -> R
     for inp in &mut inputs {
         inp.conv = convs.get(&inp.ty, &records);
     }
-    Ok(Ok(Program { records, inputs, steps, outputs, convs: convs.list }))
+    Ok(Ok(Program { records, inputs, steps, outputs, convs: convs.list, max_work: MAX_WORK as i64 }))
 }
 
 // ------------------------------------------------------------------ bytecode (feature "bytecode")

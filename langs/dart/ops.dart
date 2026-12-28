@@ -11,6 +11,7 @@
 //   T (any element) -> Object?
 //   lazy operand -> a function returning the value
 //   fn<T, R> -> _Fn, called with one element
+//   _Work, for overloads that count work themselves ("work": "own")
 //
 // A list<double> can hold ints (an int list widened to double), so read its
 // elements with _num(x). Untagged helpers are fine. Everything here is private to
@@ -304,8 +305,11 @@ static List<Object?> sort_double(List<Object?> xs) {
 // jet:op sort_string
 static List<Object?> sort_string(List<Object?> xs) => [...xs]..sort(_compareKeys);
 // jet:op sort_by
-static List<Object?> sort_by(List<Object?> xs, _Fn f) {
-  final keys = map(xs, f); // f once per element, in order
+static List<Object?> sort_by(List<Object?> xs, _Fn f, _Work work) {
+  final keys = map(xs, (x) {
+    final key = f(x); // once per element, in order
+    return key is String ? work.text(key) : key;
+  });
   return _sorted(xs, keys.any((k) => k is double) ? _doubles(keys) : keys);
 }
 
@@ -333,7 +337,10 @@ static int max_list_int(List<Object?> xs) => _nonEmpty(xs, 'max()').fold(xs[0] a
 static double max_list_double(List<Object?> xs) => _smallest(xs, 'max()', -1);
 
 // jet:op join
-static String join(List<Object?> xs, String sep) => xs.join(sep);
+static String join(List<Object?> xs, String sep, _Work work) {
+  work.spend(xs.length * _Work.of(sep));
+  return xs.join(sep);
+}
 
 // ---------------------------------------------------------------- strings
 // Positions and lengths count Unicode code points (runes), not UTF-16 units.
@@ -371,14 +378,21 @@ static String trim(String s) {
   }
   return s.substring(a, b);
 }
+/// Counts looking for a text in [s], on top of reading both.
+static void _search(String s, String part, _Work work) => work.spend(_Work.of(s) * _Work.of(part));
+
 // jet:op contains
-static bool contains(String s, String part) => s.contains(part);
+static bool contains(String s, String part, _Work work) {
+  _search(s, part, work);
+  return s.contains(part);
+}
 // jet:op starts_with
 static bool starts_with(String s, String prefix) => s.startsWith(prefix);
 // jet:op ends_with
 static bool ends_with(String s, String suffix) => s.endsWith(suffix);
 // jet:op index_of
-static int index_of(String s, String part) {
+static int index_of(String s, String part, _Work work) {
+  _search(s, part, work);
   final i = s.indexOf(part);
   return i < 0 ? -1 : length(s.substring(0, i));
 }
@@ -394,13 +408,20 @@ static String substring(String s, int start, int end) {
 }
 
 // jet:op replace
-static String replace(String s, String from, String to) {
+static String replace(String s, String from, String to, _Work work) {
   if (from.isEmpty) _fail(_Msg.empty_search());
+  _search(s, from, work);
+  final each = 1 + _Work.of(to);
+  for (var i = s.indexOf(from); i >= 0; i = s.indexOf(from, i + from.length)) {
+    work.spend(each);
+  }
   return s.replaceAll(from, to);
 }
 // jet:op split
-static List<Object?> split(String s, String sep) =>
-    <Object?>[...sep.isEmpty ? s.runes.map(String.fromCharCode) : s.split(sep)];
+static List<Object?> split(String s, String sep, _Work work) {
+  _search(s, sep, work);
+  return work.items(<Object?>[...sep.isEmpty ? s.runes.map(String.fromCharCode) : s.split(sep)]);
+}
 
 // ---------------------------------------------------------------- dates
 // Times are Unix seconds (int), always read in UTC. Dates use the proleptic Gregorian
@@ -542,8 +563,8 @@ static Object? json_get(Object? j, String k) => j is Map ? j[k] : _fail(_Msg.jso
 static bool json_has(Object? j, String k) => j is Map && j.containsKey(k);
 
 // jet:op json_keys
-static List<Object?> json_keys(Object? j) =>
-    j is Map ? sort_string([...j.keys]) : _fail(_Msg.json_keys_type(_kind(j)));
+static List<Object?> json_keys(Object? j, _Work work) =>
+    j is Map ? sort_string(work.texts([...j.keys])) : _fail(_Msg.json_keys_type(_kind(j)));
 
 // jet:op json_is_null
 static bool json_is_null(Object? j) => j == null;
@@ -561,10 +582,12 @@ static int json_as_int(Object? j) {
 static double json_as_double(Object? j) => j is num ? j.toDouble() : _fail(_Msg.json_conversion('as_double', _kind(j)));
 
 // jet:op json_as_string
-static String json_as_string(Object? j) => j is String ? j : _fail(_Msg.json_conversion('as_string', _kind(j)));
+static String json_as_string(Object? j, _Work work) =>
+    j is String ? work.text(j) : _fail(_Msg.json_conversion('as_string', _kind(j)));
 
 // jet:op json_as_list
-static List<Object?> json_as_list(Object? j) => j is List ? j : _fail(_Msg.json_conversion('as_list', _kind(j)));
+static List<Object?> json_as_list(Object? j, _Work work) =>
+    j is List ? work.items(j) : _fail(_Msg.json_conversion('as_list', _kind(j)));
 
 // ---------------------------------------------------------------- ?? (fallback)
 
@@ -595,9 +618,9 @@ static double coalesce_double(Object? Function() left, double Function() right) 
   return v == null ? right() : json_as_double(v);
 }
 // jet:op coalesce_string
-static String coalesce_string(Object? Function() left, String Function() right) {
+static String coalesce_string(Object? Function() left, String Function() right, _Work work) {
   final v = _present(left);
-  return v == null ? right() : json_as_string(v);
+  return v == null ? work.text(right()) : json_as_string(v, work);
 }
 
 // ---------------------------------------------------------------- math

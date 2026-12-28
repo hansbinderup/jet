@@ -134,6 +134,24 @@ def check_names(program, rules):
     return None if got == want else f"expected the names {want}, got {got}"
 
 
+def check_work(case, inputs, load):
+    """"work" in a case: evaluating passes with that as its limit, and not with one less."""
+    work = case.get("work")
+    if work is None:
+        return None
+    try:
+        load(work).evaluate(inputs)
+    except jet.JetRuntimeError as e:
+        return f"with {work} as its limit: {e}"
+    if work == 0:
+        return None
+    try:
+        load(work - 1).evaluate(inputs)
+    except jet.JetRuntimeError as e:
+        return None if f"more work than its limit of {work - 1}" in str(e) else f"with {work - 1} as its limit: {e}"
+    return f"passes with {work - 1} as its limit too"
+
+
 def show(v):
     return json.dumps(v, allow_nan=True)
 
@@ -248,7 +266,8 @@ passed = 0
 failures = []
 paths = [p for p in sorted((ROOT / "conformance" / "cases").glob("*.json")) if not name_filter or name_filter in p.name]
 if threads:
-    sys.exit(0 if run_threads(paths) else 1)
+    # work-limit-*.json do as much work as the default limit allows: too much memory for many threads.
+    sys.exit(0 if run_threads([p for p in paths if not p.name.startswith("work-limit-")]) else 1)
 for path in paths:
     file = path.name
     suite = json.loads(path.read_text(encoding="utf-8"))
@@ -308,7 +327,11 @@ for path in paths:
         if why:
             failures.append(f"{file} [{c['name']}] ({how}): {why}")
         else:
-            passed += 1
+            why = check_work(c, inputs, lambda limit: jet.Program(source, functions, max_work=limit))
+            if why:
+                failures.append(f"{where}: {why}")
+            else:
+                passed += 1
 
 for f in failures:
     print(f"FAIL {f}")

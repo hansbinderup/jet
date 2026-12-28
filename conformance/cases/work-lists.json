@@ -1,0 +1,89 @@
+{
+  "name": "What lists and loops count as work",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>",
+      "n": "int"
+    },
+    "steps": {
+      "free": "xs.size() + (if xs.size() > 0 then xs[0] + xs.first() + xs.last() else 0) + n * 2 - 1",
+      "loops": "xs.map(x => x + 1).filter(x => x > n).size()",
+      "early": "xs.any(x => x == n) || xs.all(x => x == n)",
+      "count": "xs.count(x => x > n)",
+      "sum": "xs.sum() + (xs + xs).sum()",
+      "sort": "xs.sort_by(x => -x).take(1).sum()",
+      "nested": "xs.map(x => xs.map(y => x * y).sum()).sum()"
+    },
+    "outputs": [
+      "free",
+      "loops",
+      "early",
+      "count",
+      "sum",
+      "sort",
+      "nested"
+    ]
+  },
+  "cases": [
+    {
+      "name": "nothing to count",
+      "inputs": {
+        "xs": [],
+        "n": 3
+      },
+      "outputs": {
+        "free": 5,
+        "loops": 0,
+        "early": true,
+        "count": 0,
+        "sum": 0,
+        "sort": 0,
+        "nested": 0
+      },
+      "work": 0
+    },
+    {
+      "name": "three items",
+      "inputs": {
+        "xs": [
+          1,
+          2,
+          3
+        ],
+        "n": 2
+      },
+      "outputs": {
+        "free": 11,
+        "loops": 2,
+        "early": true,
+        "count": 1,
+        "sum": 18,
+        "sort": 3,
+        "nested": 36
+      },
+      "work": 57
+    },
+    {
+      "name": "any and all stop early",
+      "inputs": {
+        "xs": [
+          1,
+          2,
+          3
+        ],
+        "n": 9
+      },
+      "outputs": {
+        "free": 25,
+        "loops": 0,
+        "early": false,
+        "count": 0,
+        "sum": 18,
+        "sort": 3,
+        "nested": 36
+      },
+      "work": 59
+    }
+  ]
+}

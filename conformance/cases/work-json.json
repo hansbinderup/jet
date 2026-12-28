@@ -1,0 +1,82 @@
+{
+  "name": "What json counts as work",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "j": "json"
+    },
+    "steps": {
+      "by_key": "j['a_long_member_name'].x.as_double()",
+      "keys": "j.keys().size()",
+      "list": "j.list.as_list().size()",
+      "text": "j.s.as_string()",
+      "fallback": "j.none ?? '0123456789'",
+      "caught": "j.rows.as_list().map(r => r.a).filter(a => a.as_int() > 0)[0] ?? 7"
+    },
+    "outputs": [
+      "j",
+      "by_key",
+      "keys",
+      "list",
+      "text",
+      "fallback",
+      "caught"
+    ]
+  },
+  "cases": [
+    {
+      "name": "json",
+      "inputs": {
+        "j": {
+          "list": [
+            1,
+            "0123456789",
+            [
+              null,
+              true
+            ]
+          ],
+          "a_long_member_name": {
+            "x": 2.5
+          },
+          "s": "01234567890123456789",
+          "rows": [
+            {
+              "a": 1
+            },
+            {}
+          ]
+        }
+      },
+      "outputs": {
+        "j": {
+          "list": [
+            1,
+            "0123456789",
+            [
+              null,
+              true
+            ]
+          ],
+          "a_long_member_name": {
+            "x": 2.5
+          },
+          "s": "01234567890123456789",
+          "rows": [
+            {
+              "a": 1
+            },
+            {}
+          ]
+        },
+        "by_key": 2.5,
+        "keys": 4,
+        "list": 3,
+        "text": "01234567890123456789",
+        "fallback": "0123456789",
+        "caught": 7
+      },
+      "work": 36
+    }
+  ]
+}

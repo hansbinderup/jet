@@ -24,6 +24,40 @@ Never _fail(String message) => throw JetRuntimeException(message);
 
 Never _failMissing(String message) => throw _JetMissing(message);
 
+/// What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing.
+class _Work {
+  _Work(this._limit) : _left = _limit;
+  static const _perText = @@WORK_TEXT@@; // characters
+  final int _limit;
+  int _left;
+
+  void spend(int n) {
+    _left -= n;
+    if (_left < 0) _fail(_Msg.too_much_work(_limit));
+  }
+
+  /// What a text counts.
+  static int of(String s) => s.length < _perText ? 0 : s.runes.length ~/ _perText;
+
+  // Each counts an operator's argument and returns it.
+  String text(String s) {
+    if (s.length >= _perText) spend(of(s));
+    return s;
+  }
+
+  List<Object?> items(List<Object?> xs) {
+    spend(xs.length);
+    return xs;
+  }
+
+  List<Object?> texts(List<Object?> xs) {
+    for (final x in items(xs)) {
+      text(x as String);
+    }
+    return xs;
+  }
+}
+
 /// Whether this is compiled to JavaScript, where every number is a double: ints are exact only up to
 /// 2^53, `3.0 is int` is true, and bitwise operators work on 32 bits.
 const bool _js = identical(0, 0.0);

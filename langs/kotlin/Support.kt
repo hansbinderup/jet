@@ -20,6 +20,37 @@ internal fun fail(message: String): Nothing = throw JetRuntimeException(message)
 
 internal fun failMissing(message: String): Nothing = throw JetMissing(message)
 
+private const val WORK_TEXT = @@WORK_TEXT@@  // characters that count as one
+
+/** What an evaluation may still do (SPEC.md, "Work"), and what is counted for each kind of thing. */
+internal class Work(private val limit: Long) {
+    private var left = limit
+
+    fun spend(n: Long) {
+        left -= n
+        if (left < 0) fail(Msg.too_much_work(limit))
+    }
+
+    // Each counts an operator's argument and returns it.
+    fun text(s: String): String {
+        if (s.length >= WORK_TEXT) spend(of(s))
+        return s
+    }
+    fun <T> items(xs: List<T>): List<T> {
+        spend(xs.size.toLong())
+        return xs
+    }
+    fun texts(xs: List<Any?>): List<Any?> {
+        for (x in items(xs)) text(x as String)
+        return xs
+    }
+
+    companion object {
+        /** What a text counts. */
+        fun of(s: String): Long = if (s.length < WORK_TEXT) 0 else (s.codePointCount(0, s.length) / WORK_TEXT).toLong()
+    }
+}
+
 /** Compares by Unicode code point (not UTF-16 unit), as the spec requires. */
 internal fun compareStrings(a: String, b: String): Int {
     for (i in 0 until minOf(a.length, b.length)) {

@@ -10,6 +10,7 @@
 //   json, or T (any element, a record too) -> V
 //   lazy operand -> &dyn Fn() -> R<value>
 //   fn<T, R> -> Lambda, called with one element, borrowed
+//   and &Work, for overloads that count work themselves ("work": "own")
 //
 // Tagged functions are pub(super) so the evaluator can call them.
 // A function returns its value, or R<value> when it can fail (fail("...")).
@@ -462,10 +463,14 @@ pub(super) fn sort_string(xs: List) -> List {
 }
 
 // jet:op sort_by
-pub(super) fn sort_by<'a>(xs: List<'a>, f: Lambda<'_, 'a>) -> R<List<'a>> {
+pub(super) fn sort_by<'a>(xs: List<'a>, f: Lambda<'_, 'a>, work: &Work) -> R<List<'a>> {
     let mut keyed = Vec::with_capacity(xs.len());
     for x in xs.iter() {
-        keyed.push((f(&x)?, x));
+        let key = f(&x)?;
+        if let V::Str(_) | V::Text(_) = key {
+            work.spend(Work::of(key.text()))?;
+        }
+        keyed.push((key, x));
     }
     // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
     if keyed.iter().any(|(k, _)| matches!(k, V::Double(_))) {
@@ -531,7 +536,8 @@ pub(super) fn max_list_double<'a>(xs: impl Elements<'a>) -> R<f64> {
 }
 
 // jet:op join
-pub(super) fn join(xs: List, sep: Str) -> R<Str<'static>> {
+pub(super) fn join(xs: List, sep: Str, work: &Work) -> R<Str<'static>> {
+    work.spend(xs.len() as i64 * Work::of(&sep))?;
     join_each(xs, &sep, &|x, out| {
         out.push_str(x.text());
         Ok(())
@@ -585,9 +591,15 @@ pub(super) fn trim(text: Str) -> Str {
     let end = text.trim_end_matches(is_space).len();
     text.part(start.min(end)..end)
 }
+/// Counts looking for a text in another, on top of reading both.
+fn search(text: &str, part: &str, work: &Work) -> R<()> {
+    work.spend(Work::of(text) * Work::of(part))
+}
+
 // jet:op contains
-pub(super) fn contains(text: Str, part: Str) -> bool {
-    text.contains(&*part)
+pub(super) fn contains(text: Str, part: Str, work: &Work) -> R<bool> {
+    search(&text, &part, work)?;
+    Ok(text.contains(&*part))
 }
 // jet:op starts_with
 pub(super) fn starts_with(text: Str, prefix: Str) -> bool {
@@ -598,11 +610,12 @@ pub(super) fn ends_with(text: Str, suffix: Str) -> bool {
     text.ends_with(&*suffix)
 }
 // jet:op index_of
-pub(super) fn index_of(text: Str, part: Str) -> i64 {
-    match text.find(&*part) {
+pub(super) fn index_of(text: Str, part: Str, work: &Work) -> R<i64> {
+    search(&text, &part, work)?;
+    Ok(match text.find(&*part) {
         Some(i) => text[..i].chars().count() as i64,
         None => -1,
-    }
+    })
 }
 
 // jet:op substring_from
@@ -625,15 +638,18 @@ pub(super) fn substring(text: Str, start: i64, end: i64) -> R<Str> {
 }
 
 // jet:op replace
-pub(super) fn replace(text: Str, from: Str, to: Str) -> R<Str<'static>> {
+pub(super) fn replace(text: Str, from: Str, to: Str, work: &Work) -> R<Str<'static>> {
     if from.is_empty() {
         return fail(msg::empty_search());
     }
+    search(&text, &from, work)?;
+    work.spend(text.matches(&*from).count() as i64 * (1 + Work::of(&to)))?;
     Ok(s(text.replace(&*from, &to)))
 }
 
 // jet:op split
-pub(super) fn split<'a>(text: Str<'a>, sep: Str) -> List<'a> {
+pub(super) fn split<'a>(text: Str<'a>, sep: Str, work: &Work) -> R<List<'a>> {
+    search(&text, &sep, work)?;
     let mut out = Vec::new();
     let mut start = 0;
     if sep.is_empty() {
@@ -641,13 +657,13 @@ pub(super) fn split<'a>(text: Str<'a>, sep: Str) -> List<'a> {
             out.push(text.part(start..start + c.len_utf8()).into());
             start += c.len_utf8();
         }
-        return list(out);
+        return work.items(list(out));
     }
     for part in text.split(&*sep) {
         out.push(text.part(start..start + part.len()).into());
         start += part.len() + sep.len();
     }
-    list(out)
+    work.items(list(out))
 }
 
 // ---------------------------------------------------------------- dates
@@ -907,9 +923,10 @@ pub(super) fn json_has(j: V, k: Str) -> bool {
 }
 
 // jet:op json_keys
-pub(super) fn json_keys(j: V) -> R<List> {
+pub(super) fn json_keys<'a>(j: V<'a>, work: &Work) -> R<List<'a>> {
     let Some(n) = j.members() else { return fail(msg::json_keys_type(kind(&j))) };
-    let mut keys: Vec<Str> = (0..n).map(|i| j.member(i).0).collect();
+    work.spend(n as i64)?;
+    let mut keys = (0..n).map(|i| work.text(j.member(i).0)).collect::<R<Vec<Str>>>()?;
     keys.sort();
     Ok(list(keys.into_iter().map(V::from).collect()))
 }
@@ -946,17 +963,17 @@ pub(super) fn json_as_double(j: V) -> R<f64> {
 }
 
 // jet:op json_as_string
-pub(super) fn json_as_string(j: V) -> R<Str> {
+pub(super) fn json_as_string<'a>(j: V<'a>, work: &Work) -> R<Str<'a>> {
     match j {
-        V::Str(_) | V::Text(_) => Ok(j.into_str()),
+        V::Str(_) | V::Text(_) => work.text(j.into_str()),
         _ => fail(msg::json_conversion("as_string", kind(&j))),
     }
 }
 
 // jet:op json_as_list
-pub(super) fn json_as_list(j: V) -> R<List> {
+pub(super) fn json_as_list<'a>(j: V<'a>, work: &Work) -> R<List<'a>> {
     match j {
-        V::In(_) | V::List(_) | V::Const(_) => Ok(j.into_list()),
+        V::In(_) | V::List(_) | V::Const(_) => work.items(j.into_list()),
         _ => fail(msg::json_conversion("as_list", kind(&j))),
     }
 }
@@ -1002,10 +1019,10 @@ pub(super) fn coalesce_double<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() 
     }
 }
 // jet:op coalesce_string
-pub(super) fn coalesce_string<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<Str<'a>>) -> R<Str<'a>> {
+pub(super) fn coalesce_string<'a>(left: &dyn Fn() -> R<V<'a>>, right: &dyn Fn() -> R<Str<'a>>, work: &Work) -> R<Str<'a>> {
     match present(left)? {
-        Some(v) => json_as_string(v),
-        None => right(),
+        Some(v) => json_as_string(v, work),
+        None => work.text(right()?),
     }
 }
 

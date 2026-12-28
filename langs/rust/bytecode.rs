@@ -435,7 +435,7 @@ mod bc {
                     let end = self.code.len();
                     self.patch(j + 1, end);
                 }
-                N::Op(op, _, args) => self.op(*op, args, t)?,
+                N::Op(op, _, _, args) => self.op(*op, args, t)?,
                 N::Custom(call) => self.host(call, t)?,
                 N::Lambda(..) => return Err("micro-jet does not support this lambda".into()),
             }
