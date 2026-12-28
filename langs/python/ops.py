@@ -18,7 +18,7 @@
 import math
 import re
 
-from support import JetMissing, fail, fail_missing
+from support import JetMissing, fail, fail_missing, to_double
 # jet:ide-only:end
 
 # ---------------------------------------------------------------- helpers
@@ -576,16 +576,16 @@ def json_as_bool(j):
 def json_as_int(j):
     if isinstance(j, int) and not isinstance(j, bool) and INT_MIN <= j <= INT_MAX:
         return j
-    if isinstance(j, float) and math.isfinite(j) and j.is_integer() and INT_MIN <= j <= INT_MAX:
+    if isinstance(j, float) and math.isfinite(j) and j.is_integer() and INT_MIN < j <= INT_MAX:
         return int(j)  # whole numbers such as 3.0
-    fail(_Msg.json_conversion("as_int", string_of_number(j) if isinstance(j, float) else j if type(j) is int else kind(j)))
+    fail(_Msg.json_conversion("as_int", string_of_number(to_double(j)) if kind(j) == "number" else kind(j)))
 
 
 # jet:op json_as_double
 def json_as_double(j):
     if not isinstance(j, (int, float)) or isinstance(j, bool):
         fail(_Msg.json_conversion("as_double", kind(j)))
-    return float(j)
+    return to_double(j)
 
 
 # jet:op json_as_string

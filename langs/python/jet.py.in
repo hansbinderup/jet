@@ -807,13 +807,13 @@ def _check_value(t, v, path, records, depth=1):
     if t == "int":
         if isinstance(v, int) and not isinstance(v, bool) and _INT_MIN <= v <= _INT_MAX:
             return v
-        if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
+        if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN < v <= _INT_MAX:
             return int(v)
         fail(f"{path}: {_Msg.expected_value('int')}")
     if t == "double":
         if not _is_number(v):
             fail(f"{path}: {_Msg.expected_value('double')}")
-        return float(v)
+        return to_double(v)
     if t == "string":
         if not isinstance(v, str):
             fail(f"{path}: {_Msg.expected_value('string')}")
@@ -865,7 +865,7 @@ def _converter(t, records, cache):
                 return v
             if isinstance(v, int) and not isinstance(v, bool) and _INT_MIN <= v <= _INT_MAX:
                 return int(v)
-            if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN <= v <= _INT_MAX:
+            if isinstance(v, float) and math.isfinite(v) and v.is_integer() and _INT_MIN < v <= _INT_MAX:
                 return int(v)
             fail(f"{_path(parent, key)}: {_Msg.expected_value('int')}")
     elif t == "double":
@@ -874,7 +874,7 @@ def _converter(t, records, cache):
                 return v
             if not _is_number(v):
                 fail(f"{_path(parent, key)}: {_Msg.expected_value('double')}")
-            return float(v)
+            return to_double(v)
     elif t == "string":
         def conv(v, parent, key, depth):
             if not isinstance(v, str):
