@@ -930,7 +930,7 @@
         {
           "id": "time_of_string",
           "sig": "string -> int",
-          "doc": "Parses an ISO 8601 date or date-time ('2026-12-18', '2026-12-18T09:30:00Z', '2026-12-18T10:30+01:00') into Unix seconds (UTC). No zone means UTC; fractions of a second are dropped.",
+          "doc": "Parses an ISO 8601 date or date-time ('2026-12-18', '2026-12-18T09:30:00Z', '2026-12-18T10:30+01:00') into Unix seconds (UTC). A space may stand for the T. No zone means UTC; fractions of a second are dropped.",
           "errors": [
             "not an ISO 8601 date"
           ]
