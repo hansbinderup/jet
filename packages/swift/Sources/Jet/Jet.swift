@@ -518,9 +518,9 @@ struct ExactKey: Hashable {
     }
 }
 
-/// A double holding a whole number that fits in a 64-bit int.
+/// A double holding a whole number that fits in a 64-bit int. Not -2^63, which is also what -2^63 - 1 is rounded to.
 func isWholeInt(_ d: Double) -> Bool {
-    d.isFinite && d.rounded(.down) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0
+    d.isFinite && d.rounded(.down) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0
 }
 
 /// The shortest text that reads back exactly, formatted like JavaScript (3.0 -> "3", 1e21 -> "1e+21").
@@ -1462,7 +1462,12 @@ enum Ops {
     // jet:op sort_string
     static func sort_string(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
     // jet:op sort_by
-    static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] { sorted(xs, by: try xs.map(f)) }
+    static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] {
+        let keys = try xs.map(f)
+        // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
+        let doubles = keys.contains { if case .double = $0 { return true } else { return false } }
+        return sorted(xs, by: doubles ? keys.map { .double($0.num) } : keys)
+    }
 
     // jet:op distinct_bool
     static func distinct_bool(_ xs: [Value]) -> [Value] { unique(xs, \.bool) }
@@ -2048,7 +2053,9 @@ final class Conv {
                 out.append(try within(".\(name)") { try fields[i].read(x, depth + 1) })
             }
             return .record(out)
-        default: throw BadValue(problem: Msg.expected_value(kind == .list ? "list" : type))
+        default:
+            if kind == .list || kind == .record { try limit(depth) }
+            throw BadValue(problem: Msg.expected_value(kind == .list ? "list" : type))
         }
     }
 

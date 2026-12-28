@@ -250,7 +250,12 @@ static func sort_double(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
 // jet:op sort_string
 static func sort_string(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
 // jet:op sort_by
-static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] { sorted(xs, by: try xs.map(f)) }
+static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] {
+    let keys = try xs.map(f)
+    // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
+    let doubles = keys.contains { if case .double = $0 { return true } else { return false } }
+    return sorted(xs, by: doubles ? keys.map { .double($0.num) } : keys)
+}
 
 // jet:op distinct_bool
 static func distinct_bool(_ xs: [Value]) -> [Value] { unique(xs, \.bool) }
