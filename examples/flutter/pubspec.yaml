@@ -1,5 +1,5 @@
 name: jet_flutter_demo
-description: A small shop whose prices come from a Jet rule you can edit while it runs.
+description: A shipping fee that comes from a Jet rule you can edit while it runs.
 publish_to: none
 
 environment:
@@ -20,7 +20,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/rules/
+    - assets/shipping.jet.json
   fonts:
     - family: JetBrains Mono
       fonts:

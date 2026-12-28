@@ -42,8 +42,8 @@ returns.
 
 ### In a Flutter app
 
-[Try the demo](https://hansbinderup.github.io/jet/flutter/): a small shop whose
-prices come from a rule you can edit while it runs. Its code is in
+[Try the demo](https://hansbinderup.github.io/jet/flutter/): a shipping
+fee that comes from a rule you can edit while it runs. Its code is in
 [examples/flutter](../../examples/flutter/README.md).
 
 Ship a rule as an asset so the app works offline from the first start, and

@@ -1,0 +1,9 @@
+{
+  "jet": "0.1",
+  "inputs": { "total": "double" },
+  "steps": {
+    "free": "total >= 500",
+    "fee": "if free then 0 else 39"
+  },
+  "outputs": ["fee"]
+}
