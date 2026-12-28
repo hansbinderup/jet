@@ -24,17 +24,17 @@ using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding
 using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
 while (input.ReadLine() is string line)
 {
-    int tab = line.IndexOf('\t');
-    output.WriteLine(Run(line[..tab], line[(tab + 1)..]).ToJsonString());
+    string[] parts = line.Split('\t');
+    output.WriteLine(Run(parts[0], parts[1], long.Parse(parts[2])).ToJsonString());
 }
 
-JsonObject Run(string program, string inputs)
+JsonObject Run(string program, string inputs, long maxWork)
 {
     try
     {
         var problems = JetProgram.Validate(program, functions);
         if (problems.Count > 0) return new JsonObject { ["problems"] = new JsonArray(problems.Select(Show).ToArray()) };
-        return new JsonObject { ["outputs"] = Finite(new JetProgram(program, functions).Evaluate(inputs)) };
+        return new JsonObject { ["outputs"] = Finite(new JetProgram(program, functions, maxWork).Evaluate(inputs)) };
     }
     catch (JetRuntimeException e)
     {

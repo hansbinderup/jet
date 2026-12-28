@@ -16,11 +16,11 @@ final functions = {
   'boom': JetFunction('int -> int', (_) => throw 'boom'),
 };
 
-Map<String, Object?> run(String program, String inputs) {
+Map<String, Object?> run(String program, String inputs, int maxWork) {
   try {
     final problems = JetProgram.validate(program, functions: functions);
     if (problems.isNotEmpty) return {'problems': problems};
-    return {'outputs': JetProgram(program, functions: functions).evaluateText(inputs)};
+    return {'outputs': JetProgram(program, functions: functions, maxWork: maxWork).evaluateText(inputs)};
   } on JetRuntimeException catch (e) {
     return {'error': e.message};
   } catch (e, stack) {
@@ -39,7 +39,7 @@ Object? finite(Object? v) => switch (v) {
 Future<void> main() async {
   // LineSplitter would also end a line at a carriage return, but compare.py sends none.
   await for (final line in stdin.transform(utf8.decoder).transform(const LineSplitter())) {
-    final [program, inputs] = line.split('\t');
-    stdout.writeln(jsonEncode(finite(run(program, inputs))));
+    final [program, inputs, maxWork] = line.split('\t');
+    stdout.writeln(jsonEncode(finite(run(program, inputs, int.parse(maxWork)))));
   }
 }

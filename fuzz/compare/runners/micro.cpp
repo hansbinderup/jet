@@ -49,7 +49,7 @@ static const microjet_function functions[] = {
     {"boom", "int -> int", fn_boom, nullptr},
 };
 
-static std::string run(const std::string& program, const std::string& inputs) {
+static std::string run(const std::string& program, const std::string& inputs, std::uint32_t max_work) {
     alignas(16) static unsigned char buf[1 << 20];
     static char out[1 << 18];
     microjet_program prog{};
@@ -69,6 +69,7 @@ static std::string run(const std::string& program, const std::string& inputs) {
         return Json{{"problems", list}}.dump();
     }
     if (loaded != MICROJET_OK) return Json{{"crash", microjet_status_name(loaded)}}.dump();
+    prog.max_work = max_work;
     lost_argument = false;
     const microjet_status status = microjet_evaluate_json(&prog, inputs.data(), inputs.size(), out, sizeof out);
     if (lost_argument) return R"({"unsupported":"a host function argument that isn't finite"})";
@@ -79,7 +80,8 @@ static std::string run(const std::string& program, const std::string& inputs) {
 
 int main() {
     for (std::string line; std::getline(std::cin, line);) {
-        const std::size_t tab = line.find('\t');
-        std::cout << run(line.substr(0, tab), line.substr(tab + 1)) << std::endl;
+        const std::size_t tab = line.find('\t'), last = line.rfind('\t');
+        const auto max_work = static_cast<std::uint32_t>(std::stoul(line.substr(last + 1)));
+        std::cout << run(line.substr(0, tab), line.substr(tab + 1, last - tab - 1), max_work) << std::endl;
     }
 }

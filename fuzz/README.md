@@ -63,7 +63,9 @@ to the message and the column.
 The shared seeds run first, and then three kinds of random rules in turn:
 
 * **Valid rules** (`compare/rules.py`). They follow the types in `spec/jet.spec.json`, so they load and get to the
-  operators, and a new operator is used without a change there.
+  operators, and a new operator is used without a change there. Half of them get a limit on their
+  [work](../SPEC.md#work) that is just enough or one too low, so every runtime has to count the same. The limit
+  is in the rule, as `"description": "max_work=37"`.
 * **Broken rules** (also `compare/rules.py`), with one or more things wrong: a syntax error, a wrong type, a misspelt name, a
   cycle, a bad section, too much nesting, text that isn't JSON, or inputs that don't fit. Every runtime must
   report the same problems at the same places. The run ends with the messages of `spec/messages.json` that never came up, if any.

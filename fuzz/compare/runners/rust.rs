@@ -29,7 +29,7 @@ fn problem(p: &Problem) -> Json {
     Json::object(members)
 }
 
-fn run(program: &str, inputs: &str, functions: &Functions) -> String {
+fn run(program: &str, inputs: &str, max_work: u64, functions: &Functions) -> String {
     let one = |key: &str, value: Json| Json::object([(key, value)]).to_string();
     let problems = match validate(program, functions) {
         Ok(problems) => problems,
@@ -40,7 +40,7 @@ fn run(program: &str, inputs: &str, functions: &Functions) -> String {
     }
     match Program::with_functions(program, functions) {
         Err(e) => one("crash", e.to_string().into()),
-        Ok(program) => match program.evaluate_text(inputs) {
+        Ok(program) => match program.with_max_work(max_work).evaluate_text(inputs) {
             Ok(outputs) => format!("{{\"outputs\":{outputs}}}"),
             Err(e) => one("error", e.to_string().into()),
         },
@@ -52,8 +52,8 @@ fn main() {
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.expect("UTF-8");
-        let (program, inputs) = line.split_once('\t').expect("a tab");
-        writeln!(out, "{}", run(program, inputs, &functions)).expect("stdout");
+        let [program, inputs, max_work] = line.split('\t').collect::<Vec<_>>()[..] else { panic!("two tabs") };
+        writeln!(out, "{}", run(program, inputs, max_work.parse().expect("a number"), &functions)).expect("stdout");
         out.flush().expect("stdout");
     }
 }

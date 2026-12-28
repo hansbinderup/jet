@@ -10,8 +10,11 @@ broken, and by laws.py, which knows what the answer must be: that finds a bug th
 When runtimes disagree or an answer breaks a law, the rule is made as small as it can be while that is so,
 printed with what each runtime said, and saved in the format the other fuzzers use (fuzz/README.md).
 
+Some rules get a limit on their work that is just enough, or just not (SPEC.md, "Work"), so every runtime
+has to count the same. It is in the rule, as "description": "max_work=37".
+
 Each runtime has a small program in runners/ that keeps running. It reads one case per line, the rule
-and the inputs as JSON with a tab between them, and answers each with one line of JSON:
+and the inputs as JSON and the limit with tabs between them, and answers each with one line of JSON:
 
     {"problems": [...]}    the rule doesn't load: what validate() reports
     {"error": "..."}       evaluating failed with the runtime's own error
@@ -339,6 +342,8 @@ def judge(case, answers):
         return signature(answers, groups), groups, "The runtimes disagree"
     if groups or not ('"law_' in case[0] or '"twin_' in case[0]):
         return None
+    if LIMIT.search(case[0]) and "more work than its limit" in answers["python"].get("error", ""):
+        return None
     # They agree, so one answer is enough: JavaScript's differs only where its ints end.
     try:
         program, inputs = map(json.loads, case)
@@ -353,10 +358,15 @@ def judge(case, answers):
 
 # ---------------------------------------------------------------- cases
 
-def line_of(case):
+MAX_WORK = json.loads((ROOT / "spec" / "jet.spec.json").read_text(encoding="utf-8"))["limits"]["max_work"]
+LIMIT = re.compile(r'"max_work=(\d+)"')
+
+
+def line_of(case, limit=None):
     """A case as a runner reads it. JSON strings hold no raw line breaks or tabs, so any there are are
     whitespace between tokens (or a syntax error, whose text isn't compared)."""
-    return "\t".join(re.sub(r"[\t\r\n]", " ", part) for part in case) + "\n"
+    given = LIMIT.search(case[0])
+    return "\t".join([re.sub(r"[\t\r\n]", " ", part) for part in case] + [limit or (given[1] if given else str(MAX_WORK))]) + "\n"
 
 
 def read_case(path):
@@ -403,6 +413,17 @@ class Fuzzer:
         lines = [line_of(c) for c in cases]
         every = self.pool.map(lambda r: r.run(lines), self.runners)
         return [dict(zip([r.name for r in self.runners], one)) for one in zip(*every)]
+
+    def limited(self, cases, r):
+        """The cases, half of them with a limit that is all the work they do, or one less."""
+        out = []
+        for case, answer in zip(cases, self.runners[0].run([line_of(c, "?") for c in cases])):
+            work = answer.get("work")
+            if work and r.random() < 0.5:
+                program, inputs = json.loads(case[0]), case[1]
+                case = json.dumps(program | {"description": f"max_work={work - r.randint(0, 1)}"}, ensure_ascii=False), inputs
+            out.append(case)
+        return out
 
     def finding(self, case):
         """The signature of what is wrong with the answers, or None."""
@@ -609,6 +630,7 @@ def main():
             cases, seeds = seeds[:BATCH], seeds[BATCH:]
         else:
             cases = [MAKERS[i % len(MAKERS)](random.Random(f"{seed}/{made + i}")) for i in range(BATCH)]
+            cases = fuzzer.limited(cases, random.Random(f"{seed}/{made}/limits"))
             made += BATCH
         for case, answers in zip(cases, fuzzer.run(cases)):
             runs += 1

@@ -64,14 +64,32 @@ def js_numbers(text):
     return text if isinstance(value, str) else value  # a string would be read as JSON text
 
 
-def run(program, inputs):
+def least_limit(program, inputs):
+    """The smallest limit that the evaluation doesn't reach, which is the work it does, or None if it reaches any."""
+    enough = lambda limit: "more work than its limit" not in run(program, inputs, limit).get("error", "")
+    high = 1
+    while not enough(high):
+        high *= 8
+        if high > 10**7:
+            return None
+    low = -1  # not enough
+    while high - low > 1:
+        middle = (low + high) // 2
+        if middle >= 0 and enough(middle):
+            high = middle
+        else:
+            low = middle
+    return high
+
+
+def run(program, inputs, max_work):
     if JS_INTS:
         inputs = js_numbers(inputs)
     try:
         problems = jet.validate(program, FUNCTIONS)
         if problems:
             return {"problems": problems}
-        return {"outputs": jet.Program(program, FUNCTIONS).evaluate(inputs)}
+        return {"outputs": jet.Program(program, FUNCTIONS, max_work=max_work).evaluate(inputs)}
     except jet.JetRuntimeError as e:
         return {"error": str(e)}
     except Exception as e:
@@ -79,6 +97,7 @@ def run(program, inputs):
 
 
 for line in sys.stdin.buffer:
-    program, inputs = line.decode()[:-1].split("\t")
+    program, inputs, max_work = line.decode()[:-1].split("\t")
     inexact = False
-    print(json.dumps(run(program, inputs) | {"inexact": inexact}), flush=True)
+    answer = {"work": least_limit(program, inputs)} if max_work == "?" else run(program, inputs, int(max_work))
+    print(json.dumps(answer | {"inexact": inexact}), flush=True)

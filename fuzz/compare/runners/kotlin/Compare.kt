@@ -20,10 +20,10 @@ fun show(p: JetProblem): Map<String, Any?> =
     mapOf("code" to p.code, "message" to p.message, "path" to p.path, "line" to p.line, "column" to p.column, "hint" to p.hint)
         .filterValues { it != null }
 
-fun run(program: String, inputs: String): Map<String, Any?> = try {
+fun run(program: String, inputs: String, maxWork: Long): Map<String, Any?> = try {
     val problems = JetProgram.validate(program, functions)
     if (problems.isNotEmpty()) mapOf("problems" to problems.map(::show))
-    else mapOf("outputs" to JetProgram(program, functions).evaluate(inputs))
+    else mapOf("outputs" to JetProgram(program, functions, maxWork).evaluate(inputs))
 } catch (e: JetRuntimeException) {
     mapOf("error" to e.message)
 } catch (e: Throwable) {
@@ -34,8 +34,8 @@ fun main() {
     val input = System.`in`.bufferedReader()
     val output = System.out.bufferedWriter()
     while (true) {
-        val (program, inputs) = (input.readLine() ?: break).split('\t')
-        output.write(JetJson.stringify(run(program, inputs)))
+        val (program, inputs, maxWork) = (input.readLine() ?: break).split('\t')
+        output.write(JetJson.stringify(run(program, inputs, maxWork.toLong())))
         output.write("\n")
         output.flush()
     }

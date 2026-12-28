@@ -1,6 +1,7 @@
 // Runs cases for fuzz/compare/compare.py, which explains the protocol, on the C++ runtime.
 #include <jet/jet.hpp>
 
+#include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -20,7 +21,7 @@ static jet::Functions make_functions() {
     return f;
 }
 
-static std::string run(const std::string& program, const std::string& inputs) {
+static std::string run(const std::string& program, const std::string& inputs, std::uint64_t max_work) {
     static const jet::Functions functions = make_functions();
     try {
         const auto problems = jet::validate_text(program, functions);
@@ -29,7 +30,7 @@ static std::string run(const std::string& program, const std::string& inputs) {
             for (const auto& p : problems) list.push_back(p.to_json());
             return Json{{"problems", list}}.dump();
         }
-        return "{\"outputs\":" + jet::Program::parse(program, functions).evaluate_text(inputs) + "}";
+        return "{\"outputs\":" + jet::Program::parse(program, functions, max_work).evaluate_text(inputs) + "}";
     } catch (const jet::RuntimeError& e) {
         return Json{{"error", e.what()}}.dump();
     } catch (const std::exception& e) {
@@ -39,7 +40,7 @@ static std::string run(const std::string& program, const std::string& inputs) {
 
 int main() {
     for (std::string line; std::getline(std::cin, line);) {
-        const std::size_t tab = line.find('\t');
-        std::cout << run(line.substr(0, tab), line.substr(tab + 1)) << std::endl;
+        const std::size_t tab = line.find('\t'), last = line.rfind('\t');
+        std::cout << run(line.substr(0, tab), line.substr(tab + 1, last - tab - 1), std::stoull(line.substr(last + 1))) << std::endl;
     }
 }

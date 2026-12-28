@@ -18,12 +18,12 @@ Math.pow = (a, b) => {
   return r;
 };
 
-function run(program, inputs) {
+function run(program, inputs, maxWork) {
   inexact = false;
   try {
     const problems = validate(program, { functions });
     if (problems.length) return { problems };
-    return { outputs: new Program(program, { functions }).evaluate(inputs) };
+    return { outputs: new Program(program, { functions, maxWork: Number(maxWork) }).evaluate(inputs) };
   } catch (e) {
     return e instanceof JetRuntimeError ? { error: e.message } : { crash: String(e?.stack ?? e) };
   }

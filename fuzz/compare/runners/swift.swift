@@ -23,11 +23,11 @@ func show(_ p: JetProblem) -> JetValue {
     return .object(JetObject(members))
 }
 
-func run(_ program: String, _ inputs: String) -> JetValue {
+func run(_ program: String, _ inputs: String, _ maxWork: Int) -> JetValue {
     do {
         let problems = JetProgram.validate(program, functions: functions)
         if !problems.isEmpty { return ["problems": .list(problems.map(show))] }
-        return ["outputs": .object(try JetProgram(program, functions: functions).evaluate(json: inputs))]
+        return ["outputs": .object(try JetProgram(program, functions: functions, maxWork: maxWork).evaluate(json: inputs))]
     } catch let e as JetRuntimeError {
         return ["error": .string(e.message)]
     } catch {
@@ -40,7 +40,7 @@ struct Compare {
     static func main() {
         while let line = readLine() {
             let parts = line.utf8.split(separator: 9, omittingEmptySubsequences: false).map { String($0)! }
-            FileHandle.standardOutput.write(Data((run(parts[0], parts[1]).json + "\n").utf8))
+            FileHandle.standardOutput.write(Data((run(parts[0], parts[1], Int(parts[2])!).json + "\n").utf8))
         }
     }
 }
