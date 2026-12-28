@@ -35,8 +35,8 @@ internal fun compareStrings(a: String, b: String): Int {
 
 internal fun isFinite(d: Double): Boolean = !d.isNaN() && !d.isInfinite()
 
-/** A double holding a whole number that fits in a 64-bit int. */
-internal fun isWholeInt(d: Double): Boolean = isFinite(d) && floor(d) == d && d >= -9223372036854775808.0 && d < 9223372036854775808.0
+/** A double holding a whole number that fits in a 64-bit int. Not -2^63, which is also what -2^63 - 1 is rounded to. */
+internal fun isWholeInt(d: Double): Boolean = isFinite(d) && floor(d) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0
 
 /** The shortest text that reads back exactly, formatted like JavaScript (3.0 -> "3", 1e21 -> "1e+21"). */
 internal fun numberText(d: Double): String {

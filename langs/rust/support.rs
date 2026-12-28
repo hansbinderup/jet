@@ -436,9 +436,9 @@ macro_rules! ret_impls {
 }
 ret_impls!(bool, i64, f64, Str<'a>, List<'a>, V<'a>);
 
-/// A double holding a whole number that fits in a 64-bit int.
+/// A double holding a whole number that fits in a 64-bit int. Not -2^63, which is also what -2^63 - 1 is rounded to.
 fn whole_int(d: f64) -> bool {
-    d.is_finite() && d.floor() == d && (-9223372036854775808.0..9223372036854775808.0).contains(&d)
+    d.is_finite() && d.floor() == d && d.abs() < 9223372036854775808.0
 }
 
 /// Shortest text that reads back exactly, formatted like JavaScript (3.0 -> "3", 1e21 -> "1e+21").
