@@ -1,0 +1,32 @@
+{
+  "name": "An unused lambda parameter may have the step's own name",
+  "program": {
+    "jet": "0.1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.map(a => 1)"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "cases": [
+    {
+      "name": "two elements",
+      "inputs": {
+        "xs": [
+          5,
+          6
+        ]
+      },
+      "outputs": {
+        "a": [
+          1,
+          1
+        ]
+      }
+    }
+  ]
+}

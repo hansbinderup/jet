@@ -2322,7 +2322,12 @@ static int microjet__lambda_begin(microjet__ld* ld, const microjet__node* nodes,
     if (MICROJET__BASE(item) == 0) return microjet__fail_at(ld, "type_mismatch", (long)call->pos, "cannot infer the element type of '[]' here");
     for (j = 0; j < ld->n_lams; ++j)
         if (ld->lams[j].len == nd->len && memcmp(ld->lams[j].s, param, nd->len) == 0) break;
-    if (j < ld->n_lams || microjet__find_value(ld, param, nd->len) >= 0)
+    {
+        const int id = microjet__find_value(ld, param, nd->len);
+        /* The name of the step itself hides nothing: if the lambda used it, that would be a cycle. */
+        if (id >= 0 && !(ld->names[id].kind == MICROJET__STEP && ld->steps[ld->names[id].index].src == ld->text)) j = -1;
+    }
+    if (j != ld->n_lams)
         return microjet__fail_at(ld, "shadowing", (long)nd->pos, "lambda parameter '%.*s' shadows an existing name", (int)nd->len, param);
 
     if (r->op == MICROJET__OP_map) it = MICROJET__IT_MAP;
@@ -5249,7 +5254,7 @@ static int microjet__json_int(const char* s, size_t n, int64_t* out) {
         return 1;
     } else {
         const double d = microjet__json_double(s, n);
-        if (!isfinite(d) || trunc(d) != d || d < -9223372036854775808.0 || d >= 9223372036854775808.0) return 0;
+        if (!isfinite(d) || trunc(d) != d || d <= -9223372036854775808.0 || d >= 9223372036854775808.0) return 0;
         *out = (int64_t)d;
         return 1;
     }
