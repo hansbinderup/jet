@@ -5,6 +5,7 @@
 // --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
+// --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 import io.github.hansbinderup.jet.JetBytecode
 import io.github.hansbinderup.jet.JetException
 import io.github.hansbinderup.jet.JetFunction
@@ -14,6 +15,12 @@ import io.github.hansbinderup.jet.JetProgram
 import io.github.hansbinderup.jet.JetRuntimeException
 import io.github.hansbinderup.jet.JetTarget
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 typealias Json = Map<String, Any?>
@@ -106,12 +113,113 @@ fun writeBytecode(dir: File, file: String, source: String, functions: Map<String
     }
 }
 
+/** Every host function a suite's program calls. */
+fun suiteFunctions(suite: Json): Map<String, JetFunction> =
+    (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) } +
+        (suite["fixed_functions"]?.let { obj(it) } ?: emptyMap()).mapValues { (_, f) -> JetFunction(obj(f)["sig"] as String) { obj(f)["returns"] } }
+
+/** A suite's program as text. "source" is raw text, for invalid JSON. */
+fun suiteSource(suite: Json): String = suite["source"] as String? ?: JetJson.stringify(suite["program"])
+
+/** Runs one case with its inputs as values and as JSON text ("inputs_text" has only the text); gives what is wrong with each, or null. */
+fun runCase(program: JetProgram, case: Json): List<Pair<String, String?>> {
+    val wantError = case["error"] == true
+    val text = case["inputs_text"] as String?
+    return listOfNotNull(
+        if (text == null) "values" to { program.evaluate(obj(case["inputs"])) } else null,
+        "text" to { program.evaluate(text ?: JetJson.stringify(case["inputs"])) },
+    ).map { (how, run) ->
+        how to try {
+            val out = run()
+            when {
+                wantError -> "expected an error, got $out"
+                !same(out, case["outputs"]) -> "expected ${case["outputs"]}, got $out"
+                else -> null
+            }
+        } catch (e: JetRuntimeException) {
+            if (wantError) null else "threw JetRuntimeException: ${e.message}"
+        } catch (e: Throwable) {  // any other exception is a runtime bug
+            "threw $e"
+        }
+    }
+}
+
+/**
+ * --threads: every thread loads every program and runs every case, on programs that all threads share.
+ * A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+ */
+fun runThreads(files: List<File>, threads: Int, seconds: Double): Boolean {
+    class Suite(val file: String, val suite: Json) {
+        val functions = suiteFunctions(suite)
+        val source = suiteSource(suite)
+        val cases = (suite["cases"] as List<*>? ?: emptyList<Any>()).map { obj(it) }
+    }
+    val suites = files.map { Suite(it.name, obj(JetJson.parse(it.readText()))) }
+    val programs = ConcurrentHashMap<String, JetProgram>()
+    val wrong = ConcurrentLinkedQueue<String>()
+    val stop = AtomicBoolean()
+    val loads = AtomicLong()
+    val evaluations = AtomicLong()
+    fun report(file: String, problem: String?) {
+        if (problem == null) return
+        wrong.add("$file: $problem")
+        if (wrong.size >= 20) stop.set(true)
+    }
+    fun load(s: Suite) {
+        val problems = JetProgram.validate(s.source, s.functions)
+        report(s.file, checkProblems(s.suite, problems))
+        try {
+            programs[s.file] = JetProgram(s.source, s.functions)
+        } catch (e: JetException) {
+            report(s.file, checkError(e, problems))
+        }
+        try {
+            JetBytecode.toBytecode(s.source, s.functions, JetTarget.FULL)
+        } catch (e: JetException) {
+            if (problems.isEmpty() && e.code != "unsupported") report(s.file, "toBytecode: ${e.message}")
+        }
+        loads.incrementAndGet()
+    }
+    fun evaluate(s: Suite) {
+        val program = programs[s.file] ?: return
+        for (case in s.cases) for ((_, problem) in runCase(program, case)) {
+            report(s.file, problem)
+            evaluations.incrementAndGet()
+        }
+    }
+    val start = CyclicBarrier(threads)
+    List(threads) { i ->
+        thread {
+            try {
+                start.await()
+                // Together and in the same order, so that the first use of everything happens on many threads.
+                for (s in suites) {
+                    if (stop.get()) break
+                    load(s)
+                    evaluate(s)
+                }
+                val end = System.nanoTime() + (seconds * 1e9).toLong()
+                var n = i
+                while (!stop.get() && System.nanoTime() < end) {
+                    val s = suites[n % suites.size]
+                    if (n % 50 == 0) load(s)
+                    evaluate(s)
+                    n++
+                }
+            } catch (e: Throwable) {  // any other exception is a runtime bug
+                report("a thread", e.stackTraceToString())
+            }
+        }
+    }.forEach { it.join() }
+    for (f in wrong) println("FAIL $f")
+    println("kotlin: $threads threads, $loads loads, $evaluations evaluations, ${wrong.size} failed")
+    return wrong.isEmpty()
+}
+
 /** Loads a suite's program and runs its cases. */
 fun runSuite(file: String, suite: Json) {
-    val functions = (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) } +
-        (suite["fixed_functions"]?.let { obj(it) } ?: emptyMap()).mapValues { (_, f) -> JetFunction(obj(f)["sig"] as String) { obj(f)["returns"] } }
-    // "source": raw text, for invalid JSON
-    val source = suite["source"] as String? ?: JetJson.stringify(suite["program"])
+    val functions = suiteFunctions(suite)
+    val source = suiteSource(suite)
     for (f in (suite["bad_functions"] as List<*>? ?: emptyList<Any>()).map { obj(it) }) {
         val name = f["name"] as String
         val want = "function '$name': ${f["error"]}"
@@ -140,30 +248,8 @@ fun runSuite(file: String, suite: Json) {
     // A program that is already parsed loads the same.
     if ("source" !in suite) JetProgram(obj(suite["program"]), functions)
 
-    for (c in suite["cases"] as List<*>) {
-        val case = obj(c)
-        val wantError = case["error"] == true
-        // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-        val text = case["inputs_text"] as String?
-        for ((how, run) in listOfNotNull(
-            if (text == null) "values" to { program.evaluate(obj(case["inputs"])) } else null,
-            "text" to { program.evaluate(text ?: JetJson.stringify(case["inputs"])) },
-        )) {
-            val problem = try {
-                val out = run()
-                when {
-                    wantError -> "expected an error, got $out"
-                    !same(out, case["outputs"]) -> "expected ${case["outputs"]}, got $out"
-                    else -> null
-                }
-            } catch (e: JetRuntimeException) {
-                if (wantError) null else "threw JetRuntimeException: ${e.message}"
-            } catch (e: Throwable) {  // any other exception is a runtime bug
-                "threw $e"
-            }
-            check("$file [${case["name"]}] ($how)", problem)
-        }
-    }
+    for (c in suite["cases"] as List<*>)
+        for ((how, problem) in runCase(program, obj(c))) check("$file [${obj(c)["name"]}] ($how)", problem)
 }
 
 fun main(argv: Array<String>) {
@@ -181,8 +267,12 @@ fun main(argv: Array<String>) {
         "minimal" -> JetTarget.MINIMAL
         else -> error("--target: expected full, numeric or minimal, got $t")
     }
+    val threads = flag("--threads")?.toInt()
+    val seconds = flag("--seconds")?.toDouble() ?: 10.0
     val filter = args.firstOrNull() ?: ""
-    for (file in File("conformance/cases").listFiles()!!.filter { it.extension == "json" && filter in it.name }.sorted())
+    val files = File("conformance/cases").listFiles()!!.filter { it.extension == "json" && filter in it.name }.sorted()
+    if (threads != null) exitProcess(if (runThreads(files, threads, seconds)) 0 else 1)
+    for (file in files)
         runSuite(file.name, obj(JetJson.parse(file.readText())))
     for (f in failures) println("FAIL $f")
     println("kotlin: $passed passed, ${failures.size} failed")

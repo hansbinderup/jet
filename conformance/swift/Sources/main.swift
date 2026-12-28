@@ -6,6 +6,7 @@
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset. --root DIR is the repository, for
 // running it from elsewhere, such as in a simulator.
+// --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 import Foundation
 import Jet
 
@@ -85,8 +86,146 @@ func checkNames(_ program: JetProgram, _ rules: JetObject) -> String? {
     return "expected the names \(inputs) and \(outputs), got \(program.inputNames) and \(program.outputNames)"
 }
 
+/// Every host function a suite's program calls.
+func suiteFunctions(_ suite: JetObject) -> [String: JetFunction] {
+    let names = (suite["functions"]?.listValue ?? []).map { $0.stringValue! }
+    var functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
+    for (name, f) in suite["fixed_functions"]?.objectValue ?? [:] {
+        let returns = f["returns"]!
+        functions[name] = JetFunction(f["sig"]!.stringValue!) { _ in returns }
+    }
+    return functions
+}
+
+/// Runs one case with its inputs as JSON text and as values ("inputs_text" has only the text); gives what is wrong with each, or nil.
+func runCase(_ program: JetProgram, _ c: JetValue) -> [(how: String, problem: String?)] {
+    let inputs = c["inputs"]?.objectValue, text = c["inputs_text"]?.stringValue ?? inputs!.json
+    let wantError = c["error"] == true
+    var runs = [("text", { try program.evaluate(json: text) })]
+    if let inputs { runs.append(("values", { try program.evaluate(inputs) })) }
+    return runs.map { how, run in
+        do {
+            let out = try run()
+            if wantError { return (how, "expected an error, got \(out)") }
+            return (how, same(.object(out), c["outputs"]) ? nil : "expected \(c["outputs"]!), got \(out)")
+        } catch let e as JetRuntimeError {
+            return (how, wantError ? nil : "threw JetRuntimeError: \(e.message)")
+        } catch {  // any other error is a runtime bug
+            return (how, "threw \(type(of: error)): \(error)")
+        }
+    }
+}
+
+/// --threads: every thread loads every program and runs every case, on programs that all threads share.
+/// A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+final class ThreadRunner: @unchecked Sendable {
+    struct Suite {
+        let file: String
+        let suite: JetObject
+        let functions: [String: JetFunction]
+        let source: String
+        let cases: [JetValue]
+    }
+
+    private let suites: [Suite]
+    private let seconds: Double
+    private let lock = NSLock()  // for everything below
+    private var programs: [String: JetProgram] = [:]
+    private var failures: [String] = []
+    private var loads = 0, evaluations = 0, stop = false
+
+    init(_ files: [(String, JetObject)], seconds: Double) {
+        suites = files.map { file, suite in
+            Suite(file: file, suite: suite, functions: suiteFunctions(suite), source: suite["source"]?.stringValue ?? suite["program"]!.json,
+                  cases: suite["cases"]?.listValue ?? [])
+        }
+        self.seconds = seconds
+    }
+
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
+    }
+
+    private func check(_ file: String, _ problem: String?) {
+        guard let problem else { return }
+        locked {
+            failures.append("\(file): \(problem)")
+            if failures.count >= 20 { stop = true }
+        }
+    }
+
+    private func load(_ s: Suite) {
+        let problems = JetProgram.validate(s.source, functions: s.functions)
+        check(s.file, checkProblems(s.suite, problems))
+        do {
+            let program = try JetProgram(s.source, functions: s.functions)
+            let old = locked { () -> JetProgram? in
+                defer { programs[s.file] = program }
+                return programs[s.file]
+            }
+            _ = old  // freed outside the lock, unless another thread still evaluates it
+        } catch let e as JetError { check(s.file, checkError(e, problems)) } catch { check(s.file, "threw \(error)") }
+        do { _ = try JetBytecode.compile(s.source, functions: s.functions) } catch let e as JetError {
+            if problems.isEmpty && e.code != "unsupported" { check(s.file, "compile: \(e)") }
+        } catch { check(s.file, "threw \(error)") }
+        locked { loads += 1 }
+    }
+
+    private func evaluate(_ s: Suite) {
+        guard let program = locked({ programs[s.file] }) else { return }
+        var count = 0
+        for c in s.cases {
+            for (_, problem) in runCase(program, c) {
+                check(s.file, problem)
+                count += 1
+            }
+        }
+        locked { evaluations += count }
+    }
+
+    private func work(_ i: Int) {
+        // Together and in the same order, so that the first use of everything happens on many threads.
+        for s in suites where !locked({ stop }) {
+            load(s)
+            evaluate(s)
+        }
+        let end = Date().addingTimeInterval(seconds)
+        var n = i
+        while !locked({ stop }) && Date() < end {
+            let s = suites[n % suites.count]
+            if n % 50 == 0 { load(s) }
+            evaluate(s)
+            n += 1
+        }
+    }
+
+    func run(threads: Int) -> Bool {
+        let start = DispatchGroup(), done = DispatchGroup()
+        start.enter()
+        for i in 0..<threads {
+            done.enter()
+            let thread = Thread {
+                start.wait()
+                self.work(i)
+                done.leave()
+            }
+            thread.stackSize = 8 * 1024 * 1024  // a sanitizer makes every frame bigger
+            thread.start()
+        }
+        start.leave()
+        done.wait()
+        for f in failures { print("FAIL \(f)") }
+        print("swift: \(threads) threads, \(loads) loads, \(evaluations) evaluations, \(failures.count) failed")
+        return failures.isEmpty
+    }
+}
+
 struct Runner {
     var filter: String?
+    var threads: Int?
+    var seconds = 10.0
     var bytecodeDir: URL?
     var target = JetTarget.full
     var passed = 0
@@ -106,6 +245,8 @@ struct Runner {
             bytecodeDir = URL(fileURLWithPath: dir)
             try FileManager.default.createDirectory(at: bytecodeDir!, withIntermediateDirectories: true)
         }
+        threads = flag("--threads").map { Int($0)! }
+        if let s = flag("--seconds") { seconds = Double(s)! }
         let preset = flag("--target") ?? "full"
         guard let target = ["full": JetTarget.full, "numeric": .numeric, "minimal": .minimal][preset] else {
             fatalError("--target: expected full, numeric or minimal, got \(preset)")
@@ -118,23 +259,21 @@ struct Runner {
         if let problem { failures.append("\(name): \(problem)") } else { passed += 1 }
     }
 
-    mutating func run() throws {
+    func suites() throws -> [(String, JetObject)] {
         let cases = URL(fileURLWithPath: "conformance/cases")
-        for file in try FileManager.default.contentsOfDirectory(atPath: cases.path).sorted() where file.hasSuffix(".json") && filter.map(file.contains) != false {
-            let suite = try JetValue(json: String(contentsOf: cases.appendingPathComponent(file), encoding: .utf8))
-            try runSuite(file, suite.objectValue!)
-        }
+        return try FileManager.default.contentsOfDirectory(atPath: cases.path).sorted()
+            .filter { file in file.hasSuffix(".json") && filter.map(file.contains) != false }
+            .map { ($0, try JetValue(json: String(contentsOf: cases.appendingPathComponent($0), encoding: .utf8)).objectValue!) }
+    }
+
+    mutating func run() throws {
+        for (file, suite) in try suites() { try runSuite(file, suite) }
         checkValues()
     }
 
     /// Loads a suite's program and runs its cases.
     mutating func runSuite(_ file: String, _ suite: JetObject) throws {
-        let names = (suite["functions"]?.listValue ?? []).map { $0.stringValue! }
-        var functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
-        for (name, f) in suite["fixed_functions"]?.objectValue ?? [:] {
-            let returns = f["returns"]!
-            functions[name] = JetFunction(f["sig"]!.stringValue!) { _ in returns }
-        }
+        let functions = suiteFunctions(suite)
         // "source": raw text, for invalid JSON
         let source = suite["source"]?.stringValue ?? suite["program"]!.json
         for f in suite["bad_functions"]?.listValue ?? [] {
@@ -166,27 +305,7 @@ struct Runner {
         if let parsed = suite["program"]?.objectValue { _ = try JetProgram(parsed, functions: functions) }
 
         for c in suite["cases"]!.listValue! {
-            let inputs = c["inputs"]?.objectValue, text = c["inputs_text"]?.stringValue ?? inputs!.json
-            let wantError = c["error"] == true
-            // Each case runs twice, with inputs as values and as JSON text; "inputs_text" has only the text.
-            var runs = [("text", { try program.evaluate(json: text) })]
-            if let inputs { runs.append(("values", { try program.evaluate(inputs) })) }
-            for (how, run) in runs {
-                var problem: String?
-                do {
-                    let out = try run()
-                    if wantError {
-                        problem = "expected an error, got \(out)"
-                    } else if !same(.object(out), c["outputs"]) {
-                        problem = "expected \(c["outputs"]!), got \(out)"
-                    }
-                } catch let e as JetRuntimeError {
-                    if !wantError { problem = "threw JetRuntimeError: \(e.message)" }
-                } catch {  // any other error is a runtime bug
-                    problem = "threw \(type(of: error)): \(error)"
-                }
-                check("\(file) [\(c["name"] ?? "?")] (\(how))", problem)
-            }
+            for (how, problem) in runCase(program, c) { check("\(file) [\(c["name"] ?? "?")] (\(how))", problem) }
         }
     }
 
@@ -272,6 +391,7 @@ struct Runner {
 let thread = Thread {
     do {
         var runner = try Runner()
+        if let threads = runner.threads { exit(ThreadRunner(try runner.suites(), seconds: runner.seconds).run(threads: threads) ? 0 : 1) }
         try runner.run()
         for f in runner.failures { print("FAIL \(f)") }
         print("swift: \(runner.passed) passed, \(runner.failures.count) failed")

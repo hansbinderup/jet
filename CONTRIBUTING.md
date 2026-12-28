@@ -75,6 +75,15 @@ scripts/fuzz.sh cpp 60   # or c-micro, js, python, csharp, rust, kotlin, swift, 
 scripts/fuzz.sh compare 60   # the same random rules in every runtime, which must give the same, right answers
 ```
 
+A loaded program can evaluate on many threads at once, so nothing may be kept in it, or in a
+global, while evaluating. `scripts/test-threads.sh` checks that with 64 threads (32 for Swift), under
+ThreadSanitizer for C++, micro-jet, Rust and Swift. See
+[conformance/README.md](conformance/README.md#threads).
+
+```sh
+scripts/test-threads.sh cpp rust   # or no names, for every runtime that shares programs between threads
+```
+
 `scripts/coverage.py` measures how much of each generated runtime the tests
 run. CI puts the table in the job summary of every pull request (the `packages` job).
 

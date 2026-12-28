@@ -1,11 +1,14 @@
 // Runs the conformance suite against micro-jet (dist/c-micro/microjet.h).
 // Build: see conformance/c-micro/CMakeLists.txt.
 // Usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir]
+//        run-c-micro <cases dir> [filter] --threads N [--seconds S]
 //
 // --bytecode compiles every rule that loads (microjet_compile), loads the bytecode into another
 // buffer and runs the cases on that, so bytecode must give the same results as the JSON rule.
 // --write-bytecode DIR does the same and keeps each rule's bytecode in DIR, and --bytecode-dir DIR
 // runs the cases on those files only, the way a device that loads only bytecode would.
+//
+// --threads N runs the cases from N threads at once, for S seconds: see "Threads" in conformance/README.md.
 //
 // micro-jet supports a subset of Jet (spec/micro.json). A case whose program needs more must fail
 // to load with the code "unsupported"; it is counted, not failed. Every other case must give the
@@ -19,15 +22,21 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <locale>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <regex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -207,13 +216,169 @@ static void counting_free(void* user, void* p) {
 }
 #endif
 
+/** Evaluates one case in a run that microjet_begin... started with the status `s`; returns what is wrong, or "". */
+static std::string check_case(microjet_run* run, microjet_status s, const json& c) {
+    const bool expect_error = c.value("error", false);
+    const std::string inputs = c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump();
+    if (s == MICROJET_OK) s = microjet_set_inputs_json(run, inputs.data(), inputs.size());
+    if (s == MICROJET_OK) s = microjet_eval(run);
+    if (s == MICROJET_ERR_NO_MEMORY) return microjet_status_name(s);
+    if (s != MICROJET_OK) return expect_error ? "" : std::string(microjet_status_name(s)) + ": " + microjet_run_error(run);
+    static thread_local char out[1 << 16];
+    std::size_t len = 0;
+    if (microjet_get_outputs_json(run, out, sizeof out, &len) != MICROJET_OK) return "outputs don't fit";
+    const json got = json::parse(std::string(out, len));
+    if (expect_error) return "expected an error, got " + got.dump();
+    return same(got, c["outputs"]) ? "" : "expected " + c["outputs"].dump() + ", got " + got.dump();
+}
+
+/** The host functions a suite's program calls. They point into `fixed`, a copy of the suite's fixed_functions. */
+static std::vector<microjet_function> suite_functions(const json& suite, json& fixed) {
+    std::vector<microjet_function> functions;
+    for (const auto& name : suite.value("functions", json::array())) functions.push_back(test_functions().at(name.get<std::string>()));
+    fixed = suite.value("fixed_functions", json::object());
+    for (auto& [name, f] : fixed.items())
+        functions.push_back({name.c_str(), f["sig"].get_ref<const std::string&>().c_str(), fn_fixed, &f["returns"]});
+    return functions;
+}
+
+#if MICROJET_LOAD_JSON && MICROJET_ALLOCATOR && MICROJET_BYTECODE
+static void* heap_alloc(void*, std::size_t size) { return std::malloc(size); }
+static void heap_free(void*, void* p) { std::free(p); }
+
+/**
+ * --threads: every thread loads every program and runs every case, on programs that all threads share.
+ * A thread that loads a program puts it in the place of the shared one, which others may be evaluating.
+ * Programs come from JSON or bytecode, and live in a buffer or on the heap; so do the runs.
+ */
+static int run_threads(const std::vector<fs::path>& files, int threads, double seconds) {
+    static const microjet_allocator heap{heap_alloc, heap_free, nullptr, 0};
+    struct Loaded {
+        std::vector<unsigned char> buf;
+        microjet_program program{};
+        Loaded() = default;
+        Loaded(const Loaded&) = delete;
+        Loaded& operator=(const Loaded&) = delete;
+        ~Loaded() { microjet_program_free(&program); }
+    };
+    struct Suite {
+        std::string file, text;
+        json suite, fixed;
+        std::vector<microjet_function> functions;
+        std::mutex mutex;
+        std::shared_ptr<const Loaded> program;
+    };
+    constexpr std::size_t size = 1 << 18;
+    std::vector<std::unique_ptr<Suite>> suites;
+    for (const auto& path : files) {
+        auto s = std::make_unique<Suite>();
+        std::ifstream in(path);
+        s->file = path.filename().string();
+        s->suite = json::parse(in);
+        s->functions = suite_functions(s->suite, s->fixed);
+        s->text = s->suite.contains("source") ? s->suite["source"].get<std::string>() : s->suite["program"].dump();
+        suites.push_back(std::move(s));
+    }
+
+    std::mutex mutex;
+    std::vector<std::string> failures;
+    std::atomic<bool> go{false}, stop{false};
+    std::atomic<long> loads{0}, evaluations{0};
+    const auto check = [&](const Suite& s, const std::string& why) {
+        if (why.empty()) return;
+        const std::lock_guard<std::mutex> lock(mutex);
+        failures.push_back(s.file + ": " + why);
+        if (failures.size() >= 20) stop = true;
+    };
+    const auto load = [&](Suite& s, int how) {
+        auto loaded = std::make_shared<Loaded>();
+        microjet_problem problem{};
+        const int n = static_cast<int>(s.functions.size());
+        microjet_status status;
+        if (how % 3 == 0) {
+            status = microjet_load_json_alloc(&loaded->program, s.text.data(), s.text.size(), s.functions.data(), n, &heap, &problem);
+        } else if (how % 3 == 1) {
+            loaded->buf.resize(size);
+            status = microjet_load_json_with(&loaded->program, s.text.data(), s.text.size(), s.functions.data(), n, loaded->buf.data(), size, &problem);
+        } else {
+            std::vector<unsigned char> code(1 << 16), scratch(size);
+            std::size_t len = 0;
+            loaded->buf.resize(size);
+            status = microjet_compile_with(s.text.data(), s.text.size(), s.functions.data(), n, code.data(), code.size(), &len, scratch.data(), size, &problem);
+            if (status == MICROJET_OK)
+                status = microjet_load_bytecode_with(&loaded->program, code.data(), len, s.functions.data(), n, loaded->buf.data(), size, &problem);
+        }
+        ++loads;
+        if (status == MICROJET_ERR_LOAD && std::string(problem.code) == "unsupported") return;
+        if (status != MICROJET_OK && status != MICROJET_ERR_LOAD) return check(s, std::string("load: ") + microjet_status_name(status));
+        check(s, check_problem(s.suite, status == MICROJET_OK ? nullptr : &problem));
+        if (status != MICROJET_OK) return;
+        std::shared_ptr<const Loaded> shared = std::move(loaded);
+        const std::lock_guard<std::mutex> lock(s.mutex);
+        s.program.swap(shared);
+    };
+    const auto evaluate = [&](Suite& s, int how, std::vector<unsigned char>& arena) {
+        std::shared_ptr<const Loaded> shared;
+        {
+            const std::lock_guard<std::mutex> lock(s.mutex);
+            shared = s.program;
+        }
+        if (!shared || !s.suite.contains("cases")) return;
+        for (const auto& c : s.suite["cases"]) {
+            microjet_run run;
+            const microjet_status status = how % 2 ? microjet_begin_in(&run, &shared->program, arena.data(), arena.size())
+                                                   : microjet_begin_alloc(&run, &shared->program, &heap);
+            check(s, check_case(&run, status, c));
+            microjet_end(&run);
+            ++evaluations;
+        }
+    };
+    // std::regex, in the host function matches, has a race of its own in libstdc++: it caches every character
+    // it narrows or widens, without a lock (GCC bug 77704). Fill that cache first; it isn't what we test.
+    const auto& ctype = std::use_facet<std::ctype<char>>(std::locale());
+    for (int c = 1; c < 256; ++c) ctype.narrow(ctype.widen(static_cast<char>(c)), '\0');
+
+    std::vector<std::thread> pool;
+    for (int i = 0; i < threads; ++i)
+        pool.emplace_back([&, i] {
+            std::vector<unsigned char> arena(size);
+            while (!go) std::this_thread::yield();
+            // Together and in the same order, so that the first use of everything happens on many threads.
+            for (auto& s : suites) {
+                if (stop) return;
+                load(*s, i);
+                evaluate(*s, i, arena);
+            }
+            for (int n = i; !stop; ++n) {
+                Suite& s = *suites[static_cast<std::size_t>(n) % suites.size()];
+                if (n % 50 == 0) load(s, n / 50);
+                evaluate(s, n, arena);
+            }
+        });
+    go = true;
+    // The time starts when every program was loaded once by every thread, however slow a sanitizer makes that.
+    const long all = static_cast<long>(suites.size()) * threads;
+    while (!stop && loads < all) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto end = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (!stop && std::chrono::steady_clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    stop = true;
+    for (auto& t : pool) t.join();
+
+    for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
+    std::cout << "c-micro: " << threads << " threads, " << loads << " loads, " << evaluations << " evaluations, " << failures.size() << " failed\n";
+    return failures.empty() ? 0 : 1;
+}
+#endif
+
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir]\n";
+        std::cerr << "usage: run-c-micro <cases dir> [filter] [--verbose] [--alloc] [--bytecode] [--write-bytecode dir] [--bytecode-dir dir] [--threads N [--seconds S]]\n";
         return 2;
     }
     std::string filter;
     std::string write_dir, bytecode_dir;
+    int threads = 0;
+    double seconds = 10;
     bool verbose = false, use_alloc = false, use_bytecode = false;
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -222,6 +387,8 @@ int main(int argc, char** argv) {
         else if (arg == "--bytecode") use_bytecode = true;
         else if (arg == "--write-bytecode" && i + 1 < argc) use_bytecode = true, write_dir = argv[++i];
         else if (arg == "--bytecode-dir" && i + 1 < argc) bytecode_dir = argv[++i];
+        else if (arg == "--threads" && i + 1 < argc) threads = std::stoi(argv[++i]);
+        else if (arg == "--seconds" && i + 1 < argc) seconds = std::stod(argv[++i]);
         else filter = arg;
     }
 #if !MICROJET_LOAD_JSON
@@ -245,6 +412,15 @@ int main(int argc, char** argv) {
         if (e.path().extension() == ".json" && e.path().filename().string().find(filter) != std::string::npos)
             files.push_back(e.path());
     std::sort(files.begin(), files.end());
+    if (threads > 0) {
+#if MICROJET_LOAD_JSON && MICROJET_ALLOCATOR && MICROJET_BYTECODE
+        return run_threads(files, threads, seconds);
+#else
+        (void)seconds;
+        std::cerr << "--threads needs a build with the JSON loader, allocators and bytecode\n";
+        return 2;
+#endif
+    }
 
     // Generous buffers: the suite checks behaviour, not how small the buffers can be.
     static unsigned char buf[1 << 18];
@@ -255,11 +431,8 @@ int main(int argc, char** argv) {
         std::ifstream in(path);
         const json suite = json::parse(in);
         ++suites;
-        std::vector<microjet_function> functions;
-        for (const auto& name : suite.value("functions", json::array())) functions.push_back(test_functions().at(name.get<std::string>()));
-        json fixed = suite.value("fixed_functions", json::object());  // the functions point into it
-        for (auto& [name, f] : fixed.items())
-            functions.push_back({name.c_str(), f["sig"].get_ref<const std::string&>().c_str(), fn_fixed, &f["returns"]});
+        json fixed;
+        const std::vector<microjet_function> functions = suite_functions(suite, fixed);
         const std::string text = suite.contains("source") ? suite["source"].get<std::string>() : suite["program"].dump();
 
         microjet_program program{};
@@ -362,35 +535,15 @@ int main(int argc, char** argv) {
 #endif
         for (const auto& c : suite["cases"]) {
             const std::string where = file + " [" + c["name"].get<std::string>() + "]";
-            const bool expect_error = c.value("error", false);
             microjet_run run;
-            microjet_status s = microjet_begin(&run, evaluated);
+            const microjet_status s = microjet_begin(&run, evaluated);
             struct RunEnd {
                 microjet_run* r;
                 ~RunEnd() { microjet_end(r); }
             } run_end{&run};
-            const std::string inputs = c.contains("inputs_text") ? c["inputs_text"].get<std::string>() : c["inputs"].dump();
-            if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
-            if (s == MICROJET_OK) s = microjet_eval(&run);
-            if (s == MICROJET_ERR_NO_MEMORY) {
-                failures.push_back(where + ": " + microjet_status_name(s));
-                continue;
-            }
-            if (s != MICROJET_OK) {
-                if (expect_error) ++passed;
-                else failures.push_back(where + ": " + microjet_status_name(s) + ": " + microjet_run_error(&run));
-                continue;
-            }
-            static char out[1 << 16];
-            std::size_t len = 0;
-            if (microjet_get_outputs_json(&run, out, sizeof out, &len) != MICROJET_OK) {
-                failures.push_back(where + ": outputs don't fit");
-                continue;
-            }
-            const json got = json::parse(std::string(out, len));
-            if (expect_error) failures.push_back(where + ": expected an error, got " + got.dump());
-            else if (!same(got, c["outputs"])) failures.push_back(where + ": expected " + c["outputs"].dump() + ", got " + got.dump());
-            else ++passed;
+            const std::string why = check_case(&run, s, c);
+            if (why.empty()) ++passed;
+            else failures.push_back(where + ": " + why);
         }
     }
 #if MICROJET_ALLOCATOR

@@ -34,6 +34,8 @@ jobs:
           node conformance/run-js.mjs --write-bytecode build/js-bytecode
           scripts/run-bytecode.sh build/js-bytecode
       - run: npm run test:python
+      - name: Many threads
+        run: scripts/test-threads.sh python
       - name: Bytecode from Python, the same as JavaScript's
         run: |
           python conformance/run-py.py --write-bytecode build/py-bytecode
@@ -57,6 +59,13 @@ jobs:
         with:
           name: jet-sandbox
           path: dist/demo/jet-sandbox.html
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14t"
+      - name: Many threads without the GIL
+        run: |
+          python -c 'import sys; assert not sys._is_gil_enabled()'
+          PYTHON=python scripts/test-threads.sh python
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
@@ -93,6 +102,8 @@ jobs:
           cmake -S conformance/cpp -B build/cpp-sanitize -DJET_SANITIZE=ON
           cmake --build build/cpp-sanitize
           ctest --test-dir build/cpp-sanitize --output-on-failure
+      - name: Many threads, with ThreadSanitizer
+        run: scripts/test-threads.sh cpp
       - name: Bytecode from C++, the same as JavaScript's
         run: |
           build/cpp/run-cpp conformance/cases --write-bytecode build/cpp-bytecode
@@ -116,6 +127,8 @@ jobs:
           python-version: "3.x"
       - name: Every compiler, feature and preset
         run: scripts/test-micro.sh
+      - name: Many threads, with ThreadSanitizer
+        run: scripts/test-threads.sh c-micro
       - name: Code size on microcontrollers
         run: scripts/micro-size.sh | tee -a "$GITHUB_STEP_SUMMARY"
 
@@ -169,6 +182,8 @@ jobs:
           gradle-version: "8.14.3"
       - run: npm run test:csharp
       - run: npm run test:kotlin
+      - name: Many threads
+        run: scripts/test-threads.sh csharp kotlin
       - name: Bytecode from C# and Kotlin, the same as JavaScript's
         run: |
           dotnet run --no-build --project conformance/csharp -- --write-bytecode build/cs-bytecode
@@ -196,6 +211,10 @@ jobs:
           python-version: "3.x"
       - run: rustup toolchain install stable --profile minimal --component clippy
       - run: npm run test:rust
+      - name: Many threads, with ThreadSanitizer
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          scripts/test-threads.sh rust
       - name: Clippy
         run: cargo clippy --quiet --manifest-path conformance/rust/Cargo.toml --lib -- -D warnings
       # rust-version in packages/rust/Cargo.toml. The lock file is already there, made by the newest
@@ -237,6 +256,8 @@ jobs:
       - run: npm run test:swift
       - name: The generated files in packages/swift are up to date (npm run generate:swift)
         run: git diff --exit-code packages/swift
+      - name: Many threads, with ThreadSanitizer
+        run: scripts/test-threads.sh swift
       - name: Bytecode from Swift, the same as JavaScript's
         run: |
           build/swift/debug/run-swift --write-bytecode build/swift-bytecode
