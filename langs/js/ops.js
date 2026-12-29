@@ -179,7 +179,11 @@ const ascending = (a, b) => {
   return a < b ? -1 : a > b ? 1 : 0;
 };
 const sorted = (xs) => [...xs].sort(ascending);
-const unique = (xs) => [...new Set(xs)];
+/** The first of each value. A Set finds them, but would give 0 for -0, which is equal to it. */
+const unique = (xs) => {
+  const seen = new Set();
+  return xs.filter((x) => !seen.has(x) && seen.add(x));
+};
 const extreme = (xs, what, pick) => nonEmpty(xs, what).reduce((m, x) => (Number.isNaN(m) || Number.isNaN(x) ? NaN : pick(m, x)));
 
 // jet:op count
