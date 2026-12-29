@@ -376,7 +376,9 @@ internal class LambdaNode(@JvmField val slot: Int, @JvmField val body: Node) : N
 internal class Fn(private val lambda: LambdaNode, private val f: Frame) {
     operator fun invoke(x: Any?): Any? {
         f.locals[lambda.slot] = x
-        return lambda.body.ev(f)
+        val v = lambda.body.ev(f)
+        // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+        return if (v is Long && lambda.body.type == "double") v.toDouble() else v
     }
 }
 

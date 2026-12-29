@@ -749,10 +749,16 @@ def _lambda(lam, env, lc):
     return call
 
 
+def _compile_body(n):
+    """A lambda's body. Its type may be double where a value is an int, as in `if c then 1.5 else 2`."""
+    body = _compile(n)
+    return (lambda env, lc: float(body(env, lc))) if n.t == "double" else body
+
+
 def _compile(n):
     k = n.k
     if k == "op":
-        return _EVAL[n.op](tuple((a.slot, _compile(a.body)) if a.k == "lambda" else _compile(a) for a in n.args))
+        return _EVAL[n.op](tuple((a.slot, _compile_body(a.body)) if a.k == "lambda" else _compile(a) for a in n.args))
     if k == "global":
         slot = n.slot
         return lambda env, lc: env[slot]

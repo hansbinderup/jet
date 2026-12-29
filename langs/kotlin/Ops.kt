@@ -262,9 +262,7 @@ private fun sort_string(xs: List<Any?>): List<Any?> = xs.sortedWith(::compareKey
 
 // jet:op sort_by
 private fun sort_by(xs: List<Any?>, f: Fn): List<Any?> {
-    var keys = xs.map { f(it) }  // once per element, in order
-    // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
-    if (keys.any { it is Double }) keys = keys.map { num(it) }
+    val keys = xs.map { f(it) }  // once per element, in order
     return xs.indices.sortedWith { i, j -> compareKeys(keys[i], keys[j]) }.map { xs[it] }
 }
 

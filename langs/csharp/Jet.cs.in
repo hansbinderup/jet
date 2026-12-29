@@ -324,7 +324,9 @@ internal static class Ops
     static Func<object?, object?> Lambda(TNode l, List<object?> env, object?[] lc) => x =>
     {
         lc[l.Slot] = x;
-        return Ev(l.Body!, env, lc);
+        var v = Ev(l.Body!, env, lc);
+        // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+        return v is long i && l.Body!.T == "double" ? (double)i : v;
     };
 
     static object? CallCustom(TNode n, List<object?> env, object?[] lc)
