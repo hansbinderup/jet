@@ -99,7 +99,8 @@ A few differences are allowed, and `compare.py` says why at each:
 * micro-jet has shorter messages and stops at the first problem, so only the kind of error and the step are compared.
   It also checks an input that is there twice both times, where the others only see the last.
 * The reason after "not valid JSON" comes from each platform's own parser, and so does what it does with half a
-  surrogate pair (`"\ud83c"`), with a number too large for a double (`1e999`) and with text nested past 500 levels.
+  surrogate pair (`"\ud83c"`), with a number too large for a double (`1e999`), with an input written as `-0` instead of `-0.0`,
+  and with text nested past 500 levels.
 * A C++ runtime error ends at a NUL character, because `what()` is a C string.
 
 ## Input format
