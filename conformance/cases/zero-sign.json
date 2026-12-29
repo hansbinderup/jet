@@ -1,5 +1,5 @@
 {
-  "name": "min(), max() and clamp() give the first of 0 and -0",
+  "name": "min(), max(), clamp() and distinct() give the first of 0 and -0",
   "program": {
     "jet": "0.1",
     "inputs": {
@@ -15,7 +15,9 @@
       "min_list_first": "1.0 / [zero, -zero, zero].min() > 0.0",
       "min_list_minus_first": "1.0 / [-zero, zero].min() < 0.0",
       "max_list_first": "1.0 / [zero, -zero].max() > 0.0",
-      "max_list_minus_first": "1.0 / [-zero, zero, -zero].max() < 0.0"
+      "max_list_minus_first": "1.0 / [-zero, zero, -zero].max() < 0.0",
+      "distinct_minus_zero": "1.0 / [-zero, 1.0].distinct()[0] < 0.0",
+      "distinct_first": "1.0 / [zero, -zero].distinct()[0] > 0.0"
     },
     "outputs": [
       "min_first",
@@ -27,7 +29,9 @@
       "min_list_first",
       "min_list_minus_first",
       "max_list_first",
-      "max_list_minus_first"
+      "max_list_minus_first",
+      "distinct_minus_zero",
+      "distinct_first"
     ]
   },
   "cases": [
@@ -46,7 +50,9 @@
         "min_list_first": true,
         "min_list_minus_first": true,
         "max_list_first": true,
-        "max_list_minus_first": true
+        "max_list_minus_first": true,
+        "distinct_minus_zero": true,
+        "distinct_first": true
       }
     }
   ]
