@@ -104,6 +104,18 @@ void fuzz_bytecode(const std::uint8_t* data, std::size_t size, const char* input
     if (tight != got && tight != MICROJET_ERR_NO_MEMORY) bug("a small arena changed the result", microjet_status_name(tight));
 }
 
+// microjet_evaluate_json, but always in the same arena. That uses what the program left of its buffer,
+// which isn't the same for a rule and its bytecode, so only one of them may run out of memory.
+microjet_status evaluate(const microjet_program& prog, const std::string& inputs, char* out, std::size_t size) {
+    microjet_run run;
+    microjet_status s = microjet_begin_in(&run, &prog, scratch, sizeof scratch);
+    if (s == MICROJET_OK) s = microjet_set_inputs_json(&run, inputs.data(), inputs.size());
+    if (s == MICROJET_OK) s = microjet_eval(&run);
+    if (s == MICROJET_OK) return microjet_get_outputs_json(&run, out, size, nullptr);
+    std::snprintf(out, size, "%s", microjet_run_error(&run));
+    return s;
+}
+
 void fuzz_rule(const std::uint8_t* data, std::size_t size) {
     const std::string bytes(reinterpret_cast<const char*>(data), size);
     const std::size_t nul = bytes.find('\0');
@@ -133,8 +145,8 @@ void fuzz_rule(const std::uint8_t* data, std::size_t size) {
     s = microjet_load_bytecode_with(&from_code, code, len, functions, n_functions, buf2, sizeof buf2, &problem);
     if (s != MICROJET_OK) bug("compiled bytecode does not load", std::string(microjet_status_name(s)) + " " + problem.code);
 
-    const microjet_status a = microjet_evaluate_json(&from_json, inputs.data(), inputs.size(), out_json, sizeof out_json);
-    const microjet_status b = microjet_evaluate_json(&from_code, inputs.data(), inputs.size(), out_bytecode, sizeof out_bytecode);
+    const microjet_status a = evaluate(from_json, inputs, out_json, sizeof out_json);
+    const microjet_status b = evaluate(from_code, inputs, out_bytecode, sizeof out_bytecode);
     if (a != b) bug("bytecode evaluates differently", std::string(microjet_status_name(a)) + " vs " + microjet_status_name(b));
     if (std::strcmp(out_json, out_bytecode) != 0) bug("bytecode gives different outputs", std::string(out_json) + " vs " + out_bytecode);
 }
