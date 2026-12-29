@@ -401,9 +401,7 @@ List sort_by(const Items& xs, F f) {
     std::vector<std::pair<Value, std::size_t>> keyed;
     keyed.reserve(xs.size());
     for (std::size_t i = 0; i < xs.size(); ++i) keyed.emplace_back(f(xs[i]), i);
-    // Ints past 2^53 can be equal as doubles, which is how they compare when there are doubles among the keys.
-    const bool ints = std::all_of(keyed.begin(), keyed.end(), [](const auto& k) { return k.first.is_int(); });
-    const auto before = ints ? ascending_int : ascending;
+    const auto before = !keyed.empty() && keyed[0].first.is_int() ? ascending_int : ascending;
     std::stable_sort(keyed.begin(), keyed.end(), [&](const auto& a, const auto& b) { return before(a.first, b.first); });
     List out;
     out.reserve(xs.size());

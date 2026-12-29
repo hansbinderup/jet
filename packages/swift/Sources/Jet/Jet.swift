@@ -1034,7 +1034,10 @@ final class OpNode: Node {
     func call(_ i: Int, _ x: Value, _ f: Frame) throws -> Value {
         let lambda = unsafeDowncast(args[i], to: LambdaNode.self)
         f.locals[lambda.slot] = x
-        return try lambda.body.ev(f)
+        let v = try lambda.body.ev(f)
+        // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+        if case .int(let i) = v, lambda.body.type == "double" { return .double(Double(i)) }
+        return v
     }
 
     // One closure per operator, picked when the program loads. Running them all in one big switch would
@@ -1463,10 +1466,7 @@ enum Ops {
     static func sort_string(_ xs: [Value]) -> [Value] { sorted(xs, by: xs) }
     // jet:op sort_by
     static func sort_by(_ xs: [Value], _ f: Fn) throws -> [Value] {
-        let keys = try xs.map(f)
-        // Ints among doubles compare as doubles, all of them: with some exact, there would be no one order.
-        let doubles = keys.contains { if case .double = $0 { return true } else { return false } }
-        return sorted(xs, by: doubles ? keys.map { .double($0.num) } : keys)
+        try sorted(xs, by: xs.map(f))
     }
 
     // jet:op distinct_bool

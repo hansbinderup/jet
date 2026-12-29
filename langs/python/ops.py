@@ -309,8 +309,6 @@ def sort_string(xs): return sorted(xs)
 # jet:op sort_by
 def sort_by(xs, f):
     keys = [f(x) for x in xs]
-    if {type(k) for k in keys} == {int, float}:
-        keys = doubles(keys)
     order = sorted(range(len(xs)), key=lambda i: ascending(keys[i]))  # sorted is stable
     return [xs[i] for i in order]
 

@@ -141,7 +141,7 @@ operators do not chain (`a < b < c` is an error).
 | `a in b` | T, list<T> | bool | membership by `==` |
 | `a && b`, `a \|\| b` | bool | bool | short-circuit |
 | `a ?? b` | json, T | T | fallback: `b` when `a` is null or missing (see 5b) |
-| `if c then a else b` | bool, T, T | T | only the chosen branch is evaluated |
+| `if c then a else b` | bool, T, T | T | only the chosen branch is evaluated; an int and a double branch give a double |
 
 Integer overflow is an error on targets that can detect it cheaply and
 undefined otherwise; programs must not depend on it.

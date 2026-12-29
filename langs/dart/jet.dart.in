@@ -402,7 +402,9 @@ class _LambdaNode extends _Node {
   @override
   _Fn ev(_Frame f) => (x) {
         f.locals[slot] = x;
-        return body.ev(f);
+        final v = body.ev(f);
+        // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+        return v is int && body.type == 'double' ? v.toDouble() : v;
       };
 }
 

@@ -305,8 +305,7 @@ static List<Object?> sort_double(List<Object?> xs) {
 static List<Object?> sort_string(List<Object?> xs) => [...xs]..sort(_compareKeys);
 // jet:op sort_by
 static List<Object?> sort_by(List<Object?> xs, _Fn f) {
-  final keys = map(xs, f); // f once per element, in order
-  return _sorted(xs, keys.any((k) => k is double) ? _doubles(keys) : keys);
+  return _sorted(xs, map(xs, f)); // f once per element, in order
 }
 
 // jet:op distinct_bool

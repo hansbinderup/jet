@@ -1347,7 +1347,13 @@ fn local<'l, 'a>(mut lc: Locals<'l, 'a>, slot: usize) -> &'l V<'a> {
 fn lambda<'l, 'a>(n: &'a TNode, env: &'l [V<'a>], lc: Locals<'l, 'a>) -> impl for<'x> Fn(&'x V<'a>) -> R<V<'a>> + 'l {
     let N::Lambda(slot, body) = &n.k else { unreachable!("expected a lambda") };
     let slot = *slot;
-    move |x| ev(body, env, Some(&Frame { slot, v: x, up: lc }))
+    move |x| {
+        Ok(match ev(body, env, Some(&Frame { slot, v: x, up: lc }))? {
+            // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+            V::Int(i) if body.t == "double" => V::Double(i as f64),
+            v => v,
+        })
+    }
 }
 
 #[inline]

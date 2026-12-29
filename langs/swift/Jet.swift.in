@@ -700,7 +700,10 @@ final class OpNode: Node {
     func call(_ i: Int, _ x: Value, _ f: Frame) throws -> Value {
         let lambda = unsafeDowncast(args[i], to: LambdaNode.self)
         f.locals[lambda.slot] = x
-        return try lambda.body.ev(f)
+        let v = try lambda.body.ev(f)
+        // Its type may be double where this value is an int, as in `if c then 1.5 else 2`.
+        if case .int(let i) = v, lambda.body.type == "double" { return .double(Double(i)) }
+        return v
     }
 
     // One closure per operator, picked when the program loads. Running them all in one big switch would
