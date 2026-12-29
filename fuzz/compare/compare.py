@@ -261,13 +261,14 @@ def micro_agrees(micro, other, repeated=()):
 LONE_SURROGATE = re.compile(r"\\\\|\\u[dD][89abAB]\w\w\\u[dD][c-fC-F]\w\w|(\\u[dD][89a-fA-F]\w\w)")
 
 
-# Two limits that are a parser's own, as RFC 8259 allows. The C++ and Rust readers refuse a number too large
-# for a double, which the others read as infinity; and text nested past 512 levels is refused by some.
+# More that is a parser's own, as RFC 8259 allows. The C++ and Rust readers refuse a number too large for a
+# double, which the others read as infinity; text nested past 512 levels is refused by some; and -0 without a
+# fraction keeps its sign in JavaScript, where most others read an int.
 NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?")
 
 
 def up_to_the_parser(case):
-    return any(
+    return "-0" in NUMBER.findall(case[1]) or any(
         any(m[1] for m in LONE_SURROGATE.finditer(part))
         or any(math.isinf(float(n)) for n in NUMBER.findall(part) if len(n) > 300 or "e" in n.lower())
         or part.count("[") + part.count("{") > 500
