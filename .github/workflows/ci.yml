@@ -307,6 +307,14 @@ jobs:
       - run: pip install build
       - name: Build the packages and use them from small apps
         run: npm run test:packages
+      # In a copy, so that the package itself gets no dependency on the lints.
+      - name: Analyze the Dart package with the lints pub.dev scores it by
+        run: |
+          cp -r dist/packages/dart build/dart-lints
+          cd build/dart-lints
+          dart pub add dev:lints
+          echo 'include: package:lints/core.yaml' > analysis_options.yaml
+          dart analyze --fatal-infos lib
       - name: Install the vcpkg port and build the C++ example with it
         run: scripts/test-vcpkg.sh
       # The numbers in the README's statistics card come from the same script, in pages.yml.
