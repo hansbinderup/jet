@@ -3,7 +3,7 @@
   "category": "Getting started",
   "summary": "A small leaderboard: sort_by, reverse, take, count, distinct, avg, min, max, first and join. Edit the scores to see the ranking change.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Score": {
         "player": "string",

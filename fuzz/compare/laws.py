@@ -594,7 +594,7 @@ def make(r):
         args[0] += ".reverse().reverse()"
     steps[f"law_{name}"] = expression(name, args)
     outputs = [f"arg{i + 1}" for i, t in enumerate(params) if not t.startswith("fn<")] + list(k for k in steps if not k.startswith("arg"))
-    program = {"jet": "0.1"}
+    program = {"jet": "1"}
     if rule.records:
         program["types"] = rule.records
     return text_of(program | {"inputs": declared, "steps": steps, "outputs": outputs}, inputs)

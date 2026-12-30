@@ -1,7 +1,7 @@
 // Type declarations for jet.js, the Jet runtime for JavaScript.
 // Kept by hand next to langs/js/jet.js.in: update both together.
 
-/** The Jet language version a program must declare as its "jet" field, e.g. "0.1". */
+/** The Jet language version a program must declare as its "jet" field, e.g. "1". */
 export const VERSION: string;
 
 /** Any JSON value: what inputs, outputs and host functions exchange. */

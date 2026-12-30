@@ -181,7 +181,7 @@ class Rule:
             steps = dict(items)
         if r.random() < 0.3:
             outputs.append(r.choice(list(self.declared)))
-        program = {"jet": "0.1"}
+        program = {"jet": "1"}
         if self.records:
             program["types"] = self.records
         return program | {"inputs": self.declared, "steps": steps, "outputs": outputs}
@@ -461,7 +461,7 @@ def damage_program(r, program):
     p = r.random()
     if p < 0.12:
         if p < 0.02:
-            program["jet"] = r.choice(["0.2", "", 0.1, None, "0.1 "])
+            program["jet"] = r.choice(["0.1", "1.0", "2", "", 1, None, "1 "])
             return
         program[r.choice(["step", "output", "Inputs", "zzz", "description", "type", "", "é"])] = {}
     elif p < 0.17:
@@ -549,7 +549,7 @@ def deep_list(r):
     """A step that puts a list as deep as types may be in one more list."""
     n = SPEC["limits"]["max_depth"] - r.randint(0, 2)
     step = r.choice(["[n]", "[[n]]", "n + [n]", "[1].map(q => n)", "[n].first()", "if true then n else [n]"])
-    return {"jet": "0.1", "inputs": {"n": "list<" * n + "int" + ">" * n + " = []"}, "steps": {"a": step}, "outputs": ["a"]}, {}
+    return {"jet": "1", "inputs": {"n": "list<" * n + "int" + ">" * n + " = []"}, "steps": {"a": step}, "outputs": ["a"]}, {}
 
 
 def deep_input(r):
@@ -558,7 +558,7 @@ def deep_input(r):
     node = r.choice([{"next": []}, {"next": [None]}, {"next": 1}, {}])
     for _ in range(n):
         node = {"next": [node]}
-    return {"jet": "0.1", "types": {"Node": {"next": "list<Node>"}}, "inputs": {"n": "Node"}, "steps": {"a": "n.next.size()"}, "outputs": ["a"]}, {"n": node}
+    return {"jet": "1", "types": {"Node": {"next": "list<Node>"}}, "inputs": {"n": "Node"}, "steps": {"a": "n.next.size()"}, "outputs": ["a"]}, {"n": node}
 
 
 def make(r):

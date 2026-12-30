@@ -1,5 +1,5 @@
 {
-  "jet": "0.1",
+  "jet": "1",
   "description": "Checks a signup form with the app's matches(text, regex) function",
   "inputs": {
     "email": "string",

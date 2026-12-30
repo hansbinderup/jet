@@ -1,7 +1,7 @@
 {
   "name": "validate() stops after problems in types",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "A": {
         "b": "B"

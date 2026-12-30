@@ -3,7 +3,7 @@
   "category": "Devices",
   "summary": "Decide the alert level for a fleet of sensors: offline units, readings over the limit and low batteries. Ranks readings with sort_by and builds a message with join.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Sensor": {
         "id": "string",

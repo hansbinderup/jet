@@ -5,7 +5,7 @@
 
 #include <microjet/microjet.hpp>
 
-static const char sum_rule[] = R"({"jet": "0.1", "inputs": {"a": "int", "b": "int"},
+static const char sum_rule[] = R"({"jet": "1", "inputs": {"a": "int", "b": "int"},
   "steps": {"sum": "a + b", "big": "a + b > 10"}, "outputs": ["sum", "big"]})";
 
 static unsigned char buf[4096];

@@ -3,7 +3,7 @@
   "category": "Getting started",
   "summary": "The for family: map, filter, all, any, sum and size. Lambdas can read every name in scope, including other steps.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": { "scores": "list<int>", "pass_mark": "int = 50" },
     "steps": {
       "passed": "scores.filter(s => s >= pass_mark)",

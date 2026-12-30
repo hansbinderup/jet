@@ -4,7 +4,7 @@
 
 int main() {
     auto rules = jet::Program::parse(R"({
-        "jet": "0.1",
+        "jet": "1",
         "inputs": { "total": "int" },
         "steps": { "free": "total >= 500" },
         "outputs": ["free"]

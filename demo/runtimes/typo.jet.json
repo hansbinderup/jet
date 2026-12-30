@@ -1,5 +1,5 @@
 {
-  "jet": "0.1",
+  "jet": "1",
   "description": "A broken copy of the shipping rule: two typos",
   "types": {
     "Order": { "price": "double", "qty": "int" }

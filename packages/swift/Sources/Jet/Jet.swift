@@ -363,7 +363,7 @@ enum Msg {
     static func not_json(_ reason: Any) -> LoadMessage { LoadMessage(code: "invalid_json", text: "not valid JSON: \(reason)") }
     static func expected_object() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected an object") }
     static func unknown_key(_ key: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "unknown key '\(key)'") }
-    static func wrong_version() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected \"jet\": \"0.1\"") }
+    static func wrong_version() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected \"jet\": \"1\"") }
     static func invalid_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid name '\(name)'") }
     static func duplicate_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is declared more than once") }
     static func builtin_type(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is a built-in type") }
@@ -616,7 +616,7 @@ struct JetFunction: Sendable {
 /// A loaded, checked Jet program. Load once, evaluate many times; one program can evaluate on many threads at once.
 public struct JetProgram: Sendable {
     /// The language version this runtime reads: every program must say `"jet": version`.
-    public static let version = "0.1"
+    public static let version = "1"
 
     let loaded: Loaded
 

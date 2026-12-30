@@ -1,7 +1,7 @@
 {
   "name": "Every comparison for every type it takes",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "yes": "bool",
       "no": "bool",

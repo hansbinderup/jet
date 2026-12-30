@@ -23,7 +23,7 @@ no dependencies, and it's [blazingly fast](#performance).
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types":  { "Order": { "price": "double", "qty": "int" } },
   "inputs": { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
   "steps": {

@@ -1,10 +1,10 @@
-# Jet language specification (v0.1, draft)
+# Jet language specification (version 1)
 
 Jet (JSON Expression Transpiler) describes runtime logic as JSON. A program
 declares typed **inputs**, a list of named **steps** (each a small expression
 that reads like code), and the **outputs** to return.
 
-v0.1 deliberately covers only the basics: values, arithmetic, comparisons,
+Version 1 deliberately covers only the basics: values, arithmetic, comparisons,
 conditionals (`if`) and iteration over lists (`for`). Everything else waits
 until these are solid on every target.
 
@@ -27,7 +27,7 @@ A program is a JSON object, conventionally stored as `*.jet.json`:
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types": {
     "Order": { "price": "double", "qty": "int" }
   },
@@ -48,11 +48,17 @@ A program is a JSON object, conventionally stored as `*.jet.json`:
 
 | Key       | Required | Meaning |
 |-----------|----------|---------|
-| `jet`     | yes      | Language version. Must be `"0.1"`. |
+| `jet`     | yes      | Language version. Must be `"1"`, see below. |
 | `types`   | no       | Named record types: name to `{ field: type }`. |
 | `inputs`  | no       | Input name to type string, optionally `type = default`. |
 | `steps`   | yes      | Step name to expression string. |
 | `outputs` | yes      | Names of inputs or steps to return. |
+
+The language version is the major version of Jet: every 1.x runtime reads
+rules that say `"1"`, and a rule keeps its meaning in all of them. A 1.x
+release can add functions without changing it. A runtime that is too old for
+a function a rule calls refuses to load the rule, with `unknown_method`. The
+value is the text `"1"`; `"1.0"`, `"1.2"` and the number `1` are errors.
 
 Rules:
 
@@ -110,7 +116,7 @@ literal     = INT | DOUBLE | STRING | "true" | "false" ;
 
 Lexical rules:
 
-* `INT`: decimal digits, e.g. `42`, with no leading zero. In v0.1 an integer
+* `INT`: decimal digits, e.g. `42`, with no leading zero. An integer
   literal must not exceed 2^53 - 1 so that it is exact on every target. `DOUBLE`: digits with a fraction and/or
   exponent, e.g. `1.5`, `2e3`, `0.25`.
 * `STRING`: single or double quoted. Escapes: `\\ \' \" \n \t \r \u{XXXX}`.
@@ -137,7 +143,7 @@ operators do not chain (`a < b < c` is an error).
 | `a / b` | double | double | IEEE (may give inf/nan) |
 | `a % b` | int, int | int | sign follows `a`; error if `b == 0` |
 | `< <= > >=` | numeric or string | bool | strings compare by code point |
-| `== !=` | bool, numeric, string | bool | records and lists are not comparable in v0.1 |
+| `== !=` | bool, numeric, string | bool | records and lists are not comparable |
 | `a in b` | T, list<T> | bool | membership by `==` |
 | `a && b`, `a \|\| b` | bool | bool | short-circuit |
 | `a ?? b` | json, T | T | fallback: `b` when `a` is null or missing (see 5b) |
@@ -473,7 +479,7 @@ of UTF-8. Type numbers are u32 (see [Types](#types)).
 | u16 | 0 |
 | u32 | ops hash: FNV-1a 32 of the micro-jet overload ids, comma-separated, in their [numbering](#instructions) |
 | u64 | source hash: FNV-1a 64 of the program's JSON text, to find the rule it came from |
-| u8 + bytes | the Jet version, `"0.1"` |
+| u8 + bytes | the language version, `"1"` |
 | u16 × 5 | records, inputs, outputs, slots, stack size (the most values the stack holds) |
 | u32 | main pc: where the steps' code starts |
 | u32 | code length in bytes |

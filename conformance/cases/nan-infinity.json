@@ -1,7 +1,7 @@
 {
   "name": "Arithmetic and comparison with nan and infinity follow IEEE",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "zero": "double"
     },

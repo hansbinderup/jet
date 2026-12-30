@@ -16,7 +16,7 @@ Here is a rule that decides whether a room needs heating:
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "temperature": "double", "target": "double" },
   "steps": {
     "too_cold": "temperature < target - 0.5"
@@ -29,7 +29,7 @@ Here is a rule that decides whether a room needs heating:
 { "temperature": 19.2, "target": 21 }
 ```
 
-The `jet` key is the language version and is always `"0.1"` for now.
+The `jet` key is the language version. It is `"1"` in every 1.x release of Jet.
 
 ## More steps
 
@@ -38,7 +38,7 @@ and rejects a step that ends up depending on itself.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "temperature": "double", "target": "double" },
   "steps": {
     "power":    "if too_cold then clamp(round(gap * 20), 10, 100) else 0",
@@ -64,7 +64,7 @@ and evaluating without them is an error.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": {
     "temperature": "double",
     "target":      "double = 21",
@@ -90,7 +90,7 @@ element.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types": { "Room": { "name": "string", "temperature": "double" } },
   "inputs": { "rooms": "list<Room>", "target": "double = 21" },
   "steps": {
@@ -121,7 +121,7 @@ step and column:
 
 ```json load-error
 {
-  "jet": "0.1",
+  "jet": "1",
   "types": { "Room": { "name": "string", "temperature": "double" } },
   "inputs": { "rooms": "list<Room>" },
   "steps": {

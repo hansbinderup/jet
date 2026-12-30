@@ -15,7 +15,7 @@ using Jet;
 // Throws JetException if the rule is broken.
 var rules = new JetProgram("""
     {
-      "jet": "0.1",
+      "jet": "1",
       "inputs": { "total": "double", "is_member": "bool = false" },
       "steps": { "fee": "if is_member || total >= 500 then 0 else 39" },
       "outputs": ["fee"]

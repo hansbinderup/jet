@@ -286,35 +286,35 @@
       "throws": "Compiling throws a load error for a broken rule, like loading, and the code unsupported for a rule the target can't run.",
       "prints": {
         "js": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "python": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "cpp": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "csharp": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "rust": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "kotlin": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "swift": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ],
         "dart": [
-          "shipping.jetb: 372 bytes",
+          "shipping.jetb: 370 bytes",
           "unsupported: the target has no strings (MICROJET_STRINGS), which this rule needs"
         ]
       }

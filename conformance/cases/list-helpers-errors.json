@@ -1,7 +1,7 @@
 {
   "name": "List helpers reject empty lists and negative counts",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "xs": "list<int>",
       "n": "int",

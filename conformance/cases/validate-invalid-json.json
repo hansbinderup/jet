@@ -1,6 +1,6 @@
 {
   "name": "validate() reports text that is not JSON",
-  "source": "{\"jet\": \"0.1\",",
+  "source": "{\"jet\": \"1\",",
   "problems": [
     {
       "code": "invalid_json",

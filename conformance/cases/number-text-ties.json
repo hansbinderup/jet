@@ -1,7 +1,7 @@
 {
   "name": "string() of a double halfway between two shortest texts takes the even digit",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "xs": "list<double>"
     },

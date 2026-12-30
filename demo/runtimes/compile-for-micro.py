@@ -7,7 +7,7 @@ from jet_runtime.bytecode import Target, to_bytecode
 rules = Path("shipping.jet.json").read_text()
 data = to_bytecode(rules)                       # bytes
 Path("shipping.jetb").write_bytes(data)
-print(f"shipping.jetb: {len(data)} bytes")      # shipping.jetb: 372 bytes
+print(f"shipping.jetb: {len(data)} bytes")      # shipping.jetb: 370 bytes
 
 # Compile for the device's micro-jet build. A rule it can't run fails here, not on the device.
 try:

@@ -1,7 +1,7 @@
 {
   "name": "Chains: map and filter into each other, into an aggregate and into join, and text built from parts",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": { "Row": { "id": "int", "name": "string", "n": "int" } },
     "inputs": { "rows": "list<Row>", "by": "int", "sep": "string = ','" },
     "steps": {

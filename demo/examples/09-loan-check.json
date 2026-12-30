@@ -3,7 +3,7 @@
   "category": "Product rules",
   "summary": "Debt-to-income ratio, age and payment history combine into a decision with a list of reasons. The ratio is rounded and formatted with round(x, n) and string().",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Debt": {
         "kind": "string",

@@ -3,7 +3,7 @@
   "category": "Devices",
   "summary": "A rule a device could run every minute: average and round the recent readings, then decide whether to heat, cool or idle. Uses round, abs and string().",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "readings": "list<double>",
       "target": "double = 21.0",

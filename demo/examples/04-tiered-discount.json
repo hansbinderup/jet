@@ -3,7 +3,7 @@
   "category": "Commerce",
   "summary": "Volume tiers, a member bonus and a coupon, capped with min() and rounded to cents with round(x, 2). Change the cart to see the tier move.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Line": {
         "sku": "string",

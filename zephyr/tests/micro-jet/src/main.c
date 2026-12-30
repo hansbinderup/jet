@@ -7,13 +7,13 @@
 
 #define EVAL(prog, inputs, out) microjet_evaluate_json(prog, inputs, strlen(inputs), out, sizeof out)
 
-static const char sum_rule[] = "{\"jet\": \"0.1\", \"inputs\": {\"a\": \"int\", \"b\": \"int\"},"
+static const char sum_rule[] = "{\"jet\": \"1\", \"inputs\": {\"a\": \"int\", \"b\": \"int\"},"
                                " \"steps\": {\"sum\": \"a + b\", \"big\": \"a + b > 10\"}, \"outputs\": [\"sum\", \"big\"]}";
-static const char double_rule[] = "{\"jet\": \"0.1\", \"inputs\": {\"temp\": \"double\"},"
+static const char double_rule[] = "{\"jet\": \"1\", \"inputs\": {\"temp\": \"double\"},"
                                   " \"steps\": {\"hot\": \"temp * 1.5 > 40.0\"}, \"outputs\": [\"hot\"]}";
-static const char string_rule[] = "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\"},"
+static const char string_rule[] = "{\"jet\": \"1\", \"inputs\": {\"name\": \"string\"},"
                                   " \"steps\": {\"loud\": \"name.upper()\"}, \"outputs\": [\"loud\"]}";
-static const char list_rule[] = "{\"jet\": \"0.1\", \"inputs\": {\"xs\": \"list<int>\"},"
+static const char list_rule[] = "{\"jet\": \"1\", \"inputs\": {\"xs\": \"list<int>\"},"
                                 " \"steps\": {\"total\": \"xs.map(x => x * 2).sum()\"}, \"outputs\": [\"total\"]}";
 
 static unsigned char buf[4096];
@@ -75,7 +75,7 @@ ZTEST(jet_micro, test_features) {
 }
 
 ZTEST(jet_micro, test_problems) {
-    static const char typo[] = "{\"jet\": \"0.1\", \"inputs\": {\"a\": \"int\"}, \"steps\": {\"b\": \"a + c\"}, \"outputs\": [\"b\"]}";
+    static const char typo[] = "{\"jet\": \"1\", \"inputs\": {\"a\": \"int\"}, \"steps\": {\"b\": \"a + c\"}, \"outputs\": [\"b\"]}";
     microjet_program prog;
     microjet_problem problem;
     microjet_run run;

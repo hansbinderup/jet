@@ -3,7 +3,7 @@
   "category": "Product rules",
   "summary": "Roll a feature out gradually: by country, minimum app build and a stable percentage bucket per user.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "user_id": "int",
       "country": "string",

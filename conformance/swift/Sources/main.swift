@@ -333,7 +333,7 @@ struct Runner {
         }
         func eval(_ expr: String, _ inputs: JetObject = [:]) throws -> JetValue? {
             let types = JetObject(inputs.map { ($0.key, "string") })
-            return try JetProgram(["jet": "0.1", "inputs": .object(types), "steps": ["r": .string(expr)], "outputs": ["r"]]).evaluate(inputs)["r"]
+            return try JetProgram(["jet": "1", "inputs": .object(types), "steps": ["r": .string(expr)], "outputs": ["r"]]).evaluate(inputs)["r"]
         }
 
         // Swift says these two are equal; Jet compares code points.
@@ -362,11 +362,11 @@ struct Runner {
         expect("JSON text round trip", try JetValue(json: text).json == text)
         expect("Codable round trip", try JSONDecoder().decode(JetValue.self, from: JSONEncoder().encode(JetValue(json: text))) == JetValue(json: text))
         expect("a host error is the cause", try {
-            let p = try JetProgram(#"{"jet": "0.1", "steps": {"r": "boom(1)"}, "outputs": ["r"]}"#, functions: try suiteFunctions(["functions": ["boom"]]))
+            let p = try JetProgram(#"{"jet": "1", "steps": {"r": "boom(1)"}, "outputs": ["r"]}"#, functions: try suiteFunctions(["functions": ["boom"]]))
             do { _ = try p.evaluate() } catch let e as JetRuntimeError { return e.cause is TestError }
             return false
         }())
-        expect("the last of two functions with a name counts", try JetProgram(#"{"jet": "0.1", "steps": {"r": "f(1)"}, "outputs": ["r"]}"#,
+        expect("the last of two functions with a name counts", try JetProgram(#"{"jet": "1", "steps": {"r": "f(1)"}, "outputs": ["r"]}"#,
             functions: JetFunctions(["f": ("int -> int", { a in a[0] }), "g": ("int -> int", { a in a[0] }), "f": ("int -> int", { _ in 7 })])).evaluate()["r"] == 7)
         expect("a list with a bad function throws", {
             do { _ = try JetFunctions(["f": ("int -> int", { a in a[0] }), "size": ("int -> int", { a in a[0] })]) } catch let e as JetError { return e.code == "invalid_function" } catch {}
@@ -387,14 +387,14 @@ struct Runner {
                 let inner = expr
                 expr = wrap.replacingOccurrences(of: "x#", with: "x\(level)").replacingOccurrences(of: "y#", with: "y\(level)")
                     .replacingOccurrences(of: "#", with: inner)
-                let next = try? JetProgram(["jet": "0.1", "inputs": ["b": "bool", "j": "json"], "steps": ["r": .string(expr)], "outputs": ["r"]], functions: functions)
+                let next = try? JetProgram(["jet": "1", "inputs": ["b": "bool", "j": "json"], "steps": ["r": .string(expr)], "outputs": ["r"]], functions: functions)
                 if next == nil { break }
                 program = next
             }
             expect("\(wrap) as deep as it goes", try program!.evaluate(["b": true, "j": .object([:])])["r"]?.boolValue != nil)
         }
         let chain = JetObject((0..<20_000).map { ("s\($0)", $0 == 19_999 ? "1" : "s\($0 + 1) + 1") })
-        expect("a chain of 20000 steps", try JetProgram(["jet": "0.1", "steps": .object(chain), "outputs": ["s0"]]).evaluate()["s0"] == 20_000)
+        expect("a chain of 20000 steps", try JetProgram(["jet": "1", "steps": .object(chain), "outputs": ["s0"]]).evaluate()["s0"] == 20_000)
     }
 }
 

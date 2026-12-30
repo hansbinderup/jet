@@ -1,7 +1,7 @@
 {
   "name": "Input and output names keep the order they are written in",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "outputs": [
       "m",
       "b",

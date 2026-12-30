@@ -1,7 +1,7 @@
 {
   "name": "Columns count characters, whatever their size in UTF-8 or UTF-16",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "steps": {
       "curly_quotes": "“a”",
       "emoji": "1 + 😀",

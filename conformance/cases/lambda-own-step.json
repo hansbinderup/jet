@@ -1,7 +1,7 @@
 {
   "name": "An unused lambda parameter may have the step's own name",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "xs": "list<int>"
     },

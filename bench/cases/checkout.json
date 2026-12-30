@@ -2,7 +2,7 @@
   "name": "checkout",
   "description": "Medium: checkout pricing with tiers, coupons, VAT and shipping over a 12-line cart",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Item": { "sku": "string", "price": "double", "qty": "int", "category": "string" }
     },

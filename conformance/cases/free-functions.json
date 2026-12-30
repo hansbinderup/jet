@@ -1,7 +1,7 @@
 {
   "name": "f(a, b) is the same call as a.f(b)",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "a": "int",
       "b": "int",

@@ -10,7 +10,7 @@ everywhere: in the browser, on servers, and on microcontrollers with
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types":  { "Order": { "price": "double", "qty": "int" } },
   "inputs": { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
   "steps": {

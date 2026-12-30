@@ -3,7 +3,7 @@
   "category": "Getting started",
   "summary": "A tour of the basics: arithmetic, int to double promotion, string concatenation, comparisons and both forms of if.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": { "name": "string", "a": "int", "b": "int" },
     "steps": {
       "greeting": "'Hello, ' + name + '!'",

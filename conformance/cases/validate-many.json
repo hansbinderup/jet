@@ -1,7 +1,7 @@
 {
   "name": "validate() reports every problem, sorted, with hints",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Order": {
         "price": "double",

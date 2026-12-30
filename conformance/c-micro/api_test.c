@@ -25,7 +25,7 @@ static int failures = 0;
 static unsigned char buf[20480], arena[1024];
 
 static const char* const RULE =
-    "{\"jet\": \"0.1\","
+    "{\"jet\": \"1\","
     " \"inputs\": {\"temp\": \"double\", \"boost\": \"bool = false\", \"limit\": \"int = 3\"},"
     " \"steps\": {"
     "   \"level\": \"if boost then limit else clamp(round((temp - 18) / 2), 0, limit)\","
@@ -118,7 +118,7 @@ static void test_problems(void) {
     microjet_program prog;
     microjet_problem problem;
     char text[256];
-    const char* rule = "{\"jet\": \"0.1\", \"inputs\": {\"qty\": \"int\"}, \"steps\": {\"total\": \"1 +\\n qtyy * 2\"}, \"outputs\": [\"total\"]}";
+    const char* rule = "{\"jet\": \"1\", \"inputs\": {\"qty\": \"int\"}, \"steps\": {\"total\": \"1 +\\n qtyy * 2\"}, \"outputs\": [\"total\"]}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.code, "unknown_name") == 0);
     CHECK(strcmp(problem.path, "steps.total") == 0);
@@ -127,14 +127,14 @@ static void test_problems(void) {
     microjet_problem_format(&problem, text, sizeof text);
     CHECK(strcmp(text, "steps.total, line 2, column 2: unknown name 'qtyy'") == 0);
 
-    rule = "{\"jet\": \"0.1\", \"inputs\": {\"j\": \"json\"}, \"steps\": {\"a\": \"j\"}, \"outputs\": [\"a\"]}";
+    rule = "{\"jet\": \"1\", \"inputs\": {\"j\": \"json\"}, \"steps\": {\"a\": \"j\"}, \"outputs\": [\"a\"]}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.code, "unsupported") == 0);
 }
 
 static void test_records(void) {
     const char* rule =
-        "{\"jet\": \"0.1\","
+        "{\"jet\": \"1\","
         " \"types\": {\"Point\": {\"x\": \"double\", \"y\": \"double\"}, \"Box\": {\"min\": \"Point\", \"max\": \"Point\", \"tag\": \"int\"}},"
         " \"inputs\": {\"box\": \"Box\", \"wide\": \"bool = false\"},"
         " \"steps\": {\"width\": \"box.max.x - box.min.x\", \"corner\": \"if wide then box.max else box.min\"},"
@@ -185,20 +185,20 @@ static void test_records(void) {
     CHECK(strcmp(microjet_run_error(&run), "box: expected Box") == 0);
 
     /* problems */
-    rule = "{\"jet\": \"0.1\", \"types\": {\"A\": {\"b\": \"B\"}, \"B\": {\"a\": \"A\"}}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
+    rule = "{\"jet\": \"1\", \"types\": {\"A\": {\"b\": \"B\"}, \"B\": {\"a\": \"A\"}}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.message, "record cycle: A -> B -> A") == 0 && strcmp(problem.path, "types.A") == 0);
-    rule = "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"P\"}, \"steps\": {\"s\": \"p.xx\"}, \"outputs\": []}";
+    rule = "{\"jet\": \"1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"P\"}, \"steps\": {\"s\": \"p.xx\"}, \"outputs\": []}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.message, "P has no field 'xx'") == 0 && strcmp(problem.hint, "did you mean 'x'?") == 0);
-    rule = "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"Pp\"}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
+    rule = "{\"jet\": \"1\", \"types\": {\"P\": {\"x\": \"int\"}}, \"inputs\": {\"p\": \"Pp\"}, \"steps\": {\"s\": \"1\"}, \"outputs\": []}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.code, "unknown_type") == 0 && strcmp(problem.hint, "did you mean 'P'?") == 0);
 }
 
 static void test_lists(void) {
     const char* rule =
-        "{\"jet\": \"0.1\", \"types\": {\"P\": {\"x\": \"int\", \"tags\": \"list<int>\"}},"
+        "{\"jet\": \"1\", \"types\": {\"P\": {\"x\": \"int\", \"tags\": \"list<int>\"}},"
         " \"inputs\": {\"ps\": \"list<P>\", \"n\": \"int = 2\"},"
         " \"steps\": {\"big\": \"ps.filter(p => p.x > n).map(p => p.tags.sum())\", \"all\": \"ps.map(p => p.tags).sort_by(t => t.size())\"},"
         " \"outputs\": [\"big\", \"all\"]}";
@@ -237,10 +237,10 @@ static void test_lists(void) {
     }
 
     /* lambda problems */
-    rule = "{\"jet\": \"0.1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.map(xs => 1)\"}, \"outputs\": []}";
+    rule = "{\"jet\": \"1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.map(xs => 1)\"}, \"outputs\": []}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.code, "shadowing") == 0 && problem.column == 8);
-    rule = "{\"jet\": \"0.1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.filter(x => x + 1)\"}, \"outputs\": []}";
+    rule = "{\"jet\": \"1\", \"inputs\": {\"xs\": \"list<int>\"}, \"steps\": {\"a\": \"xs.filter(x => x + 1)\"}, \"outputs\": []}";
     CHECK(microjet_load_json(&prog, rule, strlen(rule), buf, sizeof buf, &problem) == MICROJET_ERR_LOAD);
     CHECK(strcmp(problem.message, "'filter' needs a lambda returning bool, got int") == 0);
 }
@@ -264,7 +264,7 @@ static int add_host(void* user, const char* args, size_t len, char* result, size
 
 static void test_strings_and_hosts(void) {
     const char* rule =
-        "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\", \"n\": \"int\"},"
+        "{\"jet\": \"1\", \"inputs\": {\"name\": \"string\", \"n\": \"int\"},"
         " \"steps\": {\"hi\": \"'Hi ' + name.trim().upper() + '!'\", \"sum\": \"n.plus(2)\", \"s\": \"n.plus(1).string()\"},"
         " \"outputs\": [\"hi\", \"sum\", \"s\"]}";
     int calls = 0;
@@ -314,7 +314,7 @@ static void test_strings_and_hosts(void) {
 /* A run fed new inputs forever stays inside a small arena. */
 static void test_long_lived(void) {
     const char* rule =
-        "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\", \"xs\": \"list<int>\", \"n\": \"int\"},"
+        "{\"jet\": \"1\", \"inputs\": {\"name\": \"string\", \"xs\": \"list<int>\", \"n\": \"int\"},"
         " \"steps\": {\"hi\": \"name.upper() + n.string()\", \"ys\": \"xs.map(x => x * n)\"},"
         " \"outputs\": [\"hi\", \"ys\"]}";
     microjet_program prog;
@@ -397,7 +397,7 @@ static void check_failed_inputs(microjet_run* run) {
 }
 
 static const char* const FAILED_INPUTS_RULE =
-    "{\"jet\": \"0.1\", \"types\": {\"P\": {\"a\": \"int\", \"b\": \"int\"}},"
+    "{\"jet\": \"1\", \"types\": {\"P\": {\"a\": \"int\", \"b\": \"int\"}},"
     " \"inputs\": {\"mode\": \"string\", \"xs\": \"list<int>\", \"p\": \"P\", \"t\": \"int\"},"
     " \"steps\": {\"m\": \"mode + '?'\", \"n\": \"xs + [p.a + p.b]\", \"u\": \"p.a + p.b + t\"},"
     " \"outputs\": [\"m\", \"n\", \"u\"]}";
@@ -436,7 +436,7 @@ static void pool_free(void* user, void* ptr) {
 }
 
 static const char* const LISTS =
-    "{\"jet\": \"0.1\", \"inputs\": {\"name\": \"string\", \"xs\": \"list<int>\", \"n\": \"int = 3\"},"
+    "{\"jet\": \"1\", \"inputs\": {\"name\": \"string\", \"xs\": \"list<int>\", \"n\": \"int = 3\"},"
     " \"steps\": {\"hi\": \"name.upper()\", \"ys\": \"xs.map(x => x * n).filter(y => y > 2)\", \"big\": \"xs.map(x => [x, x + 1, x + 2])\"},"
     " \"outputs\": [\"hi\", \"ys\", \"big\"]}";
 
@@ -539,7 +539,7 @@ static const char* deep_rule(void) {
     static char text[4096];
     size_t n = 0;
     int k;
-    n += (size_t)sprintf(text + n, "{\"jet\": \"0.1\", \"inputs\": {\"x\": \"int\"}, \"steps\": {\"a\": \"");
+    n += (size_t)sprintf(text + n, "{\"jet\": \"1\", \"inputs\": {\"x\": \"int\"}, \"steps\": {\"a\": \"");
     for (k = 0; k < 95; ++k) text[n++] = '(';
     n += (size_t)sprintf(text + n, "x + 1");
     for (k = 0; k < 95; ++k) text[n++] = ')';
