@@ -384,7 +384,8 @@ How it uses the pool:
 
 Functions the app provides work as in the other runtimes: a name, a signature
 and a callback that gets its arguments as a JSON array and writes its result
-as JSON.
+as JSON. A double argument that is nan or infinite arrives as `null`, since JSON
+can't hold it.
 
 ```c
 static struct sensor_value cpu_temp;   // sensor_channel_get(dev, SENSOR_CHAN_DIE_TEMP, &cpu_temp)
