@@ -53,7 +53,7 @@ const versions = {
       this.list = data.versions;
       this.latest = data.latest ?? null;
       this.render();
-      docs.banner();
+      this.banner();
     } catch { /* opened outside GitHub Pages: only this version */ }
   },
 
@@ -70,6 +70,19 @@ const versions = {
     sel.title = list.length < 2 ? "Other versions appear here once the site is published" : "Switch docs version";
   },
 
+  /** The bar under the header, in every view, on a page that isn't the latest release. */
+  banner() {
+    const { latest } = this;
+    if (!latest || SITE.version === latest) return;
+    const text = SITE.version === "dev"
+      ? "This page is built from <strong>main</strong>, which may have features that aren't released yet."
+      : `This page is for <strong>v${esc(SITE.version)}</strong>. The latest release is v${esc(latest)}.`;
+    const el = $("version-banner");
+    el.innerHTML = `${icon("alert")}<span>${text}</span> <button type="button">Switch to v${esc(latest)}</button>`;
+    el.querySelector("button").addEventListener("click", () => this.go(latest));
+    el.hidden = false;
+  },
+
   go(id) {
     const v = this.list?.find((x) => x.id === id);
     if (!v || id === SITE.version) return;
@@ -84,6 +97,13 @@ const docs = {
 
   get pages() { return DOCS.pages; },
   find(id) { return DOCS.pages.find((p) => p.id === id); },
+
+  /** The link to the page made from a file in the repository, such as docs/languages/cpp.md. */
+  href(file) {
+    const page = DOCS.pages.find((p) => p.source.endsWith(`/${DOCS.ref}/${file}`));
+    if (!page) throw new Error(`no docs page for ${file}`);
+    return `#docs/${page.id}`;
+  },
 
   build() {
     if (this.built) return;
@@ -157,7 +177,6 @@ const docs = {
       <h1>${esc(page.title)}</h1>`;
 
     $("docs-article").innerHTML = `
-      <div id="docs-banner"></div>
       ${hero}
       <div class="prose">${page.html}</div>
       <footer class="docs-foot">
@@ -180,7 +199,6 @@ const docs = {
     this.enhanceCards(prose);
     this.enhanceCode(prose);
     this.renderToc(page);
-    this.banner();
   },
 
   renderToc(page) {
@@ -198,21 +216,6 @@ const docs = {
       for (const a of $("docs-toc").querySelectorAll("a")) a.classList.toggle("on", a.dataset.id === first.id);
     }, { root: $("docs-main"), rootMargin: "0px 0px -60% 0px" });
     for (const h of toc) { const el = document.getElementById(`d-${h.id}`); if (el) this.observer.observe(el); }
-  },
-
-  banner() {
-    const el = $("docs-banner");
-    if (!el) return;
-    const latest = versions.latest;
-    let html = "";
-    if (SITE.version === "dev" && latest) {
-      html = `${icon("alert")}<span>You're reading the docs for <strong>main</strong>, which may describe features that aren't released yet.</span> <button type="button" data-version="${esc(latest)}">Go to v${esc(latest)}</button>`;
-    } else if (SITE.version !== "dev" && latest && SITE.version !== latest) {
-      html = `${icon("alert")}<span>These docs are for <strong>v${esc(SITE.version)}</strong>. The latest release is v${esc(latest)}.</span> <button type="button" data-version="${esc(latest)}">Switch to v${esc(latest)}</button>`;
-    }
-    el.className = html ? "version-banner" : "";
-    el.innerHTML = html;
-    el.querySelector("button")?.addEventListener("click", (e) => versions.go(e.target.dataset.version));
   },
 
   /** A list where every item starts with a bold link ("- **[Title](#x)**: text") becomes a grid of cards. */

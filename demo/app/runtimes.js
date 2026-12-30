@@ -49,7 +49,7 @@ const runtimes = {
       <a href="#use/install">Install</a>
       ${RUNTIMES.scenarios.map((s) => `<a href="#use/${esc(s.id)}">${esc(s.title)}</a>`).join("")}
       <span class="toc-label">Guides</span>
-      ${RUNTIMES.languages.map((l) => `<a href="https://github.com/hansbinderup/jet/blob/main/${esc(l.guide)}" target="_blank" rel="noopener">${esc(l.name)} guide</a>`).join("")}`;
+      ${RUNTIMES.languages.map((l) => `<a href="${esc(docs.href(l.guide))}">${esc(l.name)} guide</a>`).join("")}`;
 
     $("use-langs").innerHTML = RUNTIMES.languages
       .map((l) => `<button type="button" data-lang="${esc(l.id)}" aria-pressed="false">${esc(l.name)}</button>`).join("");
@@ -70,7 +70,7 @@ const runtimes = {
         <h2>Install</h2>
         ${RUNTIMES.languages.map((l) => `
           <div class="lang-only" data-for="${esc(l.id)}">
-            <p class="lead">${esc(l.installNote)} More in the <a class="link" href="https://github.com/hansbinderup/jet/blob/main/${esc(l.guide)}" target="_blank" rel="noopener">${esc(l.name)} guide</a>${l.package ? ` and on <a class="link" href="${esc(l.package.url)}" target="_blank" rel="noopener">${esc(l.package.registry)}</a>` : ""}.</p>
+            <p class="lead">${esc(l.installNote)} More in the <a class="link" href="${esc(docs.href(l.guide))}">${esc(l.name)} guide</a>${l.package ? ` and on <a class="link" href="${esc(l.package.url)}" target="_blank" rel="noopener">${esc(l.package.registry)}</a>` : ""}.</p>
             <div class="snippet">
               <div class="snippet-head"><span class="file">${{ cpp: "CMakeLists.txt", kotlin: "build.gradle.kts", swift: "Package.swift" }[l.id] ?? "terminal"}</span>
                 <button type="button" class="btn btn-ghost btn-xs" data-copy-install="${esc(l.id)}">${icon("copy")}Copy</button></div>
@@ -99,7 +99,7 @@ const runtimes = {
             ${s.rules.map(ruleFile).join("")}
           </div>
         </section>`).join("")}
-      <p class="muted small ref-foot">Every snippet on this page is run in every language by CI, from <a class="link" href="https://github.com/hansbinderup/jet/tree/main/demo/runtimes" target="_blank" rel="noopener">demo/runtimes</a>.</p>`;
+      <p class="muted small ref-foot">Every snippet on this page is run in every language by CI, from <a class="link" href="${esc(DOCS.repo)}/tree/${esc(DOCS.ref)}/demo/runtimes" target="_blank" rel="noopener">demo/runtimes</a>.</p>`;
 
     $("use-content").addEventListener("click", (e) => {
       const b = e.target.closest("button");
