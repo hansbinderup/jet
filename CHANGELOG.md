@@ -1,5 +1,91 @@
 # Changelog
 
+## [0.8.0](https://github.com/hansbinderup/jet/compare/v0.7.0...v0.8.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cpp:** Program::evaluate_text returns a std::string of JSON instead of a parsed object.
+* **rust:** the Rust API takes and returns Json and Object where it had serde_json's Value and Map: Program::from_value, validate_value, evaluate and host functions. evaluate_str is evaluate_text now and returns JSON text. JSON may nest 512 levels deep.
+* **cpp:** the C++ API takes and returns jet::Json where it had nlohmann::json: Program, validate, evaluate and host functions. input_names() returns by value, outputs keep the order they are declared in, and JSON nested deeper than 512 levels is refused.
+
+### Features
+
+* **cli:** one-line install scripts for jet-cli ([1c8b25c](https://github.com/hansbinderup/jet/commit/1c8b25c45438ad77a014da296b50964ba95ecab1))
+* **cli:** ready-made jet-cli for Linux, macOS and Windows ([a5e231d](https://github.com/hansbinderup/jet/commit/a5e231d85000bc0a93259932bf400fc06221bbe5))
+* **cli:** run and test rules with jet-cli ([cd8e667](https://github.com/hansbinderup/jet/commit/cd8e6676837f3b31126e3aa5ff8b06c5ed37a2af))
+* **cli:** signed proof of origin and checksums for the downloads ([21afb5a](https://github.com/hansbinderup/jet/commit/21afb5a5b905ca0dec87f11ced1da7a8d5de3126))
+* **cpp:** read and write JSON without nlohmann/json ([bf0c260](https://github.com/hansbinderup/jet/commit/bf0c2607920216ec85f91e2e3feed1e9d0652a45))
+* **cpp:** return JSON text from evaluate_text ([22cb9d4](https://github.com/hansbinderup/jet/commit/22cb9d402b478ea2809d884468d370ebd1236c68))
+* **dart:** add a Dart runtime for Flutter ([cbfa02c](https://github.com/hansbinderup/jet/commit/cbfa02cd3411bc60db0a4aefa765083c1be5108b))
+* input and output names and inputs as JSON text in every language ([6f4e27e](https://github.com/hansbinderup/jet/commit/6f4e27e0187a42cd324c37e3c78f9cadaad0bd07))
+* **kotlin:** a Kotlin runtime for Android and the JVM ([05f9d0a](https://github.com/hansbinderup/jet/commit/05f9d0a7fcc497d400420c9ef891479f8092bf94))
+* **kotlin:** package the runtime for Maven Central ([b665c0f](https://github.com/hansbinderup/jet/commit/b665c0f48fb6f129ab6af6f443b9e1772142e36e))
+* **rust:** read and write JSON without serde_json ([2d50145](https://github.com/hansbinderup/jet/commit/2d501459c240cfaec53c122968827b5e8541a81a))
+* **swift:** a Swift runtime for iOS, macOS and Linux ([2e50416](https://github.com/hansbinderup/jet/commit/2e50416088f7619cfd66f60c5bb3487336b36edd))
+
+
+### Bug fixes
+
+* a space character other than plain whitespace is an error everywhere ([1e46afd](https://github.com/hansbinderup/jet/commit/1e46afd16cacd30975430567cef606d4bb0baffc))
+* **c-micro:** pow and avg of large ints ([7ad95b1](https://github.com/hansbinderup/jet/commit/7ad95b1bfd9133c37c33150d692799a4439b7021))
+* **c-micro:** sort ints past 2^53 exactly, and accept an unused lambda parameter with the step's name ([e804dc8](https://github.com/hansbinderup/jet/commit/e804dc8780ce3d2be9055ee4b82ddac41b803089))
+* **c-micro:** write -0 as -0.0 in JSON ([70d2345](https://github.com/hansbinderup/jet/commit/70d2345f90e9ddd45cd2a7bf1f88dd94610dcfbd))
+* **cpp:** pow and avg of large ints, and the first problem of a call without arguments ([2c0dba2](https://github.com/hansbinderup/jet/commit/2c0dba2bbd883f6d8a09ded3394cf2d15cac92c5))
+* **cpp:** sort ints past 2^53 exactly, and hints for names that aren't ASCII ([cd80ff2](https://github.com/hansbinderup/jet/commit/cd80ff27651509085df449b86d4de3c2bf86b9e4))
+* **csharp:** keep whole doubles past 2^53 and -0 exact as JSON ([dbc5227](https://github.com/hansbinderup/jet/commit/dbc5227df2aeffd80d49e33d430f339d447e4515))
+* **csharp:** refuse int('-9223372036854775808') with the right error ([2cdb022](https://github.com/hansbinderup/jet/commit/2cdb0226034fb3942784a9fe34957c69df551392))
+* **dart:** compare large ints with doubles as doubles ([7db949b](https://github.com/hansbinderup/jet/commit/7db949bd98bb9c0c64a087993f089743dfbfeaf0))
+* **dart:** let release-please update only the version in pubspec.yaml ([ff69f9f](https://github.com/hansbinderup/jet/commit/ff69f9f627646b0904793bac87712ccd63150dc7))
+* error columns count characters in every runtime ([9b92b69](https://github.com/hansbinderup/jet/commit/9b92b69a773113438820ba3480a93c600cc22ebc))
+* give the first of 0 and -0 in min(), max() and clamp() everywhere ([fe2591b](https://github.com/hansbinderup/jet/commit/fe2591be3166e5b3b92c66982c370efddc8b9e80))
+* **js:** keep -0 in distinct() ([a5babb6](https://github.com/hansbinderup/jet/commit/a5babb61a44549dd57799a63978113c959822c2f))
+* **js:** report the first problem in a list, and an overflow in avg of ints ([3f58fe9](https://github.com/hansbinderup/jet/commit/3f58fe9222a4d8accb610dca6872678894c8504d))
+* **kotlin:** round ties to even in string() ([dbfe2e2](https://github.com/hansbinderup/jet/commit/dbfe2e2861f62efc6c0c9ebd7aa3a68232979add))
+* **micro:** read numbers of 64 characters or more ([0e6df6f](https://github.com/hansbinderup/jet/commit/0e6df6f32b17d6bcf613910e96bebce66a6a14c1))
+* one order in sort_by for ints past 2^53 among doubles in Rust and Kotlin ([8a69eba](https://github.com/hansbinderup/jet/commit/8a69eba077c68b49dec0a0133f84ae1dbafee68b))
+* pow of doubles gives nan for the same arguments in C++ and micro-jet ([6250794](https://github.com/hansbinderup/jet/commit/62507944725103b2a3f41763f2ef7dd4e4694825))
+* **python:** compare large ints with doubles as doubles, and report the first problem in a list ([071495e](https://github.com/hansbinderup/jet/commit/071495e9e73611ca5ef5c20ff167f6b272607bc8))
+* **python:** give host functions a float for a double parameter ([cfa9984](https://github.com/hansbinderup/jet/commit/cfa99845633785104c0eac61bee172230984f9af))
+* **python:** no OverflowError for an input too large for a double ([df0f3f6](https://github.com/hansbinderup/jet/commit/df0f3f6ae4b8f8bfa810e817f2f6df0a7f800637))
+* refuse an int input just below 64 bits in C# and Dart ([15c2604](https://github.com/hansbinderup/jet/commit/15c2604f55ddb9183cb6f33f0730d7c4ca3bc94f))
+* **rust:** pass NaN and infinity to host functions, and round ties to even in string() ([7500475](https://github.com/hansbinderup/jet/commit/75004757ceeb263654c87b7991f627de846c59dc))
+* **rust:** show a NUL character in an invalid escape's message ([0280634](https://github.com/hansbinderup/jet/commit/0280634c591051dea751e11352189eff54c34321))
+* **sandbox:** show every language in Use in your app on a phone ([353cfeb](https://github.com/hansbinderup/jet/commit/353cfeb15ab18406839dbf9ba5466640519c9dee))
+* sort by doubles when sort_by's lambda gives a double ([8e788ef](https://github.com/hansbinderup/jet/commit/8e788ef4a4d69bbcb83f630aa4a02d9b033b6544))
+* **swift:** the same error as the other runtimes for input data that is too deep ([8db656d](https://github.com/hansbinderup/jet/commit/8db656dc59690ac971cc4ce14b84a54fdeb74e2d))
+* throw the same first problem in every language ([d698b32](https://github.com/hansbinderup/jet/commit/d698b323afc2b561429bc8dab07a1310c51813c1))
+* word every error the same in C++ and Swift as in the other languages ([2933022](https://github.com/hansbinderup/jet/commit/2933022571835c37037fe3e55cef17b872a76426))
+
+
+### Performance
+
+* **cpp:** allocate about 40% less often when loading a program ([80540d7](https://github.com/hansbinderup/jet/commit/80540d7ffd18a76222dafa997bbb2663659dc4ec))
+* **cpp:** evaluate without the lists and strings in between ([ad149c2](https://github.com/hansbinderup/jet/commit/ad149c27070a37a9bc92d69fd06aba09c5679575))
+* **cpp:** make distinct() fast on long lists ([b94c32f](https://github.com/hansbinderup/jet/commit/b94c32fd21e7e2b31b9fca6e7b0f0b9fa0ef8712))
+* **rust:** evaluate without the lists and strings in between ([9980e5e](https://github.com/hansbinderup/jet/commit/9980e5eeffa69699baf9311f26069cd3a66710b3))
+* **rust:** load a program up to 3 times faster ([175960e](https://github.com/hansbinderup/jet/commit/175960ee04e6eae59eba3391e032cf973c96d3c2))
+
+
+### Documentation
+
+* **bench:** add Dart to the README benchmarks ([4cd9f2c](https://github.com/hansbinderup/jet/commit/4cd9f2cbf322292a7d67ee62b26140142cf9ba74))
+* **bench:** add Kotlin and Swift to the README benchmarks ([ad2ab82](https://github.com/hansbinderup/jet/commit/ad2ab822d43b07f981d97189ebf6472409c32940))
+* **bench:** refresh the README benchmarks ([5c7a89e](https://github.com/hansbinderup/jet/commit/5c7a89eaa522c74e873b816c21fc41969c5003d4))
+* **dart:** add a Flutter demo whose rule you can edit while it runs ([de74f41](https://github.com/hansbinderup/jet/commit/de74f41ef1ebda38b6ba8ad13c9575586ccd8b1c))
+* **dart:** add the Dart and Flutter guide and examples ([9651fce](https://github.com/hansbinderup/jet/commit/9651fce06deb9dbad1a709e8c9714f7cc3defd28))
+* **dart:** cut the Flutter demo down to one screen ([c11e7a5](https://github.com/hansbinderup/jet/commit/c11e7a5e31af96370e11e3b513472d8eff1e16bf))
+* jet-cli and its install on the front page of the site ([f7207ef](https://github.com/hansbinderup/jet/commit/f7207efbf17cb6e4012c042750da25a036029b34))
+* **kotlin:** a guide and the examples in Use in your app ([5f85655](https://github.com/hansbinderup/jet/commit/5f856552010a53b153eabc7093dba256decd599f))
+* **micro:** bytecode loads 4 to 10 times faster than JSON ([c061380](https://github.com/hansbinderup/jet/commit/c061380abaa6ffd1a8e000a7c5c6bc36657c850c))
+* say in the README that no runtime has dependencies ([6ed4614](https://github.com/hansbinderup/jet/commit/6ed4614f148ec970ae35efb0e7296c9cb09dcfaf))
+* say that a loaded program can evaluate on many threads at once ([3e462d2](https://github.com/hansbinderup/jet/commit/3e462d2d415bcfe7b5ad8c2b35f704d233fa6109))
+* say what time(), int() and int inputs accept at the edges ([848136e](https://github.com/hansbinderup/jet/commit/848136e519e13e4cacf0670cdda693cbdac0b594))
+* shorten the README and tidy its badges ([6ab4e03](https://github.com/hansbinderup/jet/commit/6ab4e033efb2aaf399f5248a1009ba3bf205783b))
+* show downloads, coverage and fuzzing in the README ([6a4d961](https://github.com/hansbinderup/jet/commit/6a4d961c8f3e3c4bd2d914794510a38959554939))
+* **skill:** suggest mapping the app's JSON library to Jet's values ([20c854d](https://github.com/hansbinderup/jet/commit/20c854df99603621d087d569e813b0f95ad81eb6))
+* **swift:** a guide and the examples in Use in your app ([df091ce](https://github.com/hansbinderup/jet/commit/df091ce202bc40b370fed591b2bb120b6d48f614))
+
 ## [0.7.0](https://github.com/hansbinderup/jet/compare/v0.6.0...v0.7.0) (2026-12-21)
 
 
