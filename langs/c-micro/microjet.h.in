@@ -407,7 +407,11 @@ int microjet_output_field(const microjet_program* program, int output, const cha
 microjet_status microjet_set_field_bool(microjet_run* run, int input, int field, int value);
 microjet_status microjet_set_field_int(microjet_run* run, int input, int field, int64_t value);
 microjet_status microjet_set_field_double(microjet_run* run, int input, int field, double value);
-/** Set inputs from a JSON object, as the other runtimes take them. Unknown keys are ignored. */
+/**
+ * Set inputs from a JSON object, as the other runtimes take them. Unknown keys are ignored.
+ * If a value is wrong, the inputs before it in the object are set, it counts as not set (also
+ * if it was set earlier), and the ones after it are as they were.
+ */
 microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, size_t json_len);
 
 /**
@@ -5550,12 +5554,15 @@ microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, si
         if (i < p->n_inputs) {
             const microjet__in* in = &p->inputs[i];
             microjet_status s = microjet__read(run, in->type, &((microjet__val*)run->slots_)[in->slot], json, json_len, r.i, in->name);
-            if (s != MICROJET_OK) return s;
+            if (s != MICROJET_OK) {
+                run->set_[i] = 0; /* a list or record may be half read */
+                return s;
+            }
             run->set_[i] = 1;
+            microjet__mark_inputs(run); /* one by one, so that these stay valid if a later input fails */
         }
         microjet__jr_skip(&r);
     }
-    microjet__mark_inputs(run);
     return MICROJET_OK;
 }
 

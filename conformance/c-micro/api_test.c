@@ -362,6 +362,55 @@ static void test_long_lived(void) {
     CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT);
 }
 
+/* What microjet_set_inputs_json leaves behind when a value is wrong: the inputs before it stay
+ * valid, whatever is set and evaluated next, and the wrong one is not set. */
+static void check_failed_inputs(microjet_run* run) {
+    static const char* const good = "{\"mode\": \"heat\", \"xs\": [1, 2], \"p\": {\"a\": 1, \"b\": 2}, \"t\": 1}";
+    static const char* const bad_int = "{\"mode\": \"cool\", \"xs\": [3, 4], \"p\": {\"a\": 3, \"b\": 4}, \"t\": 1.5}";
+    static const char* const bad_list = "{\"mode\": \"dry\", \"xs\": [5, \"six\"], \"t\": 9}";
+    static const char* const bad_record = "{\"p\": {\"a\": 5, \"b\": null}}";
+    char out[128];
+
+    CHECK(microjet_set_inputs_json(run, good, strlen(good)) == MICROJET_OK && microjet_eval(run) == MICROJET_OK);
+    CHECK(microjet_get_outputs_json(run, out, sizeof out, NULL) == MICROJET_OK && strcmp(out, "{\"m\":\"heat?\",\"n\":[1,2,3],\"u\":4}") == 0);
+
+    CHECK(microjet_set_inputs_json(run, bad_int, strlen(bad_int)) == MICROJET_ERR_INPUT);
+    CHECK(microjet_eval(run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(run), "missing input 't'") == 0);
+    CHECK(microjet_set_int(run, 3, 2) == MICROJET_OK && microjet_eval(run) == MICROJET_OK);
+    CHECK(microjet_get_outputs_json(run, out, sizeof out, NULL) == MICROJET_OK && strcmp(out, "{\"m\":\"cool?\",\"n\":[3,4,7],\"u\":9}") == 0);
+
+    /* half a list or a record is never used, and t, after the bad list, keeps its value */
+    CHECK(microjet_set_inputs_json(run, bad_list, strlen(bad_list)) == MICROJET_ERR_INPUT);
+    CHECK(microjet_eval(run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(run), "missing input 'xs'") == 0);
+    CHECK(microjet_set_inputs_json(run, "{\"xs\": []}", 10) == MICROJET_OK && microjet_eval(run) == MICROJET_OK);
+    CHECK(microjet_get_outputs_json(run, out, sizeof out, NULL) == MICROJET_OK && strcmp(out, "{\"m\":\"dry?\",\"n\":[7],\"u\":9}") == 0);
+    CHECK(microjet_set_inputs_json(run, bad_record, strlen(bad_record)) == MICROJET_ERR_INPUT);
+    CHECK(microjet_eval(run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(run), "missing input 'p'") == 0);
+
+    /* a string set after a failure doesn't land on the ones before it */
+    CHECK(microjet_set_inputs_json(run, good, strlen(good)) == MICROJET_OK);
+    CHECK(microjet_set_inputs_json(run, bad_int, strlen(bad_int)) == MICROJET_ERR_INPUT);
+    CHECK(microjet_set_string(run, 0, "a longer string than before", 27) == MICROJET_OK);
+    CHECK(microjet_set_int(run, 3, 1) == MICROJET_OK && microjet_eval(run) == MICROJET_OK);
+    CHECK(microjet_get_outputs_json(run, out, sizeof out, NULL) == MICROJET_OK &&
+          strcmp(out, "{\"m\":\"a longer string than before?\",\"n\":[3,4,7],\"u\":8}") == 0);
+}
+
+static const char* const FAILED_INPUTS_RULE =
+    "{\"jet\": \"0.1\", \"types\": {\"P\": {\"a\": \"int\", \"b\": \"int\"}},"
+    " \"inputs\": {\"mode\": \"string\", \"xs\": \"list<int>\", \"p\": \"P\", \"t\": \"int\"},"
+    " \"steps\": {\"m\": \"mode + '?'\", \"n\": \"xs + [p.a + p.b]\", \"u\": \"p.a + p.b + t\"},"
+    " \"outputs\": [\"m\", \"n\", \"u\"]}";
+
+static void test_failed_inputs(void) {
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    CHECK(microjet_load_json(&prog, FAILED_INPUTS_RULE, strlen(FAILED_INPUTS_RULE), buf, sizeof buf, &problem) == MICROJET_OK);
+    CHECK(microjet_begin(&run, &prog) == MICROJET_OK);
+    check_failed_inputs(&run);
+}
+
 #if MICROJET_ALLOCATOR
 /* An allocator that counts what it lends, and can be told to fail after `budget` blocks. */
 typedef struct {
@@ -455,6 +504,14 @@ static void test_allocator(void) {
     microjet_program_free(&prog);
     CHECK(pool.live == 0 && pool.blocks == 0);
 
+    /* a wrong input gives back only what it took itself */
+    CHECK(microjet_load_json_alloc(&prog, FAILED_INPUTS_RULE, strlen(FAILED_INPUTS_RULE), NULL, 0, &al, &problem) == MICROJET_OK);
+    CHECK(microjet_begin(&run, &prog) == MICROJET_OK);
+    check_failed_inputs(&run);
+    microjet_end(&run);
+    microjet_program_free(&prog);
+    CHECK(pool.live == 0 && pool.blocks == 0);
+
     /* an allocator that runs dry at any point: every call either works or says NO_MEMORY, and
      * nothing is lost */
     for (pool.budget = 0; pool.budget < 60; ++pool.budget) {
@@ -532,6 +589,7 @@ int main(void) {
     test_lists();
     test_strings_and_hosts();
     test_long_lived();
+    test_failed_inputs();
 #if MICROJET_ALLOCATOR
     test_allocator();
 #endif
