@@ -132,13 +132,19 @@ val functions = JetFunctions()   // add throws JetException, see Errors
 val rules = JetProgram(rulesJson, functions)
 ```
 
-`add` checks the name and the signature right away: a name that is built into
-Jet, or a signature it can't read, is a load error (code `invalid_function`).
-Calls are checked against the signatures when the rules load, so one with the
-wrong argument types is rejected before anything runs. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
-Functions are synchronous: fetch remote data before calling `evaluate` and hand
-it to the rules as a `json` input.
+Mistakes surface as early as they can:
+
+* **When you register it:** `add` checks the name and the signature. A name that is built into Jet, or a
+  signature it can't read, is a `JetException` with the code `invalid_function`.
+* **When a rule loads:** calls are checked against the signatures, so one with
+  the wrong argument types is rejected before anything runs.
+* **When a rule runs:** a function that throws fails the call with a `JetRuntimeException`.
+
+[Errors](#errors) shows how to handle both.
+
+> [!NOTE]
+> Functions are synchronous. Fetch remote data before you call `evaluate`, and
+> hand it to the rules as a `json` input.
 
 ## From Java
 
@@ -155,30 +161,35 @@ Both exceptions are unchecked, so the compiler doesn't remind you to catch them.
 
 ## Compiling rules for micro-jet
 
-`JetBytecode.toBytecode`, in a file of its own (`JetBytecode.kt`, part of the
-package), compiles a program to [micro-jet](bytecode.md) bytecode, so a backend
-or a phone app can send devices rules they load without parsing or type checking
-(format in [SPEC.md](../../SPEC.md#10-bytecode-optional)). If you copy `Jet.kt`
-by hand, leave `JetBytecode.kt` out of an app that only evaluates rules.
+`JetBytecode.toBytecode` compiles a rule to [micro-jet](bytecode.md) bytecode, so
+a backend or a phone app can send devices rules they load without parsing or
+type checking.
+
+> [!NOTE]
+> Compiling is optional. The compiler is part of the package, in a file of its own. If you copy `Jet.kt` by
+> hand, add `JetBytecode.kt` only to an app that compiles rules.
 
 ```kotlin
-val bytes: ByteArray = JetBytecode.toBytecode(rulesJson)   // load it on the device with microjet_load_bytecode
+// For microjet_load_bytecode on the device
+val bytes: ByteArray = JetBytecode.toBytecode(rulesJson)
+
+// With host functions, and for a device built with fewer features
+val small = JetBytecode.toBytecode(rulesJson, functions, JetTarget.NUMERIC)
 ```
 
-A rule that calls host functions needs them passed as the devices register
-them, with the same signatures: `JetBytecode.toBytecode(rulesJson, functions)`
-(they are never called).
+* **Host functions:** pass them as the devices register them, with the same
+  signatures. They are never called.
+* **Target:** the micro-jet build of your devices. Use a preset (full, the
+  default, numeric or minimal) or one with changes, such as
+  `JetTarget.FULL.toBuilder().apply { strings = false }.build()`.
+* **Errors:** throws `JetException`, as loading does. The code is `unsupported`
+  when the device can't run the rule: it uses a `json` value, or a feature the
+  target leaves out, which the message names.
+* **Release:** compile for the micro-jet release your devices run. They refuse
+  bytecode from another one.
 
-It throws `JetException` like loading for a program with problems, and with
-the code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `JetBytecode.toBytecode(rulesJson, target = JetTarget.NUMERIC)` compiles
-for a micro-jet built with fewer features (a preset, or one with changes to
-`doubles`, `strings`, `lists`, `dates` or `hostFunctions`, such as
-`JetTarget.FULL.toBuilder().apply { strings = false }.build()`), and throws
-`unsupported`, naming the feature, for a rule that needs one the device leaves
-out. Compile for the micro-jet release your devices run: they refuse bytecode
-from another release. The output is the same, byte for byte, as the other
-runtimes'.
+Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
+on the device.
 
 ## Types at the boundary
 

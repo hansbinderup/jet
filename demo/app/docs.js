@@ -164,7 +164,7 @@ const docs = {
       <div class="hero">
         <p class="eyebrow">Jet ${esc(SITE.version === "dev" ? "dev" : `v${SITE.version}`)} · language ${esc(SPEC.version)}</p>
         <h1>Readable logic in JSON</h1>
-        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: in the browser, on servers in JavaScript, Python, C++, .NET, Rust, Kotlin, Java, Swift and Dart, in Android, iOS and Flutter apps, and on microcontrollers with micro-jet. Every one gives the same answer.</p>
+        <p class="hero-lead">Write rules by hand, ship them as data, and evaluate them anywhere: in the browser, on servers, in phone apps and on microcontrollers. Every runtime gives the same answer.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#docs/first-rule">${icon("book-open")}Your first rule</a>
           <a class="btn" href="#sandbox">${icon("flask")}Open the sandbox</a>
@@ -172,6 +172,9 @@ const docs = {
           <a class="btn" href="#micro">${icon("chip")}On a microcontroller</a>
           <a class="btn" href="#docs/jet-cli">${icon("terminal")}On the command line</a>
         </div>
+        <ul class="hero-langs" aria-label="Runtime guides">
+          ${[...RUNTIMES.languages, { name: "micro-jet", guide: "docs/languages/micro.md" }].map((l) => `<li><a href="${esc(this.href(l.guide))}">${esc(l.name)}</a></li>`).join("")}
+        </ul>
       </div>` : `
       <p class="crumbs">${esc(page.section)}</p>
       <h1>${esc(page.title)}</h1>`;
@@ -196,6 +199,7 @@ const docs = {
       h.insertAdjacentHTML("beforeend", ` <a class="h-anchor" href="#docs/${esc(page.id)}/${esc(id)}" aria-label="Link to this section">#</a>`);
     }
     for (const t of prose.querySelectorAll("table")) t.classList.add("doc-table");
+    this.enhanceLanguageTables(prose);
     this.enhanceCards(prose);
     this.enhanceCode(prose);
     this.renderToc(page);
@@ -235,6 +239,34 @@ const docs = {
         const text = li.innerHTML.replace(/^\s*:\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
         li.innerHTML = `<a class="use-card" href="${esc(a.getAttribute("href"))}"><strong>${a.innerHTML}${icon("right")}</strong><span>${text}</span></a>`;
       }
+    }
+  },
+
+  /** A table with a column per language shows one language at a time, with a picker above it. */
+  enhanceLanguageTables(root) {
+    const names = RUNTIMES.languages.map((l) => l.name);
+    for (const table of root.querySelectorAll("table")) {
+      const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+      if (heads.length < 4 || !heads.slice(1).every((h) => names.includes(h))) continue;
+      for (const row of table.rows) [...row.cells].forEach((c, k) => { if (k) c.dataset.col = heads[k]; });
+      const pick = document.createElement("div");
+      pick.className = "seg lang-pick";
+      pick.setAttribute("role", "group");
+      pick.setAttribute("aria-label", "Language");
+      pick.innerHTML = [...heads.slice(1), "All"].map((h) => `<button type="button" data-lang="${esc(h)}">${esc(h)}</button>`).join("");
+      const show = (lang) => {
+        for (const b of pick.children) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
+        for (const c of table.querySelectorAll("[data-col]")) c.hidden = lang !== "All" && c.dataset.col !== lang;
+      };
+      pick.addEventListener("click", (e) => {
+        const b = e.target.closest("button[data-lang]");
+        if (!b) return;
+        show(b.dataset.lang);
+        if (b.dataset.lang !== "All") prefs.set("docs-lang", b.dataset.lang);
+      });
+      table.closest(".table-wrap").before(pick);
+      const saved = prefs.get("docs-lang", "");
+      show(heads.slice(1).includes(saved) ? saved : heads[1]);
     }
   },
 

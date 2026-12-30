@@ -1,9 +1,7 @@
 # Working on Jet
 
-Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_lang_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`,
-`jet.dart`).
-This repository is how they are made:
+Users only ever see the generated single-file runtimes, such as `jet.js` and
+`jet.hpp`. This repository is how they are made:
 
 ```
 spec/jet.spec.json      what every operator and method means: token, precedence, signatures
@@ -16,51 +14,39 @@ generator/              turns all of the above into dist/<lang>/...
 conformance/cases/      test cases every runtime must pass
 ```
 
-```mermaid
-flowchart LR
-  spec["spec/jet.spec.json<br/>every operator and its types"] --> gen
-  packs["langs/&lt;lang&gt;/<br/>tagged functions + core"] --> gen
-  gen["generator/"] --> hpp["jet.hpp"]
-  gen --> js["jet.js"]
-  gen --> py["jet_lang_runtime.py"]
-  gen --> cs["Jet.cs"]
-  gen --> rs["jet.rs"]
-  gen --> kt["Jet.kt"]
-  gen --> sw["Jet.swift"]
-  gen --> da["jet.dart"]
-  gen --> more["…"]
-  cases["conformance/cases"] -. tests .-> hpp & js & py & cs & rs & kt & sw & da
-```
-
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or newer, Rust 1.70 or newer, Gradle 8 with JDK 17 or newer, Swift 5.9 or newer, and Dart 3.0 or newer.
+You always need Python 3.9+ and Node.js 20+, and for each runtime you work on:
 
-```sh
-npm run test:js     # generate jet.js and run the conformance suite
-npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
-npm run test:python # generate jet_lang_runtime.py and run the suite
-npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
-npm run test:rust   # generate jet.rs and run the suite
-npm run test:kotlin # generate Jet.kt and run the suite
-npm run test:swift  # generate Jet.swift and run the suite
-npm run test:dart   # generate jet.dart and run the suite
-npm run test:dart-web # the same suite, compiled to JavaScript and to WebAssembly
-npm run test:c-micro # generate microjet.h (micro-jet, for microcontrollers) and run the suite
-```
+| Runtime | Needs | Generate it and run its suite |
+|---|---|---|
+| JavaScript | | `npm run test:js` |
+| Python | Python 3.10+ | `npm run test:python` |
+| C++ | CMake, a C++17 compiler | `npm run test:cpp` |
+| C# | .NET 8 SDK or newer | `npm run test:csharp` |
+| Rust | Rust 1.70 or newer | `npm run test:rust` |
+| Kotlin | Gradle 8, JDK 17 or newer | `npm run test:kotlin` |
+| Swift | Swift 5.9 or newer | `npm run test:swift` |
+| Dart | Dart 3.0 or newer | `npm run test:dart`, and `npm run test:dart-web` for the same suite compiled to JavaScript and WebAssembly |
+| micro-jet | CMake, a C and a C++ compiler | `npm run test:c-micro` |
+
+The C++ and C# suites build with `#line` mapping, so errors point at the
+sources in `langs/`.
 
 micro-jet (`langs/c-micro`) implements a subset of Jet, listed in
 `spec/micro.json`. It only has to implement the overloads listed there, and the
 generator checks that every call whose types it supports resolves to one of
 them. Its conformance runner counts the cases that need more as unsupported.
 
-Its optional features (`MICROJET_DOUBLES`, `MICROJET_STRINGS`, `MICROJET_LISTS`,
-`MICROJET_DATES`) are declared in `spec/bytecode.json`: the generator puts
-every overload whose signature needs one, and its resolve table row, inside
-`#if`. Helpers in `ops.c` that only those overloads use need their own `#if`;
-`scripts/test-micro.sh` (CI runs it) builds every feature off on its own and
-each preset with `-Werror`, so an unused helper shows up there.
+Its optional features, such as `MICROJET_DOUBLES`, are declared in
+`spec/bytecode.json`:
+
+* The generator puts every overload whose signature needs a feature, and its
+  resolve table row, inside `#if`.
+* Helpers in `ops.c` that only those overloads use need their own `#if`.
+* `scripts/test-micro.sh` (CI runs it) builds every feature off on its own and
+  each preset with `-Werror`, so an unused helper shows up there.
 
 `scripts/micro-size.sh` prints how much flash each preset takes on a few
 microcontrollers (CI adds the table to the job summary); keep an eye on it when
@@ -156,9 +142,9 @@ understands them, except for `Msg`, which only exists once generated. Anything b
 `compile_error` case for `['a'].max()`. Also add what the answer must be to `MODELS` in
 `fuzz/compare/laws.py`, written from SPEC.md; the comparing fuzzer stops and names an overload without one.
 
-**4. Run `npm run test:js`, `npm run test:cpp`, `npm run test:python`, `npm run test:csharp`, `npm run test:rust`, `npm run test:kotlin`, `npm run test:swift` and `npm run test:dart`.** If a language is missing
-the implementation, the generator stops and names it. Commit the files that `test:swift` updates in
-`packages/swift/Sources`:
+**4. Run every runtime's suite** (the commands are in the table at the top). If a language is
+missing the implementation, the generator stops and names it. Commit the files
+that `test:swift` updates in `packages/swift/Sources`:
 
 ```
 error: langs/js/ops.js: no implementation tagged for max_double
@@ -216,17 +202,21 @@ Copy the JavaScript pack (the smallest) and translate it:
      data (see "Limits" in SPEC.md), so no rule can exhaust the stack
    * validate inputs, evaluate (the generated `@@EVAL_CASES@@` calls your
      ops), and convert outputs back to JSON
-3. **`langs/<lang>/pack.json`**: the template and output names, plus a few
-   format strings that tell the generator how to call an op, pass a lazy or
-   lambda argument, write an `Op` enum member (`op_enum`) and refer to one
-   (`op_ref`), and extract `bool/int/double/string/list` from a runtime
-   value. `messages` says how a function that makes an error message looks
-   (`@@MESSAGES@@`), and `bytecode` how a bytecode constant does. `bools`
-   sets how `true` and `false` are written (Python: `True`, `False`). A slot that starts an indented template line is indented as a
-   block, so a pack can splice `ops` into a function body (the Python pack
-   does this to keep its ops private).
-   * offer everything in the table under "Runtime API" in SPEC.md, and add
-     its names there
+3. **`langs/<lang>/pack.json`**: the template and output names, plus the format
+   strings that tell the generator how to write things in that language:
+   * how to call an op, and pass a lazy or lambda argument
+   * an `Op` enum member (`op_enum`), and a reference to one (`op_ref`)
+   * how to extract `bool/int/double/string/list` from a runtime value
+   * a function that makes an error message (`messages`, for `@@MESSAGES@@`)
+     and a bytecode constant (`bytecode`)
+   * `true` and `false` (`bools`; Python: `True`, `False`)
+
+   A slot that starts an indented template line is indented as a block, so a
+   pack can splice `ops` into a function body. The Python pack does this to
+   keep its ops private.
+
+   Offer everything in the table under "Runtime API" in SPEC.md, and add its
+   names there.
 4. **A conformance runner** under `conformance/` that loads every case,
    compares outputs (numbers by value) and checks the API, as listed in
    [conformance/README.md](conformance/README.md#what-a-runner-checks). Add it to CI.
@@ -282,15 +272,13 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
    Windows, and attaches it to the same release.
 
 Every language and `jet-cli` are released together with one version, since they
-all implement the same spec: `jet-cli` 1.2 goes with the 1.2 runtimes. The version lives in `version.txt`,
-`packages/js/package.json`, `packages/python/pyproject.toml`,
-`packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
-(and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/dart/pubspec.yaml`, `packages/cpp/CMakeLists.txt`,
-`packages/vcpkg/jet-lang/vcpkg.json` and the CMake
-snippet in `docs/languages/cpp.md`, the Gradle ones in
-`docs/languages/kotlin.md` and `packages/kotlin/README.md` and the ones in `docs/languages/swift.md` and `docs/tools/jet-cli.md`; release-please updates all of them, so
-don't edit them by hand. To force a version, add a `Release-As: X.Y.Z`
-footer to a commit.
+all implement the same spec: `jet-cli` 1.2 goes with the 1.2 runtimes.
+
+> [!NOTE]
+> Don't edit version numbers by hand. release-please updates `version.txt` and
+> every file listed under `extra-files` in `release-please-config.json`: the
+> packages, and the install snippets in the docs. To force a version, add a
+> `Release-As: X.Y.Z` footer to a commit.
 
 Release assets:
 
@@ -317,10 +305,10 @@ Release assets:
 
 Packages are assembled from `packages/<lang>/` plus the generated runtime.
 `npm run test:packages` builds them and checks that the small apps in
-`packages/*/example` can install, compile and run against them. Building the
-Python package needs `pip install build`, the NuGet package the .NET SDK,
-the crate cargo, the Maven package Gradle, and the pub.dev package Dart. The Maven build also checks the compiled runtime
-against Android 5's API, so it can't use something old phones don't have.
+`packages/*/example` can install, compile and run against them. It needs every
+language's tools, and `pip install build` for the Python package. The Maven
+build also checks the compiled runtime against Android 5's API, so it can't use
+something old phones don't have.
 
 The Swift package is different: Swift installs packages from a repository's
 tag, so `Package.swift` is in the root and the generated files in

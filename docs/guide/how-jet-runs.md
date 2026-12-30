@@ -105,11 +105,12 @@ Jet.
 
 ## Threads
 
-A loaded program never changes, so one instance can evaluate on many threads
-at once in C++, .NET, Rust, Kotlin, Swift and Python. The cache above only needs a lock around the
-map, never around `evaluate`. You can load and swap in a new version while
-other threads still evaluate the old one. JavaScript and Dart threads share no memory, so those apps
-load once per worker or isolate.
+A loaded program never changes, so you never need a lock around `evaluate`.
+
+| Runtime | Threads |
+|---|---|
+| C++, .NET, Rust, Kotlin, Swift, Python | One `Program` serves many threads at once. You can load and swap in a new version while others still evaluate the old one. The cache above only needs a lock around the map. |
+| JavaScript, Dart | Threads share no memory, so load the rule once per worker or isolate. |
 
 Two things are up to your app:
 
@@ -119,8 +120,8 @@ Two things are up to your app:
 - **Inputs** must not change while an evaluation reads them.
 
 Every change to Jet is tested with dozens of threads that load, swap and
-evaluate the same programs. C++, micro-jet, Rust and Swift run that under ThreadSanitizer, a tool that
-reports data races.
+evaluate the same programs. The native runtimes run that under ThreadSanitizer,
+a tool that reports data races.
 
 ## Common mistakes
 

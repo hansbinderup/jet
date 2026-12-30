@@ -106,40 +106,52 @@ functions.add("lookup", "string -> json", lambda a: cache.get(a[0]))
 rules = Program(rules_json, functions)
 ```
 
-`add` checks the name and the signature right away: a name that is built into
-Jet, or a signature it can't read, is a load error (code `invalid_function`).
-Calls are checked against the signatures when the rules load, so one with the
-wrong argument types is rejected before anything runs. An exception raised by a function becomes a
-`JetRuntimeError` (see [Errors](#errors)). Functions are synchronous: fetch remote data before calling
-`evaluate` and hand it to the rules as a `json` input.
+Mistakes surface as early as they can:
+
+* **When you register it:** `add` checks the name and the signature. A name that is built into Jet, or a
+  signature it can't read, is a `JetError` with the code `invalid_function`.
+* **When a rule loads:** calls are checked against the signatures, so one with
+  the wrong argument types is rejected before anything runs.
+* **When a rule runs:** a function that raises fails the call with a `JetRuntimeError`.
+
+[Errors](#errors) shows how to handle both.
+
+> [!NOTE]
+> Functions are synchronous. Fetch remote data before you call `evaluate`, and
+> hand it to the rules as a `json` input.
 
 ## Compiling rules for micro-jet
 
-`to_bytecode`, in a module of its own, compiles a program to
-[micro-jet](bytecode.md) bytecode, so a server in Python can send devices
-rules they load without parsing or type checking (format in
-[SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
-rules never imports it.
+`to_bytecode` compiles a rule to [micro-jet](bytecode.md) bytecode, so
+a server in Python can send devices rules they load without parsing or
+type checking.
+
+> [!NOTE]
+> Compiling is optional. The compiler is a module of its own, so an app that only evaluates rules never imports it.
 
 ```python
 from jet_lang_runtime.bytecode import to_bytecode, Target
 
-data = to_bytecode(rules_json)  # bytes: load them on the device with microjet_load_bytecode
+# For microjet_load_bytecode on the device
+data = to_bytecode(rules_json)
+
+# With host functions, and for a device built with fewer features
+small = to_bytecode(rules_json, functions, target=Target.NUMERIC)
 ```
 
-Pass the JSON text, so the bytecode records its hash. A rule that calls host
-functions needs them passed as the devices register them, with the same
-signatures: `to_bytecode(rules_json, functions)` (their functions are never
-called).
+* **Rule:** pass the JSON text rather than a dict, so the bytecode records its hash.
+* **Host functions:** pass them as the devices register them, with the same
+  signatures. They are never called.
+* **Target:** the micro-jet build of your devices. Use a preset (full, the
+  default, numeric or minimal) or your own, such as `Target(strings=False)`.
+* **Errors:** raises `JetError`, as loading does. The code is `unsupported`
+  when the device can't run the rule: it uses a `json` value, or a feature the
+  target leaves out, which the message names.
+* **Release:** compile for the micro-jet release your devices run. They refuse
+  bytecode from another one.
 
-It raises `JetError` like loading for a program with problems, and with the
-code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `to_bytecode(rules_json, target=Target.NUMERIC)` compiles for a
-micro-jet built with fewer features (a preset, or a `Target` such as
-`Target(strings=False)`), and raises `unsupported`,
-naming the feature, for a rule that needs one the device leaves out. Compile
-for the micro-jet release your devices run: they refuse bytecode from another
-release. The output is the same, byte for byte, as the other runtimes'.
+Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
+on the device.
 
 ## Types at the boundary
 

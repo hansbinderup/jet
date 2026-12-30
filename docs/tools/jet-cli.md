@@ -245,10 +245,13 @@ nothing else from it.
 | `out` | Where `build` writes the bytecode, relative to the target file | next to each rule |
 
 Every device a target file describes loads bytecode, so `bytecode` is on
-unless you turn it off. Set `"load_json": false` for a device that loads
-only bytecode, which halves micro-jet's flash; set `"verify": true` for one
-that takes bytecode from a source it doesn't trust (see
-[Checksum and verifier](../languages/bytecode.md#checksum-and-verifier)).
+unless you turn it off. Two more features are about how a device loads rules:
+
+* `"load_json": false` is for a device that loads only bytecode. It halves
+  micro-jet's flash.
+* `"verify": true` is for one that takes bytecode from a source it doesn't trust
+  (see [Checksum and verifier](../languages/bytecode.md#checksum-and-verifier)).
+
 Editors that read JSON schemas complete and check the file as you type. The
 address in `$schema` is for every 1.x release: the schema there only gets new
 keys, so your files stay valid.

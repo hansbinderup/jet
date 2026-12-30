@@ -113,46 +113,56 @@ var functions = new JetFunctions()   // Add throws JetException, see Errors
 var rules = new JetProgram(rulesJson, functions);
 ```
 
-`Add` checks the name and the signature right away: a name that is built into
-Jet, or a signature it can't read, is a load error (code `invalid_function`).
-Calls are checked against the signatures when the rules load, so one with the
-wrong argument types is rejected before anything runs. An exception thrown by a function becomes a `JetRuntimeException`. Functions
-are synchronous: fetch remote data before calling `Evaluate` and hand it to
-the rules as a `json` input.
+Mistakes surface as early as they can:
+
+* **When you register it:** `Add` checks the name and the signature. A name that is built into Jet, or a
+  signature it can't read, is a `JetException` with the code `invalid_function`.
+* **When a rule loads:** calls are checked against the signatures, so one with
+  the wrong argument types is rejected before anything runs.
+* **When a rule runs:** a function that throws fails the call with a `JetRuntimeException`.
+
+[Errors](#errors) shows how to handle both.
+
+> [!NOTE]
+> Functions are synchronous. Fetch remote data before you call `Evaluate`, and
+> hand it to the rules as a `json` input.
 
 Arguments read like parsed JSON, so `(double)a[0]` works for a `double`
 parameter even when the rule passed an int such as `3`.
 
 ## Compiling rules for micro-jet
 
-`JetBytecode.ToBytecode`, in a file of its own (`JetBytecode.cs`, part of the
-NuGet package), compiles a program to [micro-jet](bytecode.md)
-bytecode, so a server in .NET can send devices rules they load without parsing
-or type checking (format in [SPEC.md](../../SPEC.md#10-bytecode-optional)).
-If you copy `Jet.cs` by hand, leave `JetBytecode.cs` out of an app that only
-evaluates rules.
+`JetBytecode.ToBytecode` compiles a rule to [micro-jet](bytecode.md) bytecode, so
+a server in .NET can send devices rules they load without parsing or
+type checking.
+
+> [!NOTE]
+> Compiling is optional. The compiler is part of the NuGet package, in a file of its own. If you copy `Jet.cs` by
+> hand, add `JetBytecode.cs` only to an app that compiles rules.
 
 ```csharp
 using Jet;
 
-byte[] bytes = JetBytecode.ToBytecode(rulesJson); // load it on the device with microjet_load_bytecode
+// For microjet_load_bytecode on the device
+byte[] bytes = JetBytecode.ToBytecode(rulesJson);
+
+// With host functions, and for a device built with fewer features
+byte[] small = JetBytecode.ToBytecode(rulesJson, functions, JetTarget.Numeric);
 ```
 
-Pass the JSON text, so the bytecode records its hash. A rule that calls host
-functions needs them passed as the devices register them, with the same
-signatures: `JetBytecode.ToBytecode(rulesJson, functions)` (they are never
-called).
+* **Rule:** pass the JSON text rather than a node, so the bytecode records its hash.
+* **Host functions:** pass them as the devices register them, with the same
+  signatures. They are never called.
+* **Target:** the micro-jet build of your devices. Use a preset (full, the
+  default, numeric or minimal) or one with changes, such as `JetTarget.Full with { Strings = false }`.
+* **Errors:** throws `JetException`, as loading does. The code is `unsupported`
+  when the device can't run the rule: it uses a `json` value, or a feature the
+  target leaves out, which the message names.
+* **Release:** compile for the micro-jet release your devices run. They refuse
+  bytecode from another one.
 
-It throws `JetException` like loading for a program with problems, and with
-the code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `JetBytecode.ToBytecode(rulesJson, target: JetTarget.Numeric)` compiles
-for a micro-jet built with fewer features (a preset, or one with changes to
-`Doubles`, `Strings`, `Lists`, `Dates` or `HostFunctions`, such as
-`JetTarget.Full with { Strings = false }`), and throws
-`unsupported`, naming the feature, for a rule that needs one the device leaves
-out. Compile for the micro-jet release your devices run: they refuse bytecode
-from another release. The output is the same, byte for byte, as the other
-runtimes'.
+Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
+on the device.
 
 ## Types at the boundary
 
