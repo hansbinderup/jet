@@ -82,7 +82,8 @@ enum Command {
         /// Where to write the bytecode [default: the rule's name with .jetb]
         #[arg(short, long)]
         output: Option<PathBuf>,
-        /// The target file: the device's features and host functions [default: a full micro-jet]
+        /// The target file: the device's features and host functions [default: jet.target.json, if
+        /// there is one; otherwise a full micro-jet]
         #[arg(short, long)]
         target: Option<PathBuf>,
         /// A host function the rule calls, as 'name=signature', e.g. 'matches=string, string -> bool'.
@@ -258,6 +259,9 @@ impl TargetFile {
             found.sort();
             out.extend(found);
         }
+        // A rule can be listed by its name and by a pattern too: once is enough.
+        let mut seen = std::collections::HashSet::new();
+        out.retain(|p| seen.insert(resolved(p)));
         Ok(out)
     }
 }
@@ -314,6 +318,28 @@ fn bytecode_path(rule: &Path, dir: Option<&Path>) -> PathBuf {
     }
 }
 
+/// The path with its directory resolved, to tell whether two paths are the same file.
+fn resolved(path: &Path) -> PathBuf {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let path = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).join(path.file_name().unwrap_or_default());
+    if cfg!(any(windows, target_os = "macos")) {
+        return PathBuf::from(path.to_string_lossy().to_lowercase()); // Fee.jetb and fee.jetb are one file there
+    }
+    path
+}
+
+/// The first two rules whose bytecode would be the same file, and that file.
+fn same_output<'a>(rules: &'a [PathBuf], dir: Option<&Path>) -> Option<(&'a Path, &'a Path, PathBuf)> {
+    let mut seen = std::collections::HashMap::new();
+    for rule in rules {
+        let out = bytecode_path(rule, dir);
+        if let Some(first) = seen.insert(resolved(&out), rule) {
+            return Some((first, rule, out));
+        }
+    }
+    None
+}
+
 fn compile_one(rule: &Path, out: &Path, t: &TargetFile, functions: &jet::Functions) -> Result<(), String> {
     let text = std::fs::read_to_string(rule).map_err(|e| format!("{}: cannot read: {e}", rule.display()))?;
     let bytes = jet::to_bytecode_with(&text, &jet::BytecodeOptions { functions: Some(functions), target: t.target() }).map_err(|e| format!("{}: {e}", rule.display()))?;
@@ -327,10 +353,7 @@ fn compile_one(rule: &Path, out: &Path, t: &TargetFile, functions: &jet::Functio
 }
 
 fn compile(rule: &Path, output: Option<PathBuf>, target: Option<PathBuf>, declared: &[String]) -> Result<(), String> {
-    let mut t = match target {
-        Some(p) => TargetFile::read(&p)?,
-        None => TargetFile::full(),
-    };
+    let mut t = load_target(target, true)?;
     t.declare(declared)?;
     let out = output.unwrap_or_else(|| bytecode_path(rule, None));
     compile_one(rule, &out, &t, &t.functions()?)
@@ -343,6 +366,12 @@ fn build(target: Option<PathBuf>) -> Result<(), String> {
         return Err(format!("{}: no rules to build (add \"rules\")", t.path.display()));
     }
     let out_dir = t.out.as_ref().map(|o| t.dir().join(o));
+    if let Some((a, b, out)) = same_output(&rules, out_dir.as_deref()) {
+        return Err(format!(
+            "{} and {} would both be written to {}; rename one of them",
+            a.display(), b.display(), out.display()
+        ));
+    }
     let functions = t.functions()?;
     let mut failed = 0;
     for rule in &rules {
