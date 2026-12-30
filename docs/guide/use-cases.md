@@ -12,8 +12,8 @@ was built for.
 - **[Rules written by AI or non-developers](#rules-written-by-ai-or-non-developers)**: the type check is the safety net for rules nobody compiled.
 
 All of them follow the same pattern: load a rule once, then evaluate it many
-times. [How Jet runs](how-jet-runs.md) explains it and shows a small cache in
-each language.
+times. [How Jet runs](how-jet-runs.md) explains it and shows a small cache
+in pseudo code.
 
 ## Rules from the cloud on devices
 

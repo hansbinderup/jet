@@ -271,8 +271,9 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 1. On each push to `main` it opens or updates a PR named **chore: release X.Y.Z**
    with the next version and the changelog so far.
 2. Its checks also run the suites that most PRs skip: Swift on macOS and iOS
-   (`apple.yml`) and `jet-cli` on every system (`cli.yml`). They run because
-   the PR changes `version.txt`.
+   (`apple.yml`) and `jet-cli` on every system (`cli.yml`), because the PR
+   changes `version.txt`. GitHub holds them back until you approve them on the
+   PR, and again after each update of it, so do that before you merge.
 3. Merge that PR when you want to release. That tags `vX.Y.Z`, creates the
    GitHub release, and runs the publish job: it runs every suite, builds the
    packages (`npm run package`), attaches them to the release, and publishes
@@ -334,8 +335,8 @@ built) and builds the C++ example against it; it needs `VCPKG_ROOT`.
 
 - **Release PRs**: in the repository settings, under *Actions > General*,
   tick **Allow GitHub Actions to create and approve pull requests**.
-  Release PRs are opened with the workflow token, so CI does not run on them;
-  that is fine, since they only change versions and the changelog.
+  Release PRs are opened with the workflow token, so their checks wait for
+  your approval (see step 2 above).
 - **npm**: trusted publishing (no token) can only be set up for a package
   that exists, so the first publish needs a token:
   1. On npmjs.com, open your profile picture > **Access Tokens** >

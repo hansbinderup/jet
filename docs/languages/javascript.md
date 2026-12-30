@@ -74,7 +74,7 @@ rule builder can underline them all at once. It takes the same `functions`
 option as `Program`.
 
 ```js
-import { validate } from "./jet.js";
+import { validate } from "@jet-lang/runtime";
 
 const problems = validate(rulesJson);   // [] when the rules are fine
 // [{ code: "unknown_field", message: "Order has no field 'qnty'", path: "steps.total",
@@ -93,7 +93,7 @@ JSON of the declared result type. Rules call them like methods
 (`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```js
-import { Functions, Program } from "./jet.js";
+import { Functions, Program } from "@jet-lang/runtime";
 
 const functions = new Functions()   // add throws JetError, see Errors
   .add("matches", "string, string -> bool", ([s, re]) => new RegExp(re).test(s))

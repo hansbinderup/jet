@@ -4,9 +4,10 @@ Jet (JSON Expression Transpiler) describes runtime logic as JSON. A program
 declares typed **inputs**, a list of named **steps** (each a small expression
 that reads like code), and the **outputs** to return.
 
-Version 1 deliberately covers only the basics: values, arithmetic, comparisons,
-conditionals (`if`) and iteration over lists (`for`). Everything else waits
-until these are solid on every target.
+The language covers arithmetic, comparisons, conditionals (`if`), lists and
+records, strings, dates, untyped `json` data, and functions your app registers.
+A program can't loop forever or read anything but its inputs and what those
+functions return. Every runtime gives the same answer.
 
 Try everything here in the **[Jet sandbox](https://hansbinderup.github.io/jet/)**,
 which runs the JavaScript runtime in the browser:
@@ -16,10 +17,11 @@ which runs the JavaScript runtime in the browser:
   [`spec/jet.spec.json`](spec/jet.spec.json), so it always matches the
   runtimes. Link one entry with `#reference/<name>`, e.g.
   [`#reference/sort_by`](https://hansbinderup.github.io/jet/#reference/sort_by).
-* [Examples](https://hansbinderup.github.io/jet/#examples) runs worked rules that you
+* The [examples](https://hansbinderup.github.io/jet/#examples) are worked rules that you
   can edit and share; their sources are in [`demo/examples/`](demo/examples).
-* [Build your own](https://hansbinderup.github.io/jet/#build) writes a program
-  from a form and shows each step's value or error as you type.
+* The sandbox edits a rule as JSON or as a
+  [form](https://hansbinderup.github.io/jet/#build), which shows each step's
+  value or error as you type.
 
 ## 1. Program format
 
