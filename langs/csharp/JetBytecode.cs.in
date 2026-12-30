@@ -69,7 +69,7 @@ public static class JetBytecode
         }
         catch (UnsupportedException e)
         {
-            throw new JetException(e.Message, null, "unsupported");
+            throw new JetException("unsupported", e.Message);
         }
     }
 

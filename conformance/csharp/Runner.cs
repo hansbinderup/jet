@@ -91,7 +91,7 @@ foreach (var path in paths)
         }
         catch (JetException e)
         {
-            if (e.Code == "invalid_function" && e.Message.Contains(want) && loading == ((bool?)f["when_loading"] ?? false)) passed++;
+            if (e.Code == "invalid_function" && e.Message.Contains(want) && loading == ((bool?)f["when_loading"] ?? false) && e.Problems.Single().Message == e.Message) passed++;
             else failures.Add($"{file}: expected invalid_function, {want}, got {e.Code}, {e.Message} ({(loading ? "loading" : "registering")})");
         }
     }
@@ -157,7 +157,7 @@ try
     JetBytecode.ToBytecode("""{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}""", target: JetTarget.Full with { Strings = false });
     failures.Add("a target without strings compiled a string");
 }
-catch (JetException e) when (e.Code == "unsupported") { passed++; }
+catch (JetException e) when (e.Code == "unsupported" && e.Problems.Single().Message == e.Message) { passed++; }
 
 foreach (var f in failures) Console.WriteLine($"FAIL {f}");
 Console.WriteLine($"csharp: {passed} passed, {failures.Count} failed");
@@ -342,9 +342,9 @@ static string? CheckError(JetException e, IReadOnlyList<Problem> problems)
     var want = problems[0];
     if ((e.Code, e.Path, e.Line, e.Column, e.Hint) != (want.Code, want.Path, want.Line, want.Column, want.Hint) || !e.Message.EndsWith(want.Message))
         return $"expected the first problem, {want}, got {e.Code}: {e.Message}";
-    return e.Problems.Select(p => (p.Path, p.Code)).SequenceEqual(problems.Select(p => ((string?)p.Path, p.Code)))
+    return e.Problems.SequenceEqual(problems)
         ? null
-        : $"expected the problems {string.Join(", ", problems)}, got {string.Join(", ", e.Problems.Select(p => p.Message))}";
+        : $"expected the problems {string.Join(", ", problems)}, got {string.Join(", ", e.Problems)}";
 }
 
 // The names a program gives must be the ones it declares, in order.

@@ -13,9 +13,9 @@ import struct
 from typing import Any, Mapping, Optional, Union
 
 try:  # inside the jet_runtime package
-    from . import MAX_DEPTH, VERSION, Functions, JetError, Op, Program, _parse_custom_sig
+    from . import MAX_DEPTH, VERSION, Functions, Op, Program, _jet_error, _parse_custom_sig
 except ImportError:  # next to jet_runtime.py
-    from jet_runtime import MAX_DEPTH, VERSION, Functions, JetError, Op, Program, _parse_custom_sig
+    from jet_runtime import MAX_DEPTH, VERSION, Functions, Op, Program, _jet_error, _parse_custom_sig
 
 # micro-jet's overloads as its bytecode numbers them: op -> (number, signature, whether the
 # result type joins the arguments', the micro-jet features it needs).
@@ -72,7 +72,7 @@ def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optiona
     try:
         return _write(program, functions, tg, _source_hash(text))
     except _Unsupported as e:
-        raise JetError(str(e), None, "unsupported") from None
+        raise _jet_error("unsupported", str(e)) from None
 
 
 class _Msg:

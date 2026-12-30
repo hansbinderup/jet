@@ -321,7 +321,7 @@ fn main() {
             let when = if bad.is_ok() { "loading" } else { "registering" };
             let want_when = if f.get("when_loading").is_some() { "loading" } else { "registering" };
             match bad.and_then(|bad| Program::with_functions(&source, &bad)) {
-                Err(e) if e.code == "invalid_function" && e.message.contains(&want) && when == want_when => passed += 1,
+                Err(e) if e.code == "invalid_function" && e.message.contains(&want) && when == want_when && e.problems.len() == 1 => passed += 1,
                 Err(e) => failures.push(format!("{file}: expected invalid_function, {want}, got {}, {} ({when})", e.code, e.message)),
                 Ok(_) => failures.push(format!("{file}: {want}: loaded")),
             }
@@ -398,7 +398,7 @@ fn main() {
     no_strings.strings = false;
     let source = r#"{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}"#;
     match to_bytecode_with(source, &BytecodeOptions { functions: None, target: no_strings }) {
-        Err(e) if e.code == "unsupported" => passed += 1,
+        Err(e) if e.code == "unsupported" && e.problems.len() == 1 => passed += 1,
         other => failures.push(format!("a target without strings: {other:?}")),
     }
 

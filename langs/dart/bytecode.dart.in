@@ -60,7 +60,7 @@ abstract final class JetBytecode {
 }
 
 Never _unsupported(String message) =>
-    throw JetException._(_Problem(_LoadMessage('unsupported', message)), const []);
+    throw JetException._(_Problem(_LoadMessage('unsupported', message)));
 Never _tooLarge() => _unsupported(_Msg.code_too_large());
 
 /// One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs.

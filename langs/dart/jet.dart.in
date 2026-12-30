@@ -22,13 +22,14 @@ import 'dart:typed_data';
 /// The program is invalid (syntax, unknown name, type mismatch, ...). Loading throws the first problem;
 /// [problems] lists all of them.
 class JetException implements Exception {
-  JetException._(_Problem first, this.problems)
+  JetException._(_Problem first, [List<JetProblem>? problems])
       : message = first.text,
         code = first.code,
         path = first.path,
         line = first.line,
         column = first.column,
-        hint = first.hint;
+        hint = first.hint,
+        problems = problems ?? [JetProblem._(first)];
 
   /// What is wrong, starting with the location: `steps.total, column 7: unknown name 'x'`.
   final String message;
@@ -1604,7 +1605,7 @@ class _Loader {
       return (params, _Lang.parseType(signature.substring(arrow + 2), records ?? const []));
     } on _Problem catch (e) {
       if (records == null && e.code == 'unknown_type') return (const [], '');
-      throw JetException._(_Problem(_LoadMessage('invalid_function', "function '$name': ${e.text}")), const []);
+      throw JetException._(_Problem(_LoadMessage('invalid_function', "function '$name': ${e.text}")));
     }
   }
 }

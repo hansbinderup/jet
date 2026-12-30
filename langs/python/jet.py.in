@@ -17,7 +17,7 @@ import json
 import math
 import re
 import types as _types
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 __all__ = ["VERSION", "Program", "validate", "JetError", "JetRuntimeError", "Functions"]
 
@@ -27,29 +27,43 @@ VERSION = @@VERSION@@
 class JetError(Exception):
     """The program is invalid (syntax, unknown name, type mismatch, ...).
 
-    `code` is a stable category (see SPEC.md, "Validation"), `pos` the 0-based offset in the
-    expression, and once located: `path` ("steps.total"), 1-based `line` and `column`, and an
-    optional `hint`. Program() raises the first problem; its `problems` lists all of them.
+    `code` is a stable category (see SPEC.md, "Validation"), `path` says where ("steps.total"), and
+    there may be a 1-based `line` and `column` in the expression and a `hint`. `message` starts with
+    the location. It describes the first problem; `problems` lists all of them, as validate() does.
     """
 
-    def __init__(self, message: str, pos: Optional[int] = None, code: str = "invalid_program",
-                 hint: Optional[str] = None) -> None:
+    def __init__(self, message: str, problems: Sequence[Dict[str, Any]] = ()) -> None:
         super().__init__(message)
+        first = problems[0] if problems else {}
         self.message = message
-        self.pos = pos
-        self.code = code
-        self.hint = hint
-        self.path: Optional[str] = None
-        self.line: Optional[int] = None
-        self.column: Optional[int] = None
-        self.bare: Optional[str] = None
-        self.problems: List[JetError] = []
+        self.code: str = first.get("code", "invalid_program")
+        self.path: str = first.get("path", "program")
+        self.line: Optional[int] = first.get("line")
+        self.column: Optional[int] = first.get("column")
+        self.hint: Optional[str] = first.get("hint")
+        self.problems: List[Dict[str, Any]] = list(problems)
 
     def __str__(self) -> str:
         return self.message
 
 
-class _Skipped(JetError):
+def _jet_error(code, message, hint=None):
+    """A JetError for a wrong host function or target, which isn't at a place in the program."""
+    problem = {"code": code, "message": message, "path": "program"}
+    if hint:
+        problem["hint"] = hint
+    return JetError(message, [problem])
+
+
+class _LoadError(Exception):
+    """A problem on its way to _load, which locates it. `pos` is the 0-based offset in the expression."""
+
+    def __init__(self, message, pos=None, code="invalid_program", hint=None):
+        super().__init__(message)
+        self.message, self.pos, self.code, self.hint = message, pos, code, hint
+
+
+class _Skipped(_LoadError):
     """A step that uses a name whose own definition failed: not reported again."""
 
 
@@ -84,7 +98,7 @@ class _Msg:
 def _load_error(m, pos=None, hint=None):
     """The error for a problem in a program: a _Msg with a code."""
     code, message = m
-    return JetError(message, pos, code, hint)
+    return _LoadError(message, pos, code, hint)
 
 
 @@INCLUDE:support.py@@
@@ -706,12 +720,11 @@ class Functions:
         """
         try:
             _parse_custom_sig(name, sig, ())
-        except JetError as e:
+        except _LoadError as e:
             if e.code != "unknown_type":
-                e.code = "invalid_function"
-                raise
+                raise _jet_error("invalid_function", e.message, e.hint) from None
         if not callable(fn):
-            raise JetError(f"function '{name}': no function given", None, "invalid_function")
+            raise _jet_error("invalid_function", f"function '{name}': no function given")
         self._entries[name] = (sig, fn)
         return self
 
@@ -721,7 +734,7 @@ def _parse_custom_sig(name, sig, records):
     where = f"function '{name}'"
 
     def bad(m):
-        return JetError(f"{where}: {m[1]}", None, m[0])
+        return _LoadError(f"{where}: {m[1]}", None, m[0])
 
     if not _is_name(name) or name in KEYWORDS:
         raise bad(_Msg.function_name())
@@ -749,7 +762,7 @@ def _parse_custom_sig(name, sig, records):
         if not params:
             raise _load_error(_Msg.function_parameters())
         return params, _parse_type(sig[arrow + 2:], records)
-    except JetError as e:
+    except _LoadError as e:
         e.message = f"{where}: {e.message}"
         raise
 
@@ -979,9 +992,9 @@ _TOP_KEYS = ("jet", "description", "types", "inputs", "steps", "outputs")
 _SECTIONS = ("program", "types", "inputs", "steps", "outputs")
 
 
-def _location_key(e):
-    head = re.split(r"[.\[]", e.path)[0]
-    return (_SECTIONS.index(head) if head in _SECTIONS else -1, e.path, e.line or 0, e.column or 0)
+def _location_key(p):
+    head = re.split(r"[.\[]", p["path"])[0]
+    return (_SECTIONS.index(head) if head in _SECTIONS else -1, p["path"], p.get("line", 0), p.get("column", 0))
 
 
 def validate(source: Union[str, bytes, Mapping[str, Any]],
@@ -992,17 +1005,15 @@ def validate(source: Union[str, bytes, Mapping[str, Any]],
     position; an empty list means the program loads. Never raises for problems in the program
     itself. `source` is a parsed program (dict) or a JSON string; `functions` as for Program.
     """
-    return [_problem(e) for e in _load(source, functions)[1]]
+    return _load(source, functions)[1]
 
 
-def _problem(e):
-    out = {"code": e.code, "message": e.bare if e.bare is not None else e.message, "path": e.path}
-    if e.line is not None:
-        out["line"] = e.line
-        out["column"] = e.column
-    if e.hint:
-        out["hint"] = e.hint
-    return out
+def _located(p):
+    """A problem's message with its location: "steps.total, column 7: unknown name 'x'"."""
+    loc = ""
+    if "line" in p:
+        loc = (f", line {p['line']}" if p["line"] > 1 else "") + f", column {p['column']}"
+    return f"{p['path']}{loc}: {p['message']}"
 
 
 class _Failed:
@@ -1034,29 +1045,24 @@ def _load(source, functions):
         try:
             p = _parse_json(source)
         except ValueError as e:
-            err = _load_error(_Msg.not_json(e))
-            err.path = "program"
-            err.bare = err.message
-            err.message = f"program: {err.message}"
-            return None, [err]
+            code, message = _Msg.not_json(e)
+            return None, [{"code": code, "message": message, "path": "program"}]
 
     def at(where, f, text=None):
-        """Run f; a JetError becomes a located problem and the result is _FAILED_RESULT.
+        """Run f; a _LoadError becomes a located problem and the result is _FAILED_RESULT.
         `text` is the expression that error positions point into, for line and column."""
         try:
             return f()
-        except JetError as e:
-            if not isinstance(e, _Skipped) and e.path is None:
-                e.path = where
-                e.bare = e.message
-                loc = ""
+        except _LoadError as e:
+            if not isinstance(e, _Skipped):
+                problem = {"code": e.code, "message": e.message, "path": where}
                 if e.pos is not None:
                     before = (text or "")[:e.pos]
-                    e.line = before.count("\n") + 1
-                    e.column = e.pos - (before.rfind("\n") + 1) + 1
-                    loc = f"{f', line {e.line}' if e.line > 1 else ''}, column {e.column}"
-                e.message = f"{where}{loc}: {e.message}"
-                problems.append(e)
+                    problem["line"] = before.count("\n") + 1
+                    problem["column"] = e.pos - (before.rfind("\n") + 1) + 1
+                if e.hint:
+                    problem["hint"] = e.hint
+                problems.append(problem)
             return _FAILED_RESULT
 
     def failed(v):
@@ -1159,13 +1165,12 @@ def _load(source, functions):
     if functions is None:
         functions = Functions()
     if not isinstance(functions, Functions):
-        raise JetError("functions: expected a Functions object", None, "invalid_function")
+        raise _jet_error("invalid_function", "functions: expected a Functions object")
     for name, (sig, fn) in functions._entries.items():
         try:
             params, ret = _parse_custom_sig(name, sig, record_names)
-        except JetError as e:
-            e.code = "invalid_function"
-            raise
+        except _LoadError as e:
+            raise _jet_error("invalid_function", e.message, e.hint) from None
         customs[name] = (params, ret, fn)
     checker = _Checker(records, globals_, customs)
 
@@ -1188,7 +1193,7 @@ def _load(source, functions):
                 try:
                     checker.constant = True
                     fallback = checker.check(_parse(spec[eq + 1:]), {})
-                except JetError as e:
+                except _LoadError as e:
                     if e.pos is not None:
                         e.pos += eq + 1
                     raise
@@ -1306,9 +1311,7 @@ class Program:
         """
         program, problems = _load(source, functions)
         if problems:
-            first = problems[0]
-            first.problems = problems
-            raise first
+            raise JetError(_located(problems[0]), problems)
         self._records = program["records"]
         self._inputs = program["inputs"]
         self._steps = program["steps"]

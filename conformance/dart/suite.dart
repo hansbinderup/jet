@@ -105,7 +105,7 @@ class Suite {
         loading = true;
         JetProgram(source, functions: bad);
       } on JetException catch (e) {
-        got = e.code == 'invalid_function' && e.message.contains(want) && loading == (f['when_loading'] ?? false)
+        got = e.code == 'invalid_function' && e.message.contains(want) && loading == (f['when_loading'] ?? false) && e.problems.single.message == e.message
             ? null
             : 'got ${e.code}, ${e.message} (${loading ? 'loading' : 'registering'})';
       }

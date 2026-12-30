@@ -122,9 +122,7 @@ def check_error(e, problems):
             return f"expected the first problem, {json.dumps(want)}, got JetError with {key} {getattr(e, key)!r}: {e}"
     if not e.message.endswith(want["message"]):
         return f"expected the first problem, '{want['message']}', got '{e.message}'"
-    got = [(p.path, p.code) for p in e.problems]
-    wanted = [(p["path"], p["code"]) for p in problems]
-    return None if got == wanted else f"expected the problems {wanted}, got {got}"
+    return None if e.problems == problems else f"expected the problems {problems}, got {e.problems}"
 
 
 def check_names(program, rules):
@@ -266,7 +264,7 @@ for path in paths:
             jet.Program(source, bad)
             failures.append(f"{file}: {want}: loaded")
         except jet.JetError as e:
-            if e.code == "invalid_function" and want in str(e) and loading == f.get("when_loading", False):
+            if e.code == "invalid_function" and want in str(e) and loading == f.get("when_loading", False) and [p["message"] for p in e.problems] == [str(e)]:
                 passed += 1
             else:
                 failures.append(f"{file}: expected invalid_function, {want}, got {e.code}, {e} ({'loading' if loading else 'registering'})")

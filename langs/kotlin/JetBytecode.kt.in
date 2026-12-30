@@ -134,7 +134,7 @@ private object BytecodeMsg {
     @@BYTECODE_MESSAGES@@
 }
 
-private fun unsupported(message: String): Nothing = throw JetException(message, code = "unsupported")
+private fun unsupported(message: String): Nothing = throw JetException(message, code = "unsupported").alone()
 private fun tooLarge(): Nothing = unsupported(BytecodeMsg.code_too_large())
 
 /** One of micro-jet's overloads: its number, signature, whether its result type joins the arguments', and the features it needs. */

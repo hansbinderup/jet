@@ -74,7 +74,7 @@ function playRun() {
     if (!(e instanceof JetError)) return playError("Unexpected error", String(e?.stack ?? e));
     // validate() lists every problem, not just the first one that loading stopped at.
     const problems = validate(src, { functions: HOST_FUNCTIONS });
-    if (!problems.length) problems.push({ code: e.code, message: e.bare ?? e.message, path: e.path ?? "program" });
+    if (!problems.length) problems.push(...e.problems);
     rules.markLines(problems.map((p) => lineOf(rules.value, p.path.replace(/\[\d+\]$/, ""))));
     setStatus("err", "error");
     $("result").innerHTML = renderProblems(problems, "Found while loading. A device would reject this upload before running anything.");

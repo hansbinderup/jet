@@ -11,22 +11,35 @@ export const VERSION = @@VERSION@@;
 
 /**
  * The program is invalid (syntax, unknown name, type mismatch, ...).
- * `code` is a stable category (see SPEC.md, "Validation"), `pos` the 0-based offset in the
- * expression, and once located: `path` ("steps.total"), 1-based `line` and `column`, and an
- * optional `hint`. A Program constructor throws the first problem; `problems` lists all of them.
+ * `code` is a stable category (see SPEC.md, "Validation"), `path` says where ("steps.total"), and
+ * there may be a 1-based `line` and `column` in the expression and a `hint`. `message` starts with
+ * the location. It describes the first problem; `problems` lists all of them, as validate() does.
  */
 export class JetError extends Error {
-  constructor(message, pos, code = "invalid_program", hint) {
+  constructor(message, problems = []) {
     super(message);
     this.name = "JetError";
+    const { message: _, ...first } = problems[0] ?? {};
+    Object.assign(this, first);
+    this.problems = problems;
+  }
+}
+
+/** A JetError for a wrong host function or target, which isn't at a place in the program. */
+const jetError = (code, message, hint) => new JetError(message, [{ code, message, path: "program", ...(hint && { hint }) }]);
+
+/** A problem on its way to load(), which locates it. `pos` is the 0-based offset in the expression. */
+class LoadError extends Error {
+  constructor(message, pos, code, hint) {
+    super(message);
     this.pos = pos;
     this.code = code;
-    if (hint) this.hint = hint;
+    this.hint = hint;
   }
 }
 
 /** A step that uses a name whose own definition failed: not reported again. */
-class Skipped extends JetError {}
+class Skipped extends LoadError {}
 
 /**
  * The closest candidate to `name` for a "did you mean" hint: edit distance at most
@@ -60,7 +73,7 @@ const Msg = {
 };
 
 /** The error for a problem in a program: a Msg with a code. */
-const loadError = (m, pos, hint) => new JetError(m.text, pos, m.code, hint);
+const loadError = (m, pos, hint) => new LoadError(m.text, pos, m.code, hint);
 
 @@INCLUDE:support.js@@
 
@@ -540,12 +553,9 @@ export class Functions {
     try {
       parseCustomSig(name, sig, new Set());
     } catch (e) {
-      if (e.code !== "unknown_type") {
-        e.code = "invalid_function";
-        throw e;
-      }
+      if (e.code !== "unknown_type") throw jetError("invalid_function", e.message, e.hint);
     }
-    if (typeof fn !== "function") throw new JetError(`function '${name}': no function given`, undefined, "invalid_function");
+    if (typeof fn !== "function") throw jetError("invalid_function", `function '${name}': no function given`);
     this.entries.set(name, { sig, fn });
     return this;
   }
@@ -554,7 +564,7 @@ export class Functions {
 /** Parse a host function signature such as "string, string -> bool". */
 function parseCustomSig(name, sig, records) {
   const where = `function '${name}'`;
-  const bad = (m) => new JetError(`${where}: ${m.text}`, undefined, m.code);
+  const bad = (m) => new LoadError(`${where}: ${m.text}`, undefined, m.code);
   if (!NAME.test(name) || KEYWORDS.has(name)) throw bad(Msg.function_name());
   if (RESERVED.has(name)) throw bad(Msg.function_reserved(name));
   if (METHODS.has(name)) throw bad(Msg.function_builtin(name));
@@ -573,7 +583,7 @@ function parseCustomSig(name, sig, records) {
     if (params.length === 0) throw loadError(Msg.function_parameters());
     return { params, ret: parseType(sig.slice(arrow + 2), records) };
   } catch (e) {
-    if (e instanceof JetError) e.message = `${where}: ${e.message}`;
+    if (e instanceof LoadError) e.message = `${where}: ${e.message}`;
     throw e;
   }
 }
@@ -736,14 +746,13 @@ const cmpPath = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
  * @param options.functions host functions, as for Program.
  */
 export function validate(source, options = {}) {
-  return load(source, options).problems.map(problem);
+  return load(source, options).problems;
 }
 
-function problem(e) {
-  const out = { code: e.code, message: e.bare ?? e.message, path: e.path };
-  if (e.line !== undefined) { out.line = e.line; out.column = e.column; }
-  if (e.hint) out.hint = e.hint;
-  return out;
+/** A problem's message with its location: "steps.total, column 7: unknown name 'x'". */
+function located({ message, path, line, column }) {
+  const loc = line === undefined ? "" : `${line > 1 ? `, line ${line}` : ""}, column ${column}`;
+  return `${path}${loc}: ${message}`;
 }
 
 /** Load and check a program, collecting problems in byLocation order. Returns { program, problems }. */
@@ -754,35 +763,28 @@ function load(source, options) {
     try {
       p = JSON.parse(source);
     } catch (e) {
-      const err = loadError(Msg.not_json(e.message));
-      err.path = "program";
-      err.bare = err.message;
-      err.message = `program: ${err.message}`;
-      return { problems: [err] };
+      const m = Msg.not_json(e.message);
+      return { problems: [{ code: m.code, message: m.text, path: "program" }] };
     }
   }
 
-  // Runs f; a JetError becomes a located problem and f's result is FAILED_RESULT.
+  // Runs f; a LoadError becomes a located problem and f's result is FAILED_RESULT.
   // `text` is the expression that error positions point into, for line and column.
   const FAILED_RESULT = Symbol("failed");
   const at = (where, f, text) => {
     try {
       return f();
     } catch (e) {
-      if (!(e instanceof JetError)) throw e;
-      if (!(e instanceof Skipped) && e.path === undefined) {
-        e.path = where;
-        e.where = where;  // older name for path, still read by the sandbox
-        e.bare = e.message;
-        let loc = "";
+      if (!(e instanceof LoadError)) throw e;
+      if (!(e instanceof Skipped)) {
+        const problem = { code: e.code, message: e.message, path: where };
         if (e.pos !== undefined) {
           const before = (text ?? "").slice(0, e.pos);
-          e.line = before.split("\n").length;
-          e.column = [...before.slice(before.lastIndexOf("\n") + 1)].length + 1;  // characters, not UTF-16 units
-          loc = `${e.line > 1 ? `, line ${e.line}` : ""}, column ${e.column}`;
+          problem.line = before.split("\n").length;
+          problem.column = [...before.slice(before.lastIndexOf("\n") + 1)].length + 1;  // characters, not UTF-16 units
         }
-        e.message = `${where}${loc}: ${e.message}`;
-        problems.push(e);
+        if (e.hint) problem.hint = e.hint;
+        problems.push(problem);
       }
       return FAILED_RESULT;
     }
@@ -860,13 +862,12 @@ function load(source, options) {
   const globals = new Map();
   const customs = new Map();
   const functions = options.functions ?? new Functions();
-  if (!(functions instanceof Functions)) throw new JetError("functions: expected a Functions object", undefined, "invalid_function");
+  if (!(functions instanceof Functions)) throw jetError("invalid_function", "functions: expected a Functions object");
   for (const [name, def] of functions.entries) {
     try {
       customs.set(name, { ...parseCustomSig(name, def.sig, recordNames), fn: def.fn });
     } catch (e) {
-      if (e instanceof JetError) e.code = "invalid_function";
-      throw e;
+      throw e instanceof LoadError ? jetError("invalid_function", e.message, e.hint) : e;
     }
   }
   const checker = new Checker(records, globals, customs);
@@ -888,7 +889,7 @@ function load(source, options) {
           checker.constant = true;
           fallback = checker.check(parse(spec.slice(eq + 1)), new Map());
         } catch (e) {
-          if (e instanceof JetError && e.pos !== undefined) e.pos += eq + 1;
+          if (e instanceof LoadError && e.pos !== undefined) e.pos += eq + 1;
           throw e;
         } finally {
           checker.constant = false;
@@ -976,11 +977,7 @@ export class Program {
    */
   constructor(source, options = {}) {
     const loaded = load(source, options);
-    if (loaded.problems.length) {
-      const first = loaded.problems[0];
-      first.problems = loaded.problems;
-      throw first;
-    }
+    if (loaded.problems.length) throw new JetError(located(loaded.problems[0]), loaded.problems);
     Object.assign(this, loaded.program);
     const cache = new Map();
     this.convs = this.inputs.map((inp) => converter(inp.type, this.records, cache));

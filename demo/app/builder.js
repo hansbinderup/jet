@@ -148,12 +148,18 @@ const builder = {
 
     const stepNames = s.steps.map((st) => st.name.trim());
     const fns = { functions: HOST_FUNCTIONS };
-    const strip = (msg) => msg.replace(/^[\w.]+(, column \d+)?: /, "");
+    const bare = (e) => e.problems[0].message;  // without the location
+    // Where the error's line and column are in the expression, as highlightExpr counts.
+    const offset = (e, expr) => {
+      if (e.line === undefined) return undefined;
+      const lines = expr.split("\n");
+      return [...lines.slice(0, e.line - 1), [...lines[e.line - 1]].slice(0, e.column - 1).join("")].join("\n").length;
+    };
     const placeError = (e) => {
-      const [kind, name] = (e.where ?? "").split(".");
+      const [kind, name] = e.path.split(".");
       const idx = kind === "inputs" ? s.inputs.findIndex((x) => x.name.trim() === name)
         : kind === "types" ? s.types.findIndex((x) => x.name.trim() === name) : -1;
-      if (idx >= 0) r[kind].set(idx, { error: strip(e.message) });
+      if (idx >= 0) r[kind].set(idx, { error: bare(e) });
       r.global = { title: "Load error", msg: e.message };
     };
 
@@ -162,7 +168,7 @@ const builder = {
     let full = null;
     try { full = new Program(all, fns); } catch (e) {
       if (!(e instanceof JetError)) { r.global = { title: "Unexpected error", msg: String(e) }; return this.renderResults(); }
-      if (!(e.where ?? "").startsWith("steps.")) { placeError(e); return this.renderResults(); }
+      if (!e.path.startsWith("steps.")) { placeError(e); return this.renderResults(); }
     }
     if (full && !errors.size) {
       try {
@@ -214,8 +220,8 @@ const builder = {
           }
         } catch (e) {
           if (!(e instanceof JetError)) res = { error: String(e) };
-          else if (e.where === `steps.${name}`) res = { error: strip(e.message), pos: e.pos };
-          else if ((e.where ?? "").startsWith("steps.")) res = { blocked: e.where.slice(6) };
+          else if (e.path === `steps.${name}`) res = { error: bare(e), pos: offset(e, s.steps[i].expr) };
+          else if (e.path.startsWith("steps.")) res = { blocked: e.path.slice(6) };
           else { placeError(e); res = { pending: true }; }
         }
       }

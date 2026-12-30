@@ -58,7 +58,7 @@ export function toBytecode(source, options = {}) {
   try {
     return writeBytecode(program, options.functions, target, sourceHash(text));
   } catch (e) {
-    if (e instanceof BytecodeError) throw new JetError(e.message, undefined, "unsupported");
+    if (e instanceof BytecodeError) throw new JetError(e.message, [{ code: "unsupported", message: e.message, path: "program" }]);
     throw e;
   }
 }

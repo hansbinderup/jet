@@ -80,23 +80,43 @@ struct Problem {
 /**
  * The program is invalid (syntax, unknown name, type mismatch, ...). Program's constructor throws
  * the first problem: what() includes where ("steps.total, column 12: unknown name 'qty'"),
- * `problem` has the structured form, and `problems` lists every problem found.
+ * `problem` has the structured form, and `problems` lists every problem found, this one first.
  */
 class Error : public std::runtime_error {
 public:
-    explicit Error(const std::string& message, int pos_ = -1, std::string code = "invalid_program", std::string hint = "")
-        : std::runtime_error(message), pos(pos_) {
-        problem.code = std::move(code);
-        problem.message = message;
-        problem.hint = std::move(hint);
+    explicit Error(const std::string& message, std::vector<Problem> all = {})
+        : std::runtime_error(message), problem(all.empty() ? Problem{"invalid_program", message, "program", 0, 0, ""} : all[0]), problems(std::move(all)) {
+        if (problems.empty()) problems = {problem};
     }
-    explicit Error(const detail::LoadMessage& m, int pos_ = -1, std::string hint = "") : Error(m.text, pos_, m.code, std::move(hint)) {}
-    int pos;                        // 0-based offset in the expression, or -1
-    Problem problem;                // path, line and column are set once the error is located
-    std::vector<Problem> problems;  // every problem, when thrown by Program's constructor
+    Problem problem;
+    std::vector<Problem> problems;
 };
 
 namespace detail {
+
+/** A problem on its way to Program::load, which locates it. */
+class LoadError : public std::runtime_error {
+public:
+    explicit LoadError(const std::string& message_, int pos_ = -1, std::string code_ = "invalid_program", std::string hint_ = "")
+        : std::runtime_error(message_), message(message_), pos(pos_), code(std::move(code_)), hint(std::move(hint_)) {}
+    explicit LoadError(const LoadMessage& m, int pos_ = -1, std::string hint_ = "") : LoadError(m.text, pos_, m.code, std::move(hint_)) {}
+    std::string message;  // what() would end at a NUL character
+    int pos;              // 0-based offset in the expression, or -1
+    std::string code;
+    std::string hint;
+};
+
+/** An error for a wrong host function or target, which isn't at a place in the program. */
+inline Error error_of(const std::string& code, const std::string& message, const std::string& hint = "") {
+    return Error(message, {Problem{code, message, "program", 0, 0, hint}});
+}
+
+/** A problem's message with its location. */
+inline std::string located(const Problem& p) {
+    std::string loc;
+    if (p.line > 0) loc = (p.line > 1 ? ", line " + std::to_string(p.line) : "") + ", column " + std::to_string(p.column);
+    return p.path + loc + ": " + p.message;
+}
 
 /** A step that uses a name whose own definition failed: not reported again. */
 inline const char* const SKIPPED = "skipped";
@@ -154,7 +174,7 @@ inline Ty list_of(const Ty& t) {
     int depth = 2;
     for (std::size_t i = 0; t.compare(i, 5, "list<") == 0; i += 5) ++depth;
     if (depth > @@MAX_DEPTH@@)
-        throw Error(msg::list_type_too_deep());
+        throw LoadError(msg::list_type_too_deep());
     return "list<" + t + ">";
 }
 inline bool has_unknown(const Ty& t) { return t.find('?') != Ty::npos; }
@@ -221,7 +241,7 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
     std::vector<std::string> toks;
     for (std::size_t i = 0; i < src.size();) {
         if (is_space(src[i])) { ++i; continue; }
-        if (const std::uint32_t cp = odd_space(src, i)) throw Error(odd_space_message(cp));
+        if (const std::uint32_t cp = odd_space(src, i)) throw LoadError(odd_space_message(cp));
         if (is_name_start(src[i])) {
             std::size_t j = i;
             while (j < src.size() && is_name_char(src[j])) ++j;
@@ -235,11 +255,11 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
     std::string trimmed = src;
     while (!trimmed.empty() && is_space(trimmed.back())) trimmed.pop_back();
     while (!trimmed.empty() && is_space(trimmed.front())) trimmed.erase(0, 1);
-    auto bad = [&]() { return Error(msg::invalid_type(trimmed)); };
+    auto bad = [&]() { return LoadError(msg::invalid_type(trimmed)); };
     auto next = [&]() -> std::string { return i < toks.size() ? toks[i++] : std::string(); };
     std::function<Ty(int)> one = [&](int depth) -> Ty {
         if (depth > @@MAX_DEPTH@@)
-            throw Error(msg::type_too_deep(trimmed));
+            throw LoadError(msg::type_too_deep(trimmed));
         std::string name = next();
         if (!valid_name(name)) throw bad();
         if (name == "list") {
@@ -251,7 +271,7 @@ inline Ty parse_type(const std::string& src, const std::set<std::string>& record
         if (is_prim(name) || records.count(name)) return name;
         std::vector<std::string> known = {"bool", "int", "double", "string", "json"};
         known.insert(known.end(), records.begin(), records.end());
-        throw Error(msg::unknown_type(name), -1, suggest(name, known));
+        throw LoadError(msg::unknown_type(name), -1, suggest(name, known));
     };
     Ty t = one(1);
     if (i != toks.size()) throw bad();
@@ -394,18 +414,18 @@ inline std::vector<Token> tokenize(const std::string& src) {
                 }
             }
             std::string text = src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start));
-            if (is_name_start(at(i))) throw Error(msg::invalid_number(text + at(i)), start);
-            if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw Error(msg::leading_zero(text), start);
+            if (is_name_start(at(i))) throw LoadError(msg::invalid_number(text + at(i)), start);
+            if (text.size() > 1 && text[0] == '0' && is_digit(text[1])) throw LoadError(msg::leading_zero(text), start);
             Token t{dbl ? Token::Double : Token::Int, text, start};
             if (dbl) {
                 t.d = read_double(text);
-                if (!std::isfinite(t.d)) throw Error(msg::double_literal_range(text), start);
+                if (!std::isfinite(t.d)) throw LoadError(msg::double_literal_range(text), start);
             } else {
                 constexpr std::int64_t max_literal = (std::int64_t{1} << 53) - 1;
                 std::int64_t v = 0;
                 for (char ch : text) {
                     v = v * 10 + (ch - '0');
-                    if (v > max_literal) throw Error(msg::int_literal_range(text), start);
+                    if (v > max_literal) throw LoadError(msg::int_literal_range(text), start);
                 }
                 t.i = v;
             }
@@ -422,7 +442,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
             ++i;
             std::string s;
             for (;;) {
-                if (i >= n) throw Error(msg::unterminated_string(), start);
+                if (i >= n) throw LoadError(msg::unterminated_string(), start);
                 char ch = src[i];
                 if (ch == c) { ++i; break; }
                 if (ch != '\\') { s += ch; ++i; continue; }
@@ -447,11 +467,11 @@ inline std::vector<Token> tokenize(const std::string& src) {
                         }
                         ok = digits >= 1 && digits <= 6 && at(j) == '}' && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF);
                     }
-                    if (!ok) throw Error(msg::invalid_unicode_escape(), epos);
+                    if (!ok) throw LoadError(msg::invalid_unicode_escape(), epos);
                     append_utf8(s, cp);
                     i = j + 1;
                 } else {
-                    throw Error(msg::invalid_escape(char_at(src, i - 1)), epos);
+                    throw LoadError(msg::invalid_escape(char_at(src, i - 1)), epos);
                 }
             }
             Token t{Token::Str, src.substr(static_cast<std::size_t>(start), i - static_cast<std::size_t>(start)), start};
@@ -459,7 +479,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
             toks.push_back(std::move(t));
             continue;
         }
-        if (const std::uint32_t cp = odd_space(src, i)) throw Error(odd_space_message(cp), start);
+        if (const std::uint32_t cp = odd_space(src, i)) throw LoadError(odd_space_message(cp), start);
         bool found = false;
         for (const auto& p : punctuation()) {
             if (src.compare(i, p.size(), p) == 0) {
@@ -469,7 +489,7 @@ inline std::vector<Token> tokenize(const std::string& src) {
                 break;
             }
         }
-        if (!found) throw Error(msg::unexpected_character(char_at(src, i)), start);
+        if (!found) throw LoadError(msg::unexpected_character(char_at(src, i)), start);
     }
     toks.push_back(Token{Token::Eof, "end of expression", static_cast<int>(n)});
     return toks;
@@ -503,7 +523,7 @@ public:
 
     Ast parse_all() {
         Ast e = expr();
-        if (peek().kind != Token::Eof) throw Error(msg::unexpected_token(peek().text), peek().pos);
+        if (peek().kind != Token::Eof) throw LoadError(msg::unexpected_token(peek().text), peek().pos);
         return e;
     }
 
@@ -525,7 +545,7 @@ private:
     };
     void deeper(int pos) {
         if (++depth_ > max_depth)
-            throw Error(msg::expression_too_deep(), pos);
+            throw LoadError(msg::expression_too_deep(), pos);
     }
 
     const Token& peek(std::size_t off = 0) const { return toks_[std::min(i_ + off, toks_.size() - 1)]; }
@@ -538,7 +558,7 @@ private:
         return true;
     }
     void expect(const std::string& text) {
-        if (!accept(text)) throw Error(msg::expected_token(text, peek().text), peek().pos);
+        if (!accept(text)) throw LoadError(msg::expected_token(text, peek().text), peek().pos);
     }
     static const BinaryOp* binary_info(const Token& t) {
         if (t.kind != Token::Punct && t.kind != Token::Keyword) return nullptr;
@@ -598,7 +618,7 @@ private:
             l = node(Ast::Binary, t.pos, t.text, parts(std::move(l), std::move(r)));
             const BinaryOp* next = binary_info(peek());
             if (info->nonassoc && next && next->prec == info->prec)
-                throw Error(msg::no_chaining(t.text, peek().text), peek().pos);
+                throw LoadError(msg::no_chaining(t.text, peek().text), peek().pos);
         }
     }
 
@@ -622,7 +642,7 @@ private:
             if (accept(".")) {
                 const Token& name = toks_[i_++];
                 if (name.kind != Token::Ident)
-                    throw Error(msg::expected_member(name.text), name.pos);
+                    throw LoadError(msg::expected_member(name.text), name.pos);
                 if (is_op(peek(), "(")) {
                     std::vector<Ast> kids;
                     kids.push_back(std::move(e));
@@ -647,7 +667,7 @@ private:
         do {
             const Token& t = peek();
             if (t.kind == Token::Ident && is_op(peek(1), "=>")) {
-                if (reserved().count(t.text)) throw Error(msg::reserved_parameter(t.text), t.pos);
+                if (reserved().count(t.text)) throw LoadError(msg::reserved_parameter(t.text), t.pos);
                 i_ += 2;
                 out.push_back(node(Ast::Lambda, t.pos, t.text, parts(expr())));
             } else {
@@ -697,7 +717,7 @@ private:
             break;
         default: break;
         }
-        throw Error(t.kind == Token::Eof ? msg::unexpected_end() : msg::unexpected_token(t.text), t.pos);
+        throw LoadError(t.kind == Token::Eof ? msg::unexpected_end() : msg::unexpected_token(t.text), t.pos);
     }
 };
 
@@ -815,7 +835,7 @@ private:
             for (const auto& item : a.kids) {
                 n.args.push_back(check(item, scope));
                 Ty j = join(t, n.args.back().t);
-                if (j.empty()) throw Error(msg::list_items_differ(t, n.args.back().t), item.pos);
+                if (j.empty()) throw LoadError(msg::list_items_differ(t, n.args.back().t), item.pos);
                 t = j;
             }
             n.t = list_of(t);
@@ -828,16 +848,16 @@ private:
             return n;
         }
         case Ast::Name: {
-            if (constant) throw Error(msg::not_constant(a.name), a.pos);
+            if (constant) throw LoadError(msg::not_constant(a.name), a.pos);
             if (auto it = scope.find(a.name); it != scope.end()) return Node(Node::Local, it->second.type, Literal(), it->second.slot);
             if (auto it = globals_.find(a.name); it != globals_.end()) {
-                if (it->second.type == FAILED) throw Error("'" + a.name + "' is invalid", a.pos, SKIPPED);
+                if (it->second.type == FAILED) throw LoadError("'" + a.name + "' is invalid", a.pos, SKIPPED);
                 return Node(Node::Global, it->second.type, Literal(), it->second.slot);
             }
             std::vector<std::string> known;
             for (const auto& kv : scope) known.push_back(kv.first);
             known.insert(known.end(), values.begin(), values.end());
-            throw Error(msg::unknown_name(a.name), a.pos, suggest(a.name, known));
+            throw LoadError(msg::unknown_name(a.name), a.pos, suggest(a.name, known));
         }
         case Ast::Field: {
             Node obj = check(a.kids[0], scope);
@@ -861,15 +881,15 @@ private:
             std::vector<std::string> fields;
             if (auto rec = records_.find(obj.t); rec != records_.end())
                 for (const auto& f : rec->second) fields.push_back(f.name);
-            throw Error(msg::unknown_field(obj.t, a.name), a.pos, suggest(a.name, fields));
+            throw LoadError(msg::unknown_field(obj.t, a.name), a.pos, suggest(a.name, fields));
         }
         case Ast::Cond: {
             Node c = check(a.kids[0], scope);
-            if (c.t != "bool") throw Error(msg::condition_not_bool(c.t), a.kids[0].pos);
+            if (c.t != "bool") throw LoadError(msg::condition_not_bool(c.t), a.kids[0].pos);
             Node x = check(a.kids[1], scope);
             Node y = check(a.kids[2], scope);
             Ty t = join(x.t, y.t);
-            if (t.empty()) throw Error(msg::branches_differ(x.t, y.t), a.pos);
+            if (t.empty()) throw LoadError(msg::branches_differ(x.t, y.t), a.pos);
             Node n(Node::Cond, t);
             n.args.reserve(3);
             n.args.push_back(std::move(c));
@@ -881,11 +901,11 @@ private:
         case Ast::Unary: return resolve("unary", a.name, a.kids, scope, a.pos);
         case Ast::Index: return resolve("index", "[]", a.kids, scope, a.pos);
         case Ast::Call:
-            if (a.kids.empty()) throw Error(msg::no_arguments(a.name), a.pos);
+            if (a.kids.empty()) throw LoadError(msg::no_arguments(a.name), a.pos);
             return resolve("method", a.name, a.kids, scope, a.pos);
         case Ast::Lambda: break;
         }
-        throw Error(msg::unexpected_lambda(), a.pos);
+        throw LoadError(msg::unexpected_lambda(), a.pos);
     }
 
     static bool is_step(const Node& n) { return n.k == Node::Op && (n.index == static_cast<std::size_t>(Op::map) || n.index == static_cast<std::size_t>(Op::filter)); }
@@ -935,7 +955,7 @@ private:
         Node out(Node::Host, h.ret, Literal(), index);
         std::vector<Ty> got;
         for (const auto& a : asts)
-            if (a.k == Ast::Lambda) throw Error(msg::host_lambda(h.name), a.pos);
+            if (a.k == Ast::Lambda) throw LoadError(msg::host_lambda(h.name), a.pos);
         for (const auto& a : asts) {
             out.args.push_back(check(a, scope));
             got.push_back(out.args.back().t);
@@ -946,7 +966,7 @@ private:
         if (!ok) {
             std::string signature = h.params[0] + "." + h.name + "(";
             for (std::size_t i = 1; i < h.params.size(); ++i) signature += (i > 1 ? ", " : "") + h.params[i];
-            throw Error(msg::no_host_method(h.name, call_types(got), signature + ")"), pos);
+            throw LoadError(msg::no_host_method(h.name, call_types(got), signature + ")"), pos);
         }
         return out;
     }
@@ -958,7 +978,7 @@ private:
                 if (hosts_[i].name == token) return host(hosts_[i], i, asts, scope, pos);
             std::vector<std::string> known(methods().begin(), methods().end());
             for (const auto& h : hosts_) known.push_back(h.name);
-            throw Error(msg::unknown_method(token), pos, suggest(token, known));
+            throw LoadError(msg::unknown_method(token), pos, suggest(token, known));
         }
 
         // Lambdas are checked last, when the overload says what they return: until then an empty node
@@ -979,10 +999,10 @@ private:
         auto no_match = [&]() {
             std::vector<Ty> types;
             for (const Node& x : out.args) types.push_back(x.t);
-            if (kind == "method") return Error(msg::no_method(token, call_types(types)), pos);
+            if (kind == "method") return LoadError(msg::no_method(token, call_types(types)), pos);
             std::string operands = types[0];
             for (std::size_t i = 1; i < types.size(); ++i) operands += " and " + types[i];
-            return Error(msg::no_operator(token, operands), pos);
+            return LoadError(msg::no_operator(token, operands), pos);
         };
         auto hit = resolve_table().find(key);
         key_ = std::move(key);
@@ -995,15 +1015,15 @@ private:
             const Ast& lam = asts[i];
             if (lam.k != Ast::Lambda) continue;
             Ty param = el(first);
-            if (has_unknown(param)) throw Error(msg::unknown_item_type(), pos);
+            if (has_unknown(param)) throw LoadError(msg::unknown_item_type(), pos);
             if (scope.count(lam.name) || globals_.count(lam.name))
-                throw Error(msg::shadowing(lam.name), lam.pos);
+                throw LoadError(msg::shadowing(lam.name), lam.pos);
             std::size_t slot = locals++;
             Scope inner = scope;
             inner[lam.name] = Local{slot, param};
             Node body = check(lam.kids[0], inner);
             if (*r.fnret && !returns_one_of(body.t, r.fnret))
-                throw Error(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
+                throw LoadError(msg::wrong_lambda_result(token, or_list(r.fnret), body.t), lam.kids[0].pos);
             fn_type = body.t;
             Node& l = out.args[i];
             l.t.clear();
@@ -1517,12 +1537,12 @@ struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
  */
 inline HostFn host_fn(const std::string& name, const std::string& signature, std::function<Json(const Json&)> fn, const std::set<std::string>* records) {
     const std::string where = "function '" + name + "': ";
-    if (!valid_name(name) || keywords().count(name)) throw Error(where + msg::function_name().text, -1, "invalid_function");
-    if (reserved().count(name)) throw Error(where + msg::function_reserved(name).text, -1, "invalid_function");
-    if (methods().count(name)) throw Error(where + msg::function_builtin(name).text, -1, "invalid_function");
-    if (!fn) throw Error(where + "no function given", -1, "invalid_function");
+    if (!valid_name(name) || keywords().count(name)) throw error_of("invalid_function", where + msg::function_name().text);
+    if (reserved().count(name)) throw error_of("invalid_function", where + msg::function_reserved(name).text);
+    if (methods().count(name)) throw error_of("invalid_function", where + msg::function_builtin(name).text);
+    if (!fn) throw error_of("invalid_function", where + "no function given");
     const auto arrow = signature.rfind("->");
-    if (arrow == std::string::npos) throw Error(where + msg::function_signature().text, -1, "invalid_function");
+    if (arrow == std::string::npos) throw error_of("invalid_function", where + msg::function_signature().text);
     HostFn h{name, {}, {}, std::move(fn)};
     const std::set<std::string> none;
     try {
@@ -1540,10 +1560,10 @@ inline HostFn host_fn(const std::string& name, const std::string& signature, std
             else cur += ch;
         }
         flush();
-        if (h.params.empty()) throw Error(msg::function_parameters());
+        if (h.params.empty()) throw LoadError(msg::function_parameters());
         h.ret = parse_type(signature.substr(arrow + 2), records ? *records : none);
-    } catch (const Error& e) {
-        if (records || e.problem.code != "unknown_type") throw Error(where + e.what(), -1, "invalid_function");
+    } catch (const LoadError& e) {
+        if (records || e.code != "unknown_type") throw error_of("invalid_function", where + e.message, e.hint);
     }
     return h;
 }
@@ -1614,12 +1634,8 @@ class Program {
 public:
     /** Load a Jet program from parsed JSON. Throws jet::Error (the first problem) if it is invalid. */
     explicit Program(const Json& p, const Functions& functions = {}) {
-        const std::vector<Error> problems = load(p, functions);
-        if (!problems.empty()) {
-            Error first = problems.front();
-            for (const auto& e : problems) first.problems.push_back(e.problem);
-            throw first;
-        }
+        const std::vector<Problem> problems = load(p, functions);
+        if (!problems.empty()) throw Error(detail::located(problems[0]), problems);
     }
 
     /** Load a Jet program from JSON text. */
@@ -1629,11 +1645,8 @@ public:
             json = Json::parse(text);
         } catch (const JsonError& e) {
             const detail::LoadMessage m = detail::msg::not_json(e.what());
-            Error err("program: " + m.text, -1, m.code);
-            err.problem.message = m.text;
-            err.problem.path = "program";
-            err.problems = {err.problem};
-            throw err;
+            const Problem problem{m.code, m.text, "program", 0, 0, ""};
+            throw Error(detail::located(problem), {problem});
         }
         return Program(json, functions);
     }
@@ -1740,25 +1753,23 @@ private:
     Program() = default;  // for validate()
 
     /** Load and check a program. Returns every problem found, in detail::by_location order. */
-    std::vector<Error> load(const Json& p, const Functions& functions) {
-        std::vector<Error> problems;
+    std::vector<Problem> load(const Json& p, const Functions& functions) {
+        std::vector<Problem> problems;
         find_problems(p, functions, problems);
-        std::stable_sort(problems.begin(), problems.end(), [](const Error& a, const Error& b) { return detail::by_location(a.problem, b.problem); });
+        std::stable_sort(problems.begin(), problems.end(), detail::by_location);
         return problems;
     }
 
-    void find_problems(const Json& p, const Functions& functions, std::vector<Error>& problems) {
+    void find_problems(const Json& p, const Functions& functions, std::vector<Problem>& problems) {
         using namespace detail;
 
-        // Runs f; a jet::Error becomes a located problem and the result is empty (or false).
+        // Runs f; a LoadError becomes a located problem and the result is empty (or false).
         // `text` is the expression that error positions point into, for line and column.
         auto at = [&](const std::string& where, auto&& f, const std::string& text = std::string()) {
             using R = decltype(f());
-            auto report = [&](const Error& e) {
-                if (e.problem.code == SKIPPED) return;
-                Problem pr = e.problem;
-                pr.path = where;
-                std::string loc;
+            auto report = [&](const LoadError& e) {
+                if (e.code == SKIPPED) return;
+                Problem pr{e.code, e.message, where, 0, 0, e.hint};
                 if (e.pos >= 0) {
                     pr.line = pr.column = 1;
                     for (std::size_t i = 0; i < std::min(static_cast<std::size_t>(e.pos), text.size()); ++i) {
@@ -1769,24 +1780,21 @@ private:
                             ++pr.column;  // characters: only the first byte of each counts
                         }
                     }
-                    loc = (pr.line > 1 ? ", line " + std::to_string(pr.line) : "") + ", column " + std::to_string(pr.column);
                 }
-                Error located(where + loc + ": " + pr.message, e.pos, pr.code, pr.hint);
-                located.problem = pr;
-                problems.push_back(located);
+                problems.push_back(std::move(pr));
             };
             if constexpr (std::is_void_v<R>) {
                 try {
                     f();
                     return true;
-                } catch (const Error& e) {
+                } catch (const LoadError& e) {
                     report(e);
                     return false;
                 }
             } else {
                 try {
                     return std::optional<R>(f());
-                } catch (const Error& e) {
+                } catch (const LoadError& e) {
                     report(e);
                     return std::optional<R>();
                 }
@@ -1794,29 +1802,29 @@ private:
         };
 
         if (!at("program", [&] {
-                if (!p.is_object()) throw Error(msg::expected_object());
+                if (!p.is_object()) throw LoadError(msg::expected_object());
                 static const std::set<std::string> top = {"jet", "description", "types", "inputs", "steps", "outputs"};
                 std::set<std::string> unknown;
                 for (const auto& item : p.items())
                     if (!top.count(item.key)) unknown.insert(item.key);
-                if (!unknown.empty()) throw Error(msg::unknown_key(*unknown.begin()), -1, suggest(*unknown.begin(), top));
-                if (!p.contains("jet") || p["jet"] != VERSION) throw Error(msg::wrong_version());
+                if (!unknown.empty()) throw LoadError(msg::unknown_key(*unknown.begin()), -1, suggest(*unknown.begin(), top));
+                if (!p.contains("jet") || p["jet"] != VERSION) throw LoadError(msg::wrong_version());
             }))
             return;
 
         std::set<std::string> names;
         auto declare = [&](const std::string& name, const std::string& where) {
             return at(where, [&] {
-                if (!valid_name(name) || keywords().count(name)) throw Error(msg::invalid_name(name));
-                if (reserved().count(name)) throw Error(msg::reserved_name(name));
-                if (!names.insert(name).second) throw Error(msg::duplicate_name(name));
+                if (!valid_name(name) || keywords().count(name)) throw LoadError(msg::invalid_name(name));
+                if (reserved().count(name)) throw LoadError(msg::reserved_name(name));
+                if (!names.insert(name).second) throw LoadError(msg::duplicate_name(name));
             });
         };
         static const Json empty = Json::object();
         // The object at p[key], or nullptr (and a problem) if it is not an object.
         auto object = [&](const Json& v, const std::string& where) -> const Json* {
             return at(where, [&] {
-                       if (!v.is_object()) throw Error(msg::expected_object());
+                       if (!v.is_object()) throw LoadError(msg::expected_object());
                    })
                        ? &v
                        : nullptr;
@@ -1830,7 +1838,7 @@ private:
         for (const auto& item : types->items()) {
             const std::string name = item.key;
             at("types." + name, [&] {
-                if (is_prim(name) || name == "list") throw Error(msg::builtin_type(name));
+                if (is_prim(name) || name == "list") throw LoadError(msg::builtin_type(name));
             });
             declare(name, "types." + name);
             record_names.insert(name);
@@ -1844,8 +1852,8 @@ private:
                 const std::string f = field.key;
                 const Json& ts = field.value;
                 at("types." + name + "." + f, [&] {
-                    if (!valid_name(f) || keywords().count(f)) throw Error(msg::invalid_field_name(f));
-                    if (!ts.is_string()) throw Error(msg::expected_field_type());
+                    if (!valid_name(f) || keywords().count(f)) throw LoadError(msg::invalid_field_name(f));
+                    if (!ts.is_string()) throw LoadError(msg::expected_field_type());
                     out.push_back(FieldDef{f, parse_type(ts.get<std::string>(), record_names)});
                 });
             }
@@ -1854,14 +1862,14 @@ private:
         // visit returns how deeply the record nests other records (1 for none).
         std::map<std::string, int> state, heights;
         const auto too_deep = [] {
-            return Error(msg::records_too_deep());
+            return LoadError(msg::records_too_deep());
         };
         std::function<int(const std::string&, std::vector<std::string>)> visit = [&](const std::string& name, std::vector<std::string> path) {
             if (state[name] == 2) return heights[name];
             if (state[name] == 1) {
                 std::string cycle;
                 for (const auto& x : path) cycle += x + " -> ";
-                throw Error(msg::record_cycle(cycle + name));
+                throw LoadError(msg::record_cycle(cycle + name));
             }
             if (path.size() >= @@MAX_DEPTH@@) throw too_deep();
             state[name] = 1;
@@ -1897,7 +1905,7 @@ private:
             checker.values.insert(name);
             const std::string text = spec.is_string() ? spec.get<std::string>() : std::string();
             std::optional<Input> input = at(where, [&] {
-                if (!spec.is_string()) throw Error(msg::expected_input_type());
+                if (!spec.is_string()) throw LoadError(msg::expected_input_type());
                 auto eq = text.find('=');
                 Input in{name, parse_type(eq == std::string::npos ? text : text.substr(0, eq), record_names), std::nullopt};
                 if (eq != std::string::npos) {
@@ -1906,13 +1914,12 @@ private:
                         checker.constant = true;
                         in.fallback = checker.check(Parser(text.substr(eq + 1)).parse_all(), {});
                         checker.constant = false;
-                    } catch (const Error& e) {
+                    } catch (const LoadError& e) {
                         checker.constant = false;
-                        Error moved(e.problem.message, e.pos >= 0 ? e.pos + offset : -1, e.problem.code, e.problem.hint);
-                        throw moved;
+                        throw LoadError(e.message, e.pos >= 0 ? e.pos + offset : -1, e.code, e.hint);
                     }
                     if (!assignable(in.fallback->t, in.type))
-                        throw Error(msg::wrong_default_type(in.type, in.fallback->t), offset);
+                        throw LoadError(msg::wrong_default_type(in.type, in.fallback->t), offset);
                 }
                 return in;
             }, text);
@@ -1923,7 +1930,7 @@ private:
         // Steps: parse all of them, then check and evaluate in dependency order.
         // (Their order in the JSON means nothing.)
         const Json* step_specs = p.contains("steps") ? object(p["steps"], "steps") : nullptr;
-        if (!p.contains("steps")) at("steps", [] { throw Error(msg::expected_object()); });
+        if (!p.contains("steps")) at("steps", [] { throw LoadError(msg::expected_object()); });
         struct Step {
             const std::string* source = nullptr;
             std::optional<Ast> ast;  // empty if it doesn't parse
@@ -1940,7 +1947,7 @@ private:
             Step& step = by_name[name];
             step.source = src.is_string() ? &src.string() : &no_source;
             step.ast = at("steps." + name, [&] {
-                if (!src.is_string()) throw Error(msg::expected_expression());
+                if (!src.is_string()) throw LoadError(msg::expected_expression());
                 return Parser(*step.source).parse_all();
             }, *step.source);
         }
@@ -1961,7 +1968,7 @@ private:
                         by_name.at(x).in_cycle = true;
                     }
                 }
-                at("steps." + name, [&] { throw Error(msg::circular_reference(cycle + name)); });
+                at("steps." + name, [&] { throw LoadError(msg::circular_reference(cycle + name)); });
                 return;
             }
             step.state = Step::Visiting;
@@ -1977,7 +1984,7 @@ private:
             if (ast && !step.in_cycle) {
                 n = at("steps." + name, [&] {
                     Node node = checker.check(*ast, {});
-                    if (has_unknown(node.t)) throw Error(msg::unknown_item_type(), 0);
+                    if (has_unknown(node.t)) throw LoadError(msg::unknown_item_type(), 0);
                     return node;
                 }, *step.source);
             }
@@ -1992,20 +1999,20 @@ private:
 
         // Outputs
         if (at("outputs", [&] {
-                if (!p.contains("outputs") || !p["outputs"].is_array()) throw Error(msg::expected_names());
+                if (!p.contains("outputs") || !p["outputs"].is_array()) throw LoadError(msg::expected_names());
             })) {
             std::set<std::string> seen;
             std::size_t i = 0;
             for (const auto& o : p["outputs"]) {
                 at("outputs[" + std::to_string(i++) + "]", [&] {
-                    if (!o.is_string()) throw Error(msg::expected_name());
+                    if (!o.is_string()) throw LoadError(msg::expected_name());
                     std::string name = o.get<std::string>();
-                    if (!seen.insert(name).second) throw Error(msg::duplicate_output(name));
+                    if (!seen.insert(name).second) throw LoadError(msg::duplicate_output(name));
                     auto it = globals.find(name);
                     if (it == globals.end()) {
                         std::vector<std::string> known;
                         for (const auto& kv : globals) known.push_back(kv.first);
-                        throw Error(msg::unknown_name(name), -1, suggest(name, known));
+                        throw LoadError(msg::unknown_name(name), -1, suggest(name, known));
                     }
                     outputs_.push_back(Output{name, it->second.slot, it->second.type, nullptr});
                 });
@@ -2037,9 +2044,7 @@ private:
  */
 inline std::vector<Problem> validate(const Json& p, const Functions& functions) {
     Program program;
-    std::vector<Problem> out;
-    for (const auto& e : program.load(p, functions)) out.push_back(e.problem);
-    return out;
+    return program.load(p, functions);
 }
 
 /** validate() for JSON text; text that is not JSON gives one "invalid_json" problem. */

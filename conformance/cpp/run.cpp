@@ -105,7 +105,7 @@ static std::string check_error(const jet::Error& e, const std::vector<jet::Probl
     for (const auto& p : e.problems) got.push_back(p.to_json());
     for (const auto& p : problems) want.push_back(p.to_json());
     if (e.problem.to_json() != want[0]) return "expected the first problem, " + want[0].dump() + ", got " + e.problem.to_json().dump();
-    if (std::string(e.what()).find(problems[0].message) == std::string::npos) return "expected '" + problems[0].message + "', got '" + e.what() + "'";
+    if (std::string(e.what()).find(problems[0].message.c_str()) == std::string::npos) return "expected '" + problems[0].message + "', got '" + e.what() + "'";
     return got == want ? "" : "expected the problems " + want.dump() + ", got " + got.dump();
 }
 
@@ -310,7 +310,7 @@ int main(int argc, char** argv) {
                 jet::Program::parse(text, bad);
                 failures.push_back(file + ": " + want + ": loaded");
             } catch (const jet::Error& e) {
-                if (e.problem.code == "invalid_function" && std::string(e.what()).find(want) != std::string::npos && loading == f.contains("when_loading")) ++passed;
+                if (e.problem.code == "invalid_function" && std::string(e.what()).find(want) != std::string::npos && loading == f.contains("when_loading") && e.problems.size() == 1 && e.problems[0].message == e.what()) ++passed;
                 else failures.push_back(file + ": expected invalid_function, " + want + ", got " + e.problem.code + ", " + e.what() + (loading ? " (loading)" : " (registering)"));
             }
         }
@@ -359,6 +359,11 @@ int main(int argc, char** argv) {
             else failures.push_back(file + " [" + (*c)["name"].get<std::string>() + "] (" + (as_text ? "text" : "values") + "): " + problem);
         }
     }
+    // what() ends at a NUL character, a problem's message doesn't.
+    const std::string nul = R"({"jet": "1", "steps": {"a": "1 \u0000"}, "outputs": ["a"]})";
+    if (jet::validate_text(nul)[0].message == std::string("unexpected character '\0'", 24)) ++passed;
+    else failures.push_back("a NUL character: the message is cut off");
+
     for (const auto& f : failures) std::cout << "FAIL " << f << "\n";
     std::cout << "cpp: " << passed << " passed, " << failures.size() << " failed\n";
     if (!write_dir.empty())

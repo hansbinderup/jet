@@ -45,14 +45,13 @@ export interface Problem {
 export class JetError extends Error {
   name: "JetError";
   code: string;
-  /** 0-based offset in the expression, when known. */
-  pos?: number;
-  path?: string;
+  /** Where in the program, as in Problem. */
+  path: string;
   line?: number;
   column?: number;
   hint?: string;
-  /** Every problem in the program; this error is the first of them. */
-  problems?: JetError[];
+  /** Every problem, as validate() returns them; this error is the first of them. */
+  problems: Problem[];
 }
 
 /** Evaluation failed: bad input, division by zero, index out of range, a host function threw. */

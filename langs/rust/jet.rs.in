@@ -51,7 +51,8 @@ pub struct JetError {
     pub message: String,
     /// Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").
     pub code: String,
-    /// Where in the program, as [`Problem::path`]; None for a badly registered host function.
+    /// Where in the program, as [`Problem::path`]; None for a badly registered host function
+    /// and for "unsupported".
     pub path: Option<String>,
     /// 1-based line in the expression, if the problem is in one.
     pub line: Option<usize>,
@@ -59,7 +60,7 @@ pub struct JetError {
     pub column: Option<usize>,
     /// A suggestion such as "did you mean 'total'?".
     pub hint: Option<String>,
-    /// Every problem found while loading, this one first.
+    /// Every problem found, this one first.
     pub problems: Vec<Problem>,
 }
 
@@ -307,6 +308,12 @@ fn json_problem(e: &JsonError) -> Problem {
         column: None,
         hint: None,
     }
+}
+
+/// The error for a wrong host function or target, which isn't at a place in the program.
+fn error_alone(code: &str, message: String, hint: Option<String>) -> JetError {
+    let p = Problem { code: code.into(), message: message.clone(), path: "program".into(), line: None, column: None, hint: hint.clone() };
+    JetError { message, code: p.code.clone(), path: None, line: None, column: None, hint, problems: vec![p] }
 }
 
 fn first_error(problems: Vec<Problem>) -> JetError {
@@ -2141,7 +2148,7 @@ fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<&str>) -> L<(Vec<Ty
 
 /// The error for a host function with a bad name or signature.
 fn bad_function(e: LErr) -> JetError {
-    JetError { message: e.msg, code: "invalid_function".into(), path: None, line: None, column: None, hint: e.hint, problems: Vec::new() }
+    error_alone("invalid_function", e.msg, e.hint)
 }
 
 /// Collects located problems while loading.

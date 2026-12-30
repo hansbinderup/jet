@@ -89,7 +89,7 @@ function checkError(e, problems) {
   if (JSON.stringify({ ...first, message: "" }) !== JSON.stringify({ ...want, message: "" })) {
     return `threw ${JSON.stringify(first)}, expected the first problem, ${JSON.stringify(want)}`;
   }
-  const all = e.problems.map((p) => `${p.path} ${p.code}`).join(), wanted = problems.map((p) => `${p.path} ${p.code}`).join();
+  const all = JSON.stringify(e.problems), wanted = JSON.stringify(problems);
   return all === wanted ? undefined : `threw the problems ${all}, expected ${wanted}`;
 }
 
@@ -119,7 +119,7 @@ for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filte
       failures.push(`${file}: function '${name}', '${sig}': expected a load error`);
     } catch (e) {
       const want = `function '${name}': ${error}`;
-      if (e instanceof JetError && e.code === "invalid_function" && e.message.includes(want) && loading === when_loading) passed++;
+      if (e instanceof JetError && e.code === "invalid_function" && e.message.includes(want) && loading === when_loading && e.problems.length === 1 && e.problems[0].message === e.message) passed++;
       else failures.push(`${file}: function '${name}', '${sig}': expected invalid_function, ${want}, got ${e.code ?? e.name}, ${e.message} (${loading ? "loading" : "registering"})`);
     }
   }
