@@ -6,6 +6,7 @@ const GROUPS = [
   { id: "strings", title: "Strings", blurb: "Text helpers." },
   { id: "json", title: "JSON values", blurb: "Work with untyped json data: read members, then convert with as_*. Everything else stays typed." },
   { id: "math", title: "Math", blurb: "Numbers. An int argument is promoted to double where a double is expected." },
+  { id: "dates", title: "Dates", blurb: "A time is an int of Unix seconds, always read in UTC. There is no now(): pass the current time as an input." },
   { id: "conversions", title: "Conversions", blurb: "Convert between int, double and string explicitly; Jet never converts implicitly (except int to double)." },
   { id: "other", title: "Other", blurb: "" },
 ];
@@ -23,7 +24,10 @@ function params(sig) {
   return { params: out, result: sig.slice(arrow + 2).trim() };
 }
 
+const DATE_FUNCTIONS = ["time", "date", "datetime", "year", "month", "day", "hour", "minute", "second", "weekday", "add_days", "add_months", "days_between"];
+
 function groupOf(m) {
+  if (DATE_FUNCTIONS.includes(m.name)) return "dates";
   if (["int", "double", "string"].includes(m.name)) return "conversions";
   const first = params(m.overloads[0].sig).params[0] ?? "";
   if (first.startsWith("list")) return "lists";
@@ -217,7 +221,7 @@ const reference = {
           <div class="syntax-card"><h3>Runtime errors</h3><p>Some problems depend on the inputs: integer division by zero, an index out of range, a missing json key. Those stop evaluation with a message.</p><a class="link" href="#runtime-error">See an example</a></div>
         </div>
       </section>
-      <p class="muted small ref-foot">Generated from <code>spec/jet.spec.json</code>. The full text is in <a class="link" href="https://github.com/hansbinderup/jet/blob/main/SPEC.md" target="_blank" rel="noopener">SPEC.md</a>.</p>`;
+      <p class="muted small ref-foot">Generated from <code>spec/jet.spec.json</code>. The full text is in <a class="link" href="#docs/spec">the specification</a>.</p>`;
 
     $("ref-search").addEventListener("input", (e) => this.filter(e.target.value));
     $("ref-content").addEventListener("click", (e) => {

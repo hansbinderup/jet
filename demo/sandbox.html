@@ -66,6 +66,7 @@
 
   /* ---------- shell ---------- */
   .app { display: grid; grid-template-rows: 56px minmax(0, 1fr); height: 100vh; }
+  .app:has(> .version-banner:not([hidden])) { grid-template-rows: 56px auto minmax(0, 1fr); }
   .view { min-height: 0; }
   #view-play { display: grid; grid-template-columns: 272px minmax(0, 1fr); }
   .app > header {
@@ -619,7 +620,8 @@
   .hero-lead { margin: var(--space-3) 0 var(--space-5); max-width: 58ch; font-size: 18px; line-height: 1.6; color: var(--fg-2); }
   .hero-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .hero-actions .btn { height: 40px; padding: 0 var(--space-4); text-decoration: none; }
-  .version-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-5); padding: var(--space-3) var(--space-4); border: 1px solid rgba(251, 191, 36, 0.35); border-radius: var(--radius); background: rgba(251, 191, 36, 0.08); color: var(--fg-2); font-size: 14px; }
+  .version-banner { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-4); border-bottom: 1px solid rgba(251, 191, 36, 0.35); background: rgba(251, 191, 36, 0.08); color: var(--fg-2); font-size: 14px; }
+  .version-banner[hidden] { display: none; }
   .version-banner .icon { color: var(--warn); }
   .version-banner span { flex: 1; min-width: 220px; }
   .version-banner button { height: 30px; padding: 0 var(--space-3); border-radius: 7px; border: 1px solid rgba(251, 191, 36, 0.5); background: transparent; color: var(--warn); font-size: 13px; font-weight: 600; }
@@ -744,7 +746,7 @@
     .anatomy { grid-template-columns: 1fr; }
   }
   @media (max-width: 800px) {
-    .app { height: auto; min-height: 100vh; grid-template-rows: auto auto; }
+    .app, .app:has(> .version-banner:not([hidden])) { height: auto; min-height: 100vh; grid-template-rows: auto auto; }
     .app > header { flex-wrap: wrap; height: auto; padding: var(--space-2) var(--space-3); gap: var(--space-2); }
     .nav { order: 10; width: 100%; margin: 0; }
     .nav a { flex: 1; justify-content: center; }
@@ -846,6 +848,7 @@
     <button class="btn btn-primary run-only" id="run" type="button"><svg class="icon"><use href="#i-play"/></svg>Run <kbd>Ctrl ⏎</kbd></button>
     <a class="gh-link" href="https://github.com/hansbinderup/jet" target="_blank" rel="noopener" title="Jet on GitHub"><svg class="icon"><use href="#i-github"/></svg><span class="sr-only">Jet on GitHub</span></a>
   </header>
+  <div class="version-banner" id="version-banner" role="note" hidden></div>
 
   <!-- ===== Docs ===== -->
   <div class="view" id="view-docs">

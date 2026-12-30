@@ -134,7 +134,7 @@ const micro = {
           </table>
         </div>
       </section>
-      <p class="muted small ref-foot">Every program on this page is a Zephyr app, built and run in C and C++ on a Cortex-M3 (in QEMU) by CI, from <a class="link" href="https://github.com/hansbinderup/jet/tree/main/demo/micro" target="_blank" rel="noopener">demo/micro</a>.</p>`;
+      <p class="muted small ref-foot">Every program on this page is a Zephyr app, built and run in C and C++ on a Cortex-M3 (in QEMU) by CI, from <a class="link" href="${esc(DOCS.repo)}/tree/${esc(DOCS.ref)}/demo/micro" target="_blank" rel="noopener">demo/micro</a>.</p>`;
 
     $("micro-content").addEventListener("click", (e) => {
       const b = e.target.closest("button");
