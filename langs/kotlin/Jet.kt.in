@@ -85,20 +85,29 @@ public class JetException internal constructor(
 }
 
 /** One problem found by [JetProgram.validate]. */
-public data class JetProblem(
+public class JetProblem internal constructor(
     /** Stable category, as [JetException.code]. */
-    val code: String,
+    public val code: String,
     /** What is wrong, without the location. */
-    val message: String,
+    public val message: String,
     /** Where in the program, as [JetException.path]. */
-    val path: String,
+    public val path: String,
     /** 1-based line in the expression, or null if the problem isn't in one. */
-    val line: Int?,
+    public val line: Int?,
     /** 1-based column in the expression, or null if the problem isn't in one. */
-    val column: Int?,
+    public val column: Int?,
     /** A suggestion such as `did you mean 'total'?`, or null. */
-    val hint: String?,
-)
+    public val hint: String?,
+) {
+    // Not a data class: its constructor, copy() and componentN() would break compiled apps when a 1.x release adds a field.
+    private fun fields() = listOf(code, message, path, line, column, hint)
+
+    override fun equals(other: Any?): Boolean = other is JetProblem && fields() == other.fields()
+
+    override fun hashCode(): Int = fields().hashCode()
+
+    override fun toString(): String = "JetProblem(code=$code, message=$message, path=$path, line=$line, column=$column, hint=$hint)"
+}
 
 /**
  * Functions the app makes callable from rules, as methods on their first argument:

@@ -22,19 +22,28 @@ namespace Jet;
 /// <c>JetBytecode.ToBytecode</c> refuses a rule that needs a feature the target leaves out, so the
 /// device never gets bytecode it would refuse.
 /// </summary>
-/// <param name="Doubles">MICROJET_DOUBLES: double values.</param>
-/// <param name="Strings">MICROJET_STRINGS: string values.</param>
-/// <param name="Lists">MICROJET_LISTS: list values.</param>
-/// <param name="Dates">MICROJET_DATES: the date methods.</param>
-/// <param name="HostFunctions">MICROJET_HOST_FUNCTIONS: functions the device registers.</param>
-public sealed record JetTarget(bool Doubles = true, bool Strings = true, bool Lists = true, bool Dates = true, bool HostFunctions = true)
+/// <example><c>JetTarget.Full with { Strings = false }</c></example>
+public sealed record JetTarget
 {
+    // Properties, not constructor parameters: a 1.x release can then add one without breaking compiled apps.
+
+    /// <summary>MICROJET_DOUBLES: double values.</summary>
+    public bool Doubles { get; init; } = true;
+    /// <summary>MICROJET_STRINGS: string values.</summary>
+    public bool Strings { get; init; } = true;
+    /// <summary>MICROJET_LISTS: list values.</summary>
+    public bool Lists { get; init; } = true;
+    /// <summary>MICROJET_DATES: the date methods.</summary>
+    public bool Dates { get; init; } = true;
+    /// <summary>MICROJET_HOST_FUNCTIONS: functions the device registers.</summary>
+    public bool HostFunctions { get; init; } = true;
+
     /// <summary>MICROJET_PRESET_FULL: everything.</summary>
     public static readonly JetTarget Full = new();
     /// <summary>MICROJET_PRESET_NUMERIC: bool, int, double, records, lists and host functions.</summary>
-    public static readonly JetTarget Numeric = new(Strings: false, Dates: false);
+    public static readonly JetTarget Numeric = new() { Strings = false, Dates = false };
     /// <summary>MICROJET_PRESET_MINIMAL: bool, int and records.</summary>
-    public static readonly JetTarget Minimal = new(false, false, false, false, false);
+    public static readonly JetTarget Minimal = new() { Doubles = false, Strings = false, Lists = false, Dates = false, HostFunctions = false };
 }
 
 /// <summary>Compiles Jet programs to micro-jet bytecode.</summary>

@@ -284,6 +284,15 @@ fun main(argv: Array<String>) {
     if (threads != null) exitProcess(if (runThreads(files, threads, seconds)) 0 else 1)
     for (file in files)
         runSuite(file.name, obj(JetJson.parse(file.readText())))
+    // A target of the app's own: a preset with changes.
+    val noStrings = JetTarget.FULL.toBuilder().apply { strings = false }.build()
+    check("targets", try {
+        JetBytecode.toBytecode("""{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}""", target = noStrings)
+        "a target without strings compiled a string"
+    } catch (e: JetException) {
+        if (e.code == "unsupported") null else "got $e"
+    })
+    check("targets", if (noStrings != JetTarget.FULL && noStrings.toBuilder().build() == noStrings) null else "a copy differs")
     for (f in failures) println("FAIL $f")
     println("kotlin: $passed passed, ${failures.size} failed")
     bytecodeDir?.let { println("bytecode: $compiled programs compiled to $it, $notCompiled not supported by micro-jet") }

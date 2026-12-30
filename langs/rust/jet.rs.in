@@ -25,6 +25,7 @@ pub const VERSION: &str = @@VERSION@@;
 
 /// One problem in a Jet program, as [`validate`] reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive] // 1.x may add fields
 pub struct Problem {
     /// Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").
     pub code: String,
@@ -44,6 +45,7 @@ pub struct Problem {
 /// registered wrongly (code "invalid_function"). Describes the first problem found;
 /// `problems` lists all of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive] // 1.x may add fields
 pub struct JetError {
     /// The message, starting with the location: "steps.total, column 7: unknown name 'x'".
     pub message: String,

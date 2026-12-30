@@ -172,8 +172,9 @@ them, with the same signatures: `JetBytecode.toBytecode(rulesJson, functions)`
 It throws `JetException` like loading for a program with problems, and with
 the code `unsupported` for one micro-jet can't run, such as one with a `json`
 value. `JetBytecode.toBytecode(rulesJson, target = JetTarget.NUMERIC)` compiles
-for a micro-jet built with fewer features (a preset, or a `JetTarget` with
-`doubles`, `strings`, `lists`, `dates` and `hostFunctions`), and throws
+for a micro-jet built with fewer features (a preset, or one with changes to
+`doubles`, `strings`, `lists`, `dates` or `hostFunctions`, such as
+`JetTarget.FULL.toBuilder().apply { strings = false }.build()`), and throws
 `unsupported`, naming the feature, for a rule that needs one the device leaves
 out. Compile for the micro-jet release your devices run: they refuse bytecode
 from another release. The output is the same, byte for byte, as the other
