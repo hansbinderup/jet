@@ -64,13 +64,13 @@ Two items at 120 and one at 45.5, sent to Denmark, give `{ "fee": 39, "total": 2
 | [Rust](docs/languages/rust.md) 1.70+ | `cargo add jet-lang-runtime` | [crates.io](https://crates.io/crates/jet-lang-runtime) | [![crates.io downloads](https://img.shields.io/crates/d/jet-lang-runtime?label=&style=flat-square&color=334155)](https://crates.io/crates/jet-lang-runtime) |
 | [Kotlin and Java](docs/languages/kotlin.md), Android 5+ | `io.github.hansbinderup:jet-lang-runtime` | [Maven Central](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime) | |
 | [Swift](docs/languages/swift.md), iOS 13+ | `https://github.com/hansbinderup/jet` | [Swift package](Package.swift) | |
-| [Dart and Flutter](docs/languages/dart.md), Flutter 3.10+ | `flutter pub add jet_lang_runtime` | [pub.dev](https://pub.dev/packages/jet_lang_runtime) | |
+| [Dart and Flutter](docs/languages/dart.md), Flutter 3.10+ | `flutter pub add jet_lang_runtime` | [pub.dev](https://pub.dev/packages/jet_lang_runtime) | [![pub.dev downloads, last 30 days](https://img.shields.io/pub/dm/jet_lang_runtime?label=&style=flat-square&color=334155)](https://pub.dev/packages/jet_lang_runtime) |
 | [C++17](docs/languages/cpp.md) | CMake `jet::jet`, or vcpkg | [Release](https://github.com/hansbinderup/jet/releases/latest) | |
 | [C99](docs/languages/micro.md), microcontrollers | Zephyr module, CMake `microjet::microjet`, or one header | [Release](https://github.com/hansbinderup/jet/releases/latest) | |
 
 Files from the GitHub releases, C++ and C included, have been downloaded
 [![GitHub release downloads](https://img.shields.io/github/downloads/hansbinderup/jet/total?label=&style=flat-square&color=334155)](https://github.com/hansbinderup/jet/releases) times.
-Maven Central, Swift packages and pub.dev have no public total.
+The pub.dev count covers the last 30 days; Maven Central and Swift packages have no public count.
 
 Then load a rule once, and evaluate it as often as you like.
 [Use in your app](https://hansbinderup.github.io/jet/#use) has complete programs for every language,

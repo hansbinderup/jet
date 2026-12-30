@@ -1,6 +1,7 @@
 # Jet for Rust
 
-A single source file, `jet.rs`, packaged as the crate `jet-lang-runtime`. No
+A single source file, `jet.rs`, packaged as the crate
+[`jet-lang-runtime`](https://crates.io/crates/jet-lang-runtime). No
 dependencies: inputs and outputs are JSON text or `Json` values, so it works
 next to [any JSON library](#with-your-own-json-library). Rust 1.70+, no
 `unsafe`.

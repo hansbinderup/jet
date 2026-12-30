@@ -1,6 +1,7 @@
 # Jet for .NET
 
-A single C# file, `Jet.cs`, packaged as `JetLang.Runtime`. It needs only
+A single C# file, `Jet.cs`, packaged as
+[`JetLang.Runtime`](https://www.nuget.org/packages/JetLang.Runtime) on NuGet. It needs only
 System.Text.Json, which ships with .NET. .NET 8+, nullable annotated, trimming
 and AOT friendly.
 

@@ -1,7 +1,8 @@
 # Jet for Python
 
-A single module, `jet_runtime`, with no dependencies beyond the standard
-library. Python 3.10+, with type hints.
+A single module, `jet_runtime`, packaged as
+[`jet-lang-runtime`](https://pypi.org/project/jet-lang-runtime/) on PyPI. It has no
+dependencies beyond the standard library. Python 3.10+, with type hints.
 
 ## Install
 

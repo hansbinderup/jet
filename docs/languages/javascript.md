@@ -13,7 +13,8 @@ npm install @jet-lang/runtime
 import { Program, JetError, JetRuntimeError } from "@jet-lang/runtime";
 ```
 
-The package includes TypeScript types. Without npm, download
+The [npm package](https://www.npmjs.com/package/@jet-lang/runtime)
+includes TypeScript types. Without npm, download
 [`jet.js`](https://github.com/hansbinderup/jet/releases/latest/download/jet.js)
 from the latest release and import it directly (`from "./jet.js"`).
 
