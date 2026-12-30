@@ -410,6 +410,7 @@ fn distance(a: &str, b: &str) -> usize {
 // ------------------------------------------------------------------ language tables
 
 const KEYWORDS: &[&str] = &[@@KEYWORDS@@];
+const RESERVED: &[&str] = &[@@RESERVED@@]; // kept for later: no new name, but fine as a field
 const MAX_DEPTH: usize = @@MAX_DEPTH@@;
 
 // Binary operators: (token, precedence, non-associative). Unary operators and method names.
@@ -1012,6 +1013,9 @@ impl<'s> Parser<'s> {
             let t = self.peek();
             if t.kind == TK::Ident && is_op(&self.toks[self.i + 1], "=>") {
                 let (param, pos) = (t.text, t.pos);
+                if RESERVED.contains(&param) {
+                    return Err(err_at(msg::reserved_parameter(param), Some(pos)));
+                }
                 self.i += 2;
                 let body = self.expr()?;
                 args.push(Ast { k: A::Lambda(param, Box::new(body)), pos });
@@ -2094,6 +2098,9 @@ fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<&str>) -> L<(Vec<Ty
     if !is_name(name) || is_keyword(name) {
         return Err(at(msg::function_name()));
     }
+    if RESERVED.contains(&name) {
+        return Err(at(msg::function_reserved(name)));
+    }
     if METHODS.contains(&name) {
         return Err(at(msg::function_builtin(name)));
     }
@@ -2210,6 +2217,8 @@ fn load_unsorted<'p>(p: &'p Json, functions: &Functions, empty: &'p Object) -> R
     let mut declare = |pr: &mut Problems, name: &'p str, kind: &str| -> bool {
         let r = if !is_name(name) || is_keyword(name) {
             Err(err(msg::invalid_name(name)))
+        } else if RESERVED.contains(&name) {
+            Err(err(msg::reserved_name(name)))
         } else if !names.insert(name) {
             Err(err(msg::duplicate_name(name)))
         } else {

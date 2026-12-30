@@ -365,6 +365,7 @@ enum Msg {
     static func unknown_key(_ key: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "unknown key '\(key)'") }
     static func wrong_version() -> LoadMessage { LoadMessage(code: "invalid_program", text: "expected \"jet\": \"1\"") }
     static func invalid_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid name '\(name)'") }
+    static func reserved_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is a reserved word") }
     static func duplicate_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is declared more than once") }
     static func builtin_type(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "'\(name)' is a built-in type") }
     static func invalid_field_name(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_program", text: "invalid field name '\(name)'") }
@@ -393,6 +394,7 @@ enum Msg {
     static func unexpected_token(_ found: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected '\(found)'") }
     static func unexpected_end() -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected end of expression") }
     static func unexpected_lambda() -> LoadMessage { LoadMessage(code: "syntax", text: "unexpected lambda") }
+    static func reserved_parameter(_ name: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "'\(name)' is a reserved word") }
     static func no_chaining(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "syntax", text: "'\(first)' and '\(second)' do not chain; use parentheses or &&") }
     static func list_items_differ(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "list items have different types: \(first) and \(second)") }
     static func branches_differ(_ first: Any, _ second: Any) -> LoadMessage { LoadMessage(code: "type_mismatch", text: "'then' and 'else' have different types: \(first) and \(second)") }
@@ -414,6 +416,7 @@ enum Msg {
     static func circular_reference(_ path: Any) -> LoadMessage { LoadMessage(code: "cycle", text: "circular reference: \(path)") }
     static func record_cycle(_ path: Any) -> LoadMessage { LoadMessage(code: "cycle", text: "record cycle: \(path)") }
     static func function_name() -> LoadMessage { LoadMessage(code: "invalid_function", text: "invalid name") }
+    static func function_reserved(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_function", text: "'\(name)' is a reserved word") }
     static func function_builtin(_ name: Any) -> LoadMessage { LoadMessage(code: "invalid_function", text: "'\(name)' is a built-in method and cannot be replaced") }
     static func function_signature() -> LoadMessage { LoadMessage(code: "invalid_function", text: "expected a signature like \"string, string -> bool\"") }
     static func function_parameters() -> LoadMessage { LoadMessage(code: "invalid_function", text: "needs at least one parameter (the value it is called on)") }
@@ -2461,6 +2464,8 @@ struct Failure: Error {
 enum Lang {
     static let maxDepth = 100
     static let keywords: Set<String> = ["if", "then", "else", "true", "false", "in"]
+    /// Words kept for later: no new name, but fine as a field.
+    static let reserved: Set<String> = ["null", "and", "or", "not", "let"]
     static let binary: [String: BinaryOp] = [
         "??": BinaryOp(prec: 1, nonassoc: false),
         "||": BinaryOp(prec: 2, nonassoc: false),
@@ -3232,6 +3237,7 @@ struct Parser {
     private mutating func arg() throws -> Ast {
         let t = peek
         if t.kind != .ident || !tokens[i + 1].isOp("=>") { return try expr() }
+        if Lang.reserved.contains(t.text) { throw Failure(Msg.reserved_parameter(t.text), t.pos) }
         i += 2
         return Ast(.lambda, t.text, [try expr()], t.pos)
     }
@@ -3526,6 +3532,7 @@ final class Loader {
     private func declare(_ name: String, _ path: String) -> Bool {
         at(path) {
             if !Lang.isName(name) { throw Failure(Msg.invalid_name(name)) }
+            if Lang.reserved.contains(name) { throw Failure(Msg.reserved_name(name)) }
             if !names.insert(name).inserted { throw Failure(Msg.duplicate_name(name)) }
             return true
         } ?? false
@@ -3650,6 +3657,7 @@ final class Loader {
     /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
     static func parseSignature(_ name: String, _ signature: String, _ records: [String]) throws -> (params: [String], ret: String) {
         if !Lang.isName(name) { throw Failure(Msg.function_name()) }
+        if Lang.reserved.contains(name) { throw Failure(Msg.function_reserved(name)) }
         if Lang.methods.contains(name) { throw Failure(Msg.function_builtin(name)) }
         guard let arrow = signature.range(of: "->", options: [.backwards, .literal]) else {
             throw Failure(Msg.function_signature())

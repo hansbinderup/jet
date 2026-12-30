@@ -1,0 +1,56 @@
+{
+  "name": "Reserved words can't name a lambda parameter",
+  "program": {
+    "jet": "1",
+    "inputs": {
+      "xs": "list<int>"
+    },
+    "steps": {
+      "a": "xs.map(and => 1)",
+      "b": "[1].filter(let => let > 0)",
+      "c": "xs.any(not => true)",
+      "d": "xs.map(null => null)",
+      "e": "xs.map(x => [x].map(or => or))"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "message": "'and' is a reserved word",
+      "path": "steps.a",
+      "line": 1,
+      "column": 8
+    },
+    {
+      "code": "syntax",
+      "message": "'let' is a reserved word",
+      "path": "steps.b",
+      "line": 1,
+      "column": 12
+    },
+    {
+      "code": "syntax",
+      "message": "'not' is a reserved word",
+      "path": "steps.c",
+      "line": 1,
+      "column": 8
+    },
+    {
+      "code": "syntax",
+      "message": "'null' is a reserved word",
+      "path": "steps.d",
+      "line": 1,
+      "column": 8
+    },
+    {
+      "code": "syntax",
+      "message": "'or' is a reserved word",
+      "path": "steps.e",
+      "line": 1,
+      "column": 21
+    }
+  ]
+}

@@ -1,0 +1,46 @@
+{
+  "name": "Reserved words can't name an input",
+  "program": {
+    "jet": "1",
+    "inputs": {
+      "null": "int",
+      "and": "int",
+      "or": "int",
+      "not": "int",
+      "let": "int"
+    },
+    "steps": {
+      "ok": "1"
+    },
+    "outputs": [
+      "ok"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "message": "'and' is a reserved word",
+      "path": "inputs.and"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'let' is a reserved word",
+      "path": "inputs.let"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'not' is a reserved word",
+      "path": "inputs.not"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'null' is a reserved word",
+      "path": "inputs.null"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'or' is a reserved word",
+      "path": "inputs.or"
+    }
+  ]
+}

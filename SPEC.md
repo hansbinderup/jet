@@ -63,6 +63,10 @@ value is the text `"1"`; `"1.0"`, `"1.2"` and the number `1` are errors.
 Rules:
 
 * Names match `[A-Za-z_][A-Za-z0-9_]*` and must not be a keyword.
+* `null`, `and`, `or`, `not` and `let` are reserved, so that a later version can
+  give them a meaning. An input, step, type, lambda parameter or host function
+  can't have one of these names. Record fields and JSON keys can, as in
+  `order.not`.
 * Input, step and type names share one namespace with no duplicates.
 * A step may refer to any input and any other step, in any order. JSON
   objects are unordered, so runtimes evaluate steps in dependency order. A
@@ -124,7 +128,7 @@ Lexical rules:
   other space character outside a string, such as a no-break space (U+00A0), is a
   `syntax` problem that names it, also in a type. There are no comments inside
   expressions.
-* Keywords: `if then else true false in`.
+* Keywords: `if then else true false in`. Reserved words, see [the rules](#1-program-format): `null and or not let`.
 
 `if c then a else b` and `c ? a : b` are the same construct. Comparison
 operators do not chain (`a < b < c` is an error).
@@ -351,9 +355,9 @@ program loads. Each problem has the same JSON shape in every runtime:
 | Code | Meaning |
 |------|---------|
 | `invalid_json` | the text is not JSON |
-| `invalid_program` | wrong shape: unknown key, wrong version, bad name, duplicate, missing section |
+| `invalid_program` | wrong shape: unknown key, wrong version, bad or reserved name, duplicate, missing section |
 | `unknown_type` | a type that is neither built in nor in `types` |
-| `syntax` | the expression doesn't parse, or it or a type has a space character that isn't plain whitespace |
+| `syntax` | the expression doesn't parse, a lambda parameter is a reserved word, or the expression or a type has a space character that isn't plain whitespace |
 | `unknown_name`, `unknown_field`, `unknown_method` | the name doesn't exist |
 | `type_mismatch` | no overload for these types, a non-bool condition, different branch types, ... |
 | `invalid_call` | a call without arguments, or a lambda passed to a host function |

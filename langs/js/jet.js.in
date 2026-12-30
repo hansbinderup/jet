@@ -72,6 +72,7 @@ const ops = (() => {
 })();
 
 const KEYWORDS = new Set([@@KEYWORDS@@]);
+const RESERVED = new Set([@@RESERVED@@]);  // kept for later: no new name, but fine as a field
 const MAX_DEPTH = @@MAX_DEPTH@@;
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -343,6 +344,7 @@ function parse(src) {
     do {
       const t = peek();
       if (t.kind === "ident" && isOp(toks[i + 1], "=>")) {
+        if (RESERVED.has(t.text)) throw loadError(Msg.reserved_parameter(t.text), t.pos);
         i += 2;
         args.push({ k: "lambda", param: t.text, body: expr(), pos: t.pos });
       } else args.push(expr());
@@ -554,6 +556,7 @@ function parseCustomSig(name, sig, records) {
   const where = `function '${name}'`;
   const bad = (m) => new JetError(`${where}: ${m.text}`, undefined, m.code);
   if (!NAME.test(name) || KEYWORDS.has(name)) throw bad(Msg.function_name());
+  if (RESERVED.has(name)) throw bad(Msg.function_reserved(name));
   if (METHODS.has(name)) throw bad(Msg.function_builtin(name));
   if (typeof sig !== "string" || !sig.includes("->")) throw bad(Msg.function_signature());
   const arrow = sig.lastIndexOf("->");
@@ -796,6 +799,7 @@ function load(source, options) {
   const names = new Set();
   const declare = (name, where) => !failed(at(where, () => {
     if (!NAME.test(name) || KEYWORDS.has(name)) throw loadError(Msg.invalid_name(name));
+    if (RESERVED.has(name)) throw loadError(Msg.reserved_name(name));
     if (names.has(name)) throw loadError(Msg.duplicate_name(name));
     names.add(name);
   }));

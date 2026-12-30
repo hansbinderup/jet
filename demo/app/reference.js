@@ -164,7 +164,7 @@ const reference = {
             <dt><code>description</code></dt><dd>Free text, ignored by the runtime.</dd>
           </dl>
         </div>
-        <p class="note">Names match <code>[A-Za-z_][A-Za-z0-9_]*</code>, share one namespace, and can't be keywords: ${SPEC.keywords.map((k) => `<code>${esc(k)}</code>`).join(" ")}.</p>
+        <p class="note">Names match <code>[A-Za-z_][A-Za-z0-9_]*</code>, share one namespace, and can't be keywords: ${SPEC.keywords.map((k) => `<code>${esc(k)}</code>`).join(" ")}. ${SPEC.reserved.map((k) => `<code>${esc(k)}</code>`).join(" ")} are reserved for later: only record fields and JSON keys may use them.</p>
       </section>
 
       <section id="ref-types" class="ref-sec">

@@ -100,6 +100,7 @@ def _make_ops():
 ops = _make_ops()
 
 KEYWORDS = frozenset([@@KEYWORDS@@])
+RESERVED = frozenset([@@RESERVED@@])  # kept for later: no new name, but fine as a field
 MAX_DEPTH = @@MAX_DEPTH@@
 _NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
@@ -492,6 +493,8 @@ class _Parser:
         while True:
             t = self.peek()
             if t.kind == "ident" and self.is_op(self.toks[self.i + 1], "=>"):
+                if t.text in RESERVED:
+                    raise _load_error(_Msg.reserved_parameter(t.text), t.pos)
                 self.i += 2
                 args.append(_Node("lambda", param=t.text, body=self.expr(), pos=t.pos))
             else:
@@ -722,6 +725,8 @@ def _parse_custom_sig(name, sig, records):
 
     if not _is_name(name) or name in KEYWORDS:
         raise bad(_Msg.function_name())
+    if name in RESERVED:
+        raise bad(_Msg.function_reserved(name))
     if name in METHODS:
         raise bad(_Msg.function_builtin(name))
     if not isinstance(sig, str) or "->" not in sig:
@@ -1078,6 +1083,8 @@ def _load(source, functions):
         def f():
             if not _is_name(name) or name in KEYWORDS:
                 raise _load_error(_Msg.invalid_name(name))
+            if name in RESERVED:
+                raise _load_error(_Msg.reserved_name(name))
             if name in names:
                 raise _load_error(_Msg.duplicate_name(name))
             names.add(name)

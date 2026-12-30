@@ -1,0 +1,44 @@
+{
+  "name": "Reserved words can't name a step",
+  "program": {
+    "jet": "1",
+    "steps": {
+      "null": "1",
+      "and": "1",
+      "or": "1",
+      "not": "1",
+      "let": "1",
+      "ok": "1"
+    },
+    "outputs": [
+      "ok"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "message": "'and' is a reserved word",
+      "path": "steps.and"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'let' is a reserved word",
+      "path": "steps.let"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'not' is a reserved word",
+      "path": "steps.not"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'null' is a reserved word",
+      "path": "steps.null"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'or' is a reserved word",
+      "path": "steps.or"
+    }
+  ]
+}

@@ -323,6 +323,12 @@ inline const std::set<std::string>& keywords() {
     return k;
 }
 
+/** Words kept for later: no new name, but fine as a field. */
+inline const std::set<std::string>& reserved() {
+    static const std::set<std::string> r = {@@RESERVED@@};
+    return r;
+}
+
 // ------------------------------------------------------------------ lexer
 
 struct Token {
@@ -641,6 +647,7 @@ private:
         do {
             const Token& t = peek();
             if (t.kind == Token::Ident && is_op(peek(1), "=>")) {
+                if (reserved().count(t.text)) throw Error(msg::reserved_parameter(t.text), t.pos);
                 i_ += 2;
                 out.push_back(node(Ast::Lambda, t.pos, t.text, parts(expr())));
             } else {
@@ -1511,6 +1518,7 @@ struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
 inline HostFn host_fn(const std::string& name, const std::string& signature, std::function<Json(const Json&)> fn, const std::set<std::string>* records) {
     const std::string where = "function '" + name + "': ";
     if (!valid_name(name) || keywords().count(name)) throw Error(where + msg::function_name().text, -1, "invalid_function");
+    if (reserved().count(name)) throw Error(where + msg::function_reserved(name).text, -1, "invalid_function");
     if (methods().count(name)) throw Error(where + msg::function_builtin(name).text, -1, "invalid_function");
     if (!fn) throw Error(where + "no function given", -1, "invalid_function");
     const auto arrow = signature.rfind("->");
@@ -1800,6 +1808,7 @@ private:
         auto declare = [&](const std::string& name, const std::string& where) {
             return at(where, [&] {
                 if (!valid_name(name) || keywords().count(name)) throw Error(msg::invalid_name(name));
+                if (reserved().count(name)) throw Error(msg::reserved_name(name));
                 if (!names.insert(name).second) throw Error(msg::duplicate_name(name));
             });
         };

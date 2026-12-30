@@ -1,0 +1,56 @@
+{
+  "name": "Reserved words can't name a type",
+  "program": {
+    "jet": "1",
+    "types": {
+      "null": {
+        "a": "int"
+      },
+      "and": {
+        "a": "int"
+      },
+      "or": {
+        "a": "int"
+      },
+      "not": {
+        "a": "int"
+      },
+      "let": {
+        "a": "int"
+      }
+    },
+    "steps": {
+      "ok": "1"
+    },
+    "outputs": [
+      "ok"
+    ]
+  },
+  "problems": [
+    {
+      "code": "invalid_program",
+      "message": "'and' is a reserved word",
+      "path": "types.and"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'let' is a reserved word",
+      "path": "types.let"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'not' is a reserved word",
+      "path": "types.not"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'null' is a reserved word",
+      "path": "types.null"
+    },
+    {
+      "code": "invalid_program",
+      "message": "'or' is a reserved word",
+      "path": "types.or"
+    }
+  ]
+}

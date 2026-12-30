@@ -72,6 +72,7 @@ operator and function, generated from `spec/jet.spec.json`, and
   (`"int = 0"`, `"list<string> = []"`). Inputs without one are required.
 * Names match `[A-Za-z_][A-Za-z0-9_]*`; inputs, steps and types share one
   namespace. Keywords (`if then else true false in`) can't be names.
+  `null and or not let` are reserved: only record fields and JSON keys may use them.
 * Steps may refer to each other in any order; cycles are load errors.
 * `outputs` lists names of steps or inputs.
 

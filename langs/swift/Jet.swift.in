@@ -1226,6 +1226,8 @@ struct Failure: Error {
 enum Lang {
     static let maxDepth = @@MAX_DEPTH@@
     static let keywords: Set<String> = [@@KEYWORDS@@]
+    /// Words kept for later: no new name, but fine as a field.
+    static let reserved: Set<String> = [@@RESERVED@@]
     static let binary: [String: BinaryOp] = [
 @@BINARY@@
     ]
@@ -1697,6 +1699,7 @@ struct Parser {
     private mutating func arg() throws -> Ast {
         let t = peek
         if t.kind != .ident || !tokens[i + 1].isOp("=>") { return try expr() }
+        if Lang.reserved.contains(t.text) { throw Failure(Msg.reserved_parameter(t.text), t.pos) }
         i += 2
         return Ast(.lambda, t.text, [try expr()], t.pos)
     }
@@ -1991,6 +1994,7 @@ final class Loader {
     private func declare(_ name: String, _ path: String) -> Bool {
         at(path) {
             if !Lang.isName(name) { throw Failure(Msg.invalid_name(name)) }
+            if Lang.reserved.contains(name) { throw Failure(Msg.reserved_name(name)) }
             if !names.insert(name).inserted { throw Failure(Msg.duplicate_name(name)) }
             return true
         } ?? false
@@ -2115,6 +2119,7 @@ final class Loader {
     /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
     static func parseSignature(_ name: String, _ signature: String, _ records: [String]) throws -> (params: [String], ret: String) {
         if !Lang.isName(name) { throw Failure(Msg.function_name()) }
+        if Lang.reserved.contains(name) { throw Failure(Msg.function_reserved(name)) }
         if Lang.methods.contains(name) { throw Failure(Msg.function_builtin(name)) }
         guard let arrow = signature.range(of: "->", options: [.backwards, .literal]) else {
             throw Failure(Msg.function_signature())

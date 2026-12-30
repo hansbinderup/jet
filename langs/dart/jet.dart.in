@@ -653,6 +653,9 @@ class _Overload {
 abstract final class _Lang {
   static const int maxDepth = @@MAX_DEPTH@@;
   static const Set<String> keywords = {@@KEYWORDS@@};
+
+  /// Words kept for later: no new name, but fine as a field.
+  static const Set<String> reserved = {@@RESERVED@@};
   static const Map<String, _BinaryOp> binary = {
 @@BINARY@@
   };
@@ -1124,6 +1127,7 @@ class _Parser {
     do {
       final t = _peek;
       if (t.kind == _Tk.ident && _tokens[_i + 1].isOp('=>')) {
+        if (_Lang.reserved.contains(t.text)) throw _Problem(_Msg.reserved_parameter(t.text), t.pos);
         _i += 2;
         args.add(_Lambda(t.text, _expr(), t.pos));
       } else {
@@ -1380,6 +1384,7 @@ class _Loader {
   bool _declare(String name, String where) =>
       _at(where, () {
         if (!_Lang.isName(name)) throw _Problem(_Msg.invalid_name(name));
+        if (_Lang.reserved.contains(name)) throw _Problem(_Msg.reserved_name(name));
         if (!_names.add(name)) throw _Problem(_Msg.duplicate_name(name));
         return true;
       }) ??
@@ -1586,6 +1591,7 @@ class _Loader {
   static (List<String>, String) parseSignature(String name, String signature, Iterable<String>? records) {
     try {
       if (!_Lang.isName(name)) throw _Problem(_Msg.function_name());
+      if (_Lang.reserved.contains(name)) throw _Problem(_Msg.function_reserved(name));
       if (_Lang.methods.contains(name)) throw _Problem(_Msg.function_builtin(name));
       final arrow = signature.lastIndexOf('->');
       if (arrow < 0) throw _Problem(_Msg.function_signature());
