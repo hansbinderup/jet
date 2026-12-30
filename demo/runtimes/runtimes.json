@@ -5,6 +5,7 @@
       "name": "JavaScript",
       "ext": "js",
       "guide": "docs/languages/javascript.md",
+      "package": { "registry": "npm", "url": "https://www.npmjs.com/package/@jet-lang/runtime" },
       "install": [
         "npm install @jet-lang/runtime"
       ],
@@ -15,6 +16,7 @@
       "name": "Python",
       "ext": "py",
       "guide": "docs/languages/python.md",
+      "package": { "registry": "PyPI", "url": "https://pypi.org/project/jet-lang-runtime/" },
       "install": [
         "pip install jet-lang-runtime"
       ],
@@ -39,6 +41,7 @@
       "name": "C#",
       "ext": "cs",
       "guide": "docs/languages/csharp.md",
+      "package": { "registry": "NuGet", "url": "https://www.nuget.org/packages/JetLang.Runtime" },
       "install": [
         "dotnet add package JetLang.Runtime"
       ],
@@ -49,6 +52,7 @@
       "name": "Rust",
       "ext": "rs",
       "guide": "docs/languages/rust.md",
+      "package": { "registry": "crates.io", "url": "https://crates.io/crates/jet-lang-runtime" },
       "install": [
         "cargo add jet-lang-runtime"
       ],
@@ -59,6 +63,7 @@
       "name": "Kotlin",
       "ext": "kt",
       "guide": "docs/languages/kotlin.md",
+      "package": { "registry": "Maven Central", "url": "https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime" },
       "install": [
         "dependencies {",
         "    implementation(\"io.github.hansbinderup:jet-lang-runtime:{version}\")",
@@ -83,6 +88,7 @@
       "name": "Dart",
       "ext": "dart",
       "guide": "docs/languages/dart.md",
+      "package": { "registry": "pub.dev", "url": "https://pub.dev/packages/jet_lang_runtime" },
       "install": [
         "flutter pub add jet_lang_runtime"
       ],

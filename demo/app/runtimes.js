@@ -70,7 +70,7 @@ const runtimes = {
         <h2>Install</h2>
         ${RUNTIMES.languages.map((l) => `
           <div class="lang-only" data-for="${esc(l.id)}">
-            <p class="lead">${esc(l.installNote)} More in the <a class="link" href="https://github.com/hansbinderup/jet/blob/main/${esc(l.guide)}" target="_blank" rel="noopener">${esc(l.name)} guide</a>.</p>
+            <p class="lead">${esc(l.installNote)} More in the <a class="link" href="https://github.com/hansbinderup/jet/blob/main/${esc(l.guide)}" target="_blank" rel="noopener">${esc(l.name)} guide</a>${l.package ? ` and on <a class="link" href="${esc(l.package.url)}" target="_blank" rel="noopener">${esc(l.package.registry)}</a>` : ""}.</p>
             <div class="snippet">
               <div class="snippet-head"><span class="file">${{ cpp: "CMakeLists.txt", kotlin: "build.gradle.kts", swift: "Package.swift" }[l.id] ?? "terminal"}</span>
                 <button type="button" class="btn btn-ghost btn-xs" data-copy-install="${esc(l.id)}">${icon("copy")}Copy</button></div>

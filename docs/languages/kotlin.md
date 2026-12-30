@@ -1,6 +1,8 @@
 # Jet for Kotlin, Java and Android
 
-A single Kotlin file, `Jet.kt`, packaged as `jet-lang-runtime` on Maven Central.
+A single Kotlin file, `Jet.kt`, packaged as
+[`jet-lang-runtime`](https://central.sonatype.com/artifact/io.github.hansbinderup/jet-lang-runtime)
+on Maven Central.
 It has no dependencies beyond the Kotlin standard library, and runs on Android
 5+ (API 21) and JVM 8+, so the app and a Kotlin or Java backend can evaluate the
 same rules with the same package. Kotlin 2.0+.

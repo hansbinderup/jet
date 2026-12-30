@@ -1,6 +1,7 @@
 # Jet for Dart and Flutter
 
-A single Dart library, `jet_lang_runtime` on pub.dev. It is pure Dart with no
+A single Dart library, [`jet_lang_runtime`](https://pub.dev/packages/jet_lang_runtime)
+on pub.dev. It is pure Dart with no
 dependencies, so it runs everywhere Flutter does: Android, iOS, macOS, Windows,
 Linux and the web, where it works compiled to JavaScript and to WebAssembly. A
 Dart backend can evaluate the same rules with the same package. Dart 3.0+,
