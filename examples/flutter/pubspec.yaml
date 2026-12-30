@@ -8,9 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # Built from this repository by generator/package.py. In your own app: flutter pub add jet_lang_runtime
-  jet_lang_runtime:
-    path: ../../dist/packages/dart
+  jet_lang_runtime: any # the latest; in your own app: flutter pub add jet_lang_runtime
   material_ui: ^1.14.0
 
 dev_dependencies:

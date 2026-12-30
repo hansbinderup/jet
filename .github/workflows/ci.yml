@@ -54,14 +54,13 @@ jobs:
         run: |
           npm run test:runtime-examples
           node demo/check-runtimes.mjs dart
-      # Its Dart SDK builds the runtime package the demo depends on. pages.yml publishes the web build.
+      # The demo uses the latest package on pub.dev. pages.yml publishes the web build.
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.4"
           cache: true
       - name: The Flutter demo
         run: |
-          python generator/package.py dart
           cd examples/flutter
           flutter pub get
           flutter analyze

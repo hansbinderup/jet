@@ -91,7 +91,6 @@ jobs:
           cache: true
       - name: Build the Flutter demo
         run: |
-          python3 generator/package.py dart
           cd examples/flutter
           flutter build web --base-href /jet/flutter/ --no-web-resources-cdn
           cp -r build/web ../../_site/flutter
