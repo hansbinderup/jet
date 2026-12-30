@@ -40,6 +40,8 @@ const jet::Functions& functions() {
     static const jet::Functions fns = [] {
         jet::Functions f;
         f.add("limit", "double, double, double -> double", [](const json& a) -> json {
+            for (const json& x : {a[0], a[1], a[2]})
+                if (!std::isfinite(x.get<double>())) throw std::runtime_error("boom");  // as fn_limit does
             return std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>());
         });
         f.add("count_keys", "json -> int", [](const json& a) -> json { return a[0].size(); });
@@ -59,15 +61,17 @@ int reply(const json& value, char* out, std::size_t size) {
     std::memcpy(out, text.c_str(), text.size() + 1);
     return 0;
 }
-int fn_limit(void*, const char* args, std::size_t n, char* out, std::size_t size) {
-    const json a = json::parse(std::string_view(args, n));
-    return reply(std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>()), out, size);
-}
-int fn_bad_result(void*, const char*, std::size_t, char* out, std::size_t size) { return reply("oops", out, size); }
 int fn_fail(void*, const char*, std::size_t, char* out, std::size_t size) {
     std::snprintf(out, size, "boom");
     return 1;
 }
+int fn_limit(void*, const char* args, std::size_t n, char* out, std::size_t size) {
+    const json a = json::parse(std::string_view(args, n));
+    for (const json& x : {a[0], a[1], a[2]})
+        if (x.is_null()) return fn_fail(nullptr, args, n, out, size);  // was NaN or infinite
+    return reply(std::min(std::max(a[0].get<double>(), a[1].get<double>()), a[2].get<double>()), out, size);
+}
+int fn_bad_result(void*, const char*, std::size_t, char* out, std::size_t size) { return reply("oops", out, size); }
 const microjet_function micro_functions[] = {
     {"limit", "double, double, double -> double", fn_limit, nullptr},
     {"count_keys", "json -> int", fn_fail, nullptr},
