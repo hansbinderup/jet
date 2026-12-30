@@ -36,9 +36,11 @@ loading the program. Every runner implements these test functions:
 same value, whatever it is: `{"no_bool": {"sig": "int -> bool", "returns": 1}}`.
 
 `bad_functions` (optional) lists registrations that must fail:
-`{"name": "size", "sig": "int -> int", "error": "..."}`. Loading the program with only
-that function is a load error with the code `invalid_function` and a message that
-contains `function 'size': ` followed by `error`.
+`{"name": "size", "sig": "int -> int", "error": "..."}`. Registering that function is a
+load error with the code `invalid_function` and a message that contains
+`function 'size': ` followed by `error`. With `"when_loading": true` registering it
+works, and loading the program with only that function is the error. micro-jet has no
+step for registering, so there every one of them fails when loading.
 
 ## What a runner checks
 

@@ -50,7 +50,7 @@ public enum JetBytecode {
     /// - Throws: ``JetError`` if the program doesn't load, or with the code `unsupported` if the target can't run
     ///   it: a `json` value, an operator or method micro-jet leaves out, a feature the target leaves out, or a
     ///   rule too large for 16-bit code offsets.
-    public static func compile(_ json: String, functions: [String: JetFunction] = [:], target: JetTarget = .full) throws -> [UInt8] {
+    public static func compile(_ json: String, functions: JetFunctions = JetFunctions(), target: JetTarget = .full) throws -> [UInt8] {
         let program = try JetProgram(json, functions: functions)
         do {
             var writer = try BytecodeWriter(program.loaded, target)

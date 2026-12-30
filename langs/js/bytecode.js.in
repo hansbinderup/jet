@@ -56,7 +56,7 @@ export function toBytecode(source, options = {}) {
   const program = new Program(text, { functions: options.functions });
   const target = { ...Target.full, ...(options.target ?? {}) };
   try {
-    return writeBytecode(program, options.functions ?? {}, target, sourceHash(text));
+    return writeBytecode(program, options.functions, target, sourceHash(text));
   } catch (e) {
     if (e instanceof BytecodeError) throw new JetError(e.message, undefined, "unsupported");
     throw e;
@@ -369,7 +369,7 @@ class BytecodeGen {
     }
     let index = this.hosts.findIndex((h) => h.name === n.name);
     if (index < 0) {
-      const sig = this.functions[n.name].sig;
+      const sig = this.functions.entries.get(n.name).sig;
       const parsed = parseCustomSig(n.name, sig, new Set(this.records.keys()));
       const params = parsed.params.map((p) => this.types.of(p));
       const ret = this.types.of(parsed.ret);

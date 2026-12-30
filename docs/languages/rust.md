@@ -139,14 +139,14 @@ let problems = validate(&rules_json, &Functions::new())?;   // empty when the ru
 //            line: Some(1), column: Some(29), hint: Some("did you mean 'qty'?") }]
 ```
 
-Problems in the rules never make `validate` fail; only a badly registered host
-function does (a bug in the app). A `JetError` from loading carries the same
+Problems in the rules never make `validate` fail; only a host function
+whose signature names a record type they don't declare does (a bug in the app). A `JetError` from loading carries the same
 fields (`code`, `path`, `line`, `column`, `hint`) plus `problems`, the full
 list. The codes are listed in [SPEC.md](../../SPEC.md#validation).
 
 ## Your own functions
 
-Pass `Functions` when loading. Each function has a name, a signature and a
+Build `Functions` and pass them when loading. Each function has a name, a signature and a
 closure that takes the arguments as a slice of `Json` values and returns a `Json`
 of the declared result type. Rules call them like methods
 (`email.matches('...')`) or like functions (`matches(email, '...')`).
@@ -155,20 +155,21 @@ of the declared result type. Rules call them like methods
 use jet_lang_runtime::{Functions, Program};
 use regex::Regex;
 
-let functions = Functions::new()
+let functions = Functions::builder()
     .add("matches", "string, string -> bool", |a| {
         let re = Regex::new(a[1].as_str().unwrap_or_default())?;
         Ok(re.is_match(a[0].as_str().unwrap_or_default()).into())
     })
-    .add("lookup", "string -> json", move |a| Ok(cache.get(a[0].as_str().unwrap_or_default())));
+    .add("lookup", "string -> json", move |a| Ok(cache.get(a[0].as_str().unwrap_or_default())))
+    .build()?;
 
 let rules = Program::with_functions(&rules_json, &functions)?;
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
-An error returned by a function becomes a `JetRuntimeError` ("matches()
+`build` checks the names and signatures: a name that is built into Jet, or a
+signature it can't read, returns a `JetError` (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. An error returned by a function becomes a `JetRuntimeError` ("matches()
 failed: ..."); return a `JetRuntimeError` yourself to choose the exact
 message. Closures must be `Send + Sync`, since the program they belong to is.
 Functions are synchronous: fetch remote data before calling `evaluate` and

@@ -515,6 +515,40 @@ class Checker {
 
 // ------------------------------------------------------------------ host functions
 
+/**
+ * Functions the app makes callable from rules, as methods on their first argument:
+ *
+ *   const functions = new Functions()
+ *     .add("matches", "string, string -> bool", ([s, re]) => new RegExp(re).test(s));
+ *   const program = new Program(rules, { functions });   // rules can now say: email.matches('^.+@')
+ */
+export class Functions {
+  constructor() {
+    this.entries = new Map();
+  }
+
+  /**
+   * Register a function, or replace the one registered with that name. Returns this, so calls chain.
+   * Throws JetError (code "invalid_function") for a name that is built in or not a name, or a bad signature.
+   * @param sig parameter types and result, e.g. "string, string -> bool". The names of record types are
+   *   checked when a program loads, since the program declares them.
+   * @param fn receives the arguments as an array of JSON values and returns a JSON value.
+   */
+  add(name, sig, fn) {
+    try {
+      parseCustomSig(name, sig, new Set());
+    } catch (e) {
+      if (e.code !== "unknown_type") {
+        e.code = "invalid_function";
+        throw e;
+      }
+    }
+    if (typeof fn !== "function") throw new JetError(`function '${name}': no function given`, undefined, "invalid_function");
+    this.entries.set(name, { sig, fn });
+    return this;
+  }
+}
+
 /** Parse a host function signature such as "string, string -> bool". */
 function parseCustomSig(name, sig, records) {
   const where = `function '${name}'`;
@@ -817,11 +851,13 @@ function load(source, options) {
     if (failed(at(`types.${name}`, () => visit(name, [])))) return done();
   }
 
-  // Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
+  // Host functions: Functions.add checked them, except for the record types they name.
+  // A wrong one is a bug in the app, not in the rules, so it throws.
   const globals = new Map();
   const customs = new Map();
-  for (const [name, def] of Object.entries(options.functions ?? {})) {
-    if (!def || typeof def.fn !== "function") throw new JetError(`function '${name}': expected { sig, fn }`, undefined, "invalid_function");
+  const functions = options.functions ?? new Functions();
+  if (!(functions instanceof Functions)) throw new JetError("functions: expected a Functions object", undefined, "invalid_function");
+  for (const [name, def] of functions.entries) {
     try {
       customs.set(name, { ...parseCustomSig(name, def.sig, recordNames), fn: def.fn });
     } catch (e) {
@@ -932,9 +968,7 @@ function load(source, options) {
 export class Program {
   /**
    * @param source Jet program as a parsed object or a JSON string. Throws JetError if invalid.
-   * @param options.functions host functions callable from the rules as methods, e.g.
-   *   { matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) } }.
-   *   `fn` receives the arguments as an array of JSON values and returns a JSON value.
+   * @param options.functions a Functions object with the host functions the rules can call.
    */
   constructor(source, options = {}) {
     const loaded = load(source, options);

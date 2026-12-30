@@ -215,13 +215,13 @@ impl TargetFile {
         }
     }
 
-    fn functions(&self) -> jet::Functions {
-        let mut fs = jet::Functions::new();
+    fn functions(&self) -> Result<jet::Functions, String> {
+        let mut fs = jet::Functions::builder();
         for (name, sig) in &self.functions {
             // Only declared: the device calls its own.
             fs = fs.add(name, sig, |_| Err("not callable while compiling".into()));
         }
-        fs
+        fs.build().map_err(|e| e.to_string())
     }
 
     fn dir(&self) -> PathBuf {
@@ -333,7 +333,7 @@ fn compile(rule: &Path, output: Option<PathBuf>, target: Option<PathBuf>, declar
     };
     t.declare(declared)?;
     let out = output.unwrap_or_else(|| bytecode_path(rule, None));
-    compile_one(rule, &out, &t, &t.functions())
+    compile_one(rule, &out, &t, &t.functions()?)
 }
 
 fn build(target: Option<PathBuf>) -> Result<(), String> {
@@ -343,7 +343,7 @@ fn build(target: Option<PathBuf>) -> Result<(), String> {
         return Err(format!("{}: no rules to build (add \"rules\")", t.path.display()));
     }
     let out_dir = t.out.as_ref().map(|o| t.dir().join(o));
-    let functions = t.functions();
+    let functions = t.functions()?;
     let mut failed = 0;
     for rule in &rules {
         if let Err(e) = compile_one(rule, &bytecode_path(rule, out_dir.as_deref()), &t, &functions) {
@@ -370,7 +370,7 @@ fn print_problems(rule: &Path, problems: &[jet::Problem], to: &mut dyn std::io::
 fn validate(rules: Vec<PathBuf>, target: Option<PathBuf>) -> Result<(), String> {
     let t = load_target(target, !rules.is_empty())?;
     let rules = if rules.is_empty() { t.rule_files()? } else { rules };
-    let functions = t.functions();
+    let functions = t.functions()?;
     let mut bad = 0;
     for rule in &rules {
         let text = std::fs::read_to_string(rule).map_err(|e| format!("{}: cannot read: {e}", rule.display()))?;

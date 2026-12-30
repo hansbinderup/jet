@@ -98,25 +98,25 @@ are listed in [SPEC.md](../../SPEC.md#validation).
 
 ## Your own functions
 
-Pass `functions` when loading. Each `JetFunction` has a signature and a
-function that takes the arguments as a `JsonArray` and returns a `JsonNode` of
-the declared result type. Rules call them like methods
+Add them to a `JetFunctions` object and pass it when loading. Each one has a
+name, a signature and a function that takes the arguments as a `JsonArray` and
+returns a `JsonNode` of the declared result type. Rules call them like methods
 (`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```csharp
 using System.Text.RegularExpressions;
 
-var rules = new JetProgram(rulesJson, new Dictionary<string, JetFunction>
-{
-    ["matches"] = new("string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!)),
-    ["lookup"] = new("string -> json", a => cache.Get((string)a[0]!)),
-});
+var functions = new JetFunctions()   // Add throws JetException, see Errors
+    .Add("matches", "string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!))
+    .Add("lookup", "string -> json", a => cache.Get((string)a[0]!));
+
+var rules = new JetProgram(rulesJson, functions);
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `Evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
-An exception thrown by a function becomes a `JetRuntimeException`. Functions
+`Add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. An exception thrown by a function becomes a `JetRuntimeException`. Functions
 are synchronous: fetch remote data before calling `Evaluate` and hand it to
 the rules as a `json` input.
 

@@ -2,12 +2,11 @@ import json
 import re
 from pathlib import Path
 
-from jet_runtime import Program
+from jet_runtime import Functions, Program
 
 # The app supplies matches(text, regex). Arguments arrive as a list.
-functions = {
-    "matches": {"sig": "string, string -> bool", "fn": lambda args: re.search(args[1], args[0]) is not None},
-}
+functions = Functions()
+functions.add("matches", "string, string -> bool", lambda args: re.search(args[1], args[0]) is not None)
 
 # Signatures are checked when the rule loads, before anything runs: a mismatch
 # is a load error, like any other mistake in the rule (see Handle errors).

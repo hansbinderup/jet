@@ -1501,6 +1501,47 @@ private:
 
 }  // namespace detail
 
+namespace detail {
+struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
+
+/**
+ * Parse a host function signature such as "string, string -> bool". `records` is the set of record
+ * names, or null when no program is loaded yet: a type that isn't known may then be a record.
+ */
+inline HostFn host_fn(const std::string& name, const std::string& signature, std::function<Json(const Json&)> fn, const std::set<std::string>* records) {
+    const std::string where = "function '" + name + "': ";
+    if (!valid_name(name) || keywords().count(name)) throw Error(where + msg::function_name().text, -1, "invalid_function");
+    if (methods().count(name)) throw Error(where + msg::function_builtin(name).text, -1, "invalid_function");
+    if (!fn) throw Error(where + "no function given", -1, "invalid_function");
+    const auto arrow = signature.rfind("->");
+    if (arrow == std::string::npos) throw Error(where + msg::function_signature().text, -1, "invalid_function");
+    HostFn h{name, {}, {}, std::move(fn)};
+    const std::set<std::string> none;
+    try {
+        int depth = 0;
+        std::string cur;
+        auto flush = [&] {
+            if (cur.find_first_not_of(" \t") != std::string::npos) h.params.push_back(parse_type(cur, records ? *records : none));
+            cur.clear();
+        };
+        for (std::size_t i = 0; i < arrow; ++i) {
+            const char ch = signature[i];
+            if (ch == '<') ++depth;
+            if (ch == '>') --depth;
+            if (ch == ',' && depth == 0) flush();
+            else cur += ch;
+        }
+        flush();
+        if (h.params.empty()) throw Error(msg::function_parameters());
+        h.ret = parse_type(signature.substr(arrow + 2), records ? *records : none);
+    } catch (const Error& e) {
+        if (records || e.problem.code != "unknown_type") throw Error(where + e.what(), -1, "invalid_function");
+    }
+    return h;
+}
+
+}  // namespace detail
+
 /**
  * Functions the host app makes callable from rules, as methods on their first argument:
  *
@@ -1513,15 +1554,18 @@ private:
  * Arguments arrive as a JSON array converted from their declared types; the result must be
  * JSON of the declared result type. A function that throws makes evaluate() throw RuntimeError.
  */
-namespace detail {
-struct BytecodeAccess;  // jet/bytecode.hpp reads a loaded program
-}
-
 class Functions {
 public:
     using Fn = std::function<Json(const Json& args)>;
 
+    /**
+     * Register a function, or replace the one registered with that name. Throws jet::Error (code
+     * "invalid_function") for a name that is built in or not a name, or a bad signature. Record
+     * types in it are checked when a program loads, since the program declares them.
+     */
     Functions& add(std::string name, std::string signature, Fn fn) {
+        detail::host_fn(name, signature, fn, nullptr);
+        entries_.erase(std::remove_if(entries_.begin(), entries_.end(), [&](const Entry& e) { return e.name == name; }), entries_.end());
         entries_.push_back(Entry{std::move(name), std::move(signature), std::move(fn)});
         return *this;
     }
@@ -1682,39 +1726,6 @@ private:
         return out;
     }
 
-    /** Parse a host function signature such as "string, string -> bool". */
-    static detail::HostFn host_fn(const Functions::Entry& f, const std::set<std::string>& records) {
-        using namespace detail;
-        const std::string where = "function '" + f.name + "': ";
-        if (!valid_name(f.name) || keywords().count(f.name)) throw Error(where + msg::function_name().text, -1, "invalid_function");
-        if (methods().count(f.name)) throw Error(where + msg::function_builtin(f.name).text, -1, "invalid_function");
-        if (!f.fn) throw Error(where + "no function given", -1, "invalid_function");
-        const auto arrow = f.signature.rfind("->");
-        if (arrow == std::string::npos) throw Error(where + msg::function_signature().text, -1, "invalid_function");
-        HostFn h{f.name, {}, {}, f.fn};
-        try {
-            int depth = 0;
-            std::string cur;
-            auto flush = [&] {
-                if (cur.find_first_not_of(" \t") != std::string::npos) h.params.push_back(parse_type(cur, records));
-                cur.clear();
-            };
-            for (std::size_t i = 0; i < arrow; ++i) {
-                const char ch = f.signature[i];
-                if (ch == '<') ++depth;
-                if (ch == '>') --depth;
-                if (ch == ',' && depth == 0) flush();
-                else cur += ch;
-            }
-            flush();
-            if (h.params.empty()) throw Error(msg::function_parameters());
-            h.ret = parse_type(f.signature.substr(arrow + 2), records);
-        } catch (const Error& e) {
-            throw Error(where + e.what(), -1, "invalid_function");
-        }
-        return h;
-    }
-
     friend std::vector<Problem> validate(const Json& p, const Functions& functions);
     friend struct detail::BytecodeAccess;
 
@@ -1861,9 +1872,10 @@ private:
         for (const auto& name : record_names)
             if (!at("types." + name, [&] { visit(name, {}); })) return;
 
-        // Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
+        // Host functions: Functions::add checked them, except for the record types they name.
+        // A wrong one is a bug in the app, not in the rules, so it throws.
         std::map<std::string, Local> globals;
-        for (const auto& f : functions.entries_) hosts_.push_back(host_fn(f, record_names));
+        for (const auto& f : functions.entries_) hosts_.push_back(detail::host_fn(f.name, f.signature, f.fn, &record_names));
         Checker checker(records_, globals, hosts_);
 
         // Inputs

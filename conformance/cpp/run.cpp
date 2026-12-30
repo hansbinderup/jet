@@ -302,14 +302,16 @@ int main(int argc, char** argv) {
         const json bad_functions = list("bad_functions");
         for (const auto& f : bad_functions) {
             const std::string name = f["name"].get<std::string>(), want = "function '" + name + "': " + f["error"].get<std::string>();
-            jet::Functions bad;
-            bad.add(name, f["sig"].get<std::string>(), [](const json&) { return json(); });
+            bool loading = false;
             try {
+                jet::Functions bad;
+                bad.add(name, f["sig"].get<std::string>(), [](const json&) { return json(); });
+                loading = true;
                 jet::Program::parse(text, bad);
                 failures.push_back(file + ": " + want + ": loaded");
             } catch (const jet::Error& e) {
-                if (e.problem.code == "invalid_function" && std::string(e.what()).find(want) != std::string::npos) ++passed;
-                else failures.push_back(file + ": expected invalid_function, " + want + ", got " + e.problem.code + ", " + e.what());
+                if (e.problem.code == "invalid_function" && std::string(e.what()).find(want) != std::string::npos && loading == f.contains("when_loading")) ++passed;
+                else failures.push_back(file + ": expected invalid_function, " + want + ", got " + e.problem.code + ", " + e.what() + (loading ? " (loading)" : " (registering)"));
             }
         }
 

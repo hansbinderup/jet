@@ -28,13 +28,12 @@ def boom(_args):
     raise RuntimeError("boom")
 
 
-FUNCTIONS = {
-    "limit": ("double, double, double -> double", lambda a: a[1] if a[0] < a[1] else a[2] if a[0] > a[2] else a[0]),
-    "count_keys": ("json -> int", lambda a: len(a[0]) if isinstance(a[0], (dict, list)) else 0),
-    "echo": ("json -> json", lambda a: a[0]),
-    "bad_result": ("int -> int", lambda a: "oops"),
-    "boom": ("int -> int", boom),
-}
+FUNCTIONS = jet.Functions()
+FUNCTIONS.add("limit", "double, double, double -> double", lambda a: a[1] if a[0] < a[1] else a[2] if a[0] > a[2] else a[0])
+FUNCTIONS.add("count_keys", "json -> int", lambda a: len(a[0]) if isinstance(a[0], (dict, list)) else 0)
+FUNCTIONS.add("echo", "json -> json", lambda a: a[0])
+FUNCTIONS.add("bad_result", "int -> int", lambda a: "oops")
+FUNCTIONS.add("boom", "int -> int", boom)
 
 
 inexact = False

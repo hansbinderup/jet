@@ -3,10 +3,12 @@ use regex::Regex;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The app supplies matches(text, regex). Arguments arrive as Json values, and it returns one.
-    let functions = Functions::new().add("matches", "string, string -> bool", |args| {
-        let re = Regex::new(args[1].as_str().unwrap_or_default())?;
-        Ok(re.is_match(args[0].as_str().unwrap_or_default()).into())
-    });
+    let functions = Functions::builder()
+        .add("matches", "string, string -> bool", |args| {
+            let re = Regex::new(args[1].as_str().unwrap_or_default())?;
+            Ok(re.is_match(args[0].as_str().unwrap_or_default()).into())
+        })
+        .build()?;
 
     // Signatures are checked when the rule loads, before anything runs.
     let rules = Program::with_functions(&std::fs::read_to_string("signup.jet.json")?, &functions)?;

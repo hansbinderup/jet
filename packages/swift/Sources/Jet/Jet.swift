@@ -565,22 +565,52 @@ func numberText(_ d: Double) -> String {
 
 // ------------------------------------------------------------------ public API
 
-/// A function of the app's own that rules call as a method:
+/// Functions of the app's own that rules can call, as methods on their first argument:
 ///
 /// ```swift
-/// JetFunction("string, string -> bool") { args in .bool(args[0].stringValue!.hasSuffix(args[1].stringValue!)) }
+/// let functions = try JetFunctions([
+///     "endsIn": ("string, string -> bool", { args in .bool(args[0].stringValue!.hasSuffix(args[1].stringValue!)) }),
+///     "half": ("int -> double", { args in .double(args[0].doubleValue! / 2) }),
+/// ])
+/// let rules = try JetProgram(rulesJSON, functions: functions)   // rules can now say: email.endsIn('.org')
 /// ```
-public struct JetFunction: Sendable {
-    /// Parameter types and result; the first parameter is the value the method is called on.
-    public let signature: String
-    /// The implementation: the arguments in, a value of the result type out. The arguments always have the
-    /// types and number that the signature says. An error it throws becomes a ``JetRuntimeError``.
-    public let body: @Sendable ([JetValue]) throws -> JetValue
+public struct JetFunctions: Sendable {
+    var entries: [String: JetFunction] = [:]
 
-    public init(_ signature: String, _ body: @escaping @Sendable ([JetValue]) throws -> JetValue) {
-        self.signature = signature
-        self.body = body
+    /// What a function does: see ``add(_:_:_:)``.
+    public typealias Body = @Sendable ([JetValue]) throws -> JetValue
+
+    public init() {}
+
+    /// Registers several functions, each as `"name": ("signature", { args in ... })`. See ``add(_:_:_:)``.
+    ///
+    /// - Throws: ``JetError`` for the first one that ``add(_:_:_:)`` refuses.
+    public init(_ functions: KeyValuePairs<String, (signature: String, body: Body)>) throws {
+        for (name, f) in functions { try add(name, f.signature, f.body) }
     }
+
+    /// Registers a function, or replaces the one registered with that name.
+    ///
+    /// - Parameters:
+    ///   - signature: parameter types and result; the first parameter is the value the method is called on.
+    ///     Record types are checked when a program loads, since the program declares them.
+    ///   - body: the implementation: the arguments in, a value of the result type out. The arguments always have
+    ///     the types and number that the signature says. An error it throws becomes a ``JetRuntimeError``.
+    /// - Throws: ``JetError`` with the code `invalid_function` if the name is built in or not a name, or the
+    ///   signature is wrong.
+    public mutating func add(_ name: String, _ signature: String, _ body: @escaping Body) throws {
+        do {
+            _ = try Loader.parseSignature(name, signature, [])
+        } catch let e as Failure where e.code != "unknown_type" {  // that may be a record of the program
+            throw JetError(problems: [Loader.badFunction(name, e)])
+        } catch {}
+        entries[name] = JetFunction(signature: signature, body: body)
+    }
+}
+
+struct JetFunction: Sendable {
+    let signature: String
+    let body: JetFunctions.Body
 }
 
 /// A loaded, checked Jet program. Load once, evaluate many times; one program can evaluate on many threads at once.
@@ -592,17 +622,17 @@ public struct JetProgram: Sendable {
 
     /// Loads a program from its JSON text.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameter functions: functions of the app's own that the rules can call.
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ json: String, functions: [String: JetFunction] = [:]) throws {
+    public init(_ json: String, functions: JetFunctions = JetFunctions()) throws {
         self.init(try JetProgram.load(json, functions).get())
     }
 
     /// Loads a program from JSON that is already parsed.
     ///
-    /// - Parameter functions: functions of the app's own that the rules can call, by name.
+    /// - Parameter functions: functions of the app's own that the rules can call.
     /// - Throws: ``JetError`` if the program is invalid.
-    public init(_ program: JetObject, functions: [String: JetFunction] = [:]) throws {
+    public init(_ program: JetObject, functions: JetFunctions = JetFunctions()) throws {
         self.init(try Loader(functions).load(.object(program)).get())
     }
 
@@ -660,17 +690,17 @@ public struct JetProgram: Sendable {
 
     /// Checks a program and returns every problem, sorted by path and position. Empty means the program loads.
     ///
-    /// A problem with the code `invalid_function` is about a bad name or signature in `functions`, not the program.
-    public static func validate(_ json: String, functions: [String: JetFunction] = [:]) -> [JetProblem] {
+    /// A problem with the code `invalid_function` is about a record type that a signature in `functions` names, not the program.
+    public static func validate(_ json: String, functions: JetFunctions = JetFunctions()) -> [JetProblem] {
         problems(load(json, functions))
     }
 
     /// Checks a program that is already parsed. See ``validate(_:functions:)-(String,_)``.
-    public static func validate(_ program: JetObject, functions: [String: JetFunction] = [:]) -> [JetProblem] {
+    public static func validate(_ program: JetObject, functions: JetFunctions = JetFunctions()) -> [JetProblem] {
         problems(Loader(functions).load(.object(program)))
     }
 
-    private static func load(_ json: String, _ functions: [String: JetFunction]) -> Result<Loaded, JetError> {
+    private static func load(_ json: String, _ functions: JetFunctions) -> Result<Loaded, JetError> {
         do {
             return Loader(functions).load(try JSONReader.read(json))
         } catch {
@@ -3467,11 +3497,11 @@ final class Checker {
 final class Loader {
     private static let topKeys = ["jet", "description", "types", "inputs", "steps", "outputs"]
 
-    private let functions: [String: JetFunction]
+    private let functions: JetFunctions
     private var problems: [JetProblem] = []
     private var names = Set<String>()
 
-    init(_ functions: [String: JetFunction]) { self.functions = functions }
+    init(_ functions: JetFunctions) { self.functions = functions }
 
     /// Runs f; a ``Failure`` becomes a problem at `path` and the result is nil.
     /// `source` is the expression that error positions point into, for line and column.
@@ -3596,20 +3626,25 @@ final class Loader {
         return records
     }
 
-    /// The app's functions, or nil if one has a bad name or signature. That is a bug in the app, not in the rules.
+    /// The app's functions, or nil if one names a record type the program doesn't declare: ``JetFunctions/add(_:_:_:)``
+    /// checked the rest. That is a bug in the app, not in the rules.
     private func hosts(_ records: [String]) -> [String: HostFunction]? {
         var out: [String: HostFunction] = [:]
-        for (name, fn) in functions.sorted(by: { compareStrings($0.key, $1.key) < 0 }) {
+        for (name, fn) in functions.entries.sorted(by: { compareStrings($0.key, $1.key) < 0 }) {
             do {
                 let (params, ret) = try Loader.parseSignature(name, fn.signature, records)
                 out[name] = HostFunction(params: params, ret: ret, fn: fn)
             } catch {
-                let e = error as? Failure
-                problems.append(JetProblem(code: "invalid_function", message: "function '\(name)': \(e?.message ?? "\(error)")", path: "program", hint: e?.hint))
+                problems.append(Loader.badFunction(name, error))
                 return nil
             }
         }
         return out
+    }
+
+    static func badFunction(_ name: String, _ error: Error) -> JetProblem {
+        let e = error as? Failure
+        return JetProblem(code: "invalid_function", message: "function '\(name)': \(e?.message ?? "\(error)")", path: "program", hint: e?.hint)
     }
 
     /// Parses a host function signature such as "string, string -> bool" into its parameters and result.

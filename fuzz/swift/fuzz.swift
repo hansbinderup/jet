@@ -12,14 +12,14 @@
 private struct Boom: Error {}
 
 // The same host functions in every harness, so programs that call them load everywhere.
-private let functions: [String: JetFunction] = [
-    "limit": JetFunction("double, double, double -> double") { a in
+private let functions: JetFunctions = try! JetFunctions([
+    "limit": ("double, double, double -> double", { a in
         .double(min(max(a[0].doubleValue!, a[1].doubleValue!), a[2].doubleValue!))
-    },
-    "count_keys": JetFunction("json -> int") { a in .int(Int64(a[0].objectValue?.count ?? a[0].listValue?.count ?? 0)) },
-    "bad_result": JetFunction("int -> int") { _ in "oops" },
-    "boom": JetFunction("int -> int") { _ in throw Boom() },
-]
+    }),
+    "count_keys": ("json -> int", { a in .int(Int64(a[0].objectValue?.count ?? a[0].listValue?.count ?? 0)) }),
+    "bad_result": ("int -> int", { _ in "oops" }),
+    "boom": ("int -> int", { _ in throw Boom() }),
+])
 
 @_cdecl("LLVMFuzzerTestOneInput")
 public func fuzz(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {

@@ -18,7 +18,7 @@ const writeDir = flag("--write-bytecode");
 const targetName = flag("--target") ?? "full";
 const runtime = resolve(args[0] ?? join(root, "dist/js/jet.js"));
 const filter = args[1];
-const { Program, JetError, JetRuntimeError, validate, VERSION } = await import(pathToFileURL(runtime).href);
+const { Program, Functions, JetError, JetRuntimeError, validate, VERSION } = await import(pathToFileURL(runtime).href);
 const { toBytecode, Target } = await import(pathToFileURL(join(runtime, "../bytecode.js")).href);
 const target = Target[targetName];
 if (!target) throw new Error(`--target: expected full, numeric or minimal, got ${targetName}`);
@@ -105,18 +105,22 @@ const failures = [];
 const dir = join(root, "conformance/cases");
 for (const file of readdirSync(dir).filter((f) => f.endsWith(".json") && (!filter || f.includes(filter))).sort()) {
   const suite = JSON.parse(readFileSync(join(dir, file), "utf8"));
-  const functions = Object.fromEntries((suite.functions ?? []).map((f) => [f, TEST_FUNCTIONS[f]]));
-  for (const [name, { sig, returns }] of Object.entries(suite.fixed_functions ?? {})) functions[name] = { sig, fn: () => structuredClone(returns) };
+  const functions = new Functions();
+  for (const f of suite.functions ?? []) functions.add(f, TEST_FUNCTIONS[f].sig, TEST_FUNCTIONS[f].fn);
+  for (const [name, { sig, returns }] of Object.entries(suite.fixed_functions ?? {})) functions.add(name, sig, () => structuredClone(returns));
   const source = suite.source ?? suite.program;  // "source": raw text, for invalid JSON
 
-  for (const { name, sig, error } of suite.bad_functions ?? []) {
+  for (const { name, sig, error, when_loading = false } of suite.bad_functions ?? []) {
+    let loading = false;
     try {
-      new Program(source, { functions: { [name]: { sig, fn: () => null } } });
+      const bad = new Functions().add(name, sig, () => null);
+      loading = true;
+      new Program(source, { functions: bad });
       failures.push(`${file}: function '${name}', '${sig}': expected a load error`);
     } catch (e) {
       const want = `function '${name}': ${error}`;
-      if (e instanceof JetError && e.code === "invalid_function" && e.message.includes(want)) passed++;
-      else failures.push(`${file}: function '${name}', '${sig}': expected invalid_function, ${want}, got ${e.code ?? e.name}, ${e.message}`);
+      if (e instanceof JetError && e.code === "invalid_function" && e.message.includes(want) && loading === when_loading) passed++;
+      else failures.push(`${file}: function '${name}', '${sig}': expected invalid_function, ${want}, got ${e.code ?? e.name}, ${e.message} (${loading ? "loading" : "registering"})`);
     }
   }
 

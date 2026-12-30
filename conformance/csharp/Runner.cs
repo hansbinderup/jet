@@ -22,18 +22,18 @@ const string FetchResponse =
     """{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}""";
 
 // Test host functions; see conformance/README.md.
-var testFunctions = new Dictionary<string, JetFunction>
+var testFunctions = new Dictionary<string, (string Sig, Func<JsonArray, JsonNode?> Fn)>
 {
-    ["matches"] = new("string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!, RegexOptions.ECMAScript)),
-    ["limit"] = new("double, double, double -> double",
+    ["matches"] = ("string, string -> bool", a => Regex.IsMatch((string)a[0]!, (string)a[1]!, RegexOptions.ECMAScript)),
+    ["limit"] = ("double, double, double -> double",
         a => Math.Min(Math.Max((double)a[0]!, (double)a[1]!), (double)a[2]!)),
-    ["total_qty"] = new("list<Item> -> int", a => a[0]!.AsArray().Sum(i => (long)i!["qty"]!)),
-    ["point"] = new("int, int -> Point", a => new JsonObject { ["x"] = (long)a[0]!, ["y"] = (long)a[1]! }),
-    ["bad_result"] = new("int -> int", a => "oops"),
-    ["boom"] = new("int -> int", a => throw new InvalidOperationException("boom")),
-    ["fetch"] = new("string -> json",
+    ["total_qty"] = ("list<Item> -> int", a => a[0]!.AsArray().Sum(i => (long)i!["qty"]!)),
+    ["point"] = ("int, int -> Point", a => new JsonObject { ["x"] = (long)a[0]!, ["y"] = (long)a[1]! }),
+    ["bad_result"] = ("int -> int", a => "oops"),
+    ["boom"] = ("int -> int", a => throw new InvalidOperationException("boom")),
+    ["fetch"] = ("string -> json",
         a => (string)a[0]! == FetchUrl ? JsonNode.Parse(FetchResponse) : new JsonObject { ["error"] = "not found" }),
-    ["count_keys"] = new("json -> int", a => a[0] switch
+    ["count_keys"] = ("json -> int", a => a[0] switch
     {
         JsonObject o => o.Count,
         JsonArray xs => xs.Count,
@@ -81,15 +81,18 @@ foreach (var path in paths)
     foreach (var f in suite["bad_functions"]?.AsArray() ?? new JsonArray())
     {
         string name = (string)f!["name"]!, want = $"function '{name}': {f["error"]}";
+        bool loading = false;
         try
         {
-            _ = new JetProgram(source, new Dictionary<string, JetFunction> { [name] = new((string)f["sig"]!, _ => null) });
+            var bad = new JetFunctions().Add(name, (string)f["sig"]!, _ => null);
+            loading = true;
+            _ = new JetProgram(source, bad);
             failures.Add($"{file}: {want}: loaded");
         }
         catch (JetException e)
         {
-            if (e.Code == "invalid_function" && e.Message.Contains(want)) passed++;
-            else failures.Add($"{file}: expected invalid_function, {want}, got {e.Code}, {e.Message}");
+            if (e.Code == "invalid_function" && e.Message.Contains(want) && loading == ((bool?)f["when_loading"] ?? false)) passed++;
+            else failures.Add($"{file}: expected invalid_function, {want}, got {e.Code}, {e.Message} ({(loading ? "loading" : "registering")})");
         }
     }
 
@@ -154,15 +157,16 @@ if (writeDir != null) Console.WriteLine($"bytecode: {compiled} programs compiled
 return failures.Count > 0 ? 1 : 0;
 
 // Every host function a suite's program calls.
-Dictionary<string, JetFunction> SuiteFunctions(JsonObject suite)
+JetFunctions SuiteFunctions(JsonObject suite)
 {
-    var functions = (suite["functions"]?.AsArray() ?? new JsonArray())
-        .Select(f => (string)f!).ToDictionary(f => f, f => testFunctions[f]);
+    var functions = new JetFunctions();
+    foreach (var f in suite["functions"]?.AsArray() ?? new JsonArray())
+        functions.Add((string)f!, testFunctions[(string)f!].Sig, testFunctions[(string)f!].Fn);
     foreach (var (name, node) in suite["fixed_functions"]?.AsObject() ?? new JsonObject())
     {
         var f = node!.AsObject();
         string? returns = f["returns"]?.ToJsonString();
-        functions[name] = new JetFunction((string)f["sig"]!, _ => returns == null ? null : JsonNode.Parse(returns));
+        functions.Add(name, (string)f["sig"]!, _ => returns == null ? null : JsonNode.Parse(returns));
     }
     return functions;
 }
@@ -184,7 +188,7 @@ bool RunThreads()
         if (wrong.Count >= 20) Volatile.Write(ref stop, true);
     }
 
-    void Load(string file, JsonObject suite, string source, Dictionary<string, JetFunction> functions)
+    void Load(string file, JsonObject suite, string source, JetFunctions functions)
     {
         var problems = JetProgram.Validate(source, functions);
         Check(file, CheckProblems(suite, problems));

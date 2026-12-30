@@ -185,7 +185,7 @@ Rules call them like methods (`email.matches('...')`) or like functions
 ```cpp
 #include <regex>
 
-jet::Functions fns;
+jet::Functions fns;   // add throws jet::Error, see Errors
 fns.add("matches", "string, string -> bool", [](const jet::Json& args) -> jet::Json {
     return std::regex_search(args[0].get<std::string>(), std::regex(args[1].get<std::string>()));
 });
@@ -196,9 +196,11 @@ fns.add("fetch", "string -> json", [](const jet::Json& args) -> jet::Json {
 auto rules = jet::Program::parse(rules_text, fns);
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
+`add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
 
 ## Compiling rules for micro-jet
 

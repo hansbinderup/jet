@@ -1,13 +1,12 @@
 // Runs cases for fuzz/compare/compare.py, which explains the protocol, on the JavaScript runtime.
-import { Program, JetRuntimeError, validate } from "../../../dist/js/jet.js";
+import { Functions, Program, JetRuntimeError, validate } from "../../../dist/js/jet.js";
 
-const functions = {
-  limit: { sig: "double, double, double -> double", fn: ([x, lo, hi]) => (x < lo ? lo : x > hi ? hi : x) },
-  count_keys: { sig: "json -> int", fn: ([j]) => (j !== null && typeof j === "object" ? Object.keys(j).length : 0) },
-  echo: { sig: "json -> json", fn: ([j]) => j },
-  bad_result: { sig: "int -> int", fn: () => "oops" },
-  boom: { sig: "int -> int", fn: () => { throw new Error("boom"); } },
-};
+const functions = new Functions()
+  .add("limit", "double, double, double -> double", ([x, lo, hi]) => (x < lo ? lo : x > hi ? hi : x))
+  .add("count_keys", "json -> int", ([j]) => (j !== null && typeof j === "object" ? Object.keys(j).length : 0))
+  .add("echo", "json -> json", ([j]) => j)
+  .add("bad_result", "int -> int", () => "oops")
+  .add("boom", "int -> int", () => { throw new Error("boom"); });
 
 // Notes when a power is rounded: see "inexact" in compare.py.
 let inexact = false;

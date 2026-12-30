@@ -136,21 +136,24 @@ A `JetException` thrown by the constructor carries the same fields plus
 
 ## Your own functions
 
-Pass `functions` when loading. Each `JetFunction` has a signature and a function
-that takes the arguments as a list and returns a value of the declared result
-type. Rules call them like methods (`email.matches('...')`) or like functions
-(`matches(email, '...')`).
+Add them to a `JetFunctions` object and pass it when loading. Each one has a
+name, a signature and a function that takes the arguments as a list and returns
+a value of the declared result type. Rules call them like methods
+(`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```dart
-final rules = JetProgram(rulesJson, functions: {
-  'matches': JetFunction('string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String)),
-  'lookup': JetFunction('string -> json', (args) => cache[args[0]]),
-});
+final functions = JetFunctions()   // add throws JetException, see Errors
+  ..add('matches', 'string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String))
+  ..add('lookup', 'string -> json', (args) => cache[args[0]]);
+
+final rules = JetProgram(rulesJson, functions: functions);
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
+`add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
 Functions are synchronous: `await` remote data before calling `evaluate` and hand
 it to the rules as a `json` input.
 

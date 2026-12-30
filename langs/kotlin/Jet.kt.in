@@ -101,17 +101,41 @@ public data class JetProblem(
 )
 
 /**
- * A host function callable from the rules as a method:
+ * Functions the app makes callable from rules, as methods on their first argument:
  *
  * ```
- * JetFunction("string, string -> bool") { args -> Regex(args[1] as String).containsMatchIn(args[0] as String) }
+ * val functions = JetFunctions()
+ *     .add("matches", "string, string -> bool") { args -> Regex(args[1] as String).containsMatchIn(args[0] as String) }
+ * val rules = JetProgram(rulesJson, functions)   // rules can now say: email.matches('^.+@')
  * ```
- *
- * @property signature parameter types and result; the first parameter is the value the method is called on
- * @property body the implementation: the arguments in, a value of the result type out (see [JetProgram.evaluate]
- * for how types map). An exception it throws becomes a [JetRuntimeException].
  */
-public class JetFunction(public val signature: String, public val body: (List<Any?>) -> Any?)
+public class JetFunctions {
+    internal val entries = LinkedHashMap<String, JetFunction>()
+
+    /**
+     * Registers a function, or replaces the one registered with that name. Returns this object, so calls chain.
+     *
+     * @param signature parameter types and result; the first parameter is the value the method is called on.
+     *   Record types are checked when a program loads, since the program declares them
+     * @param body the implementation: the arguments in, a value of the result type out (see [JetProgram.evaluate]
+     *   for how types map). An exception it throws becomes a [JetRuntimeException]
+     * @throws JetException with the code `invalid_function` if the name is built in or not a name, or the signature is wrong
+     */
+    public fun add(name: String, signature: String, body: (List<Any?>) -> Any?): JetFunctions {
+        try {
+            Loader.parseSignature(name, signature, emptyList())
+        } catch (e: JetException) {
+            if (e.code != "unknown_type") { // that may be a record of the program
+                e.code = "invalid_function"
+                throw e
+            }
+        }
+        entries[name] = JetFunction(signature, body)
+        return this
+    }
+}
+
+internal class JetFunction(val signature: String, val body: (List<Any?>) -> Any?)
 
 /** A loaded, checked Jet program. Load once, evaluate many times; one instance can evaluate on many threads at once. */
 public class JetProgram private constructor(result: LoadResult) {
@@ -122,20 +146,20 @@ public class JetProgram private constructor(result: LoadResult) {
     /**
      * Loads a program from its JSON text.
      *
-     * @param functions host functions the rules can call, by name
+     * @param functions host functions the rules can call
      * @throws JetException if the program is invalid
      */
     @JvmOverloads
-    public constructor(source: String, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+    public constructor(source: String, functions: JetFunctions = JetFunctions()) : this(load(source, functions))
 
     /**
      * Loads a program from JSON that is already parsed into maps, lists and plain values.
      *
-     * @param functions host functions the rules can call, by name
+     * @param functions host functions the rules can call
      * @throws JetException if the program is invalid
      */
     @JvmOverloads
-    public constructor(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()) : this(load(source, functions))
+    public constructor(source: Map<String, Any?>, functions: JetFunctions = JetFunctions()) : this(load(source, functions))
 
     /** Names of the declared inputs, in declaration order. */
     public val inputNames: List<String> get() = loaded.inputs.map { it.name }
@@ -197,20 +221,20 @@ public class JetProgram private constructor(result: LoadResult) {
          * Checks a program and returns every problem, sorted by path and position, instead of stopping at the
          * first. An empty list means the program loads. Never throws for problems in the program itself.
          *
-         * @throws JetException only if a function in [functions] has a bad name or signature
+         * @throws JetException only if a function in [functions] names a record type the program doesn't declare
          */
         @JvmStatic
         @JvmOverloads
-        public fun validate(source: String, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
+        public fun validate(source: String, functions: JetFunctions = JetFunctions()): List<JetProblem> =
             load(source, functions).problems.map { it.toProblem() }
 
         /** [validate] for JSON that is already parsed into maps, lists and plain values. */
         @JvmStatic
         @JvmOverloads
-        public fun validate(source: Map<String, Any?>, functions: Map<String, JetFunction> = emptyMap()): List<JetProblem> =
+        public fun validate(source: Map<String, Any?>, functions: JetFunctions = JetFunctions()): List<JetProblem> =
             load(source, functions).problems.map { it.toProblem() }
 
-        private fun load(source: String, functions: Map<String, JetFunction>): LoadResult {
+        private fun load(source: String, functions: JetFunctions): LoadResult {
             val json = try {
                 JsonReader(source).read()
             } catch (e: BadJson) {
@@ -219,7 +243,7 @@ public class JetProgram private constructor(result: LoadResult) {
             return Loader(functions).load(json)
         }
 
-        private fun load(source: Map<String, Any?>, functions: Map<String, JetFunction>): LoadResult {
+        private fun load(source: Map<String, Any?>, functions: JetFunctions): LoadResult {
             val json = try {
                 plain(source, 1)
             } catch (e: BadValue) {
@@ -1280,7 +1304,7 @@ internal class Checker(private val records: Map<String, List<Field>>, private va
 // ------------------------------------------------------------------ program loading
 
 /** Loads and checks one program, collecting problems. */
-internal class Loader(private val functions: Map<String, JetFunction>) {
+internal class Loader(private val functions: JetFunctions) {
     private val problems = ArrayList<JetException>()
     private val names = HashSet<String>()
 
@@ -1378,8 +1402,8 @@ internal class Loader(private val functions: Map<String, JetFunction>) {
         return records
     }
 
-    /** Host functions: a bad registration is a bug in the app, not in the rules, so it throws. */
-    private fun hosts(records: Collection<String>): Map<String, HostFn> = functions.mapValues { (name, fn) ->
+    /** Host functions, checked by [JetFunctions.add] except for the record types they name. A wrong one is a bug in the app, so it throws. */
+    private fun hosts(records: Collection<String>): Map<String, HostFn> = functions.entries.mapValues { (name, fn) ->
         try {
             val (params, ret) = parseSignature(name, fn.signature, records)
             HostFn(params, ret, fn)

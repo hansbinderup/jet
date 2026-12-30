@@ -1,10 +1,9 @@
 import { readFileSync } from "node:fs";
-import { Program } from "@jet-lang/runtime";
+import { Functions, Program } from "@jet-lang/runtime";
 
 // The app supplies matches(text, regex). Arguments arrive as an array.
-const functions = {
-  matches: { sig: "string, string -> bool", fn: ([text, re]) => new RegExp(re).test(text) },
-};
+const functions = new Functions()
+  .add("matches", "string, string -> bool", ([text, re]) => new RegExp(re).test(text));
 
 // Signatures are checked when the rule loads, before anything runs: a mismatch
 // is a load error, like any other mistake in the rule (see Handle errors).

@@ -68,12 +68,12 @@ function playRun() {
   const t0 = performance.now();
   try {
     src = wantSteps ? { ...program, outputs: [...new Set([...Object.keys(program.steps), ...outputs])] } : program;
-    loaded = new Program(src, { functions: SANDBOX_FUNCTIONS });
+    loaded = new Program(src, { functions: HOST_FUNCTIONS });
     tLoad = performance.now() - t0;
   } catch (e) {
     if (!(e instanceof JetError)) return playError("Unexpected error", String(e?.stack ?? e));
     // validate() lists every problem, not just the first one that loading stopped at.
-    const problems = validate(src, { functions: SANDBOX_FUNCTIONS });
+    const problems = validate(src, { functions: HOST_FUNCTIONS });
     if (!problems.length) problems.push({ code: e.code, message: e.bare ?? e.message, path: e.path ?? "program" });
     rules.markLines(problems.map((p) => lineOf(rules.value, p.path.replace(/\[\d+\]$/, ""))));
     setStatus("err", "error");

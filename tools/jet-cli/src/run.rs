@@ -53,12 +53,15 @@ fn read_answer(v: &Json) -> Result<Answer, String> {
     Ok(Answer { args, result })
 }
 
+/// The first call that nothing answered, if any.
+type Unanswered = Arc<Mutex<Option<String>>>;
+
 /// The target's functions, answered from `answers`, the first map that has an answer first. A
 /// call nothing answers fails the evaluation and is noted in the second value, so a test that
 /// expects an error can tell it from the rule's own errors.
-fn answered(t: &TargetFile, answers: &[&Answers]) -> (jet::Functions, Arc<Mutex<Option<String>>>) {
+fn answered(t: &TargetFile, answers: &[&Answers]) -> Result<(jet::Functions, Unanswered), String> {
     let unanswered = Arc::new(Mutex::new(None));
-    let mut fs = jet::Functions::new();
+    let mut fs = jet::Functions::builder();
     for (name, signature) in &t.functions {
         let mine: Vec<Answer> = answers.iter().filter_map(|a| a.get(name)).flatten().cloned().collect();
         let (name_, unanswered) = (name.clone(), unanswered.clone());
@@ -78,7 +81,7 @@ fn answered(t: &TargetFile, answers: &[&Answers]) -> (jet::Functions, Arc<Mutex<
             }
         });
     }
-    (fs, unanswered)
+    Ok((fs.build().map_err(|e| e.to_string())?, unanswered))
 }
 
 // ------------------------------------------------------------------ run
@@ -97,7 +100,7 @@ pub fn run(rule: &Path, inputs: Option<&Path>, answers: Option<&Path>, t: &Targe
         Some(p) => read_json(p)?,
         None => Json::Object(Object::new()),
     };
-    let (functions, unanswered) = answered(t, &[&answers]);
+    let (functions, unanswered) = answered(t, &[&answers])?;
     let Some(program) = load(rule, &source, &functions)? else { return Err(String::new()) };
     if let Some(name) = unknown_input(&program, &inputs) {
         eprintln!("{}: ignoring '{name}': the rule has no such input", rule.display());
@@ -308,7 +311,7 @@ fn run_tests(path: &Path, file: &TestFile, t: &TargetFile) -> Result<usize, Stri
     let mut failed = 0;
     for test in &file.tests {
         // A test's own answers go first, then the file's.
-        let (functions, unanswered) = answered(t, &[&test.answers, &file.answers]);
+        let (functions, unanswered) = answered(t, &[&test.answers, &file.answers])?;
         let Some(program) = load(&file.rule, &source, &functions)? else { return Err(String::new()) };
         let mut problems = Vec::new();
         if let Some(name) = unknown_input(&program, &test.inputs) {

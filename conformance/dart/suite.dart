@@ -12,15 +12,15 @@ const fetchResponse =
     '{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}';
 
 /// Test host functions; see conformance/README.md.
-final testFunctions = {
-  'matches': JetFunction('string, string -> bool', (a) => RegExp(a[1] as String).hasMatch(a[0] as String)),
-  'limit': JetFunction('double, double, double -> double', (a) => (a[0] as double).clamp(a[1] as double, a[2] as double)),
-  'total_qty': JetFunction('list<Item> -> int', (a) => (a[0] as List).fold<int>(0, (s, x) => s + ((x as Json)['qty'] as int))),
-  'point': JetFunction('int, int -> Point', (a) => {'x': a[0], 'y': a[1]}),
-  'bad_result': JetFunction('int -> int', (_) => 'oops'),
-  'boom': JetFunction('int -> int', (_) => throw StateError('boom')),
-  'fetch': JetFunction('string -> json', (a) => a[0] == fetchUrl ? jsonDecode(fetchResponse) : {'error': 'not found'}),
-  'count_keys': JetFunction('json -> int', (a) => switch (a[0]) {
+final testFunctions = <String, (String, Object? Function(List<Object?>))>{
+  'matches': ('string, string -> bool', (a) => RegExp(a[1] as String).hasMatch(a[0] as String)),
+  'limit': ('double, double, double -> double', (a) => (a[0] as double).clamp(a[1] as double, a[2] as double)),
+  'total_qty': ('list<Item> -> int', (a) => (a[0] as List).fold<int>(0, (s, x) => s + ((x as Json)['qty'] as int))),
+  'point': ('int, int -> Point', (a) => {'x': a[0], 'y': a[1]}),
+  'bad_result': ('int -> int', (_) => 'oops'),
+  'boom': ('int -> int', (_) => throw StateError('boom')),
+  'fetch': ('string -> json', (a) => a[0] == fetchUrl ? jsonDecode(fetchResponse) : {'error': 'not found'}),
+  'count_keys': ('json -> int', (a) => switch (a[0]) {
         Map(:final length) => length,
         List(:final length) => length,
         _ => throw ArgumentError('not a container'),
@@ -85,21 +85,29 @@ class Suite {
 
   /// Loads a suite's program and runs its cases.
   void run(String file, Json suite) {
-    final functions = {
-      for (final name in suite['functions'] as List? ?? const []) name as String: testFunctions[name]!,
-      for (final MapEntry(:key, :value) in (suite['fixed_functions'] as Json? ?? const {}).entries)
-        key: JetFunction((value as Json)['sig'] as String, (_) => value['returns']),
-    };
+    final functions = JetFunctions();
+    for (final name in (suite['functions'] as List? ?? const []).cast<String>()) {
+      final (sig, body) = testFunctions[name]!;
+      functions.add(name, sig, body);
+    }
+    for (final MapEntry(:key, :value) in (suite['fixed_functions'] as Json? ?? const {}).entries) {
+      functions.add(key, (value as Json)['sig'] as String, (_) => value['returns']);
+    }
     // "source": raw text, for invalid JSON
     final parsed = suite['program'] as Json?;
     final source = suite['source'] as String? ?? jsonEncode(parsed);
     for (final f in (suite['bad_functions'] as List? ?? const []).cast<Json>()) {
       final want = "function '${f['name']}': ${f['error']}";
       String? got = 'loaded';
+      var loading = false;
       try {
-        JetProgram(source, functions: {f['name'] as String: JetFunction(f['sig'] as String, (_) => null)});
+        final bad = JetFunctions()..add(f['name'] as String, f['sig'] as String, (_) => null);
+        loading = true;
+        JetProgram(source, functions: bad);
       } on JetException catch (e) {
-        got = e.code == 'invalid_function' && e.message.contains(want) ? null : 'got ${e.code}, ${e.message}';
+        got = e.code == 'invalid_function' && e.message.contains(want) && loading == (f['when_loading'] ?? false)
+            ? null
+            : 'got ${e.code}, ${e.message} (${loading ? 'loading' : 'registering'})';
       }
       check('$file: $want', got);
     }
@@ -152,7 +160,7 @@ class Suite {
     }
   }
 
-  void _compile(String file, String source, Map<String, JetFunction> functions) {
+  void _compile(String file, String source, JetFunctions functions) {
     try {
       final bytes = JetBytecode.compile(source, functions: functions, target: target);
       writeBytecode!(file.replaceFirst(RegExp(r'\.json$'), ''), bytes);

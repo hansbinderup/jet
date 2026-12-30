@@ -58,7 +58,7 @@ public object JetBytecode {
      */
     @JvmStatic
     @JvmOverloads
-    public fun toBytecode(source: String, functions: Map<String, JetFunction> = emptyMap(), target: JetTarget = JetTarget.FULL): ByteArray =
+    public fun toBytecode(source: String, functions: JetFunctions = JetFunctions(), target: JetTarget = JetTarget.FULL): ByteArray =
         BytecodeWriter(JetProgram(source, functions).loaded, target).write(sourceHash(source))
 
     /** FNV-1a 64 of the rule's JSON text, as micro-jet's `microjet_source_hash`. */

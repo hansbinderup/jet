@@ -6,7 +6,7 @@
 // DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
 // --target full|numeric|minimal compiles for that micro-jet preset.
 // --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
-use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Functions, HostResult, JetError, Json, Problem, Program, Target, VERSION};
+use jet_lang_runtime::{to_bytecode_with, validate, validate_value, BytecodeOptions, Functions, FunctionsBuilder, HostResult, JetError, Json, Problem, Program, Target, VERSION};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
@@ -26,7 +26,7 @@ fn num(v: &Json) -> f64 {
 }
 
 /// Test host functions; see conformance/README.md.
-fn test_function(functions: Functions, name: &str) -> Functions {
+fn test_function(functions: FunctionsBuilder, name: &str) -> FunctionsBuilder {
     match name {
         "matches" => functions.add("matches", "string, string -> bool", |a| -> HostResult {
             let re = regex::Regex::new(a[1].as_str().unwrap())?;
@@ -133,7 +133,7 @@ fn root() -> PathBuf {
 
 /// Every host function a suite's program calls.
 fn suite_functions(suite: &Json) -> Functions {
-    let mut functions = Functions::new();
+    let mut functions = Functions::builder();
     for f in suite.get("functions").and_then(Json::as_array).into_iter().flatten() {
         functions = test_function(functions, f.as_str().unwrap());
     }
@@ -141,7 +141,7 @@ fn suite_functions(suite: &Json) -> Functions {
         let returns = f["returns"].clone();
         functions = functions.add(name, f["sig"].as_str().unwrap(), move |_| Ok(returns.clone()));
     }
-    functions
+    functions.build().unwrap()
 }
 
 /// A suite's program as text. "source" is raw text, for invalid JSON.
@@ -317,9 +317,12 @@ fn main() {
         for f in suite.get("bad_functions").and_then(Json::as_array).into_iter().flatten() {
             let (name, sig) = (f["name"].as_str().unwrap(), f["sig"].as_str().unwrap());
             let want = format!("function '{name}': {}", f["error"].as_str().unwrap());
-            match Program::with_functions(&source, &Functions::new().add(name, sig, |_| Ok(Json::Null))) {
-                Err(e) if e.code == "invalid_function" && e.message.contains(&want) => passed += 1,
-                Err(e) => failures.push(format!("{file}: expected invalid_function, {want}, got {}, {}", e.code, e.message)),
+            let bad = Functions::builder().add(name, sig, |_| Ok(Json::Null)).add("fine", "int -> int", |a| Ok(a[0].clone())).build();
+            let when = if bad.is_ok() { "loading" } else { "registering" };
+            let want_when = if f.get("when_loading").is_some() { "loading" } else { "registering" };
+            match bad.and_then(|bad| Program::with_functions(&source, &bad)) {
+                Err(e) if e.code == "invalid_function" && e.message.contains(&want) && when == want_when => passed += 1,
+                Err(e) => failures.push(format!("{file}: expected invalid_function, {want}, got {}, {} ({when})", e.code, e.message)),
                 Ok(_) => failures.push(format!("{file}: {want}: loaded")),
             }
         }

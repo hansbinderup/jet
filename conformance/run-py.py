@@ -66,15 +66,15 @@ def boom(args):
 
 # Test host functions; see conformance/README.md.
 TEST_FUNCTIONS = {
-    "matches": {"sig": "string, string -> bool", "fn": lambda a: re.search(a[1], a[0]) is not None},
-    "limit": {"sig": "double, double, double -> double", "fn": lambda a: min(max(a[0], a[1]), a[2])},
-    "total_qty": {"sig": "list<Item> -> int", "fn": lambda a: sum(i["qty"] for i in a[0])},
-    "point": {"sig": "int, int -> Point", "fn": lambda a: {"x": a[0], "y": a[1]}},
-    "bad_result": {"sig": "int -> int", "fn": lambda a: "oops"},
-    "boom": {"sig": "int -> int", "fn": boom},
-    "fetch": {"sig": "string -> json",
-              "fn": lambda a: copy.deepcopy(FETCH_RESPONSE) if a[0] == FETCH_URL else {"error": "not found"}},
-    "count_keys": {"sig": "json -> int", "fn": lambda a: len(a[0])},
+    "matches": ("string, string -> bool", lambda a: re.search(a[1], a[0]) is not None),
+    "limit": ("double, double, double -> double", lambda a: min(max(a[0], a[1]), a[2])),
+    "total_qty": ("list<Item> -> int", lambda a: sum(i["qty"] for i in a[0])),
+    "point": ("int, int -> Point", lambda a: {"x": a[0], "y": a[1]}),
+    "bad_result": ("int -> int", lambda a: "oops"),
+    "boom": ("int -> int", boom),
+    "fetch": ("string -> json",
+              lambda a: copy.deepcopy(FETCH_RESPONSE) if a[0] == FETCH_URL else {"error": "not found"}),
+    "count_keys": ("json -> int", lambda a: len(a[0])),
 }
 
 
@@ -140,9 +140,11 @@ def show(v):
 
 def suite_functions(suite):
     """Every host function a suite's program calls."""
-    functions = {f: TEST_FUNCTIONS[f] for f in suite.get("functions", [])}
+    functions = jet.Functions()
+    for f in suite.get("functions", []):
+        functions.add(f, *TEST_FUNCTIONS[f])
     for name, f in suite.get("fixed_functions", {}).items():
-        functions[name] = {"sig": f["sig"], "fn": lambda a, returns=f["returns"]: copy.deepcopy(returns)}
+        functions.add(name, f["sig"], lambda a, returns=f["returns"]: copy.deepcopy(returns))
     return functions
 
 
@@ -257,14 +259,17 @@ for path in paths:
 
     for f in suite.get("bad_functions", []):
         want = f"function '{f['name']}': {f['error']}"
+        loading = False
         try:
-            jet.Program(source, {f["name"]: {"sig": f["sig"], "fn": lambda a: None}})
+            bad = jet.Functions().add(f["name"], f["sig"], lambda a: None)
+            loading = True
+            jet.Program(source, bad)
             failures.append(f"{file}: {want}: loaded")
         except jet.JetError as e:
-            if e.code == "invalid_function" and want in str(e):
+            if e.code == "invalid_function" and want in str(e) and loading == f.get("when_loading", False):
                 passed += 1
             else:
-                failures.append(f"{file}: expected invalid_function, {want}, got {e.code}, {e}")
+                failures.append(f"{file}: expected invalid_function, {want}, got {e.code}, {e} ({'loading' if loading else 'registering'})")
 
     # validate() must agree with loading: no problems for a good program, the listed ones otherwise.
     problems = jet.validate(source if isinstance(source, str) else json.dumps(source), functions)

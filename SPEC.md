@@ -257,7 +257,12 @@ same type syntax as inputs, e.g. `"string, string -> bool"` or
 * A program that calls a function that isn't registered, or calls it with
   arguments that don't fit the signature, fails to **load**. Lambdas cannot
   be passed to host functions. `int` arguments promote to `double` as usual.
-* Host functions cannot replace built-in methods.
+* Host functions cannot replace built-in methods. Registering one with a
+  built-in's name, a name that isn't valid or a bad signature is a load error
+  (`invalid_function`) at that moment, before any program loads, so an app
+  finds out at startup when a new Jet version takes a name it uses. A record
+  name in a signature is checked when a program loads. micro-jet, where the
+  app passes a fixed table, checks everything when a program loads.
 * At evaluation the function receives its arguments as a JSON array and must
   return a JSON value of the declared result type. A wrong result type, or
   an exception from the function, is a runtime error.
@@ -581,7 +586,7 @@ conformance suite uses each of them, so a runtime that lacks one can't pass.
 | Evaluate JSON text | `evaluate(text)` | `evaluate(text)` | `evaluate_text(text)` | `Evaluate(text)` | `evaluate_text(text)` | `evaluate(text)` | `evaluate(json: text)` | `evaluateText(text)` |
 | Input names | `inputNames` | `input_names` | `input_names()` | `InputNames` | `input_names()` | `inputNames` | `inputNames` | `inputNames` |
 | Output names | `outputNames` | `output_names` | `output_names()` | `OutputNames` | `output_names()` | `outputNames` | `outputNames` | `outputNames` |
-| Host functions | `{ functions }` | `functions` | `Functions` | `JetFunction` | `Functions` | `JetFunction` | `JetFunction` | `JetFunction` |
+| Host functions | `Functions` | `Functions` | `Functions` | `JetFunctions` | `Functions` | `JetFunctions` | `JetFunctions` | `JetFunctions` |
 | Load error | `JetError` | `JetError` | `Error` | `JetException` | `JetError` | `JetException` | `JetError` | `JetException` |
 | Runtime error | `JetRuntimeError` | `JetRuntimeError` | `RuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` | `JetRuntimeError` | `JetRuntimeException` |
 | Language version | `VERSION` | `VERSION` | `VERSION` | `JetProgram.Version` | `VERSION` | `JetProgram.VERSION` | `JetProgram.version` | `JetProgram.version` |

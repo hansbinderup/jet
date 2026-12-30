@@ -8,7 +8,7 @@
 // --threads N [--seconds S] runs the cases from N threads at once: see "Threads" in conformance/README.md.
 import io.github.hansbinderup.jet.JetBytecode
 import io.github.hansbinderup.jet.JetException
-import io.github.hansbinderup.jet.JetFunction
+import io.github.hansbinderup.jet.JetFunctions
 import io.github.hansbinderup.jet.JetJson
 import io.github.hansbinderup.jet.JetProblem
 import io.github.hansbinderup.jet.JetProgram
@@ -33,21 +33,21 @@ const val FETCH_RESPONSE =
     """{"data": {"items": [{"name": "apple", "price": 10.5, "tags": ["fruit"]}, {"name": "bread", "price": 2, "tags": []}], "count": 2, "next": null}}"""
 
 // Test host functions; see conformance/README.md.
-val testFunctions = mapOf(
-    "matches" to JetFunction("string, string -> bool") { a -> Regex(a[1] as String).containsMatchIn(a[0] as String) },
-    "limit" to JetFunction("double, double, double -> double") { a -> minOf(maxOf(a[0] as Double, a[1] as Double), a[2] as Double) },
-    "total_qty" to JetFunction("list<Item> -> int") { a -> (a[0] as List<*>).sumOf { obj(it)["qty"] as Long } },
-    "point" to JetFunction("int, int -> Point") { a -> mapOf("x" to a[0], "y" to a[1]) },
-    "bad_result" to JetFunction("int -> int") { "oops" },
-    "boom" to JetFunction("int -> int") { error("boom") },
-    "fetch" to JetFunction("string -> json") { a -> if (a[0] == FETCH_URL) JetJson.parse(FETCH_RESPONSE) else mapOf("error" to "not found") },
-    "count_keys" to JetFunction("json -> int") { a ->
+val testFunctions: Map<String, Pair<String, (List<Any?>) -> Any?>> = mapOf(
+    "matches" to ("string, string -> bool" to { a -> Regex(a[1] as String).containsMatchIn(a[0] as String) }),
+    "limit" to ("double, double, double -> double" to { a -> minOf(maxOf(a[0] as Double, a[1] as Double), a[2] as Double) }),
+    "total_qty" to ("list<Item> -> int" to { a -> (a[0] as List<*>).sumOf { obj(it)["qty"] as Long } }),
+    "point" to ("int, int -> Point" to { a -> mapOf("x" to a[0], "y" to a[1]) }),
+    "bad_result" to ("int -> int" to { _ -> "oops" }),
+    "boom" to ("int -> int" to { _ -> error("boom") }),
+    "fetch" to ("string -> json" to { a -> if (a[0] == FETCH_URL) JetJson.parse(FETCH_RESPONSE) else mapOf("error" to "not found") }),
+    "count_keys" to ("json -> int" to { a ->
         when (val v = a[0]) {
             is Map<*, *> -> v.size
             is List<*> -> v.size
             else -> error("not a container")
         }
-    },
+    }),
 )
 
 /** Deep equality where numbers compare by value (3 == 3.0). */
@@ -104,7 +104,7 @@ var target = JetTarget.FULL
 var compiled = 0
 var notCompiled = 0
 
-fun writeBytecode(dir: File, file: String, source: String, functions: Map<String, JetFunction>) {
+fun writeBytecode(dir: File, file: String, source: String, functions: JetFunctions) {
     try {
         File(dir, file.removeSuffix(".json") + ".jetb").writeBytes(JetBytecode.toBytecode(source, functions, target))
         compiled++
@@ -114,9 +114,15 @@ fun writeBytecode(dir: File, file: String, source: String, functions: Map<String
 }
 
 /** Every host function a suite's program calls. */
-fun suiteFunctions(suite: Json): Map<String, JetFunction> =
-    (suite["functions"] as List<*>? ?: emptyList<Any>()).associate { it as String to testFunctions.getValue(it) } +
-        (suite["fixed_functions"]?.let { obj(it) } ?: emptyMap()).mapValues { (_, f) -> JetFunction(obj(f)["sig"] as String) { obj(f)["returns"] } }
+fun suiteFunctions(suite: Json): JetFunctions {
+    val functions = JetFunctions()
+    for (name in (suite["functions"] as List<*>? ?: emptyList<Any>()).map { it as String }) {
+        val (sig, body) = testFunctions.getValue(name)
+        functions.add(name, sig, body)
+    }
+    for ((name, f) in suite["fixed_functions"]?.let { obj(it) } ?: emptyMap()) functions.add(name, obj(f)["sig"] as String) { obj(f)["returns"] }
+    return functions
+}
 
 /** A suite's program as text. "source" is raw text, for invalid JSON. */
 fun suiteSource(suite: Json): String = suite["source"] as String? ?: JetJson.stringify(suite["program"])
@@ -223,11 +229,15 @@ fun runSuite(file: String, suite: Json) {
     for (f in (suite["bad_functions"] as List<*>? ?: emptyList<Any>()).map { obj(it) }) {
         val name = f["name"] as String
         val want = "function '$name': ${f["error"]}"
+        var loading = false
         val got = try {
-            JetProgram(source, mapOf(name to JetFunction(f["sig"] as String) { null }))
+            val bad = JetFunctions().add(name, f["sig"] as String) { null }
+            loading = true
+            JetProgram(source, bad)
             "loaded"
         } catch (e: JetException) {
-            if (e.code == "invalid_function" && want in e.message) null else "got ${e.code}, ${e.message}"
+            if (e.code == "invalid_function" && want in e.message && loading == (f["when_loading"] ?: false)) null
+            else "got ${e.code}, ${e.message} (${if (loading) "loading" else "registering"})"
         }
         check("$file: $want", got)
     }

@@ -22,22 +22,22 @@ let fetchResponse: JetValue = [
 struct TestError: Error {}
 
 // Test host functions; see conformance/README.md.
-let testFunctions: [String: JetFunction] = [
-    "matches": JetFunction("string, string -> bool") { a in
+let testFunctions: [String: (sig: String, body: @Sendable ([JetValue]) throws -> JetValue)] = [
+    "matches": ("string, string -> bool", { a in
         .bool(try Regex(a[1].stringValue!).firstMatch(in: a[0].stringValue!) != nil)
-    },
-    "limit": JetFunction("double, double, double -> double") { a in
+    }),
+    "limit": ("double, double, double -> double", { a in
         .double(min(max(a[0].doubleValue!, a[1].doubleValue!), a[2].doubleValue!))
-    },
-    "total_qty": JetFunction("list<Item> -> int") { a in .int(a[0].listValue!.reduce(0) { $0 + $1["qty"]!.intValue! }) },
-    "point": JetFunction("int, int -> Point") { a in ["x": a[0], "y": a[1]] },
-    "bad_result": JetFunction("int -> int") { _ in "oops" },
-    "boom": JetFunction("int -> int") { _ in throw TestError() },
-    "fetch": JetFunction("string -> json") { a in a[0].stringValue == fetchURL ? fetchResponse : ["error": "not found"] },
-    "count_keys": JetFunction("json -> int") { a in
+    }),
+    "total_qty": ("list<Item> -> int", { a in .int(a[0].listValue!.reduce(0) { $0 + $1["qty"]!.intValue! }) }),
+    "point": ("int, int -> Point", { a in ["x": a[0], "y": a[1]] }),
+    "bad_result": ("int -> int", { _ in "oops" }),
+    "boom": ("int -> int", { _ in throw TestError() }),
+    "fetch": ("string -> json", { a in a[0].stringValue == fetchURL ? fetchResponse : ["error": "not found"] }),
+    "count_keys": ("json -> int", { a in
         guard let n = a[0].objectValue?.count ?? a[0].listValue?.count else { throw TestError() }
         return .int(Int64(n))
-    },
+    }),
 ]
 
 /// Deep equality where numbers compare by value (3 == 3.0).
@@ -87,12 +87,14 @@ func checkNames(_ program: JetProgram, _ rules: JetObject) -> String? {
 }
 
 /// Every host function a suite's program calls.
-func suiteFunctions(_ suite: JetObject) -> [String: JetFunction] {
-    let names = (suite["functions"]?.listValue ?? []).map { $0.stringValue! }
-    var functions = Dictionary(uniqueKeysWithValues: names.map { ($0, testFunctions[$0]!) })
+func suiteFunctions(_ suite: JetObject) throws -> JetFunctions {
+    var functions = JetFunctions()
+    for name in (suite["functions"]?.listValue ?? []).map({ $0.stringValue! }) {
+        try functions.add(name, testFunctions[name]!.sig, testFunctions[name]!.body)
+    }
     for (name, f) in suite["fixed_functions"]?.objectValue ?? [:] {
         let returns = f["returns"]!
-        functions[name] = JetFunction(f["sig"]!.stringValue!) { _ in returns }
+        try functions.add(name, f["sig"]!.stringValue!) { _ in returns }
     }
     return functions
 }
@@ -122,7 +124,7 @@ final class ThreadRunner: @unchecked Sendable {
     struct Suite {
         let file: String
         let suite: JetObject
-        let functions: [String: JetFunction]
+        let functions: JetFunctions
         let source: String
         let cases: [JetValue]
     }
@@ -136,7 +138,7 @@ final class ThreadRunner: @unchecked Sendable {
 
     init(_ files: [(String, JetObject)], seconds: Double) {
         suites = files.map { file, suite in
-            Suite(file: file, suite: suite, functions: suiteFunctions(suite), source: suite["source"]?.stringValue ?? suite["program"]!.json,
+            Suite(file: file, suite: suite, functions: try! suiteFunctions(suite), source: suite["source"]?.stringValue ?? suite["program"]!.json,
                   cases: suite["cases"]?.listValue ?? [])
         }
         self.seconds = seconds
@@ -273,16 +275,21 @@ struct Runner {
 
     /// Loads a suite's program and runs its cases.
     mutating func runSuite(_ file: String, _ suite: JetObject) throws {
-        let functions = suiteFunctions(suite)
+        let functions = try suiteFunctions(suite)
         // "source": raw text, for invalid JSON
         let source = suite["source"]?.stringValue ?? suite["program"]!.json
         for f in suite["bad_functions"]?.listValue ?? [] {
             let name = f["name"]!.stringValue!, want = "function '\(name)': \(f["error"]!.stringValue!)"
+            var loading = false
             do {
-                _ = try JetProgram(source, functions: [name: JetFunction(f["sig"]!.stringValue!) { _ in .null }])
+                var bad = JetFunctions()
+                try bad.add(name, f["sig"]!.stringValue!) { _ in .null }
+                loading = true
+                _ = try JetProgram(source, functions: bad)
                 check("\(file): \(want)", "loaded")
             } catch let e as JetError {
-                check("\(file): \(want)", e.code == "invalid_function" && "\(e)".contains(want) ? nil : "got \(e.code), \(e)")
+                let right = e.code == "invalid_function" && "\(e)".contains(want) && loading == (f["when_loading"]?.boolValue ?? false)
+                check("\(file): \(want)", right ? nil : "got \(e.code), \(e) (\(loading ? "loading" : "registering"))")
             }
         }
         let problems = JetProgram.validate(source, functions: functions)
@@ -309,7 +316,7 @@ struct Runner {
         }
     }
 
-    mutating func writeBytecode(_ dir: URL, _ file: String, _ source: String, _ functions: [String: JetFunction]) throws {
+    mutating func writeBytecode(_ dir: URL, _ file: String, _ source: String, _ functions: JetFunctions) throws {
         do {
             let bytes = try JetBytecode.compile(source, functions: functions, target: target)
             try Data(bytes).write(to: dir.appendingPathComponent(file.replacingOccurrences(of: ".json", with: ".jetb")))
@@ -355,12 +362,17 @@ struct Runner {
         expect("JSON text round trip", try JetValue(json: text).json == text)
         expect("Codable round trip", try JSONDecoder().decode(JetValue.self, from: JSONEncoder().encode(JetValue(json: text))) == JetValue(json: text))
         expect("a host error is the cause", try {
-            let p = try JetProgram(#"{"jet": "0.1", "steps": {"r": "boom(1)"}, "outputs": ["r"]}"#, functions: testFunctions.filter { $0.key == "boom" })
+            let p = try JetProgram(#"{"jet": "0.1", "steps": {"r": "boom(1)"}, "outputs": ["r"]}"#, functions: try suiteFunctions(["functions": ["boom"]]))
             do { _ = try p.evaluate() } catch let e as JetRuntimeError { return e.cause is TestError }
             return false
         }())
-        expect("a bad function is a load error", JetProgram.validate("{}", functions: [:]).first?.code == "invalid_program"
-            && JetProgram.validate(#"{"jet": "0.1", "steps": {}, "outputs": []}"#, functions: ["map": testFunctions["boom"]!]).first?.code == "invalid_function")
+        expect("the last of two functions with a name counts", try JetProgram(#"{"jet": "0.1", "steps": {"r": "f(1)"}, "outputs": ["r"]}"#,
+            functions: JetFunctions(["f": ("int -> int", { a in a[0] }), "g": ("int -> int", { a in a[0] }), "f": ("int -> int", { _ in 7 })])).evaluate()["r"] == 7)
+        expect("a list with a bad function throws", {
+            do { _ = try JetFunctions(["f": ("int -> int", { a in a[0] }), "size": ("int -> int", { a in a[0] })]) } catch let e as JetError { return e.code == "invalid_function" } catch {}
+            return false
+        }())
+        expect("no functions", JetProgram.validate("{}", functions: JetFunctions()).first?.code == "invalid_program")
 
         // Neither deep nor long input may exhaust the stack.
         let deep = String(repeating: "[", count: 512) + String(repeating: "]", count: 512)
@@ -368,7 +380,7 @@ struct Runner {
         expect("JSON 513 levels deep is refused", (try? JetValue(json: "[\(deep)]")) == nil)
         // Each kind of nesting, repeated until the program no longer loads: the last one that does must evaluate.
         for wrap in ["(#)", "[#][0]", "!#", "true && #", "if true then # else b", "true ? # : b", "b.is(#)", "[1].any(x# => #)", "[b].map(y# => #)[0]", "(j.k ?? #)"] {
-            let functions = ["is": JetFunction("bool, bool -> bool") { a in a[1] }]
+            let functions = try! JetFunctions(["is": ("bool, bool -> bool", { a in a[1] })])
             var program: JetProgram?
             var expr = "b"
             for level in 0... {

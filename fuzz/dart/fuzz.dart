@@ -22,13 +22,11 @@ import '../../dist/dart/jet.dart';
 const maxLength = 4096, hangAfter = Duration(seconds: 10);
 
 // The same host functions in every harness, so programs that call them load everywhere.
-final functions = {
-  'limit': JetFunction('double, double, double -> double', (a) => min(max(a[0] as double, a[1] as double), a[2] as double)),
-  'count_keys': JetFunction(
-      'json -> int', (a) => switch (a[0]) { Map(:final length) => length, List(:final length) => length, _ => 0 }),
-  'bad_result': JetFunction('int -> int', (_) => 'oops'),
-  'boom': JetFunction('int -> int', (_) => throw StateError('boom')),
-};
+final functions = JetFunctions()
+  ..add('limit', 'double, double, double -> double', (a) => min(max(a[0] as double, a[1] as double), a[2] as double))
+  ..add('count_keys', 'json -> int', (a) => switch (a[0]) { Map(:final length) => length, List(:final length) => length, _ => 0 })
+  ..add('bad_result', 'int -> int', (_) => 'oops')
+  ..add('boom', 'int -> int', (_) => throw StateError('boom'));
 
 /// Runs one input; returns what is wrong with the runtime, or null.
 String? check(Uint8List data) {
