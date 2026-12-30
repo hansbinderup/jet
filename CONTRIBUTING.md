@@ -257,8 +257,8 @@ PRs are rebase-merged, and releases are built from the commit messages on
 
 Scopes are optional; use a language (`cpp`, `js`), `spec`, `generator`,
 `sandbox` or `conformance` when it helps. Add `!` for a breaking change
-(`feat(spec)!: ...`), or a `BREAKING CHANGE:` footer. Before 1.0 a breaking
-change bumps the minor version, not the major.
+(`feat(spec)!: ...`), or a `BREAKING CHANGE:` footer. A breaking
+change bumps the major version.
 
 CI checks every commit in a PR. Run the same check locally with
 `scripts/check-commits.sh origin/main..HEAD`.
@@ -282,14 +282,14 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
    Windows, and attaches it to the same release.
 
 Every language and `jet-cli` are released together with one version, since they
-all implement the same spec: `jet-cli` 0.8 goes with the 0.8 runtimes. The version lives in `version.txt`,
+all implement the same spec: `jet-cli` 1.2 goes with the 1.2 runtimes. The version lives in `version.txt`,
 `packages/js/package.json`, `packages/python/pyproject.toml`,
 `packages/csharp/JetLang.Runtime.csproj`, `packages/rust/Cargo.toml`
 (and the example next to it), `packages/kotlin/build.gradle.kts`, `packages/dart/pubspec.yaml`, `packages/cpp/CMakeLists.txt`,
 `packages/vcpkg/jet-lang/vcpkg.json` and the CMake
 snippet in `docs/languages/cpp.md`, the Gradle ones in
 `docs/languages/kotlin.md` and `packages/kotlin/README.md` and the ones in `docs/languages/swift.md` and `docs/tools/jet-cli.md`; release-please updates all of them, so
-don't edit them by hand. To force a version, add a `Release-As: 1.0.0`
+don't edit them by hand. To force a version, add a `Release-As: X.Y.Z`
 footer to a commit.
 
 Release assets:

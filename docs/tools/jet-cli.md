@@ -95,7 +95,7 @@ nix profile install github:hansbinderup/jet                     # put jet-cli on
 ```
 
 `jet-cli` has the same version as the runtimes, and `jet-cli --version` prints
-it: `jet-cli` 0.8 goes with the 0.8 runtimes. Bytecode is tied to a micro-jet
+it: `jet-cli` 1.2 goes with the 1.2 runtimes. Bytecode is tied to a micro-jet
 release, so use the `jet-cli` from the release your devices run.
 
 ## Run a rule
