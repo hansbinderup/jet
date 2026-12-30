@@ -244,7 +244,7 @@ static List<Object?> _sorted(List<Object?> xs, List<Object?> keys) {
   return [for (final i in order) xs[i]];
 }
 
-/// The elements of a list<double> as doubles: it may hold promoted ints, which Dart would compare with
+/// The elements of a `list<double>` as doubles: it may hold promoted ints, which Dart would compare with
 /// doubles exactly.
 static List<double> _doubles(List<Object?> xs) => [for (final x in xs) _num(x)];
 
