@@ -175,6 +175,33 @@ static void test_records(void) {
     corner = microjet_output_index(&prog, "corner");
     CHECK(microjet_get_field_double(&run, corner, microjet_output_field(&prog, corner, "x", NULL), &d) == MICROJET_OK && d == 12.5);
 
+    /* a whole record, then one field of it: the others stay */
+    CHECK(microjet_set_inputs_json(&run, inputs, strlen(inputs)) == MICROJET_OK);
+    CHECK(microjet_get_double(&run, 0, &d) == MICROJET_ERR_NOT_EVALUATED);
+    CHECK(strcmp(microjet_status_name(MICROJET_ERR_NOT_EVALUATED), "not evaluated") == 0);
+    CHECK(microjet_set_field_int(&run, box, minx, 3) == MICROJET_OK && microjet_eval(&run) == MICROJET_OK);
+    CHECK(microjet_get_double(&run, microjet_output_index(&prog, "width"), &d) == MICROJET_OK && d == 1);
+
+    /* only some of the fields: an error that names the first one missing, until all are set */
+    CHECK(microjet_reset(&run) == MICROJET_OK);
+    CHECK(microjet_get_double(&run, 0, &d) == MICROJET_ERR_NOT_EVALUATED);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(&run), "missing input 'box'") == 0);
+    CHECK(microjet_set_field_double(&run, box, tag, 1.5) == MICROJET_ERR_TYPE);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(&run), "missing input 'box'") == 0);
+    CHECK(microjet_set_field_int(&run, box, minx, 1) == MICROJET_OK && microjet_set_field_int(&run, box, tag, 1) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(&run), "box.min: missing field 'y'") == 0);
+    CHECK(microjet_get_double(&run, 0, &d) == MICROJET_ERR_NOT_EVALUATED);
+    CHECK(microjet_set_field_int(&run, box, microjet_input_field(&prog, box, "min.y", NULL), 2) == MICROJET_OK);
+    CHECK(microjet_set_field_int(&run, box, microjet_input_field(&prog, box, "max.x", NULL), 4) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(&run), "box.max: missing field 'y'") == 0);
+    CHECK(microjet_set_field_int(&run, box, microjet_input_field(&prog, box, "max.y", NULL), 5) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_OK);
+
+    /* JSON that fails halfway forgets the fields set before it */
+    CHECK(microjet_set_inputs_json(&run, "{\"box\": {\"tag\": 7}}", 19) == MICROJET_ERR_INPUT);
+    CHECK(microjet_set_field_int(&run, box, minx, 1) == MICROJET_OK);
+    CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT && strcmp(microjet_run_error(&run), "box.min: missing field 'y'") == 0);
+
     /* bad data */
     CHECK(microjet_begin(&run, &prog) == MICROJET_OK);
     CHECK(microjet_set_inputs_json(&run, "{\"box\": {\"tag\": 7, \"min\": {\"x\": 1}}}", strlen("{\"box\": {\"tag\": 7, \"min\": {\"x\": 1}}}")) == MICROJET_ERR_INPUT);
@@ -357,7 +384,7 @@ static void test_long_lived(void) {
     /* setting an input discards the last outputs; reset forgets the inputs */
     CHECK(microjet_get_outputs_json(&run, out, sizeof out, NULL) == MICROJET_OK);
     CHECK(microjet_set_int(&run, n, 1) == MICROJET_OK);
-    CHECK(microjet_get_outputs_json(&run, out, sizeof out, NULL) == MICROJET_ERR_LOAD);
+    CHECK(microjet_get_outputs_json(&run, out, sizeof out, NULL) == MICROJET_ERR_NOT_EVALUATED);
     CHECK(microjet_reset(&run) == MICROJET_OK);
     CHECK(microjet_eval(&run) == MICROJET_ERR_MISSING_INPUT);
 }
@@ -484,6 +511,7 @@ static void test_allocator(void) {
     microjet_end(&run2);
     CHECK(pool.live == after_load && pool.blocks == 1);
     CHECK(microjet_eval(&run) == MICROJET_ERR_LOAD); /* an ended run is not usable */
+    CHECK(microjet_get_outputs_json(&run, out, sizeof out, NULL) == MICROJET_ERR_LOAD);
 
     /* max_bytes caps a run (begun with an allocator of its own): past it, setting inputs or
      * evaluating fails cleanly */

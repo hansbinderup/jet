@@ -178,6 +178,8 @@ if (microjet_eval(&run) == MICROJET_OK) {
 Record inputs and outputs can be set and read field by field
 (`microjet_input_field`, `microjet_set_field_int`, `microjet_get_field_double`,
 ...) or as JSON (`microjet_set_inputs_json`, `microjet_get_outputs_json`).
+Set every field of a record input: with only some of them, `microjet_eval`
+returns `MICROJET_ERR_MISSING_INPUT` and the run's error names the missing one.
 
 ## Using your own JSON library
 
@@ -406,6 +408,7 @@ method on its first argument: `'cpu_temp'.reading()`.
 | `MICROJET_ERR_RUNTIME` | evaluating | Division by zero, overflow, index out of range, a host function failed. |
 | `MICROJET_ERR_INPUT`, `MICROJET_ERR_MISSING_INPUT` | evaluating | These inputs are wrong. The program is fine and can evaluate the next inputs. |
 | `MICROJET_ERR_TYPE`, `MICROJET_ERR_INDEX` | setters, getters | The app asked for the wrong type, or an input or output that doesn't exist. |
+| `MICROJET_ERR_NOT_EVALUATED` | getters | There are no outputs to read: evaluating failed, or an input was set since. |
 
 ## Bytecode
 

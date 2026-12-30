@@ -124,9 +124,10 @@ typedef enum microjet_status {
     MICROJET_ERR_NO_MEMORY,     /* a buffer passed in is too small */
     MICROJET_ERR_RUNTIME,       /* evaluation failed: division by zero, overflow, ... */
     MICROJET_ERR_INPUT,         /* an input has the wrong type, or the inputs JSON is invalid */
-    MICROJET_ERR_MISSING_INPUT, /* a required input was never set */
+    MICROJET_ERR_MISSING_INPUT, /* a required input, or a field of a record input, was never set */
     MICROJET_ERR_TYPE,          /* a setter or getter used for a value of another type */
-    MICROJET_ERR_INDEX          /* no input or output with that index */
+    MICROJET_ERR_INDEX,         /* no input or output with that index */
+    MICROJET_ERR_NOT_EVALUATED  /* no outputs to read: no successful microjet_eval since the inputs were set */
 } microjet_status;
 
 typedef enum microjet_type {
@@ -196,7 +197,7 @@ typedef struct microjet_run {
     const microjet_program* program;
     /* private */
     void* slots_;
-    unsigned char* set_;
+    unsigned char* set_; /* a MICROJET__SET_ per input, then a byte per field of the record inputs */
     void* stack_;
     unsigned char* arena_;
     size_t arena_size_;
@@ -401,8 +402,9 @@ microjet_status microjet_set_string(microjet_run* run, int input, const char* va
 int microjet_input_field(const microjet_program* program, int input, const char* path, microjet_type* type);
 int microjet_output_field(const microjet_program* program, int output, const char* path, microjet_type* type);
 /**
- * Set one field of a record input. The input then counts as set: set every field of it (or
- * use microjet_set_inputs_json, which checks that every field is there).
+ * Set one field of a record input. microjet_eval fails with MICROJET_ERR_MISSING_INPUT until
+ * every field is set, one by one or all at once with microjet_set_inputs_json. List fields can
+ * only be set with microjet_set_inputs_json.
  */
 microjet_status microjet_set_field_bool(microjet_run* run, int input, int field, int value);
 microjet_status microjet_set_field_int(microjet_run* run, int input, int field, int64_t value);
@@ -421,10 +423,16 @@ microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, si
  */
 microjet_status microjet_reset(microjet_run* run);
 
-/** Evaluate. Inputs that were not set take their default, or fail with MICROJET_ERR_MISSING_INPUT. */
+/**
+ * Evaluate. Inputs that were not set take their default, or fail with MICROJET_ERR_MISSING_INPUT,
+ * as a record input with only some of its fields set does.
+ */
 microjet_status microjet_eval(microjet_run* run);
 
-/** Read outputs after microjet_eval. An int output may be read as a double. */
+/**
+ * Read outputs after microjet_eval, or get MICROJET_ERR_NOT_EVALUATED if it failed or an input was
+ * set since. An int output may be read as a double.
+ */
 microjet_status microjet_get_bool(const microjet_run* run, int output, int* value);
 microjet_status microjet_get_int(const microjet_run* run, int output, int64_t* value);
 microjet_status microjet_get_double(const microjet_run* run, int output, double* value);
@@ -4985,13 +4993,30 @@ done:
 
 size_t microjet_program_size(const microjet_program* program) { return program->impl_ ? MICROJET__PROG(program)->size : 0; }
 
+/* What set_ says of an input. */
+#define MICROJET__SET_NONE 0
+#define MICROJET__SET_ALL 1
+#define MICROJET__SET_FIELDS 2 /* a record set field by field: its bytes of set_ say which */
+
+/* How many values input `i` takes if it is a record, else 0. */
+static int microjet__record_size(const microjet__prog* p, int i) {
+    return microjet__kind(p->types, p->inputs[i].type) == MICROJET_TYPE_RECORD ? p->types[p->inputs[i].type].size : 0;
+}
+
+/* Where the fields of input `i` start in set_; for i == n_inputs, how many bytes set_ has. */
+static size_t microjet__set_at(const microjet__prog* p, int i) {
+    size_t at = (size_t)p->n_inputs;
+    while (i > 0) at += (size_t)microjet__record_size(p, --i);
+    return at;
+}
+
 size_t microjet_run_size(const microjet_program* program) {
     const microjet__prog* p = MICROJET__PROG(program);
     size_t n;
     int i;
     if (!p) return 0;
     n = (size_t)(p->n_slots ? p->n_slots : 1) * sizeof(microjet__val) + (size_t)(p->max_stack + 1) * sizeof(microjet__val) +
-        (size_t)(p->n_inputs ? p->n_inputs : 1) + 24;
+        microjet__set_at(p, p->n_inputs) + 1 + 24;
     for (i = 0; i < p->n_inputs; ++i)
         if (microjet__kind(p->types, p->inputs[i].type) == MICROJET_TYPE_RECORD) n += (size_t)p->types[p->inputs[i].type].size * sizeof(microjet__val) + 8;
     return n;
@@ -5089,7 +5114,7 @@ static microjet_status microjet__start(microjet_run* run, const microjet_program
     if (!p) return MICROJET_ERR_LOAD;
     run->slots_ = microjet__alloc(&a, (size_t)(p->n_slots ? p->n_slots : 1) * sizeof(microjet__val));
     run->stack_ = microjet__alloc(&a, (size_t)(p->max_stack + 1) * sizeof(microjet__val));
-    run->set_ = (unsigned char*)microjet__alloc(&a, (size_t)(p->n_inputs ? p->n_inputs : 1));
+    run->set_ = (unsigned char*)microjet__alloc(&a, microjet__set_at(p, p->n_inputs) + 1);
     for (i = 0; run->slots_ && i < p->n_inputs; ++i) {
         const microjet__type* t = &p->types[p->inputs[i].type];
         if (microjet__kind(p->types, p->inputs[i].type) != MICROJET_TYPE_RECORD) continue;
@@ -5103,7 +5128,7 @@ static microjet_status microjet__start(microjet_run* run, const microjet_program
         microjet__run_error(run, "the arena is too small for this program (needs %lu bytes)", (unsigned long)microjet_run_size(program));
         return MICROJET_ERR_NO_MEMORY;
     }
-    memset(run->set_, 0, (size_t)(p->n_inputs ? p->n_inputs : 1));
+    memset(run->set_, MICROJET__SET_NONE, (size_t)p->n_inputs);
     run->arena_ = a.base;
     run->arena_size_ = a.size;
     run->arena_used_ = a.used;
@@ -5151,7 +5176,7 @@ static void microjet__new_inputs(microjet_run* run) {
 microjet_status microjet_reset(microjet_run* run) {
     const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
     if (!p || !run->slots_) return MICROJET_ERR_LOAD;
-    memset(run->set_, 0, (size_t)(p->n_inputs ? p->n_inputs : 1));
+    memset(run->set_, MICROJET__SET_NONE, (size_t)p->n_inputs);
     run->evaluated_ = 0;
     microjet__run_rewind(run, MICROJET__START_CHUNK(run), run->start_);
     microjet__mark_inputs(run);
@@ -5193,7 +5218,7 @@ static microjet_status microjet__set(microjet_run* run, int i, int type, microje
     microjet_status s = microjet__input(run, i, &in);
     if (s == MICROJET_OK) microjet__new_inputs(run);
     if (s == MICROJET_OK) s = microjet__store(run, &((microjet__val*)run->slots_)[in->slot], in->type, type, v, in->name);
-    if (s == MICROJET_OK) run->set_[i] = 1;
+    if (s == MICROJET_OK) run->set_[i] = MICROJET__SET_ALL;
     return s;
 }
 
@@ -5238,7 +5263,12 @@ static microjet_status microjet__set_field(microjet_run* run, int i, int field, 
         return MICROJET_ERR_INDEX;
     }
     s = microjet__store(run, (microjet__val*)&((microjet__val*)run->slots_)[in->slot].p[field], t->flat[field], type, v, in->name);
-    if (s == MICROJET_OK) run->set_[i] = 1;
+    if (s == MICROJET_OK && run->set_[i] != MICROJET__SET_ALL) {
+        unsigned char* fields = run->set_ + microjet__set_at(MICROJET__PROG(run->program), i);
+        if (run->set_[i] == MICROJET__SET_NONE) memset(fields, 0, (size_t)t->size);
+        run->set_[i] = MICROJET__SET_FIELDS;
+        fields[field] = 1;
+    }
     return s;
 }
 
@@ -5568,15 +5598,46 @@ microjet_status microjet_set_inputs_json(microjet_run* run, const char* json, si
             const microjet__in* in = &p->inputs[i];
             microjet_status s = microjet__read(run, in->type, &((microjet__val*)run->slots_)[in->slot], json, json_len, r.i, in->name);
             if (s != MICROJET_OK) {
-                run->set_[i] = 0; /* a list or record may be half read */
+                run->set_[i] = MICROJET__SET_NONE; /* a list or record may be half read */
                 return s;
             }
-            run->set_[i] = 1;
+            run->set_[i] = MICROJET__SET_ALL;
             microjet__mark_inputs(run); /* one by one, so that these stay valid if a later input fails */
         }
         microjet__jr_skip(&r);
     }
     return MICROJET_OK;
+}
+
+/* Whether every field of a record input set field by field is there; if not, says which isn't. */
+static int microjet__has_fields(microjet_run* run, int i) {
+    const microjet__prog* p = MICROJET__PROG(run->program);
+    const unsigned char* fields = run->set_ + microjet__set_at(p, i);
+    int at = 0, size = microjet__record_size(p, i);
+    while (at < size && fields[at]) ++at;
+    if (at == size) return 1;
+#if MICROJET_ERROR_STRINGS
+    {
+        /* the message microjet_set_inputs_json gives: "box.min: missing field 'y'" */
+        const microjet__type* t = &p->types[p->inputs[i].type];
+        const microjet__field* f;
+        char path[80];
+        size_t n;
+        snprintf(path, sizeof path, "%s", p->inputs[i].name);
+        for (;;) {
+            int k = t->n_fields - 1;
+            while (t->fields[k].offset > at) --k;
+            f = &t->fields[k];
+            if (microjet__kind(p->types, f->type) != MICROJET_TYPE_RECORD) break;
+            n = strlen(path);
+            snprintf(path + n, sizeof path - n, ".%s", f->name);
+            at -= f->offset;
+            t = &p->types[f->type];
+        }
+        microjet__run_error(run, "%s: missing field '%s'", path, f->name);
+    }
+#endif
+    return 0;
 }
 
 microjet_status microjet_eval(microjet_run* run) {
@@ -5589,7 +5650,11 @@ microjet_status microjet_eval(microjet_run* run) {
     run->error[0] = '\0';
 #endif
     for (i = 0; i < p->n_inputs; ++i) {
-        if (run->set_[i]) continue;
+        if (run->set_[i] == MICROJET__SET_FIELDS) {
+            if (!microjet__has_fields(run, i)) return MICROJET_ERR_MISSING_INPUT;
+            run->set_[i] = MICROJET__SET_ALL;
+        }
+        if (run->set_[i] == MICROJET__SET_ALL) continue;
         if (p->inputs[i].default_pc < 0) {
             microjet__run_error(run, "missing input '%s'", p->inputs[i].name);
             return MICROJET_ERR_MISSING_INPUT;
@@ -5605,7 +5670,8 @@ microjet_status microjet_eval(microjet_run* run) {
 
 static microjet_status microjet__output(const microjet_run* run, int i, const microjet__out** out) {
     const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
-    if (!p || !run->evaluated_) return MICROJET_ERR_LOAD;
+    if (!p || !run->slots_) return MICROJET_ERR_LOAD;
+    if (!run->evaluated_) return MICROJET_ERR_NOT_EVALUATED;
     if (i < 0 || i >= p->n_outputs) return MICROJET_ERR_INDEX;
     *out = &p->outputs[i];
     return MICROJET_OK;
@@ -5905,7 +5971,8 @@ microjet_status microjet_get_outputs_json(const microjet_run* run, char* buf, si
     const microjet__prog* p = run->program ? MICROJET__PROG(run->program) : NULL;
     microjet__writer w;
     int i;
-    if (!p || !run->evaluated_) return MICROJET_ERR_LOAD;
+    if (!p || !run->slots_) return MICROJET_ERR_LOAD;
+    if (!run->evaluated_) return MICROJET_ERR_NOT_EVALUATED;
     w.buf = buf;
     w.size = size;
     w.len = 0;
@@ -5969,6 +6036,7 @@ const char* microjet_status_name(microjet_status status) {
     case MICROJET_ERR_MISSING_INPUT: return "missing input";
     case MICROJET_ERR_TYPE: return "wrong type";
     case MICROJET_ERR_INDEX: return "no such input or output";
+    case MICROJET_ERR_NOT_EVALUATED: return "not evaluated";
     }
     return "unknown status";
 }
