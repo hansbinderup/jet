@@ -367,6 +367,14 @@ program loads. Each problem has the same JSON shape in every runtime:
 | `not_constant` | an input default that isn't a literal |
 | `shadowing` | a lambda parameter that hides another name |
 | `cycle` | steps or records that refer to themselves |
+| `invalid_function` | a host function with a bad name or signature, or a built-in's name |
+| `unsupported` | micro-jet, or the target the rule is compiled for, can't run something the rule uses |
+
+Codes are part of Jet's promise of compatibility: in every 1.x release a
+problem keeps its `code` and its `path`, `line` and `column` keep their
+meaning. A release may add codes, so treat one you don't know as a rule that
+doesn't load. The texts, `message` and `hint` here and the message of a runtime
+error, are for people and can change in any release. Don't match on them in an app.
 
 Problems are sorted by section (program, types, inputs, steps, outputs), then
 path, then position. A step that uses a step or input that failed is not

@@ -100,7 +100,7 @@ page pass the errors up with `?` to stay short; in your app, decide what each on
 
 | Error | From | Means | What to do |
 |---|---|---|---|
-| `JetError` | `Program::new` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetError` | `Program::new` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
 | `JetRuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function failed | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 Both error types implement `std::error::Error`, so `?` works with
