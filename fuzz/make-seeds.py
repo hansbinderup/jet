@@ -49,7 +49,7 @@ def seeds():
 
 def dictionary():
     spec = json.loads((ROOT / "spec" / "jet.spec.json").read_text())
-    words = set(spec["keywords"])
+    words = set(spec["keywords"]) | set(spec["reserved"])
     words |= {op["token"] for op in spec["binary"] + spec["unary"]}
     words |= {m["name"] for m in spec["methods"]}
     words |= {"=>", "(", ")", "[", "]", ",", ".", "'", "\\\"", "1.5e300", "9223372036854775807"}

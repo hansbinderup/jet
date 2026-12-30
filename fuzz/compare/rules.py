@@ -398,7 +398,7 @@ def write_out(text, steps):
     return "".join(f"({steps[t]})" if t in steps and (i == 0 or ts[i - 1] != ".") else t for i, t in enumerate(ts))
 
 
-WORDS = sorted({op[1] for op in OPERATIONS} | set(SPEC["keywords"]) | {"(", ")", "[", "]", ",", ".", "=>", "?", ":", "0", "1.5", "'x'", "[]"})
+WORDS = sorted({op[1] for op in OPERATIONS} | set(SPEC["keywords"]) | set(SPEC["reserved"]) | {"(", ")", "[", "]", ",", ".", "=>", "?", ":", "0", "1.5", "'x'", "[]"})
 ODD = ["\u00a0", "\u2003", "\ufeff", "é", "😀", "\\", "'", "$", "\n", "01", "1.", "1e999", "9007199254740992", "'\\q'", "'\\u{110000}'", "'\\u{d800}'", "&", "="]
 # An operand of another type, or one that is no operand.
 OPERANDS = ["true", "0", "1", "2.5", "'x'", "[]", "[1]", "[1, 'x']", "['x']", "q => q", "(q => q)", "nope", "size", "if", "echo(1)", "[echo(1)]", "size()", "boom"]
@@ -417,7 +417,7 @@ def damage_text(r, text):
                 ts[r.choice(operators)] = r.choice(OPERATORS)
             elif p < 0.45 and "=>" in ts:  # a lambda whose parameter hides another name, or the other way around
                 lambdas = [ts[k - 2] for k, t in enumerate(ts) if t == "=>" and k > 1]
-                ts = [r.choice(["n", "x", "s", "a", "v0", "size", "Item"]) if t == lambdas[0] else t for t in ts] if lambdas else ts
+                ts = [r.choice(["n", "x", "s", "a", "v0", "size", "Item", "not", "null"]) if t == lambdas[0] else t for t in ts] if lambdas else ts
             elif operands:
                 ts[r.choice(operands)] = r.choice(OPERANDS)
         elif p < 0.05:
@@ -445,7 +445,7 @@ def damage_text(r, text):
 BAD_TYPES = ["", " ", "Int", "list", "list<>", "list<int", "list<int>>", "int = ", "int = n", "int = 1.5", "int = -1", "double = 1", "list<int> = [1, 'x']", "list<int> = []",
              "bool = !true", "string = 'a' + 'b'", "json = null", "json = 1", "Item", "Order = 1", "Itm", "list<Oder>", "intt", "in t", "int\u00a0", "list<\u2003int>",
              "list<" * 101 + "int" + ">" * 101, "list<" * 100 + "int" + ">" * 100, "fn<int, int>", "int?", "é"]
-BAD_NAMES = ["if", "in", "1x", "é", "n", "a", "Item", "int", "size", "a b", "a-b", "", "_", "😀"]
+BAD_NAMES = ["if", "in", "null", "or", "1x", "é", "n", "a", "Item", "int", "size", "a b", "a-b", "", "_", "😀"]
 
 
 def member(r, program, section):

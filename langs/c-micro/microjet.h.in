@@ -498,6 +498,7 @@ static const char* const microjet__methods[] = {@@METHODS@@};
 #endif
 #if MICROJET_LOAD_JSON
 static const char* const microjet__keywords[] = {@@KEYWORDS@@};
+static const char* const microjet__reserved[] = {@@RESERVED@@}; /* kept for later: no new name, but fine as a field */
 #endif
 
 enum microjet__op {
@@ -561,6 +562,13 @@ static int microjet__is_keyword(const char* s, size_t n) {
     size_t k;
     for (k = 0; k < MICROJET__COUNT(microjet__keywords); ++k)
         if (microjet__eq(s, n, microjet__keywords[k])) return 1;
+    return 0;
+}
+
+static int microjet__is_reserved(const char* s, size_t n) {
+    size_t k;
+    for (k = 0; k < MICROJET__COUNT(microjet__reserved); ++k)
+        if (microjet__eq(s, n, microjet__reserved[k])) return 1;
     return 0;
 }
 
@@ -1906,6 +1914,8 @@ static int microjet__parse(microjet__ld* ld, size_t start, size_t end) {
             case 1:
                 t = microjet__peek(ld, 0);
                 if (t->kind == MICROJET__T_IDENT && microjet__is_op(ld, microjet__peek(ld, 1), "=>")) {
+                    if (microjet__is_reserved(ld->text + t->pos, t->len))
+                        return microjet__fail_at(ld, "syntax", (long)t->pos, "'%.*s' is a reserved word", (int)t->len, ld->text + t->pos);
                     ld->ti += 2;
                     microjet__emit_node(ld, MICROJET__N_LAMBDA_BEGIN, t->pos, t->len, (int)f->a);
                     f->b = t->pos;
@@ -2708,6 +2718,7 @@ static const char* microjet__decode_into(microjet__ld* ld, int keep, const char*
 static int microjet__declare(microjet__ld* ld, const char* name, size_t len, int kind) {
     int at;
     if (!microjet__valid_name(name, len)) return microjet__fail_at(ld, "invalid_program", -1, "invalid name '%.*s'", (int)len, name);
+    if (microjet__is_reserved(name, len)) return microjet__fail_at(ld, "invalid_program", -1, "'%.*s' is a reserved word", (int)len, name);
     at = microjet__find_name(ld, name, len);
     if (at >= 0 && ld->names[at].kind == kind)
         return microjet__fail_at(ld, "unsupported", -1, "micro-jet does not support the key '%.*s' twice in one object", (int)len, name);
@@ -3134,6 +3145,8 @@ static int microjet__load_hosts(microjet__ld* ld, const microjet_function* fns, 
         microjet__set_where(ld, "functions", f->name ? f->name : "", name_len);
         if (!f->name || !microjet__valid_name(f->name, name_len))
             return microjet__fail_at(ld, "invalid_function", -1, "function '%s': invalid name", f->name ? f->name : "");
+        if (microjet__is_reserved(f->name, name_len))
+            return microjet__fail_at(ld, "invalid_function", -1, "function '%s': '%s' is a reserved word", f->name, f->name);
         for (m = 0; m < MICROJET__COUNT(microjet__methods); ++m)
             if (strcmp(f->name, microjet__methods[m]) == 0)
                 return microjet__fail_at(ld, "invalid_function", -1, "function '%s': '%s' is a built-in method and cannot be replaced", f->name, f->name);

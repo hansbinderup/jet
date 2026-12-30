@@ -647,6 +647,8 @@ internal static class Data
 internal static class Lang
 {
     internal static readonly HashSet<string> Keywords = new() { @@KEYWORDS@@ };
+    /// <summary>Words kept for later: no new name, but fine as a field.</summary>
+    internal static readonly HashSet<string> Reserved = new() { @@RESERVED@@ };
     internal const int MaxDepth = @@MAX_DEPTH@@;
     internal static readonly Regex NameRe = new(@"\A[A-Za-z_][A-Za-z0-9_]*\z", RegexOptions.CultureInvariant);
     internal static bool IsName(string s) => NameRe.IsMatch(s);
@@ -1057,6 +1059,7 @@ internal static class Lang
                 var t = Peek();
                 if (t.Kind == "ident" && IsOp(_toks[_i + 1], "=>"))
                 {
+                    if (Reserved.Contains(t.Text)) throw new JetException(Msg.reserved_parameter(t.Text), t.Pos);
                     _i += 2;
                     args.Add(new Ast { K = "lambda", Param = t.Text, Body = Expr(), Pos = t.Pos });
                 }
@@ -1279,6 +1282,7 @@ internal static class Loader
     {
         string where = $"function '{name}'";
         if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"{where}: {Msg.function_name().Text}");
+        if (Lang.Reserved.Contains(name)) throw new JetException($"{where}: {Msg.function_reserved(name).Text}");
         if (Lang.Methods.Contains(name)) throw new JetException($"{where}: {Msg.function_builtin(name).Text}");
         if (sig == null || !sig.Contains("->")) throw new JetException($"{where}: {Msg.function_signature().Text}");
         int arrow = sig.LastIndexOf("->", StringComparison.Ordinal);
@@ -1382,6 +1386,7 @@ internal static class Loader
         bool Declare(string name, string where) => Do(where, () =>
         {
             if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException(Msg.invalid_name(name));
+            if (Lang.Reserved.Contains(name)) throw new JetException(Msg.reserved_name(name));
             if (!names.Add(name)) throw new JetException(Msg.duplicate_name(name));
         });
         bool Obj(object? v, string where, out Dictionary<string, object?> o) => At(where, () =>

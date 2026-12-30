@@ -761,6 +761,9 @@ internal class Overload(val op: Op, val rule: String, val fnret: String)
 internal object Lang {
     const val MAX_DEPTH = @@MAX_DEPTH@@
     val keywords = setOf(@@KEYWORDS@@)
+
+    /** Words kept for later: no new name, but fine as a field. */
+    val reserved = setOf(@@RESERVED@@)
     val binary = mapOf(
 @@BINARY@@
     )
@@ -1127,6 +1130,7 @@ internal class Parser(src: String) {
         do {
             val t = peek()
             if (t.kind == Tk.Ident && tokens[i + 1].isOp("=>")) {
+                if (t.text in Lang.reserved) throw JetException(Msg.reserved_parameter(t.text), t.pos)
                 i += 2
                 args.add(Ast.Lambda(t.text, expr(), t.pos))
             } else args.add(expr())
@@ -1324,6 +1328,7 @@ internal class Loader(private val functions: JetFunctions) {
 
     private fun declare(name: String, where: String): Boolean = at(where) {
         if (!Lang.isName(name)) throw JetException(Msg.invalid_name(name))
+        if (name in Lang.reserved) throw JetException(Msg.reserved_name(name))
         if (!names.add(name)) throw JetException(Msg.duplicate_name(name))
     } != null
 
@@ -1496,6 +1501,7 @@ internal class Loader(private val functions: JetFunctions) {
         fun parseSignature(name: String, signature: String, records: Collection<String>): Pair<List<String>, String> {
             val where = "function '$name'"
             if (!Lang.isName(name)) throw JetException("$where: ${Msg.function_name().text}")
+            if (name in Lang.reserved) throw JetException("$where: ${Msg.function_reserved(name).text}")
             if (name in Lang.methods) throw JetException("$where: ${Msg.function_builtin(name).text}")
             val arrow = signature.lastIndexOf("->")
             if (arrow < 0) throw JetException("$where: ${Msg.function_signature().text}")

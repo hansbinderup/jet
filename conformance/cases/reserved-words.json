@@ -1,0 +1,67 @@
+{
+  "name": "Reserved words are fine as record fields and JSON keys",
+  "program": {
+    "jet": "1",
+    "types": {
+      "Flags": {
+        "null": "int",
+        "and": "int",
+        "or": "int",
+        "not": "int",
+        "let": "int"
+      }
+    },
+    "inputs": {
+      "flags": "Flags",
+      "j": "json"
+    },
+    "steps": {
+      "fields": "[flags.null, flags.and, flags.or, flags.not, flags.let]",
+      "keys": "[j.null, j.and, j.or, j.not, j.let].map(x => x.as_int())",
+      "indexed": "j['null'].as_int() + j['let'].as_int()"
+    },
+    "outputs": [
+      "fields",
+      "keys",
+      "indexed"
+    ]
+  },
+  "cases": [
+    {
+      "name": "all five",
+      "inputs": {
+        "flags": {
+          "null": 1,
+          "and": 2,
+          "or": 3,
+          "not": 4,
+          "let": 5
+        },
+        "j": {
+          "null": 10,
+          "and": 20,
+          "or": 30,
+          "not": 40,
+          "let": 50
+        }
+      },
+      "outputs": {
+        "fields": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "keys": [
+          10,
+          20,
+          30,
+          40,
+          50
+        ],
+        "indexed": 60
+      }
+    }
+  ]
+}

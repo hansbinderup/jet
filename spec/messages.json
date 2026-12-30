@@ -10,6 +10,7 @@
       "unknown_key": "unknown key '{key}'",
       "wrong_version": "expected \"jet\": \"{version}\"",
       "invalid_name": "invalid name '{name}'",
+      "reserved_name": "'{name}' is a reserved word",
       "duplicate_name": "'{name}' is declared more than once",
       "builtin_type": "'{name}' is a built-in type",
       "invalid_field_name": "invalid field name '{name}'",
@@ -40,6 +41,7 @@
       "unexpected_token": "unexpected '{found}'",
       "unexpected_end": "unexpected end of expression",
       "unexpected_lambda": "unexpected lambda",
+      "reserved_parameter": "'{name}' is a reserved word",
       "no_chaining": "'{first}' and '{second}' do not chain; use parentheses or &&"
     },
     "type_mismatch": {
@@ -81,6 +83,7 @@
     },
     "invalid_function": {
       "function_name": "invalid name",
+      "function_reserved": "'{name}' is a reserved word",
       "function_builtin": "'{name}' is a built-in method and cannot be replaced",
       "function_signature": "expected a signature like \"string, string -> bool\"",
       "function_parameters": "needs at least one parameter (the value it is called on)"

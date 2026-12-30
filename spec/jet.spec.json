@@ -10,6 +10,7 @@
     "false",
     "in"
   ],
+  "reserved": ["null", "and", "or", "not", "let"],
   "limits": { "max_depth": 100, "$comment": "Deepest nesting an expression may have: each (...), [...], if, lambda body, unary operator, binary operator in a chain and .member or [index] in a chain counts one level. Deeper expressions are a syntax error, so no runtime runs out of stack on uploaded rules." },
   "example_inputs": {
     "$comment": "json inputs that examples may read. Every example is checked by conformance/cases/spec-examples.json (generator/spec_examples.py).",

@@ -7,6 +7,11 @@
       "error": "invalid name"
     },
     {
+      "name": "not",
+      "sig": "bool -> bool",
+      "error": "'not' is a reserved word"
+    },
+    {
       "name": "size",
       "sig": "int -> int",
       "error": "'size' is a built-in method and cannot be replaced"

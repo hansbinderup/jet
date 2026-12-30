@@ -172,6 +172,8 @@ static std::string check_each_step(const json& suite, const std::vector<microjet
         json one = {{"problems", {problems[i]}}, {"program", suite["program"]}};
         for (const auto& name : bad)
             if (name != bad[i]) one["program"]["steps"][name] = "0";
+        for (const auto& p : problems) /* a bad name stays bad with any expression, so that step goes */
+            if (p != problems[i] && p["code"] == "invalid_program") one["program"]["steps"].erase(p["path"].get<std::string>().substr(6));
         const std::string text = one["program"].dump();
         microjet_program program{};
         microjet_problem problem{};
