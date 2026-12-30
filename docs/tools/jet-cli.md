@@ -46,11 +46,11 @@ That installs the latest release; run it again to update. For another release,
 add its version:
 
 ```sh
-curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 0.8.0
+curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 0.8.0  # x-release-please-version
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 0.8.0
+& ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 0.8.0  # x-release-please-version
 ```
 
 `jet-cli` goes to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\jet-cli` on

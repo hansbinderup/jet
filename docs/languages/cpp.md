@@ -241,7 +241,7 @@ same, byte for byte, as the other runtimes'.
 | Jet | JSON in | JSON out |
 |---|---|---|
 | `bool` | `true` / `false` | same |
-| `int` | whole number (up to 2^53) | number |
+| `int` | a whole number (64-bit), such as `3` or `3.0` | number |
 | `double` | any number | number |
 | `string` | string | string |
 | `list<T>` | array | array |
