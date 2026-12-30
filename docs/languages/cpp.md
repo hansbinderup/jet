@@ -201,40 +201,48 @@ fns.add("fetch", "string -> json", [](const jet::Json& args) -> jet::Json {
 auto rules = jet::Program::parse(rules_text, fns);
 ```
 
-`add` checks the name and the signature right away: a name that is built into
-Jet, or a signature it can't read, is a load error (code `invalid_function`).
-Calls are checked against the signatures when the rules load, so one with the
-wrong argument types is rejected before anything runs. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
+Mistakes surface as early as they can:
+
+* **When you register it:** `add` checks the name and the signature. A name that is built into Jet, or a
+  signature it can't read, is a `jet::Error` with the code `invalid_function`.
+* **When a rule loads:** calls are checked against the signatures, so one with
+  the wrong argument types is rejected before anything runs.
+* **When a rule runs:** a function that throws fails the call with a `jet::RuntimeError`.
+
+[Errors](#errors) shows how to handle both.
 
 ## Compiling rules for micro-jet
 
-`jet::to_bytecode`, in a header of its own, compiles a program to
-[micro-jet](bytecode.md) bytecode, so a server in C++ can send devices
-rules they load without parsing or type checking (format in
-[SPEC.md](../../SPEC.md#10-bytecode-optional)). An app that only evaluates
-rules never includes it.
+`jet::to_bytecode` compiles a rule to [micro-jet](bytecode.md) bytecode, so
+a server in C++ can send devices rules they load without parsing or
+type checking.
+
+> [!NOTE]
+> Compiling is optional. The compiler is a header of its own, so an app that only evaluates rules never includes it.
 
 ```cpp
 #include <jet/bytecode.hpp>
 
-std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text);  // load it on the device with microjet_load_bytecode
+// For microjet_load_bytecode on the device
+std::vector<std::uint8_t> bytes = jet::to_bytecode(rules_text);
+
+// With host functions, and for a device built with fewer features
+auto small = jet::to_bytecode(rules_text, functions, jet::Target::numeric);
 ```
 
-Pass the JSON text: the bytecode records its hash, and numbers records and
-inputs in the order the text declares them. A rule that calls host functions
-needs them passed as the devices register them, with the same signatures:
-`jet::to_bytecode(rules_text, functions)` (they are never called).
+* **Rule:** pass the JSON text. The bytecode records its hash, and numbers records and inputs in the order the text declares them.
+* **Host functions:** pass them as the devices register them, with the same
+  signatures. They are never called.
+* **Target:** the micro-jet build of your devices. Use a preset (full, the
+  default, numeric or minimal) or a `jet::Target` with `doubles`, `strings`, `lists`, `dates` and `host_functions`.
+* **Errors:** throws `jet::Error`, as loading does. The code is `unsupported`
+  when the device can't run the rule: it uses a `json` value, or a feature the
+  target leaves out, which the message names.
+* **Release:** compile for the micro-jet release your devices run. They refuse
+  bytecode from another one.
 
-It throws `jet::Error` like loading for a program with problems, and with the
-code `unsupported` for one micro-jet can't run, such as one with a `json`
-value. `jet::to_bytecode(rules_text, jet::Target::numeric)`
-compiles for a micro-jet built with fewer features (a preset, or a
-`jet::Target` with `doubles`, `strings`, `lists`, `dates` and
-`host_functions`), and throws `unsupported`, naming the feature, for a rule
-that needs one the device leaves out. Compile for the micro-jet release your
-devices run: they refuse bytecode from another release. The output is the
-same, byte for byte, as the other runtimes'.
+Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
+on the device.
 
 ## Types at the boundary
 

@@ -52,11 +52,20 @@ A `Program` never changes after loading and is `Send + Sync`, so one instance
 
 ## JSON values
 
-`Json` holds inputs and outputs. It is an enum: `Null`, `Bool(bool)`,
-`Int(i64)`, `Double(f64)`, `String(String)`, `Array(Vec<Json>)` or
-`Object(Object)`. An `Object` keeps the order of its members, so outputs come
-back in the order the program lists them, and records in the order of their
-fields.
+`Json` holds inputs and outputs. It is an enum:
+
+| JSON | `Json` |
+|---|---|
+| `null` | `Null` |
+| `true`, `false` | `Bool(bool)` |
+| a whole number | `Int(i64)` |
+| any other number | `Double(f64)` |
+| a string | `String(String)` |
+| an array | `Array(Vec<Json>)` |
+| an object | `Object(Object)` |
+
+An `Object` keeps the order of its members, so outputs come back in the order
+the program lists them, and records in the order of their fields.
 
 ```rust
 use jet_lang_runtime::{Json, Object};
@@ -139,10 +148,12 @@ let problems = validate(&rules_json, &Functions::new())?;   // empty when the ru
 //            line: Some(1), column: Some(29), hint: Some("did you mean 'qty'?") }]
 ```
 
-Problems in the rules never make `validate` fail; only a host function
-whose signature names a record type they don't declare does (a bug in the app). A `JetError` from loading carries the same
-fields (`code`, `path`, `line`, `column`, `hint`) plus `problems`, the full
-list. The codes are listed in [SPEC.md](../../SPEC.md#validation).
+Problems in the rules never make `validate` fail. Only a bug in the app does: a
+host function whose signature names a record type the rules don't declare.
+
+A `JetError` from loading carries the same fields (`code`, `path`, `line`,
+`column`, `hint`) plus `problems`, the full list. The codes are listed in
+[SPEC.md](../../SPEC.md#validation).
 
 ## Your own functions
 
@@ -166,54 +177,64 @@ let functions = Functions::builder()
 let rules = Program::with_functions(&rules_json, &functions)?;
 ```
 
-`build` checks the names and signatures: a name that is built into Jet, or a
-signature it can't read, returns a `JetError` (code `invalid_function`).
-Calls are checked against the signatures when the rules load, so one with the
-wrong argument types is rejected before anything runs. An error returned by a function becomes a `JetRuntimeError` ("matches()
-failed: ..."); return a `JetRuntimeError` yourself to choose the exact
-message. Closures must be `Send + Sync`, since the program they belong to is.
-Functions are synchronous: fetch remote data before calling `evaluate` and
-hand it to the rules as a `json` input.
+Mistakes surface as early as they can:
+
+* **When you register it:** `build` checks the names and signatures. A name that is built into Jet, or a
+  signature it can't read, is a `JetError` with the code `invalid_function`.
+* **When a rule loads:** calls are checked against the signatures, so one with
+  the wrong argument types is rejected before anything runs.
+* **When a rule runs:** an error the function returns fails the call with a
+  `JetRuntimeError` ("matches() failed: ..."). Return a `JetRuntimeError`
+  yourself to choose the exact message.
+
+[Errors](#errors) shows how to handle both.
+
+> [!NOTE]
+> Functions are synchronous. Fetch remote data before you call `evaluate`, and
+> hand it to the rules as a `json` input.
+
+Closures must be `Send + Sync`, since the program they belong to is.
 
 ## Compiling rules for micro-jet
 
-With the crate's `bytecode` feature, `to_bytecode` compiles a program to
-[micro-jet](bytecode.md) bytecode, so a server in Rust can send devices
-rules they load without parsing or type checking (format in
-[SPEC.md](../../SPEC.md#10-bytecode-optional)):
+`to_bytecode` compiles a rule to [micro-jet](bytecode.md) bytecode, so
+a server in Rust can send devices rules they load without parsing or
+type checking.
+
+> [!NOTE]
+> Compiling is optional. The compiler is behind the crate's `bytecode` feature, so an app that only evaluates
+> rules doesn't build it.
 
 ```sh
 cargo add jet-lang-runtime --features bytecode
 ```
 
 ```rust
-use jet_lang_runtime::to_bytecode;
+use jet_lang_runtime::{to_bytecode, to_bytecode_with, BytecodeOptions, Target};
 
-let bytes = to_bytecode(&source)?; // load on the device with microjet_load_bytecode
-```
+// For microjet_load_bytecode on the device
+let bytes = to_bytecode(&source)?;
 
-`to_bytecode_with` takes options, each of them optional: host functions, as
-the devices register them with the same signatures (they are never called),
-and the device's micro-jet build.
-
-```rust
-use jet_lang_runtime::{to_bytecode_with, BytecodeOptions, Target};
-
-let bytes = to_bytecode_with(&source, &BytecodeOptions {
+// With host functions, and for a device built with fewer features
+let small = to_bytecode_with(&source, &BytecodeOptions {
     functions: Some(&functions),
     target: Target::NUMERIC,
 })?;
-let bytes = to_bytecode_with(&source, &BytecodeOptions { target: Target::MINIMAL, ..Default::default() })?;
 ```
 
-It fails like loading for a program with problems, and with the code
-`unsupported` for one micro-jet can't run, such as one with a `json` value.
-The target is a preset (`Target::FULL`, the default, `Target::NUMERIC` or
-`Target::MINIMAL`), or a preset with changes: `let mut target = Target::FULL;`,
-then `target.strings = false;`. A rule that needs a feature the device leaves
-out fails with `unsupported`, naming it.
-Compile for the micro-jet release your devices run: they refuse bytecode from
-another release.
+* **Host functions:** pass them as the devices register them, with the same
+  signatures. They are never called.
+* **Target:** the micro-jet build of your devices. Use a preset (full, the
+  default, numeric or minimal) or one with changes: `let mut target = Target::FULL;`,
+  then `target.strings = false;`. Leave out an option with `..Default::default()`.
+* **Errors:** returns a `JetError`, as loading does. The code is `unsupported`
+  when the device can't run the rule: it uses a `json` value, or a feature the
+  target leaves out, which the message names.
+* **Release:** compile for the micro-jet release your devices run. They refuse
+  bytecode from another one.
+
+Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
+on the device.
 
 ## Types at the boundary
 

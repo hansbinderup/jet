@@ -231,12 +231,16 @@ outputs, and the lists and strings the rule makes. Evaluating again reuses
 the same space.
 
 How big the buffer needs to be depends on the rule and its inputs. Load your
-rules on a desktop first: `microjet_program_size` (`Program::size()`) says how
-many bytes the program keeps, and `microjet_run_size` (`Program::run_size()`)
-the least a run needs before any lists or strings. Loading needs about two and
-a half times the program while it works, since it parses and checks one step
-at a time. Then leave room for the largest lists and strings you expect. A
-buffer that is too small is never a crash: loading or evaluating returns
+rules on a desktop first and measure:
+
+| Needed for | How much |
+|---|---|
+| Keeping the program | `microjet_program_size`, or `Program::size()` in C++ |
+| Loading it | about two and a half times the program, since it is parsed and checked one step at a time |
+| A run | at least `microjet_run_size`, or `Program::run_size()` in C++ |
+| Lists and strings in a run | the largest you expect, on top of that |
+
+A buffer that is too small is never a crash: loading or evaluating returns
 `MICROJET_ERR_NO_MEMORY`.
 
 For the rules in [`bench/cases`](../../bench/cases) on a 64-bit desktop (a
@@ -253,13 +257,13 @@ made on the way, and one that ends in a string or a list of numbers keeps only
 that. So a run needs room for its inputs, the lists and strings that steps
 keep, and the most that one step makes at a time.
 
-A run can live as long as the program and be evaluated again and again.
-Setting an input discards the last evaluation's outputs and the space they
-used, so a loop of `set` and `eval` with bool, int and double inputs never
-grows. String, list and record inputs are copied into the arena, and a new
-value doesn't free the one it replaces, so for a run fed those forever, call
-`microjet_reset(&run)` (`run.reset()`) before each round of inputs. It
-forgets every input and frees their space:
+A run can live as long as the program and be evaluated again and again. Setting
+an input discards the last evaluation's outputs and the space they used.
+
+* **Bool, int and double inputs:** a loop of `set` and `eval` never grows.
+* **String, list and record inputs** are copied into the arena, and a new value
+  doesn't free the one it replaces. Call `microjet_reset(&run)` (`run.reset()`)
+  before each round of inputs: it forgets every input and frees their space.
 
 ```cpp
 microjet::Run run(rules);

@@ -194,7 +194,7 @@ class _Blocks:
                     kind = alert.group(1)
                     tone = "warn" if kind in ("WARNING", "CAUTION", "IMPORTANT") else "note"
                     out.append(f'<div class="callout callout-{tone}" role="note"><p class="callout-title">'
-                               f'<svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>{kind.title()}</p>'
+                               f'<svg class="icon" aria-hidden="true"><use href="#i-{"alert" if tone == "warn" else "info"}"/></svg>{kind.title()}</p>'
                                f"{self.render(quote[1:])}</div>")
                 else:
                     out.append(f"<blockquote>{self.render(quote)}</blockquote>")

@@ -275,10 +275,10 @@ same type syntax as inputs, e.g. `"string, string -> bool"` or
   be passed to host functions. `int` arguments promote to `double` as usual.
 * Host functions cannot replace built-in methods. Registering one with a
   built-in's name, a name that isn't valid or a bad signature is a load error
-  (`invalid_function`) at that moment, before any program loads, so an app
-  finds out at startup when a new Jet version takes a name it uses. A record
-  name in a signature is checked when a program loads. micro-jet, where the
-  app passes a fixed table, checks everything when a program loads.
+  (`invalid_function`) at that moment, before any program loads. So an app
+  finds out at startup when a new Jet version takes a name it uses.
+* A record name in a signature is checked when a program loads. micro-jet, where
+  the app passes a fixed table, checks everything then.
 * At evaluation the function receives its arguments as a JSON array and must
   return a JSON value of the declared result type. A wrong result type, or
   an exception from the function, is a runtime error.
@@ -306,25 +306,32 @@ typically from a host function such as `fetch(url)`:
 | `j.as_bool()`, `j.as_int()`, `j.as_double()`, `j.as_string()` | typed | error if the value has another kind (`as_int` accepts whole numbers like `3.0`) |
 | `j.as_list()` | list<json> | array elements, so `map`, `filter`, ... work |
 
-`a ?? b` gives a fallback for json data that may be absent. `a` must be
-`json`, and `b` decides the result type: `json`, `bool`, `int`, `double` or
-`string`. If `a` is `null`, or evaluating it hits a missing key, an index out
-of range, or `null` partway along (`j.meta.owner.email` where `owner` is
-`null`), the result is `b`. Otherwise it is `a` converted to `b`'s type, which
-is an error if the kinds differ (`j.price ?? 0.0` with `"price": "cheap"`).
-`b` is only evaluated when it is needed, and `??` binds loosest of all
-operators, so `j.qty ?? 1 + 1` is `j.qty ?? (1 + 1)`. Chain it for several
-candidates: `j.nickname ?? j.name ?? 'guest'`.
+`a ?? b` gives a fallback for json data that may be absent. `a` must be `json`,
+and `b` decides the result type: `json`, `bool`, `int`, `double` or `string`.
+
+| `a` | Result |
+|---|---|
+| `null` | `b` |
+| hits a missing key, an index out of range, or `null` partway along, as in `j.meta.owner.email` where `owner` is `null` | `b` |
+| a value that fits `b`'s type | `a`, as that type |
+| a value of another kind, as in `j.price ?? 0.0` with `"price": "cheap"` | an error |
+
+* `b` is only evaluated when it is needed.
+* `??` binds loosest of all operators, so `j.qty ?? 1 + 1` is `j.qty ?? (1 + 1)`.
+* Chain it for several candidates: `j.nickname ?? j.name ?? 'guest'`.
 
 ```json
 "price": "fetch(url).data.items[0].price ?? 0.0"
 ```
 
-Everything else stays typed: `j + 1` does not load, but `j.as_int() + 1`
-does. `json` inputs and outputs pass JSON through unchanged, and `null` is a
-valid `json` input. Any value may be passed to a host function parameter
-declared as `json`. Built-in type names (`bool`, `int`, `double`, `string`,
-`json`, `list`) cannot be used as record names.
+Everything else stays typed:
+
+* `j + 1` does not load, but `j.as_int() + 1` does.
+* `json` inputs and outputs pass JSON through unchanged, and `null` is a valid
+  `json` input.
+* A host function parameter declared as `json` takes any value.
+* The built-in type names (`bool`, `int`, `double`, `string`, `json`, `list`)
+  cannot be used as record names.
 
 ## 6. Errors
 
@@ -417,10 +424,13 @@ Every operator and method is defined once, in
     { "id": "concat_list",   "sig": "list<T>, list<T> -> list<T>" } ] }
 ```
 
-* `prec` is the binding strength of a binary operator (higher binds
-  tighter). Unary operators bind tighter than every binary operator, and
-  `.`, `[]` and calls bind tightest. `"assoc": "none"` forbids chaining
-  (`a < b < c`), and `"lazy": true` evaluates the right side only when needed, and `"lazy": "all"` passes every operand unevaluated (`??` uses it to catch missing data on its left).
+* `prec` is the binding strength of a binary operator (higher binds tighter).
+  Unary operators bind tighter than every binary operator, and `.`, `[]` and
+  calls bind tightest.
+* `"assoc": "none"` forbids chaining (`a < b < c`).
+* `"lazy": true` evaluates the right side only when needed. `"lazy": "all"`
+  passes every operand unevaluated, which `??` uses to catch missing data on
+  its left.
 * `sig` lists parameter types and the result type. `T` and `U` are type
   variables. `fn<A, R>` is a lambda argument taking `A` and returning `R`.
 * Overloads are tried in order and the first one that accepts the argument
@@ -432,20 +442,29 @@ looks at types.
 ## 8. Inputs and outputs at the boundary
 
 Runtimes take inputs as a JSON object and return outputs as a JSON object
-keyed by output name. Inputs are validated against their types
-before evaluation: a missing required input or a value of the wrong type is a
-runtime error. Unknown input keys and unknown record fields are ignored, so a
-caller can send more data than a rule needs. An `int` input must be a whole
-number (`3` and `3.0` are both accepted); a `double` input accepts any number.
-An int that doesn't fit in 64 bits is an error, never rounded to one that does. A number too large for
-a double is infinity or an error, depending on the platform's JSON parser. `-0` may lose its sign there
-too, because some parsers read it as an int; `-0.0` keeps it.
+keyed by output name. Inputs are checked against their types before evaluation:
+
+| Input | Result |
+|---|---|
+| missing, and without a default | runtime error |
+| a value of the wrong type | runtime error |
+| a key or record field the program doesn't declare | ignored, so a caller can send more than a rule needs |
+| `3` or `3.0` for an `int` | accepted: a whole number |
+| an `int` that doesn't fit in 64 bits | runtime error, never rounded to one that does |
+| any number for a `double` | accepted |
+| a number too large for a `double` | infinity or an error, depending on the platform's JSON parser |
+| `-0` for a `double` | may lose its sign, because some parsers read it as an int; `-0.0` keeps it |
 
 A `double` output can be nan or infinite (`0.0 / 0.0`), which JSON can't hold.
-Where Jet writes the outputs as JSON text itself, such a double becomes `null`:
-`evaluate_text` in C++ and Rust, `JetJson.stringify` in Kotlin, `json` in
-Swift, micro-jet and jet-cli. Outputs read as values keep the nan or infinity,
-and your JSON library decides how to write it.
+Read as a value, it stays nan or infinite, and your JSON library decides how to
+write it. Where Jet writes the JSON text itself, it becomes `null`:
+
+| Runtime | Writes JSON text with |
+|---|---|
+| C++, Rust | `evaluate_text` |
+| Kotlin | `JetJson.stringify` |
+| Swift | `json` |
+| micro-jet, jet-cli | every output they write as JSON |
 
 ## 9. Conformance
 
@@ -476,13 +495,14 @@ the examples in the Reference are checked by every runtime.
 A runtime may also **compile** a program to bytecode: the checked program as
 instructions for micro-jet's stack machine, so a device can load it without
 parsing or type checking anything. The JSON program stays the source; there
-is no way back from bytecode to JSON. Compiling is optional: a runtime that
-offers it does so behind an option (`to_bytecode` in Rust, with the crate's
-`bytecode` feature, and `jet-cli compile`, built on it; `toBytecode` in
-JavaScript and `to_bytecode` in Python, each in its own module;
-`jet::to_bytecode` in C++, in its own header; `JetBytecode.ToBytecode` in C#,
-`JetBytecode.toBytecode` in Kotlin and `JetBytecode.compile` in Swift, each in its own file;
-`JetBytecode.compile` in Dart; micro-jet's own `microjet_compile`).
+is no way back from bytecode to JSON.
+
+> [!NOTE]
+> Compiling is optional. Only an app that prepares rules for micro-jet needs
+> it, so runtimes keep the compiler apart from the rest, and an app that only
+> evaluates rules doesn't carry it.
+> [Compile from your server](docs/languages/bytecode.md#compile-from-your-server)
+> has the call for each language.
 
 A compiler must produce bytecode that micro-jet loads and that gives the same
 outputs as the JSON program, for every conformance case. It need not produce
@@ -514,21 +534,33 @@ of UTF-8. Type numbers are u32 (see [Types](#types)).
 | code | the instructions |
 | u32 | CRC-32 (IEEE 802.3, as zlib's `crc32`) of every byte before it |
 
-A loader rejects bytecode whose checksum doesn't match (`invalid_bytecode`),
-or whose format or ops hash differs from its own (`unsupported`), and matches
-host functions by name and signature text (`invalid_function` when one the
-code calls is missing or registered differently). It checks that every count,
-index, slot, jump and string stays inside the program. The checksum catches
-damage on the way, not bytes made on purpose, so bytecode must come from a
-trusted source, unless the loader also verifies the code: the type of every
-stack value against each instruction, jumps and loops that agree on every
-path, and record layouts. micro-jet does that with `MICROJET_VERIFY`.
+A loader checks the file before it uses any of it:
+
+| Check | Fails with |
+|---|---|
+| The checksum matches | `invalid_bytecode` |
+| Every count, index, slot, jump and string stays inside the program | `invalid_bytecode` |
+| The format and ops hash are its own | `unsupported` |
+| Every host function the code calls is registered, with the same name and signature text | `invalid_function` |
+
+> [!WARNING]
+> The checksum catches damage on the way, not bytes made on purpose, so
+> bytecode must come from a trusted source, unless the loader also verifies
+> the code. micro-jet does that with `MICROJET_VERIFY`: it checks the type of
+> every stack value against each instruction, that jumps and loops agree on
+> every path, and record layouts.
 
 ### Types
 
-`bool` 1, `int` 2, `double` 3, `string` 4, then the records from 5 in the
-order the program declares them. Each `list<…>` around a type adds `0x10000`,
-so `list<list<int>>` is `0x20002`. The item of an empty list literal is 0.
+| Type | Number |
+|---|---|
+| `bool` | 1 |
+| `int` | 2 |
+| `double` | 3 |
+| `string` | 4 |
+| records | from 5, in the order the program declares them |
+| `list<…>` | adds `0x10000` for each list, so `list<list<int>>` is `0x20002` |
+| the item of an empty list literal | 0 |
 
 A record is laid out flat: its fields in declaration order take one cell
 each, except a record field, which takes that record's cells in place. A
@@ -538,11 +570,15 @@ to its item's height and a scalar is 0, capped at the depth limit (100).
 ### Slots and code
 
 Slots hold the inputs (in declaration order), then the steps, then one per
-lambda parameter. The code starts with each input default: its expression, a
-`STORE` to the input's slot and `RET`. The steps follow from the main pc, each
-in an order where a step comes after the steps it names, ending in a store to
-its slot; the code ends with `RET`. Jumps and addresses are u16 offsets from
-the start of the code, so code is at most 65,535 bytes.
+lambda parameter. The code has three parts:
+
+1. Each input default: its expression, a `STORE` to the input's slot and `RET`.
+2. From the main pc, the steps, each after the steps it names and ending in a
+   store to its slot.
+3. `RET`.
+
+Jumps and addresses are u16 offsets from the start of the code, so code is at
+most 65,535 bytes.
 
 ### Instructions
 
@@ -577,12 +613,14 @@ overloads `spec/micro.json` lists, in the order of `spec/jet.spec.json`.
 | 23 | `STORE_FREE` | u16 slot | `STORE` a step's bool, int or double, and free what the step allocated |
 | 24 | `STORE_MOVE` | u16 slot, u8 kind | `STORE` a step's string (kind 0) or list of scalars (kind 1), moved down over what the step allocated |
 
-Overloads take their operands in order, and convert an int where the
-signature wants a double with `TO_DOUBLE` first; so do list literals (to
-their item type), the branches of `if` (to their joined type), host function
-arguments and input defaults. `&&` and `||` are `AND` and `OR` around the
-right operand, and `if c then a else b` is `c`, `JUMP_IF_FALSE` to `b`, `a`,
-`JUMP` past `b`.
+Overloads take their operands in order.
+
+* **Int to double:** where a double is wanted, `TO_DOUBLE` converts an int first.
+  That goes for the operands of an overload, list literals (to their item
+  type), the branches of `if` (to their joined type), host function arguments
+  and input defaults.
+* **`&&` and `||`** are `AND` and `OR` around the right operand.
+* **`if c then a else b`** is `c`, `JUMP_IF_FALSE` to `b`, `a`, `JUMP` past `b`.
 
 A method with a lambda (`map` 0, `filter` 1, `all` 2, `any` 3, `count` 4,
 `sort_by` 5 as `kind`) is a loop:

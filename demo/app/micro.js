@@ -110,10 +110,14 @@ const micro = {
 
       <section id="micro-presets" class="ref-sec">
         <h2>Features and size</h2>
-        <p class="lead">Pick a preset with <code>MICROJET_PRESET</code>, then switch single features on or off. A rule that needs
-          a feature the build leaves out fails to load with the code <code>unsupported</code>, so a device never runs a
-          rule differently from the server. Or describe the device in a <code>jet.target.json</code> and let
-          <a class="link" href="#docs/jet-cli/configure-the-device">jet-cli</a> write the flags. Flash for micro-jet's own code at <code>-Os</code>:</p>
+        <p class="lead">Pick a preset with <code>MICROJET_PRESET</code>, then switch single features on or off. Or describe the
+          device in a <code>jet.target.json</code> and let <a class="link" href="#docs/jet-cli/configure-the-device">jet-cli</a> write the flags.</p>
+        <div class="callout callout-note" role="note">
+          <p class="callout-title">${icon("info")}Note</p>
+          <p>A rule that needs a feature the build leaves out fails to load with the code <code>unsupported</code>, so a
+            device never runs a rule differently from the server.</p>
+        </div>
+        <p>Flash for micro-jet's own code at <code>-Os</code>:</p>
         <div class="field size-pick"><span>The device loads</span>
           <div class="seg" id="size-load" role="group" aria-label="How the device loads rules">
             <button type="button" data-size-load="json" aria-pressed="true">JSON</button>
@@ -164,9 +168,13 @@ const micro = {
       <section id="micro-bytecode" class="ref-sec">
         <h2>Compile to bytecode</h2>
         <p class="lead">Compile a rule ahead of time and the device skips the parser and the type checker: it loads 4 to
-          10 times faster, in a build that needs half the flash. Here the JavaScript runtime compiles in your browser;
-          <a class="link" href="#docs/jet-cli">jet-cli</a> and <code>to_bytecode</code> in <a class="link" href="#use/compile-for-micro">every runtime</a>
-          write the same bytes. <a class="link" href="#docs/bytecode">More in the Bytecode guide</a>.</p>
+          10 times faster, in a build that needs half the flash.</p>
+        <div class="callout callout-note" role="note">
+          <p class="callout-title">${icon("info")}Note</p>
+          <p>This compiles in your browser. <a class="link" href="#docs/jet-cli">jet-cli</a> and
+            <a class="link" href="#use/compile-for-micro">every runtime</a> write the same bytes. The
+            <a class="link" href="#docs/bytecode">Bytecode guide</a> has more.</p>
+        </div>
         <ol class="bc-steps">
           <li><b>1</b><span>Pick or edit a rule</span></li>
           <li><b>2</b><span>Pick the device's build</span></li>
