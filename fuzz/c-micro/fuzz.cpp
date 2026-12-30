@@ -53,12 +53,7 @@ const jet::Functions& functions() {
 }
 
 int reply(const json& value, char* out, std::size_t size) {
-    const std::string text = value.dump();
-    if (text.size() + 1 > size) {
-        std::snprintf(out, size, "result too large");
-        return 1;
-    }
-    std::memcpy(out, text.c_str(), text.size() + 1);
+    std::snprintf(out, size, "%s", value.dump().c_str());  // micro-jet notices a result that is cut off
     return 0;
 }
 int fn_fail(void*, const char*, std::size_t, char* out, std::size_t size) {

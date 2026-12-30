@@ -609,6 +609,35 @@ static void test_small_stack(void) {
     pthread_attr_destroy(&attr);
 }
 
+/* As a callback on a device would: it doesn't check whether the result fits. */
+static int measure(void* user, const char* args, size_t args_len, char* result, size_t result_size) {
+    (void)user, (void)args, (void)args_len;
+    snprintf(result, result_size, "%s", "45.123456789");
+    return 0;
+}
+
+/* A host function's result that is cut off is never used: 45.12 is a number too. */
+static void test_host_result_cut_off(void) {
+    static const microjet_function fns[] = {{"measure", "int -> double", measure, NULL}};
+    const char* rule = "{\"jet\": \"1\", \"steps\": {\"t\": \"measure(1)\"}, \"outputs\": [\"t\"]}";
+    static double space[512];
+    microjet_program prog;
+    microjet_problem problem;
+    microjet_run run;
+    double t = 0;
+    size_t size;
+    int fits = 0, wrong = 0;
+    CHECK(microjet_load_json_with(&prog, rule, strlen(rule), fns, 1, buf, sizeof buf, &problem) == MICROJET_OK);
+    for (size = 0; size <= sizeof space; ++size) {
+        microjet_status s = microjet_begin_in(&run, &prog, space, size);
+        if (s == MICROJET_OK) s = microjet_eval(&run);
+        if (s == MICROJET_ERR_NO_MEMORY) continue;
+        if (s == MICROJET_OK && microjet_get_double(&run, 0, &t) == MICROJET_OK && t == 45.123456789) ++fits;
+        else ++wrong;
+    }
+    CHECK(fits > 0 && wrong == 0);
+}
+
 int main(void) {
     test_typed();
     test_buffers();
@@ -616,6 +645,7 @@ int main(void) {
     test_records();
     test_lists();
     test_strings_and_hosts();
+    test_host_result_cut_off();
     test_long_lived();
     test_failed_inputs();
 #if MICROJET_ALLOCATOR

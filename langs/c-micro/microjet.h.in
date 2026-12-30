@@ -232,7 +232,9 @@ microjet_status microjet_load_json(microjet_program* program, const char* json, 
  * email.matches('^.+@'). `signature` uses Jet's types: "string, string -> bool". Like the other
  * runtimes, `fn` gets the arguments as a JSON array (`args`, `args_len` bytes) and writes its
  * result as JSON into `result`: at most `result_size` bytes, NUL-terminated. It returns 0, or
- * nonzero to fail the evaluation with `result` as the message.
+ * nonzero to fail the evaluation with `result` as the message. A result that fills all of
+ * `result_size` counts as cut off, as snprintf does with one that doesn't fit: evaluating then
+ * fails with MICROJET_ERR_NO_MEMORY, so `fn` doesn't have to check for that itself.
  */
 typedef int (*microjet_host_fn)(void* user, const char* args, size_t args_len, char* result, size_t result_size);
 
@@ -5946,6 +5948,10 @@ static int microjet__call_host(microjet_run* run, int hi, const microjet__val* a
         return -1;
     }
     res_len = strlen(res);
+    if (res_len + 1 >= res_size) { /* maybe cut off, and part of a number is a number too */
+        microjet__run_error(run, "%s: doesn't fit in %lu bytes", where, (unsigned long)res_size);
+        return -2;
+    }
     if (microjet__json_check(res, res_len)) {
         microjet__run_error(run, "%s: not valid JSON", where);
         return -1;
