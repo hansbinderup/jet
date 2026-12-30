@@ -60,6 +60,9 @@ public class JetException internal constructor(
     /** The message without the location. */
     private var bare: String = text
 
+    /** This error with itself as its only problem: a wrong host function or target, not a place in the program. */
+    internal fun alone(): JetException = apply { problems = listOf(toProblem()) }
+
     internal fun toProblem(): JetProblem = JetProblem(code, bare, path, line, column, hint)
 
     internal fun prefix(where: String): JetException = apply {
@@ -136,7 +139,7 @@ public class JetFunctions {
         } catch (e: JetException) {
             if (e.code != "unknown_type") { // that may be a record of the program
                 e.code = "invalid_function"
-                throw e
+                throw e.alone()
             }
         }
         entries[name] = JetFunction(signature, body)
@@ -1423,7 +1426,7 @@ internal class Loader(private val functions: JetFunctions) {
             HostFn(params, ret, fn)
         } catch (e: JetException) {
             e.code = "invalid_function"
-            throw e
+            throw e.alone()
         }
     }
 

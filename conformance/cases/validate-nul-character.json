@@ -1,0 +1,31 @@
+{
+  "name": "A NUL character in an expression is a syntax problem",
+  "program": {
+    "jet": "1",
+    "inputs": {
+      "n": "int = 1 \u0000"
+    },
+    "steps": {
+      "a": "1 \u0000+ 2"
+    },
+    "outputs": [
+      "a"
+    ]
+  },
+  "problems": [
+    {
+      "code": "syntax",
+      "path": "inputs.n",
+      "line": 1,
+      "column": 9,
+      "message": "unexpected character '"
+    },
+    {
+      "code": "syntax",
+      "path": "steps.a",
+      "line": 1,
+      "column": 3,
+      "message": "unexpected character '"
+    }
+  ]
+}

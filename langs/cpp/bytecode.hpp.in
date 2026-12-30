@@ -629,7 +629,7 @@ inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Func
     try {
         return detail::BytecodeAccess::write(program, ordered, functions, target, detail::bc::source_hash(text));
     } catch (const detail::bc::Unsupported& e) {
-        throw Error(e.what(), -1, "unsupported");
+        throw detail::error_of("unsupported", e.what());
     }
 }
 

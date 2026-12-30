@@ -21,51 +21,58 @@ using static Jet.Support;
 namespace Jet;
 
 /// <summary>
-/// The program is invalid (syntax, unknown name, type mismatch, ...).
-/// <see cref="Code"/> is a stable category (see SPEC.md, "Validation"), <see cref="Pos"/> the 0-based offset
-/// in the expression, and once located: <see cref="Path"/> ("steps.total"), 1-based <see cref="Line"/> and
-/// <see cref="Column"/>, and an optional <see cref="Hint"/>. The JetProgram constructor throws the first
-/// problem; <see cref="Problems"/> lists all of them.
+/// The program is invalid (syntax, unknown name, type mismatch, ...), or a host function was registered
+/// wrongly. Describes the first problem; <see cref="Problems"/> lists all of them, as
+/// <see cref="JetProgram.Validate(string, JetFunctions?)"/> does.
 /// </summary>
-public class JetException : Exception
+public sealed class JetException : Exception
 {
-    private string _message;
+    /// <summary>The first problem gives the code, path, line, column and hint; the message is the one given.</summary>
+    internal JetException(string message, IReadOnlyList<Problem> problems) : base(message) => Problems = problems;
 
-    /// <summary>A problem with a message, an optional position in the expression, a category and a hint.</summary>
-    public JetException(string message, int? pos = null, string code = "invalid_program", string? hint = null)
-        : base(message)
-    {
-        _message = message;
-        Pos = pos;
-        Code = code;
-        Hint = hint;
-    }
+    /// <summary>Problems found while loading: the message starts with where the first one is.</summary>
+    internal JetException(IReadOnlyList<Problem> problems) : this(Located(problems[0]), problems) { }
 
-    internal JetException(LoadMessage m, int? pos = null, string? hint = null) : this(m.Text, pos, m.Code, hint) { }
+    /// <summary>A wrong host function or target, which isn't at a place in the program.</summary>
+    internal JetException(string code, string message, string? hint = null)
+        : this(message, new[] { new Problem { Code = code, Message = message, Path = "program", Hint = hint } }) { }
 
-    /// <summary>The message, starting with the location once known: "steps.total, column 7: unknown name 'x'".</summary>
-    public override string Message => _message;
     /// <summary>Stable category, e.g. "syntax", "unknown_name", "type_mismatch" (see SPEC.md, "Validation").</summary>
-    public string Code { get; internal set; }
-    /// <summary>0-based offset in the expression, if the problem is in one.</summary>
-    public int? Pos { get; internal set; }
+    public string Code => Problems[0].Code;
     /// <summary>Where in the program: "program", "types.Item.qty", "inputs.total", "steps.fee", "outputs[0]".</summary>
-    public string? Path { get; internal set; }
+    public string Path => Problems[0].Path;
     /// <summary>1-based line in the expression, if the problem is in one.</summary>
-    public int? Line { get; internal set; }
+    public int? Line => Problems[0].Line;
     /// <summary>1-based column in the expression, if the problem is in one.</summary>
-    public int? Column { get; internal set; }
+    public int? Column => Problems[0].Column;
     /// <summary>A suggestion such as "did you mean 'total'?", or null.</summary>
-    public string? Hint { get; }
-    /// <summary>Every problem found while loading, this one first.</summary>
-    public IReadOnlyList<JetException> Problems { get; internal set; } = Array.Empty<JetException>();
+    public string? Hint => Problems[0].Hint;
+    /// <summary>Every problem found, this one first.</summary>
+    public IReadOnlyList<Problem> Problems { get; }
 
-    internal string? Bare;
-    internal void SetMessage(string message) => _message = message;
+    /// <summary>A problem's message with its location: "steps.total, column 7: unknown name 'x'".</summary>
+    private static string Located(Problem p)
+    {
+        string loc = p.Line == null ? "" : $"{(p.Line > 1 ? $", line {p.Line}" : "")}, column {p.Column}";
+        return $"{p.Path}{loc}: {p.Message}";
+    }
+}
+
+/// <summary>A problem on its way to the loader, which locates it. Pos is the 0-based offset in the expression.</summary>
+internal class LoadException : Exception
+{
+    public LoadException(string message, int? pos = null, string code = "invalid_program", string? hint = null) : base(message) =>
+        (Pos, Code, Hint) = (pos, code, hint);
+
+    public LoadException(LoadMessage m, int? pos = null, string? hint = null) : this(m.Text, pos, m.Code, hint) { }
+
+    public int? Pos;
+    public readonly string Code;
+    public readonly string? Hint;
 }
 
 /// <summary>A step that uses a name whose own definition failed: not reported again.</summary>
-internal sealed class Skipped : JetException
+internal sealed class Skipped : LoadException
 {
     public Skipped(string message, int? pos) : base(message, pos) { }
 }
@@ -109,13 +116,12 @@ public sealed class JetFunctions
         {
             Loader.ParseCustomSig(name, signature, Array.Empty<string>());
         }
-        catch (JetException e) when (e.Code != "unknown_type")
+        catch (LoadException e) when (e.Code != "unknown_type")
         {
-            e.Code = "invalid_function";
-            throw;
+            throw new JetException("invalid_function", e.Message, e.Hint);
         }
-        catch (JetException) { }  // it may be a record of the program
-        if (fn == null) throw new JetException($"function '{name}': no function given", null, "invalid_function");
+        catch (LoadException) { }  // it may be a record of the program
+        if (fn == null) throw new JetException("invalid_function", $"function '{name}': no function given");
         Entries[name] = new JetFunction(signature, fn);
         return this;
     }
@@ -143,14 +149,9 @@ public sealed class JetProgram
     public JetProgram(JsonNode? source, JetFunctions? functions = null)
         : this(Loader.Load(Data.FromNode(source), null, functions)) { }
 
-    private JetProgram((Loaded? Program, List<JetException> Problems) loaded)
+    private JetProgram((Loaded? Program, List<Problem> Problems) loaded)
     {
-        if (loaded.Problems.Count > 0)
-        {
-            var first = loaded.Problems[0];
-            first.Problems = loaded.Problems;
-            throw first;
-        }
+        if (loaded.Problems.Count > 0) throw new JetException(loaded.Problems);
         _p = loaded.Program!;
         var cache = new Dictionary<string, Conv>();
         _convs = _p.Inputs.Select(inp => Conv.For(inp.Type, _p.Records, cache)).ToArray();
@@ -162,11 +163,11 @@ public sealed class JetProgram
     /// program itself.
     /// </summary>
     public static IReadOnlyList<Problem> Validate(string source, JetFunctions? functions = null) =>
-        Reported(Loader.Load(Data.Parse(source, out var error), error, functions).Problems);
+        Loader.Load(Data.Parse(source, out var error), error, functions).Problems;
 
     /// <inheritdoc cref="Validate(string, JetFunctions?)"/>
     public static IReadOnlyList<Problem> Validate(JsonNode? source, JetFunctions? functions = null) =>
-        Reported(Loader.Load(Data.FromNode(source), null, functions).Problems);
+        Loader.Load(Data.FromNode(source), null, functions).Problems;
 
     /// <summary>Names of the declared inputs, in declaration order.</summary>
     public IReadOnlyList<string> InputNames => _p.Inputs.Select(i => i.Name).ToList();
@@ -219,12 +220,6 @@ public sealed class JetProgram
         foreach (var o in _p.Outputs) out_[o.Name] = Data.Output(o.Type, env[o.Slot], _p.Records);
         return out_;
     }
-
-    private static IReadOnlyList<Problem> Reported(List<JetException> problems) =>
-        problems.Select(e => new Problem
-        {
-            Code = e.Code, Message = e.Bare ?? e.Message, Path = e.Path!, Line = e.Line, Column = e.Column, Hint = e.Hint,
-        }).ToList();
 }
 
 /// <summary>What is wrong with a program, and its error code.</summary>
@@ -696,7 +691,7 @@ internal static class Lang
         // Types nest at most MaxDepth levels, so converting values can't exhaust the stack.
         int depth = 2;
         for (int i = 0; string.CompareOrdinal(t, i, "list<", 0, 5) == 0; i += 5) depth++;
-        if (depth > MaxDepth) throw new JetException(Msg.list_type_too_deep());
+        if (depth > MaxDepth) throw new LoadException(Msg.list_type_too_deep());
         return $"list<{t}>";
     }
 
@@ -706,7 +701,7 @@ internal static class Lang
     static bool IsOddSpace(char c) => c is '\u000b' or '\u000c' or '\u0085' or '\u00a0' or '\u1680' or (>= '\u2000' and <= '\u200b')
         or '\u2028' or '\u2029' or '\u202f' or '\u205f' or '\u2060' or '\u3000' or '\ufeff';
 
-    static JetException OddSpace(char c, int? pos = null) =>
+    static LoadException OddSpace(char c, int? pos = null) =>
         new(Msg.unexpected_space(c == '\u00a0' ? "no-break space" : "space character", ((int)c).ToString("X4", CultureInfo.InvariantCulture)), pos);
 
     /// <summary>Parse and normalise a declared type string; records is the set of record names.</summary>
@@ -716,10 +711,10 @@ internal static class Lang
             if (IsOddSpace(c)) throw OddSpace(c);
         var toks = TypeToken.Matches(src).Select(m => m.Value).ToList();
         int i = 0;
-        JetException Bad() => new(Msg.invalid_type(src.Trim()));
+        LoadException Bad() => new(Msg.invalid_type(src.Trim()));
         string One(int depth)
         {
-            if (depth > MaxDepth) throw new JetException(Msg.type_too_deep(src.Trim()));
+            if (depth > MaxDepth) throw new LoadException(Msg.type_too_deep(src.Trim()));
             string? name = i < toks.Count ? toks[i++] : null;
             if (name == null || !IsName(name)) throw Bad();
             if (name == "list")
@@ -730,7 +725,7 @@ internal static class Lang
                 return ListOf(t);
             }
             if (Prims.Contains(name) || records.Contains(name)) return name;
-            throw new JetException(Msg.unknown_type(name), null, Suggest(name, PrimOrder.Concat(records)));
+            throw new LoadException(Msg.unknown_type(name), null, Suggest(name, PrimOrder.Concat(records)));
         }
         string result = One(1);
         if (i != toks.Count) throw Bad();
@@ -852,18 +847,18 @@ internal static class Lang
                     }
                 }
                 string text = src.Substring(start, i - start);
-                if (IdentStart(At(i))) throw new JetException(Msg.invalid_number($"{text}{At(i)}"), start);
-                if (text.Length > 1 && text[0] == '0' && Digit(text[1])) throw new JetException(Msg.leading_zero(text), start);
+                if (IdentStart(At(i))) throw new LoadException(Msg.invalid_number($"{text}{At(i)}"), start);
+                if (text.Length > 1 && text[0] == '0' && Digit(text[1])) throw new LoadException(Msg.leading_zero(text), start);
                 if (dbl)
                 {
                     double v = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-                    if (!double.IsFinite(v)) throw new JetException(Msg.double_literal_range(text), start);
+                    if (!double.IsFinite(v)) throw new LoadException(Msg.double_literal_range(text), start);
                     toks.Add(new Tok("double", text, start, v));
                 }
                 else
                 {
                     if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long v) || v > MaxExact)
-                        throw new JetException(Msg.int_literal_range(text), start);
+                        throw new LoadException(Msg.int_literal_range(text), start);
                     toks.Add(new Tok("int", text, start, v));
                 }
                 continue;
@@ -881,7 +876,7 @@ internal static class Lang
                 var s = new StringBuilder();
                 for (;;)
                 {
-                    if (i >= n) throw new JetException(Msg.unterminated_string(), start);
+                    if (i >= n) throw new LoadException(Msg.unterminated_string(), start);
                     char ch = src[i];
                     if (ch == c) { i++; break; }
                     if (ch != '\\') { s.Append(ch); i++; continue; }
@@ -896,11 +891,11 @@ internal static class Lang
                         var m = i <= n ? UEscape.Match(src, Math.Min(i, n)) : Match.Empty;
                         int cp = m.Success ? int.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : -1;
                         if (!m.Success || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-                            throw new JetException(Msg.invalid_unicode_escape(), i - 2);
+                            throw new LoadException(Msg.invalid_unicode_escape(), i - 2);
                         s.Append(char.ConvertFromUtf32(cp));
                         i += m.Length;
                     }
-                    else throw new JetException(Msg.invalid_escape(CharAt(src, i - 1)), i - 2);
+                    else throw new LoadException(Msg.invalid_escape(CharAt(src, i - 1)), i - 2);
                 }
                 toks.Add(new Tok("string", src.Substring(start, i - start), start, s.ToString()));
                 continue;
@@ -909,7 +904,7 @@ internal static class Lang
             string? p = null;
             foreach (var x in Punct)
                 if (i + x.Length <= n && string.CompareOrdinal(src, i, x, 0, x.Length) == 0) { p = x; break; }
-            if (p == null) throw new JetException(Msg.unexpected_character(CharAt(src, start)), start);
+            if (p == null) throw new LoadException(Msg.unexpected_character(CharAt(src, start)), start);
             toks.Add(new Tok("punct", p, start));
             i += p.Length;
         }
@@ -944,7 +939,7 @@ internal static class Lang
         void Deeper(int pos)
         {
             if (++_depth > Lang.MaxDepth)
-                throw new JetException(Msg.expression_too_deep(), pos);
+                throw new LoadException(Msg.expression_too_deep(), pos);
         }
         Ast Nested(Func<Ast> parse)
         {
@@ -966,7 +961,7 @@ internal static class Lang
         }
         void Expect(string text)
         {
-            if (!Accept(text)) throw new JetException(Msg.expected_token(text, Peek().Text), Peek().Pos);
+            if (!Accept(text)) throw new LoadException(Msg.expected_token(text, Peek().Text), Peek().Pos);
         }
         static (int Prec, bool Nonassoc)? BinInfo(Tok t) =>
             (t.Kind == "punct" || t.Kind == "kw") && Binary.TryGetValue(t.Text, out var info) ? info : null;
@@ -974,7 +969,7 @@ internal static class Lang
         public Ast Run()
         {
             var e = Expr();
-            if (Peek().Kind != "eof") throw new JetException(Msg.unexpected_token(Peek().Text), Peek().Pos);
+            if (Peek().Kind != "eof") throw new LoadException(Msg.unexpected_token(Peek().Text), Peek().Pos);
             return e;
         }
 
@@ -1018,7 +1013,7 @@ internal static class Lang
                 l = new Ast { K = "binary", Op = t.Text, L = l, R = r, Pos = t.Pos };
                 var next = BinInfo(Peek());
                 if (info.Value.Nonassoc && next != null && next.Value.Prec == info.Value.Prec)
-                    throw new JetException(Msg.no_chaining(t.Text, Peek().Text), Peek().Pos);
+                    throw new LoadException(Msg.no_chaining(t.Text, Peek().Text), Peek().Pos);
             }
         }
 
@@ -1048,7 +1043,7 @@ internal static class Lang
                 if (Accept("."))
                 {
                     var name = _toks[_i++];
-                    if (name.Kind != "ident") throw new JetException(Msg.expected_member(name.Text), name.Pos);
+                    if (name.Kind != "ident") throw new LoadException(Msg.expected_member(name.Text), name.Pos);
                     if (IsOp(Peek(), "(")) e = new Ast { K = "call", Obj = e, Name = name.Text, Args = CallArgs(), Pos = name.Pos };
                     else e = new Ast { K = "field", Obj = e, Name = name.Text, Pos = name.Pos };
                 }
@@ -1072,7 +1067,7 @@ internal static class Lang
                 var t = Peek();
                 if (t.Kind == "ident" && IsOp(_toks[_i + 1], "=>"))
                 {
-                    if (Reserved.Contains(t.Text)) throw new JetException(Msg.reserved_parameter(t.Text), t.Pos);
+                    if (Reserved.Contains(t.Text)) throw new LoadException(Msg.reserved_parameter(t.Text), t.Pos);
                     _i += 2;
                     args.Add(new Ast { K = "lambda", Param = t.Text, Body = Expr(), Pos = t.Pos });
                 }
@@ -1109,7 +1104,7 @@ internal static class Lang
                 }
                 return new Ast { K = "list", Items = items, Pos = t.Pos };
             }
-            throw new JetException(t.Kind == "eof" ? Msg.unexpected_end() : Msg.unexpected_token(t.Text), t.Pos);
+            throw new LoadException(t.Kind == "eof" ? Msg.unexpected_end() : Msg.unexpected_token(t.Text), t.Pos);
         }
     }
 }
@@ -1148,7 +1143,7 @@ internal sealed class Checker
                 {
                     var n = Check(x, scope);
                     var j = Lang.Join(t, n.T);
-                    if (j == null) throw new JetException(Msg.list_items_differ(t, n.T), x.Pos);
+                    if (j == null) throw new LoadException(Msg.list_items_differ(t, n.T), x.Pos);
                     t = j;
                     items.Add(n);
                 }
@@ -1156,14 +1151,14 @@ internal sealed class Checker
             }
             case "name":
             {
-                if (Constant) throw new JetException(Msg.not_constant(a.Name), a.Pos);
+                if (Constant) throw new LoadException(Msg.not_constant(a.Name), a.Pos);
                 if (scope.TryGetValue(a.Name!, out var local)) return new TNode { K = NodeKind.Local, Slot = local.Slot, T = local.Type };
                 if (_globals.TryGetValue(a.Name!, out var g))
                 {
                     if (g.Type == Failed) throw new Skipped($"'{a.Name}' is invalid", a.Pos);
                     return new TNode { K = NodeKind.Global, Slot = g.Slot, T = g.Type };
                 }
-                throw new JetException(Msg.unknown_name(a.Name), a.Pos, Lang.Suggest(a.Name!, scope.Keys.Concat(Values)));
+                throw new LoadException(Msg.unknown_name(a.Name), a.Pos, Lang.Suggest(a.Name!, scope.Keys.Concat(Values)));
             }
             case "field":
             {
@@ -1182,18 +1177,18 @@ internal sealed class Checker
                 var f = fields?.Find(x => x.Name == a.Name);
                 if (f == null)
                 {
-                    throw new JetException(Msg.unknown_field(obj.T, a.Name), a.Pos, Lang.Suggest(a.Name!, fields?.Select(x => x.Name) ?? Enumerable.Empty<string>()));
+                    throw new LoadException(Msg.unknown_field(obj.T, a.Name), a.Pos, Lang.Suggest(a.Name!, fields?.Select(x => x.Name) ?? Enumerable.Empty<string>()));
                 }
                 return new TNode { K = NodeKind.Field, Obj = obj, Name = a.Name, T = f.Type };
             }
             case "cond":
             {
                 var c = Check(a.C!, scope);
-                if (c.T != "bool") throw new JetException(Msg.condition_not_bool(c.T), a.C!.Pos);
+                if (c.T != "bool") throw new LoadException(Msg.condition_not_bool(c.T), a.C!.Pos);
                 var x = Check(a.A!, scope);
                 var y = Check(a.B!, scope);
                 var t = Lang.Join(x.T, y.T);
-                if (t == null) throw new JetException(Msg.branches_differ(x.T, y.T), a.Pos);
+                if (t == null) throw new LoadException(Msg.branches_differ(x.T, y.T), a.Pos);
                 return new TNode { K = NodeKind.Cond, C = c, A = x, B = y, T = t };
             }
             case "binary": return Resolve("binary", a.Op!, new List<Lang.Ast> { a.L!, a.R! }, scope, a.Pos);
@@ -1202,11 +1197,11 @@ internal sealed class Checker
             case "call":
             {
                 var args = a.Obj != null ? new List<Lang.Ast> { a.Obj }.Concat(a.Args!).ToList() : a.Args!;
-                if (args.Count == 0) throw new JetException(Msg.no_arguments(a.Name), a.Pos);
+                if (args.Count == 0) throw new LoadException(Msg.no_arguments(a.Name), a.Pos);
                 return Resolve("method", a.Name!, args, scope, a.Pos);
             }
         }
-        throw new JetException(Msg.unexpected_lambda(), a.Pos);
+        throw new LoadException(Msg.unexpected_lambda(), a.Pos);
     }
 
     /// <summary>The types a method is called with, for a message: "int with (string)".</summary>
@@ -1217,14 +1212,14 @@ internal sealed class Checker
     TNode Custom(string name, CustomFn custom, List<Lang.Ast> argAsts, Dictionary<string, (int Slot, string Type)> scope, int pos)
     {
         var lambda = argAsts.Find(x => x.K == "lambda");
-        if (lambda != null) throw new JetException(Msg.host_lambda(name), lambda.Pos);
+        if (lambda != null) throw new LoadException(Msg.host_lambda(name), lambda.Pos);
         var args = argAsts.Select(x => Check(x, scope)).ToList();
         // Any value can be handed to a json parameter.
         bool ok = args.Count == custom.Params.Count &&
                   args.Select((x, i) => custom.Params[i] == "json" || Lang.Assignable(x.T, custom.Params[i])).All(b => b);
         if (!ok)
         {
-            throw new JetException(Msg.no_host_method(name, CallTypes(args.Select(x => x.T).ToList()),
+            throw new LoadException(Msg.no_host_method(name, CallTypes(args.Select(x => x.T).ToList()),
                 $"{custom.Params[0]}.{name}({string.Join(", ", custom.Params.Skip(1))})"), pos);
         }
         return new TNode { K = NodeKind.Custom, Name = name, Fn = custom.Fn, ParamTypes = custom.Params, Records = _records, Args = args, T = custom.Ret };
@@ -1236,15 +1231,15 @@ internal sealed class Checker
         if (kind == "method" && !Lang.Methods.Contains(token))
         {
             if (!_customs.TryGetValue(token, out var custom))
-                throw new JetException(Msg.unknown_method(token), pos, Lang.Suggest(token, Lang.Methods.Concat(_customs.Keys)));
+                throw new LoadException(Msg.unknown_method(token), pos, Lang.Suggest(token, Lang.Methods.Concat(_customs.Keys)));
             return Custom(token, custom, argAsts, scope, pos);
         }
         var checkedArgs = argAsts.Select(x => x.K == "lambda" ? null : Check(x, scope)).ToList();
         var types = checkedArgs.Select(x => x == null ? "fn" : x.T).ToList();
         string key = $"{kind}:{token}({string.Join(",", types.Select(t => t == "fn" ? t : Lang.Shape(t)))})";
-        JetException NoMatch() => kind == "method"
-            ? new JetException(Msg.no_method(token, CallTypes(types)), pos)
-            : new JetException(Msg.no_operator(token, string.Join(" and ", types)), pos);
+        LoadException NoMatch() => kind == "method"
+            ? new LoadException(Msg.no_method(token, CallTypes(types)), pos)
+            : new LoadException(Msg.no_operator(token, string.Join(" and ", types)), pos);
         if (!Lang.Resolve.TryGetValue(key, out var hit)) throw NoMatch();
 
         string? fnType = null;
@@ -1258,15 +1253,15 @@ internal sealed class Checker
             }
             var x = argAsts[i];
             string param = Lang.El(types[0]);
-            if (param.Contains('?')) throw new JetException(Msg.unknown_item_type(), pos);
+            if (param.Contains('?')) throw new LoadException(Msg.unknown_item_type(), pos);
             if (scope.ContainsKey(x.Param!) || _globals.ContainsKey(x.Param!))
-                throw new JetException(Msg.shadowing(x.Param), x.Pos);
+                throw new LoadException(Msg.shadowing(x.Param), x.Pos);
             int slot = Locals++;
             var inner = new Dictionary<string, (int Slot, string Type)>(scope) { [x.Param!] = (slot, param) };
             var body = Check(x.Body!, inner);
             var wanted = hit.Fnret.Length > 0 ? hit.Fnret.Split('|') : Array.Empty<string>();  // e.g. "int|double|string": any of them
             if (wanted.Length > 0 && !wanted.Any(w => Lang.Assignable(body.T, w)))
-                throw new JetException(Msg.wrong_lambda_result(token, string.Join(" or ", wanted), body.T), x.Body!.Pos);
+                throw new LoadException(Msg.wrong_lambda_result(token, string.Join(" or ", wanted), body.T), x.Body!.Pos);
             fnType = body.T;
             out_.Add(new TNode { K = NodeKind.Lambda, Slot = slot, Body = body });
         }
@@ -1294,10 +1289,10 @@ internal static class Loader
     internal static (List<string> Params, string Ret) ParseCustomSig(string name, string? sig, ICollection<string> records)
     {
         string where = $"function '{name}'";
-        if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException($"{where}: {Msg.function_name().Text}");
-        if (Lang.Reserved.Contains(name)) throw new JetException($"{where}: {Msg.function_reserved(name).Text}");
-        if (Lang.Methods.Contains(name)) throw new JetException($"{where}: {Msg.function_builtin(name).Text}");
-        if (sig == null || !sig.Contains("->")) throw new JetException($"{where}: {Msg.function_signature().Text}");
+        if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new LoadException($"{where}: {Msg.function_name().Text}");
+        if (Lang.Reserved.Contains(name)) throw new LoadException($"{where}: {Msg.function_reserved(name).Text}");
+        if (Lang.Methods.Contains(name)) throw new LoadException($"{where}: {Msg.function_builtin(name).Text}");
+        if (sig == null || !sig.Contains("->")) throw new LoadException($"{where}: {Msg.function_signature().Text}");
         int arrow = sig.LastIndexOf("->", StringComparison.Ordinal);
         var ps = new List<string>();
         int depth = 0;
@@ -1313,13 +1308,12 @@ internal static class Loader
         try
         {
             var parameters = ps.Where(p => p.Trim().Length > 0).Select(p => Lang.ParseType(p, records)).ToList();
-            if (parameters.Count == 0) throw new JetException(Msg.function_parameters());
+            if (parameters.Count == 0) throw new LoadException(Msg.function_parameters());
             return (parameters, Lang.ParseType(sig.Substring(arrow + 2), records));
         }
-        catch (JetException e)
+        catch (LoadException e)
         {
-            e.SetMessage($"{where}: {e.Message}");
-            throw;
+            throw new LoadException($"{where}: {e.Message}", null, e.Code, e.Hint);
         }
     }
 
@@ -1329,29 +1323,27 @@ internal static class Loader
     // inputs, steps, outputs), then by path, then by line and column.
     static readonly string[] Sections = { "program", "types", "inputs", "steps", "outputs" };
 
-    static List<JetException> Sorted(List<JetException> problems) =>
+    static List<Problem> Sorted(List<Problem> problems) =>
         problems
-            .OrderBy(e => Array.IndexOf(Sections, e.Path!.Split('.', '[')[0]))
+            .OrderBy(e => Array.IndexOf(Sections, e.Path.Split('.', '[')[0]))
             .ThenBy(e => e.Path, StringComparer.Ordinal)
             .ThenBy(e => e.Line ?? 0)
             .ThenBy(e => e.Column ?? 0)
             .ToList();
 
     /// <summary>Load and check a program, collecting problems.</summary>
-    internal static (Loaded? Program, List<JetException> Problems) Load(object? p, string? jsonError,
+    internal static (Loaded? Program, List<Problem> Problems) Load(object? p, string? jsonError,
                                                                        JetFunctions? functions)
     {
-        var problems = new List<JetException>();
+        var problems = new List<Problem>();
         if (jsonError != null)
         {
-            var err = new JetException(Msg.not_json(jsonError)) { Path = "program" };
-            err.Bare = err.Message;
-            err.SetMessage($"program: {err.Message}");
-            problems.Add(err);
+            var m = Msg.not_json(jsonError);
+            problems.Add(new Problem { Code = m.Code, Message = m.Text, Path = "program" });
             return (null, problems);
         }
 
-        // Runs f; a JetException becomes a located problem and At returns false.
+        // Runs f; a LoadException becomes a located problem and At returns false.
         // text is the expression that error positions point into, for line and column.
         bool At<T>(string where, Func<T> f, out T result, string? text = null)
         {
@@ -1360,37 +1352,33 @@ internal static class Loader
                 result = f();
                 return true;
             }
-            catch (JetException e)
+            catch (LoadException e)
             {
-                if (e is not Skipped && e.Path == null)
+                if (e is not Skipped)
                 {
-                    e.Path = where;
-                    e.Bare = e.Message;
-                    string loc = "";
+                    int? line = null, column = null;
                     if (e.Pos != null)
                     {
                         string before = (text ?? "").Substring(0, Math.Min(e.Pos.Value, (text ?? "").Length));
-                        e.Line = before.Count(ch => ch == '\n') + 1;
-                        e.Column = before.Substring(before.LastIndexOf('\n') + 1).EnumerateRunes().Count() + 1;  // characters, not UTF-16 units
-                        loc = $"{(e.Line > 1 ? $", line {e.Line}" : "")}, column {e.Column}";
+                        line = before.Count(ch => ch == '\n') + 1;
+                        column = before.Substring(before.LastIndexOf('\n') + 1).EnumerateRunes().Count() + 1;  // characters, not UTF-16 units
                     }
-                    e.SetMessage($"{where}{loc}: {e.Message}");
-                    problems.Add(e);
+                    problems.Add(new Problem { Code = e.Code, Message = e.Message, Path = where, Line = line, Column = column, Hint = e.Hint });
                 }
                 result = default!;
                 return false;
             }
         }
         bool Do(string where, Action f, string? text = null) => At(where, () => { f(); return true; }, out _, text);
-        List<JetException> Done() => Sorted(problems);
+        List<Problem> Done() => Sorted(problems);
 
         if (!Do("program", () =>
             {
-                if (p is not Dictionary<string, object?> top) throw new JetException(Msg.expected_object());
+                if (p is not Dictionary<string, object?> top) throw new LoadException(Msg.expected_object());
                 foreach (var k in top.Keys.OrderBy(k => k, StringComparer.Ordinal))
-                    if (!TopKeys.Contains(k)) throw new JetException(Msg.unknown_key(k), null, Lang.Suggest(k, TopKeys));
+                    if (!TopKeys.Contains(k)) throw new LoadException(Msg.unknown_key(k), null, Lang.Suggest(k, TopKeys));
                 if (!(top.TryGetValue("jet", out var v) && v is string s && s == JetProgram.Version))
-                    throw new JetException(Msg.wrong_version());
+                    throw new LoadException(Msg.wrong_version());
             }))
             return (null, Done());
         var prog = (Dictionary<string, object?>)p!;
@@ -1398,12 +1386,12 @@ internal static class Loader
         var names = new HashSet<string>();
         bool Declare(string name, string where) => Do(where, () =>
         {
-            if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new JetException(Msg.invalid_name(name));
-            if (Lang.Reserved.Contains(name)) throw new JetException(Msg.reserved_name(name));
-            if (!names.Add(name)) throw new JetException(Msg.duplicate_name(name));
+            if (!Lang.IsName(name) || Lang.Keywords.Contains(name)) throw new LoadException(Msg.invalid_name(name));
+            if (Lang.Reserved.Contains(name)) throw new LoadException(Msg.reserved_name(name));
+            if (!names.Add(name)) throw new LoadException(Msg.duplicate_name(name));
         });
         bool Obj(object? v, string where, out Dictionary<string, object?> o) => At(where, () =>
-            v as Dictionary<string, object?> ?? throw new JetException(Msg.expected_object()), out o);
+            v as Dictionary<string, object?> ?? throw new LoadException(Msg.expected_object()), out o);
 
         // Records. Problems here make every later check unreliable, so they end the check.
         int before = problems.Count;
@@ -1414,7 +1402,7 @@ internal static class Loader
         {
             Do($"types.{name}", () =>
             {
-                if (Lang.Prims.Contains(name) || name == "list") throw new JetException(Msg.builtin_type(name));
+                if (Lang.Prims.Contains(name) || name == "list") throw new LoadException(Msg.builtin_type(name));
             });
             Declare(name, $"types.{name}");
         }
@@ -1427,8 +1415,8 @@ internal static class Loader
             {
                 if (At($"types.{name}.{f}", () =>
                     {
-                        if (!Lang.IsName(f) || Lang.Keywords.Contains(f)) throw new JetException(Msg.invalid_field_name(f));
-                        if (ts is not string tstr) throw new JetException(Msg.expected_field_type());
+                        if (!Lang.IsName(f) || Lang.Keywords.Contains(f)) throw new LoadException(Msg.invalid_field_name(f));
+                        if (ts is not string tstr) throw new LoadException(Msg.expected_field_type());
                         return new Field(f, Lang.ParseType(tstr, recordNames));
                     }, out var field))
                     fields.Add(field);
@@ -1440,12 +1428,12 @@ internal static class Loader
         // name order, so which of several cycles is reported doesn't depend on how the JSON is written.
         var state = new Dictionary<string, int>();
         var heights = new Dictionary<string, int>();
-        JetException TooDeep() => new(Msg.records_too_deep());
+        LoadException TooDeep() => new(Msg.records_too_deep());
         int Visit(string name, List<string> path)
         {
             state.TryGetValue(name, out int st);
             if (st == 2) return heights[name];
-            if (st == 1) throw new JetException(Msg.record_cycle(string.Join(" -> ", path.Append(name))));
+            if (st == 1) throw new LoadException(Msg.record_cycle(string.Join(" -> ", path.Append(name))));
             if (path.Count >= Lang.MaxDepth) throw TooDeep();
             state[name] = 1;
             int height = 1;
@@ -1473,10 +1461,9 @@ internal static class Loader
                 var (ps, ret) = ParseCustomSig(name, def.Signature, recordNames);
                 customs[name] = new CustomFn(ps, ret, def.Fn);
             }
-            catch (JetException e)
+            catch (LoadException e)
             {
-                e.Code = "invalid_function";
-                throw;
+                throw new JetException("invalid_function", e.Message, e.Hint);
             }
         }
         var checker = new Checker(records, globals, customs);
@@ -1494,7 +1481,7 @@ internal static class Loader
             string specText = specValue as string ?? "";
             bool ok = At(where, () =>
             {
-                if (specValue is not string spec) throw new JetException(Msg.expected_input_type());
+                if (specValue is not string spec) throw new LoadException(Msg.expected_input_type());
                 int eq = spec.IndexOf('=');
                 string type = Lang.ParseType(eq < 0 ? spec : spec.Substring(0, eq), recordNames);
                 TNode? fallback = null;
@@ -1505,7 +1492,7 @@ internal static class Loader
                         checker.Constant = true;
                         fallback = checker.Check(Lang.Parse(spec.Substring(eq + 1)), new());
                     }
-                    catch (JetException e) when (e.Pos != null)
+                    catch (LoadException e) when (e.Pos != null)
                     {
                         e.Pos += eq + 1;
                         throw;
@@ -1515,7 +1502,7 @@ internal static class Loader
                         checker.Constant = false;
                     }
                     if (!Lang.Assignable(fallback.T, type))
-                        throw new JetException(Msg.wrong_default_type(type, fallback.T), eq + 1);
+                        throw new LoadException(Msg.wrong_default_type(type, fallback.T), eq + 1);
                 }
                 return new Input(name, type, fallback);
             }, out var input, specText);
@@ -1536,7 +1523,7 @@ internal static class Loader
             sources[name] = src as string ?? "";
             asts[name] = At($"steps.{name}", () =>
             {
-                if (src is not string text) throw new JetException(Msg.expected_expression());
+                if (src is not string text) throw new LoadException(Msg.expected_expression());
                 return Lang.Parse(text);
             }, out var ast, src as string) ? ast : null;
         }
@@ -1560,7 +1547,7 @@ internal static class Loader
             {
                 var members = path.Skip(path.IndexOf(name)).ToList();
                 Do($"steps.{name}", () =>
-                    throw new JetException(Msg.circular_reference(string.Join(" -> ", members.Append(name)))));
+                    throw new LoadException(Msg.circular_reference(string.Join(" -> ", members.Append(name)))));
                 foreach (var m in members) inCycle.Add(m);
                 return;
             }
@@ -1573,7 +1560,7 @@ internal static class Loader
             bool ok = ast != null && !inCycle.Contains(name) && At($"steps.{name}", () =>
             {
                 var n = checker.Check(ast!, new());
-                if (n.T.Contains('?')) throw new JetException(Msg.unknown_item_type(), 0);
+                if (n.T.Contains('?')) throw new LoadException(Msg.unknown_item_type(), 0);
                 return n;
             }, out node, sources[name]);
             globals[name] = (globals.Count, ok ? node!.T : Checker.Failed);
@@ -1587,17 +1574,17 @@ internal static class Loader
         Do("outputs", () =>
         {
             prog.TryGetValue("outputs", out var outputsValue);
-            if (outputsValue is not List<object?> list) throw new JetException(Msg.expected_names());
+            if (outputsValue is not List<object?> list) throw new LoadException(Msg.expected_names());
             var seen = new HashSet<string>();
             for (int i = 0; i < list.Count; i++)
             {
                 var o = list[i];
                 if (At($"outputs[{i}]", () =>
                     {
-                        if (o is not string name) throw new JetException(Msg.expected_name());
-                        if (!seen.Add(name)) throw new JetException(Msg.duplicate_output(name));
+                        if (o is not string name) throw new LoadException(Msg.expected_name());
+                        if (!seen.Add(name)) throw new LoadException(Msg.duplicate_output(name));
                         if (!globals.TryGetValue(name, out var g))
-                            throw new JetException(Msg.unknown_name(name), null, Lang.Suggest(name, globals.Keys));
+                            throw new LoadException(Msg.unknown_name(name), null, Lang.Suggest(name, globals.Keys));
                         return new Output(name, g.Slot, g.Type);
                     }, out var output))
                     outputs.Add(output);

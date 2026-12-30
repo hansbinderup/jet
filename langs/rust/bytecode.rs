@@ -80,15 +80,7 @@ pub fn to_bytecode_with(source: &str, options: &BytecodeOptions) -> Result<Vec<u
     // Records are numbered in declaration order; the checked program keeps them by name.
     let value = Json::parse(source).map_err(|e| first_error(vec![json_problem(&e)]))?;
     let order: Vec<String> = value.get("types").and_then(Json::as_object).map(|o| o.keys().cloned().collect()).unwrap_or_default();
-    bc::write(&program, &order, functions, target, bc::source_hash(source.as_bytes())).map_err(|m| JetError {
-        message: m,
-        code: "unsupported".into(),
-        path: None,
-        line: None,
-        column: None,
-        hint: None,
-        problems: Vec::new(),
-    })
+    bc::write(&program, &order, functions, target, bc::source_hash(source.as_bytes())).map_err(|m| error_alone("unsupported", m, None))
 }
 
 #[cfg(feature = "bytecode")]

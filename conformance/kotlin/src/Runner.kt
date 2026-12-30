@@ -236,7 +236,7 @@ fun runSuite(file: String, suite: Json) {
             JetProgram(source, bad)
             "loaded"
         } catch (e: JetException) {
-            if (e.code == "invalid_function" && want in e.message && loading == (f["when_loading"] ?: false)) null
+            if (e.code == "invalid_function" && want in e.message && loading == (f["when_loading"] ?: false) && e.problems.single().message == e.message) null
             else "got ${e.code}, ${e.message} (${if (loading) "loading" else "registering"})"
         }
         check("$file: $want", got)
@@ -290,7 +290,7 @@ fun main(argv: Array<String>) {
         JetBytecode.toBytecode("""{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}""", target = noStrings)
         "a target without strings compiled a string"
     } catch (e: JetException) {
-        if (e.code == "unsupported") null else "got $e"
+        if (e.code == "unsupported" && e.problems.single().message == e.message) null else "got $e"
     })
     check("targets", if (noStrings != JetTarget.FULL && noStrings.toBuilder().build() == noStrings) null else "a copy differs")
     for (f in failures) println("FAIL $f")
