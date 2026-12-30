@@ -11,7 +11,7 @@ uv pip install jet-lang-runtime  # uv, in any virtual environment
 ```
 
 ```python
-from jet_runtime import Program
+from jet_lang_runtime import Program
 
 rules = Program({   # raises JetError if the rule is broken
     "jet": "1",

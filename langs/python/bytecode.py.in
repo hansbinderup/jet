@@ -4,7 +4,7 @@
 # that sends rules to devices running micro-jet. A module of its own, so that apps which only
 # evaluate rules don't load it.
 #
-#   from jet_runtime.bytecode import to_bytecode, Target
+#   from jet_lang_runtime.bytecode import to_bytecode, Target
 #   data = to_bytecode(rules_json, target=Target.NUMERIC)   # bytes
 
 import dataclasses
@@ -12,10 +12,10 @@ import json
 import struct
 from typing import Any, Mapping, Optional, Union
 
-try:  # inside the jet_runtime package
+try:  # inside the jet_lang_runtime package
     from . import MAX_DEPTH, VERSION, Functions, Op, Program, _jet_error, _parse_custom_sig
-except ImportError:  # next to jet_runtime.py
-    from jet_runtime import MAX_DEPTH, VERSION, Functions, Op, Program, _jet_error, _parse_custom_sig
+except ImportError:  # next to jet_lang_runtime.py
+    from jet_lang_runtime import MAX_DEPTH, VERSION, Functions, Op, Program, _jet_error, _parse_custom_sig
 
 # micro-jet's overloads as its bytecode numbers them: op -> (number, signature, whether the
 # result type joins the arguments', the micro-jet features it needs).

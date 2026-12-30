@@ -4,7 +4,7 @@
 Loads a Jet program (the hand-written JSON), checks it once, and evaluates it
 against input dicts. Standard library only, Python 3.10+.
 
-    from jet_runtime import Program
+    from jet_lang_runtime import Program
     program = Program(rules_json)          # raises JetError if the rules are invalid
     outputs = program.evaluate(inputs)     # raises JetRuntimeError
 """

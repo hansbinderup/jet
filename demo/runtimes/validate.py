@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from jet_runtime import validate
+from jet_lang_runtime import validate
 
 # validate never raises: it returns every problem, so an editor can mark them all.
 problems = validate(Path("typo.jet.json").read_text())

@@ -2,7 +2,7 @@
 
 See `npm run test:packages` in package.json.
 """
-from jet_runtime import VERSION, JetError, Program, validate
+from jet_lang_runtime import VERSION, JetError, Program, validate
 
 rules = Program({
     "jet": VERSION,

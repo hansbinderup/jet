@@ -1,6 +1,6 @@
 # Jet for Python
 
-A single module, `jet_runtime`, packaged as
+A single module, `jet_lang_runtime`, packaged as
 [`jet-lang-runtime`](https://pypi.org/project/jet-lang-runtime/) on PyPI. It has no
 dependencies beyond the standard library. Python 3.10+, with type hints.
 
@@ -13,11 +13,11 @@ uv pip install jet-lang-runtime  # uv, in any virtual environment
 ```
 
 ```python
-from jet_runtime import Program, JetError, JetRuntimeError
+from jet_lang_runtime import Program, JetError, JetRuntimeError
 ```
 
 Without pip, download
-[`jet_runtime.py`](https://github.com/hansbinderup/jet/releases/latest/download/jet_runtime.py)
+[`jet_lang_runtime.py`](https://github.com/hansbinderup/jet/releases/latest/download/jet_lang_runtime.py)
 from the latest release and put it next to your code.
 
 ## Load and evaluate
@@ -77,7 +77,7 @@ rule builder can underline them all at once. It takes the same `functions`
 argument as `Program`.
 
 ```python
-from jet_runtime import validate
+from jet_lang_runtime import validate
 
 problems = validate(rules_json)   # [] when the rules are fine
 # [{'code': 'unknown_field', 'message': "Order has no field 'qnty'", 'path': 'steps.total',
@@ -97,7 +97,7 @@ of the declared result type. Rules call them like methods
 
 ```python
 import re
-from jet_runtime import Functions, Program
+from jet_lang_runtime import Functions, Program
 
 functions = Functions()   # add raises JetError, see Errors
 functions.add("matches", "string, string -> bool", lambda a: re.search(a[1], a[0]) is not None)
@@ -122,7 +122,7 @@ rules they load without parsing or type checking (format in
 rules never imports it.
 
 ```python
-from jet_runtime.bytecode import to_bytecode, Target
+from jet_lang_runtime.bytecode import to_bytecode, Target
 
 data = to_bytecode(rules_json)  # bytes: load them on the device with microjet_load_bytecode
 ```
@@ -163,7 +163,7 @@ The module is generated from this repository; don't edit it by hand. See
 [CONTRIBUTING.md](../../CONTRIBUTING.md). To build and test it locally:
 
 ```sh
-npm run test:python   # generate jet_runtime.py and run the conformance suite
+npm run test:python   # generate jet_lang_runtime.py and run the conformance suite
 ```
 
 or, without Node.js:

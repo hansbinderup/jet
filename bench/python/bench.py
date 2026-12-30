@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Benchmarks the Python runtime on bench/cases. Standard library only.
 
-  python3 bench/python/bench.py [--runtime dist/python/jet_runtime.py] [--json out.json] [filter]
+  python3 bench/python/bench.py [--runtime dist/python/jet_lang_runtime.py] [--json out.json] [filter]
 
 Times "load" and "evaluate" with timeit (the median of several rounds, each
 long enough to be steady), and measures the peak memory of one run of each
@@ -69,11 +69,11 @@ def peak_bytes(fn):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("filter", nargs="?", default="")
-    ap.add_argument("--runtime", default=str(ROOT / "dist" / "python" / "jet_runtime.py"))
+    ap.add_argument("--runtime", default=str(ROOT / "dist" / "python" / "jet_lang_runtime.py"))
     ap.add_argument("--json")
     args = ap.parse_args()
 
-    spec = importlib.util.spec_from_file_location("jet_runtime", args.runtime)
+    spec = importlib.util.spec_from_file_location("jet_lang_runtime", args.runtime)
     jet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(jet)
 

@@ -2,7 +2,7 @@
   "$comment": "Python language pack. Operators live in ops.py as ordinary tagged functions; support.py and jet.py.in hold the rest.",
   "template": "jet.py.in",
   "ops": "ops.py",
-  "output": "python/jet_runtime.py",
+  "output": "python/jet_lang_runtime.py",
   "extra_outputs": { "python/jet_bytecode.py": "bytecode.py.in" },
   "comment": "#",
   "bools": ["True", "False"],

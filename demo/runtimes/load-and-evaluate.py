@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from jet_runtime import Program
+from jet_lang_runtime import Program
 
 # Load once: parses and type-checks the rule. Takes JSON text or a dict.
 rules = Program(Path("shipping.jet.json").read_text())   # raises JetError: see Handle errors

@@ -58,7 +58,7 @@ const calls = toBytecode(rulesJson, { functions, target: Target.numeric });
 <summary>Python, C++, C#, Rust, Kotlin, Swift and Dart</summary>
 
 ```python tab
-from jet_runtime.bytecode import to_bytecode, Target
+from jet_lang_runtime.bytecode import to_bytecode, Target
 
 data = to_bytecode(rules_json)                                         # bytes
 small = to_bytecode(rules_json, target=Target.NUMERIC)
@@ -121,7 +121,7 @@ final calls = JetBytecode.compile(rulesJson, functions: functions, target: JetTa
 |---|---|---|---|---|---|---|---|---|
 | Compile | `toBytecode` | `to_bytecode` | `jet::to_bytecode` | `JetBytecode.ToBytecode` | `to_bytecode`, `to_bytecode_with` | `JetBytecode.toBytecode` | `JetBytecode.compile` | `JetBytecode.compile` |
 | Presets | `Target.full`, `.numeric`, `.minimal` | `Target.FULL`, `.NUMERIC`, `.MINIMAL` | `jet::Target::full`, ... | `JetTarget.Full`, ... | `Target::FULL`, ... | `JetTarget.FULL`, ... | `.full`, ... | `JetTarget.full`, ... |
-| Module | `@jet-lang/runtime/bytecode` | `jet_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` | `JetBytecode.swift` | the same library |
+| Module | `@jet-lang/runtime/bytecode` | `jet_lang_runtime.bytecode` | `<jet/bytecode.hpp>` | `JetBytecode.cs` | the `bytecode` feature | `JetBytecode.kt` | `JetBytecode.swift` | the same library |
 
 Pass the rule's JSON text where you can: the bytecode records its hash, and
 numbers records and inputs in the order the text declares them. A target is a

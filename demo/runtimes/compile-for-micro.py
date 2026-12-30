@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from jet_runtime import JetError
-from jet_runtime.bytecode import Target, to_bytecode
+from jet_lang_runtime import JetError
+from jet_lang_runtime.bytecode import Target, to_bytecode
 
 # Compile on the server or in your build; devices load the file with microjet_load_bytecode.
 rules = Path("shipping.jet.json").read_text()

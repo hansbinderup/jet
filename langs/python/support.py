@@ -1,4 +1,4 @@
-# Shared helpers for the Python runtime. Spliced into jet_runtime.py by the generator.
+# Shared helpers for the Python runtime. Spliced into jet_lang_runtime.py by the generator.
 
 
 class JetRuntimeError(Exception):

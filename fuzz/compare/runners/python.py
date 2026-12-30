@@ -9,7 +9,7 @@ import sys
 import types
 from pathlib import Path
 
-path = Path(__file__).resolve().parents[3] / "dist" / "python" / "jet_runtime.py"
+path = Path(__file__).resolve().parents[3] / "dist" / "python" / "jet_lang_runtime.py"
 source = path.read_text(encoding="utf-8")
 JS_INTS = "--js-ints" in sys.argv
 if JS_INTS:
@@ -19,8 +19,8 @@ if JS_INTS:
         source = source.replace(old, new)
     # -(2^53 - 1) is exact as a double, unlike -2^63.
     source = source.replace("INT_MIN < ", "INT_MIN <= ")
-jet = types.ModuleType("jet_runtime")
-sys.modules["jet_runtime"] = jet
+jet = types.ModuleType("jet_lang_runtime")
+sys.modules["jet_lang_runtime"] = jet
 exec(compile(source, str(path), "exec"), jet.__dict__)
 
 

@@ -39,7 +39,9 @@ for runtime in ${RUNTIMES:-cpp js python rust csharp kotlin swift dart micro}; d
       fi ;;
     python)
       if have python3 Python; then
-        python3 "$root/bench/python/bench.py" --runtime "$dist/python/jet_runtime.py" --json "$out/python.json" $filter
+        module=$dist/python/jet_lang_runtime.py
+        [ -f "$module" ] || module=$dist/python/jet_runtime.py  # its name up to 0.8, for comparing with an older version
+        python3 "$root/bench/python/bench.py" --runtime "$module" --json "$out/python.json" $filter
       fi ;;
     rust)
       if have cargo Rust; then
