@@ -6,12 +6,12 @@ broken rule is refused, and the one before stays in use. It is all in
 
 [Try it in the browser](https://hansbinderup.github.io/jet/flutter/)
 
-You need Flutter 3.47 or newer and Python 3. From the repository root:
+You need Flutter 3.47 or newer. From this folder:
 
 ```sh
-python3 generator/package.py dart   # builds the Dart runtime the demo uses
-cd examples/flutter
 flutter run -d chrome
 ```
 
 For a phone, run `flutter create --platforms android,ios .` first.
+
+The demo uses the latest [`jet_lang_runtime`](https://pub.dev/packages/jet_lang_runtime) from pub.dev.
