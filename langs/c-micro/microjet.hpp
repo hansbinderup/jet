@@ -385,7 +385,7 @@ public:
     /** A string input: copied into the arena. */
     Status set(std::string_view input, std::string_view value) { return microjet_set_string(&run_, index(input), value.data(), value.size()); }
     Status set(std::string_view input, const char* value) { return set(input, std::string_view(value)); }
-    /** Inputs from a JSON object, as the other runtimes take them. */
+    /** Inputs from a JSON object, as the other runtimes take them. See microjet_set_inputs_json for what an error leaves set. */
     Status set_json(std::string_view inputs) { return microjet_set_inputs_json(&run_, inputs.data(), inputs.size()); }
 
     /**
