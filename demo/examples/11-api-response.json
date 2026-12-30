@@ -4,7 +4,7 @@
   "summary": "A host function returns json (here a canned weather forecast). Rules pick it apart with .field, get, has and as_* conversions.",
   "functions": ["fetch"],
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": { "city": "string" },
     "steps": {
       "resp": "('https://weather.example/forecast?city=' + city).fetch()",

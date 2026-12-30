@@ -4,7 +4,7 @@
     "bad_result"
   ],
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "n": "int"
     },

@@ -13,7 +13,7 @@ npm install @jet-lang/runtime
 import { Program } from "@jet-lang/runtime";
 
 const rules = new Program({   // throws JetError if the rule is broken
-  jet: "0.1",
+  jet: "1",
   inputs: { total: "double", is_member: "bool = false" },
   steps: { fee: "if is_member || total >= 500 then 0 else 39" },
   outputs: ["fee"],

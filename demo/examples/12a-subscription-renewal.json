@@ -3,7 +3,7 @@
   "category": "Host functions",
   "summary": "Dates and ?? together: read an account payload whose fields may be missing, then work out the renewal date, days left and a reminder.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "now": "string",
       "account": "json"

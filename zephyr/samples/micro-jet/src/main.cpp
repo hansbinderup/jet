@@ -8,7 +8,7 @@
 // Rules arrive as text: over the air, from flash or from a file system. Here they are constants
 // (R"jet(...)jet" because the rules contain )").
 static const char fan_rule[] = R"jet({
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "temp": "double" },
   "steps": {
     "fan": "if temp > 30.0 then 3 else if temp > 25.0 then 2 else if temp > 20.0 then 1 else 0"
@@ -17,7 +17,7 @@ static const char fan_rule[] = R"jet({
 })jet";
 
 static const char shipping_rule[] = R"jet({
-  "jet": "0.1",
+  "jet": "1",
   "types": { "Order": { "price": "double", "qty": "int" } },
   "inputs": { "orders": "list<Order>", "country": "string", "is_member": "bool = false" },
   "steps": {
@@ -30,7 +30,7 @@ static const char shipping_rule[] = R"jet({
 })jet";
 
 static const char split_rule[] = R"jet({
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "bill": "int", "people": "int" },
   "steps": { "share": "bill / people" },
   "outputs": ["share"]

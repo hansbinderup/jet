@@ -54,7 +54,7 @@ def dictionary():
     words |= {m["name"] for m in spec["methods"]}
     words |= {"=>", "(", ")", "[", "]", ",", ".", "'", "\\\"", "1.5e300", "9223372036854775807"}
     # Program structure and types, as they appear inside the JSON.
-    words |= {'"jet"', '"0.1"', '"types"', '"inputs"', '"steps"', '"outputs"', '"description"',
+    words |= {'"jet"', '"1"', '"types"', '"inputs"', '"steps"', '"outputs"', '"description"',
               "int", "double", "string", "bool", "json", "list<", ">", " = "}
     for w in sorted(words):
         yield '"' + "".join(c if c.isprintable() and c not in '"\\' else "\\x%02x" % ord(c) for c in w) + '"'

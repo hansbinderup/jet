@@ -1,7 +1,7 @@
 {
   "name": "Escapes in string literals",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "steps": {
       "quotes": "'\\'' + \"\\\"\"",
       "control": "'\\n\\r\\t\\\\'",

@@ -1,7 +1,7 @@
 {
   "name": "distinct on a list of 100 items",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "tags": "list<string>"
     },

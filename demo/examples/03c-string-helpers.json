@@ -3,7 +3,7 @@
   "category": "Getting started",
   "summary": "Clean up and reshape text from a form: trim, lower, upper, replace, split, substring, starts_with, contains and length.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "full_name": "string",
       "email": "string",

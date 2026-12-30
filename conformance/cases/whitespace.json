@@ -1,7 +1,7 @@
 {
   "name": "Plain whitespace separates words, and strings can hold any space",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "xs": " list <\tint >\r\n"
     },

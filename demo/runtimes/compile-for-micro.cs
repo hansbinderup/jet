@@ -4,7 +4,7 @@ using Jet;
 string rules = File.ReadAllText("shipping.jet.json");
 byte[] bytes = JetBytecode.ToBytecode(rules);
 File.WriteAllBytes("shipping.jetb", bytes);
-Console.WriteLine($"shipping.jetb: {bytes.Length} bytes");   // shipping.jetb: 372 bytes
+Console.WriteLine($"shipping.jetb: {bytes.Length} bytes");   // shipping.jetb: 370 bytes
 
 // Compile for the device's micro-jet build. A rule it can't run fails here, not on the device.
 try

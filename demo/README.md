@@ -140,7 +140,7 @@ Add `demo/examples/NN-some-name.json`:
   "category": "Sidebar group, e.g. Devices",
   "summary": "One or two sentences shown above the editors.",
   "functions": ["matches"],
-  "program": { "jet": "0.1", "inputs": {}, "steps": {}, "outputs": [] },
+  "program": { "jet": "1", "inputs": {}, "steps": {}, "outputs": [] },
   "inputs": {}
 }
 ```

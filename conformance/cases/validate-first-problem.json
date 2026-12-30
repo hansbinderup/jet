@@ -1,7 +1,7 @@
 {
   "name": "The first problem doesn't depend on how the JSON is ordered",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "outputs": [
       "nope",
       "b"

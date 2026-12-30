@@ -1,7 +1,7 @@
 {
   "name": "A double literal past the double range is a syntax error",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "steps": {
       "big": "1e999 + 1.0"
     },

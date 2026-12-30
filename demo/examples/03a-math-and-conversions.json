@@ -3,7 +3,7 @@
   "category": "Getting started",
   "summary": "Built-in math (abs, min, max, clamp, round, pow, sqrt) and conversions (int, double, string). Every method can also be called as a function: max(a, b) is a.max(b).",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "a": "double",
       "b": "double",

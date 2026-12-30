@@ -4,7 +4,7 @@
   "summary": "The app registers matches(string, regex) and the rules call it like a method, next to built-ins such as trim, lower, length and contains. This page registers a few sandbox functions, listed under Host functions.",
   "functions": ["matches"],
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "email": "string",
       "password": "string",

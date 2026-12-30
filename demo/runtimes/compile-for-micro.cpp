@@ -12,7 +12,7 @@ int main() {
 
     const std::vector<std::uint8_t> bytes = jet::to_bytecode(rules);
     std::ofstream("shipping.jetb", std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    std::cout << "shipping.jetb: " << bytes.size() << " bytes\n";   // shipping.jetb: 372 bytes
+    std::cout << "shipping.jetb: " << bytes.size() << " bytes\n";   // shipping.jetb: 370 bytes
 
     // Compile for the device's micro-jet build. A rule it can't run fails here, not on the device.
     try {

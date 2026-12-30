@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = std::fs::read_to_string("shipping.jet.json")?;
     let bytes = to_bytecode(&rules)?;
     std::fs::write("shipping.jetb", &bytes)?;
-    println!("shipping.jetb: {} bytes", bytes.len());   // shipping.jetb: 372 bytes
+    println!("shipping.jetb: {} bytes", bytes.len());   // shipping.jetb: 370 bytes
 
     // Compile for the device's micro-jet build. A rule it can't run fails here, not on the device.
     let numeric = BytecodeOptions { target: Target::NUMERIC, ..Default::default() };

@@ -1,5 +1,5 @@
 {
-  "jet": "0.1",
+  "jet": "1",
   "description": "Shipping fee for an order basket",
   "types": {
     "Order": { "price": "double", "qty": "int" }

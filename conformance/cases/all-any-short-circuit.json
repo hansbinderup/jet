@@ -1,7 +1,7 @@
 {
   "name": "all/any stop at the first deciding element",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "xs": "list<int>"
     },

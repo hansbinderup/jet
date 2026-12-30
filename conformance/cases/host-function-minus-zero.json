@@ -4,7 +4,7 @@
     "limit"
   ],
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "zero": "double"
     },

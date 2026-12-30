@@ -1,7 +1,7 @@
 {
   "name": "min(), max(), clamp() and distinct() give the first of 0 and -0",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "zero": "double"
     },

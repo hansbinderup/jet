@@ -3,7 +3,7 @@
   "category": "Commerce",
   "summary": "Find the items that are below their reorder point and work out how many to order of each.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "types": {
       "Item": {
         "sku": "string",

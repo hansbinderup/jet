@@ -3,7 +3,7 @@
   "category": "Host functions",
   "summary": "An input can also be json, for payloads whose shape the rule doesn't declare. Try deleting a key to see the runtime error.",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": { "event": "json" },
     "steps": {
       "kind": "event.type.as_string()",

@@ -93,7 +93,7 @@ pub fn check() -> Vec<String> {
     );
 
     // Inputs as text and as a value give the same, whatever their json holds.
-    let program = Program::new(r#"{"jet":"0.1","inputs":{"j":"json"},"steps":{"a":"j","k":"j.keys()"},"outputs":["a","k"]}"#).unwrap();
+    let program = Program::new(r#"{"jet":"1","inputs":{"j":"json"},"steps":{"a":"j","k":"j.keys()"},"outputs":["a","k"]}"#).unwrap();
     let many: Vec<String> = (0..40).map(|i| format!("\"k{}\":{i}", i % 39)).collect();
     for j in [r#"{"b":1,"a":[1.5,{"c":null}],"\u00e6":"\n"}"#, r#"{"a":1,"b":2,"a":3}"#, &format!("{{{}}}", many.join(","))] {
         let text = format!("{{\"j\":{j}}}");

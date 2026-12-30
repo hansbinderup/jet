@@ -45,7 +45,7 @@ operator and function, generated from `spec/jet.spec.json`, and
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "description": "Shipping fee for an order basket",
   "types": {
     "Order": { "price": "double", "qty": "int" }
@@ -65,7 +65,7 @@ operator and function, generated from `spec/jet.spec.json`, and
 }
 ```
 
-* `jet` (must be `"0.1"`), `steps` and `outputs` are required; `types`,
+* `jet` (must be `"1"`), `steps` and `outputs` are required; `types`,
   `inputs` and `description` are optional. No other top-level keys.
 * Types: `bool`, `int`, `double`, `string`, `json`, `list<T>`, and record
   names from `types`. An input default is a literal after `=`

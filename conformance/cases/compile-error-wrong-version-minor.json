@@ -1,0 +1,9 @@
+{
+  "name": "Compile error: wrong-version-minor",
+  "program": {
+    "jet": "1.0",
+    "steps": {},
+    "outputs": []
+  },
+  "compile_error": "expected \"jet\": \"1\""
+}

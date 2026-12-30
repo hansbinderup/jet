@@ -1,7 +1,7 @@
 {
   "name": "Inputs given as JSON text",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "qty": "int",
       "price": "double = 2.5"

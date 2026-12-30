@@ -20,7 +20,7 @@ static int failures = 0;
 
 static unsigned char g_buf[20480], g_arena[2048];
 
-static constexpr std::string_view RULE = R"j({"jet": "0.1",
+static constexpr std::string_view RULE = R"j({"jet": "1",
   "inputs": {"temp": "double", "boost": "bool = false", "limit": "int = 3", "room": "string = \"hall\""},
   "steps": {
     "level": "if boost then limit else clamp(round((temp - 18) / 2), 0, limit)",
@@ -76,7 +76,7 @@ static void test_typed() {
 }
 
 static void test_problems() {
-    auto bad = microjet::parse(R"j({"jet": "0.1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_buf);
+    auto bad = microjet::parse(R"j({"jet": "1", "inputs": {"a": "int"}, "steps": {"b": "a + c"}, "outputs": ["b"]})j", g_buf);
     CHECK(!bad);
     CHECK(bad.status() == MICROJET_ERR_LOAD);
     CHECK(std::strcmp(bad.problem().code, "unknown_name") == 0);
@@ -104,7 +104,7 @@ static int shout(void*, const char* args, std::size_t len, char* result, std::si
 
 static void test_functions_and_evaluate() {
     static const microjet::Function functions[] = {{"shout", "string -> string", shout, nullptr}};
-    auto rules = microjet::parse(R"j({"jet": "0.1", "inputs": {"name": "string"}, "steps": {"msg": "name.shout()"}, "outputs": ["msg"]})j",
+    auto rules = microjet::parse(R"j({"jet": "1", "inputs": {"name": "string"}, "steps": {"msg": "name.shout()"}, "outputs": ["msg"]})j",
                                           g_buf, functions, 1);
     CHECK(rules.ok());
     char out[128];
@@ -235,7 +235,7 @@ static void test_bytecode() {
     // Too small an output says how much it needs; damaged bytecode doesn't load.
     CHECK(microjet::compile(RULE, code, 8, scratch, sizeof scratch).status() == MICROJET_ERR_NO_MEMORY);
     // Host functions: compiled by name and signature, then the device's own are checked against them.
-    static constexpr std::string_view CALLS = R"j({"jet": "0.1", "inputs": {"x": "int"}, "steps": {"y": "x.twice()"}, "outputs": ["y"]})j";
+    static constexpr std::string_view CALLS = R"j({"jet": "1", "inputs": {"x": "int"}, "steps": {"y": "x.twice()"}, "outputs": ["y"]})j";
     auto twice = [](void*, const char* args, std::size_t, char* out, std::size_t size) -> int {
         long v = std::strtol(args + 1, nullptr, 10);
         std::snprintf(out, size, "%ld", v * 2);

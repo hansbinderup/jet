@@ -5,7 +5,7 @@ import Jet
 let rules = try String(contentsOfFile: "shipping.jet.json", encoding: .utf8)
 let bytes = try JetBytecode.compile(rules)
 try Data(bytes).write(to: URL(fileURLWithPath: "shipping.jetb"))
-print("shipping.jetb: \(bytes.count) bytes")  // shipping.jetb: 372 bytes
+print("shipping.jetb: \(bytes.count) bytes")  // shipping.jetb: 370 bytes
 
 // Compile for the device's micro-jet build. A rule it can't run fails here, not on the device.
 do {

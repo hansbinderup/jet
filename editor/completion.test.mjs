@@ -7,7 +7,7 @@ const spec = JSON.parse(readFileSync(new URL("../spec/jet.spec.json", import.met
 const completer = createCompleter(spec, { functions: { matches: { sig: "string, string -> bool", doc: "regex match" } } });
 
 const RULE = {
-  jet: "0.1",
+  jet: "1",
   types: { Order: { price: "double", qty: "int", tags: "list<string>" } },
   inputs: { orders: "list<Order>", country: "string", data: "json", vip: "bool = false" },
   steps: { total: "orders.map(o => o.price * o.qty).sum()", tags: "orders.map(o => o.tags)", cur: "@" },
@@ -80,7 +80,7 @@ test("types in inputs and records", () => {
   assert.ok(labels(r2).includes("Order"));
 });
 test("top-level keys and outputs", () => {
-  const text = '{"jet": "0.1", "st';
+  const text = '{"jet": "1", "st';
   assert.deepEqual(labels(completer.complete(text, text.length)), ["steps"]);
   const t2 = '{"inputs": {"a": "int"}, "steps": {"b": "a + 1"}, "outputs": ["b", ""]}';
   assert.deepEqual(labels(completer.complete(t2, t2.lastIndexOf('"') )), ["a"]);

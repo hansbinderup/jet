@@ -31,7 +31,7 @@ rejected and the device keeps the version it has.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "temp_c": "double", "humidity": "double", "door_open": "bool", "max_temp": "double = 8.0" },
   "steps": {
     "too_warm": "temp_c > max_temp",
@@ -68,7 +68,7 @@ currency lookup.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types":  { "Line": { "price": "double", "qty": "int" } },
   "inputs": { "cart": "list<Line>", "tier": "string = 'basic'" },
   "steps": {
@@ -131,7 +131,7 @@ playground reports it.
 
 ```json load-error
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "total": "double" },
   "steps": { "fee": "if totl >= 500 then 0 else 39" },
   "outputs": ["fee"]
@@ -155,7 +155,7 @@ scheduled jobs can call it for each batch.
 
 ```json
 {
-  "jet": "0.1",
+  "jet": "1",
   "types":  { "Order": { "id": "string", "country": "string", "amount": "double", "paid": "bool" } },
   "inputs": { "orders": "list<Order>", "min_amount": "double = 100.0" },
   "steps": {

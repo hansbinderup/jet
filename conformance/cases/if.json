@@ -1,7 +1,7 @@
 {
   "name": "if/then/else and ternary",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "inputs": {
       "free": "bool",
       "domestic": "bool",

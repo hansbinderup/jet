@@ -190,7 +190,7 @@ target file names the rules, but don't fail the command.
 
 ```sh
 $ jet-cli compile shipping.jet.json
-shipping.jetb: 372 bytes, source hash 1f8a8e81ff7be575
+shipping.jetb: 370 bytes, source hash 8e4d196ffdc5f7af
 ```
 
 The bytecode goes next to the rule, with `.jetb` in place of `.jet.json`;
@@ -276,7 +276,7 @@ rules named, it checks them for a full micro-jet.
 ```sh
 $ jet-cli build
 ./rules/shipping.jet.json: the target has no strings (MICROJET_STRINGS), which this rule needs
-./build/rules/split.jetb: 109 bytes, source hash ce6ce8e2e57f2b4a
+./build/rules/split.jetb: 107 bytes, source hash 625db58bde5cee90
 ./rules/typo.jet.json: steps.fee, column 4: unknown name 'totl'
 2 of 3 rules failed
 ```

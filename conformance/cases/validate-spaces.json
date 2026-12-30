@@ -1,7 +1,7 @@
 {
   "name": "Only plain whitespace separates words in an expression",
   "program": {
-    "jet": "0.1",
+    "jet": "1",
     "steps": {
       "after_emoji": "'😀' + 'a'",
       "byte_order_mark": "﻿1",
