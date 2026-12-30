@@ -151,6 +151,14 @@ foreach (var path in paths)
     }
 }
 
+// A target of the app's own: a preset with changes.
+try
+{
+    JetBytecode.ToBytecode("""{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}""", target: JetTarget.Full with { Strings = false });
+    failures.Add("a target without strings compiled a string");
+}
+catch (JetException e) when (e.Code == "unsupported") { passed++; }
+
 foreach (var f in failures) Console.WriteLine($"FAIL {f}");
 Console.WriteLine($"csharp: {passed} passed, {failures.Count} failed");
 if (writeDir != null) Console.WriteLine($"bytecode: {compiled} programs compiled to {writeDir}, {notCompiled} not supported by micro-jet");

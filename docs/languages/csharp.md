@@ -146,8 +146,9 @@ called).
 It throws `JetException` like loading for a program with problems, and with
 the code `unsupported` for one micro-jet can't run, such as one with a `json`
 value. `JetBytecode.ToBytecode(rulesJson, target: JetTarget.Numeric)` compiles
-for a micro-jet built with fewer features (a preset, or a `JetTarget` with
-`Doubles`, `Strings`, `Lists`, `Dates` and `HostFunctions`), and throws
+for a micro-jet built with fewer features (a preset, or one with changes to
+`Doubles`, `Strings`, `Lists`, `Dates` or `HostFunctions`, such as
+`JetTarget.Full with { Strings = false }`), and throws
 `unsupported`, naming the feature, for a rule that needs one the device leaves
 out. Compile for the micro-jet release your devices run: they refuse bytecode
 from another release. The output is the same, byte for byte, as the other

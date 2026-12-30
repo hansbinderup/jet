@@ -209,8 +209,9 @@ let bytes = to_bytecode_with(&source, &BytecodeOptions { target: Target::MINIMAL
 It fails like loading for a program with problems, and with the code
 `unsupported` for one micro-jet can't run, such as one with a `json` value.
 The target is a preset (`Target::FULL`, the default, `Target::NUMERIC` or
-`Target::MINIMAL`) or a `Target` with each feature set, and a rule that needs
-a feature the device leaves out fails with `unsupported`, naming it.
+`Target::MINIMAL`), or a preset with changes: `let mut target = Target::FULL;`,
+then `target.strings = false;`. A rule that needs a feature the device leaves
+out fails with `unsupported`, naming it.
 Compile for the micro-jet release your devices run: they refuse bytecode from
 another release.
 

@@ -393,6 +393,15 @@ fn main() {
         }
     }
 
+    // A target of the app's own: a preset with changes.
+    let mut no_strings = Target::FULL;
+    no_strings.strings = false;
+    let source = r#"{"jet": "1", "steps": {"a": "'x'"}, "outputs": ["a"]}"#;
+    match to_bytecode_with(source, &BytecodeOptions { functions: None, target: no_strings }) {
+        Err(e) if e.code == "unsupported" => passed += 1,
+        other => failures.push(format!("a target without strings: {other:?}")),
+    }
+
     for f in &failures {
         println!("FAIL {f}");
     }

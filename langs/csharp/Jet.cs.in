@@ -71,13 +71,23 @@ internal sealed class Skipped : JetException
 }
 
 /// <summary>One problem found by <see cref="JetProgram.Validate(string, JetFunctions?)"/>.</summary>
-/// <param name="Code">Stable category, as <see cref="JetException.Code"/>.</param>
-/// <param name="Message">What is wrong, without the location.</param>
-/// <param name="Path">Where in the program, as <see cref="JetException.Path"/>.</param>
-/// <param name="Line">1-based line in the expression, if the problem is in one.</param>
-/// <param name="Column">1-based column in the expression, if the problem is in one.</param>
-/// <param name="Hint">A suggestion such as "did you mean 'total'?", or null.</param>
-public sealed record Problem(string Code, string Message, string Path, int? Line = null, int? Column = null, string? Hint = null);
+public sealed record Problem
+{
+    // Properties, not constructor parameters: a 1.x release can then add one without breaking compiled apps.
+
+    /// <summary>Stable category, as <see cref="JetException.Code"/>.</summary>
+    public required string Code { get; init; }
+    /// <summary>What is wrong, without the location.</summary>
+    public required string Message { get; init; }
+    /// <summary>Where in the program, as <see cref="JetException.Path"/>.</summary>
+    public required string Path { get; init; }
+    /// <summary>1-based line in the expression, if the problem is in one.</summary>
+    public int? Line { get; init; }
+    /// <summary>1-based column in the expression, if the problem is in one.</summary>
+    public int? Column { get; init; }
+    /// <summary>A suggestion such as "did you mean 'total'?", or null.</summary>
+    public string? Hint { get; init; }
+}
 
 /// <summary>
 /// Functions the app makes callable from rules, as methods on their first argument, e.g.
@@ -211,7 +221,10 @@ public sealed class JetProgram
     }
 
     private static IReadOnlyList<Problem> Reported(List<JetException> problems) =>
-        problems.Select(e => new Problem(e.Code, e.Bare ?? e.Message, e.Path!, e.Line, e.Column, e.Hint)).ToList();
+        problems.Select(e => new Problem
+        {
+            Code = e.Code, Message = e.Bare ?? e.Message, Path = e.Path!, Line = e.Line, Column = e.Column, Hint = e.Hint,
+        }).ToList();
 }
 
 /// <summary>What is wrong with a program, and its error code.</summary>

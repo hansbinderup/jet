@@ -14,31 +14,90 @@ import java.util.zip.CRC32
  * The micro-jet build a rule is compiled for: its `MICROJET_*` flags, as its preset sets them or overrides.
  * [JetBytecode.toBytecode] refuses a rule that needs a feature the target leaves out, so the device never
  * gets bytecode it would refuse.
+ *
+ * One of the presets, or a preset with changes: `JetTarget.FULL.toBuilder().apply { strings = false }.build()`.
  */
-public data class JetTarget @JvmOverloads constructor(
+public class JetTarget private constructor(builder: Builder) {
+    // Not a data class: its constructor, copy() and componentN() would break compiled apps when a 1.x release adds a field.
+
     /** `MICROJET_DOUBLES`: double values. */
-    val doubles: Boolean = true,
+    public val doubles: Boolean = builder.doubles
+
     /** `MICROJET_STRINGS`: string values. */
-    val strings: Boolean = true,
+    public val strings: Boolean = builder.strings
+
     /** `MICROJET_LISTS`: list values. */
-    val lists: Boolean = true,
+    public val lists: Boolean = builder.lists
+
     /** `MICROJET_DATES`: the date methods. */
-    val dates: Boolean = true,
+    public val dates: Boolean = builder.dates
+
     /** `MICROJET_HOST_FUNCTIONS`: functions the device registers. */
-    val hostFunctions: Boolean = true,
-) {
+    public val hostFunctions: Boolean = builder.hostFunctions
+
+    /** A builder that starts with this target's features. */
+    public fun toBuilder(): Builder {
+        val from = this
+        return Builder().apply {
+            doubles = from.doubles
+            strings = from.strings
+            lists = from.lists
+            dates = from.dates
+            hostFunctions = from.hostFunctions
+        }
+    }
+
+    private fun fields() = listOf(doubles, strings, lists, dates, hostFunctions)
+
+    override fun equals(other: Any?): Boolean = other is JetTarget && fields() == other.fields()
+
+    override fun hashCode(): Int = fields().hashCode()
+
+    override fun toString(): String =
+        "JetTarget(doubles=$doubles, strings=$strings, lists=$lists, dates=$dates, hostFunctions=$hostFunctions)"
+
+    /** Sets a target's features one by one. Each is on until it is set to false. */
+    public class Builder {
+        /** See [JetTarget.doubles]. */
+        public var doubles: Boolean = true
+
+        /** See [JetTarget.strings]. */
+        public var strings: Boolean = true
+
+        /** See [JetTarget.lists]. */
+        public var lists: Boolean = true
+
+        /** See [JetTarget.dates]. */
+        public var dates: Boolean = true
+
+        /** See [JetTarget.hostFunctions]. */
+        public var hostFunctions: Boolean = true
+
+        /** The target with these features. */
+        public fun build(): JetTarget = JetTarget(this)
+    }
+
     public companion object {
         /** `MICROJET_PRESET_FULL`: everything. */
         @JvmField
-        public val FULL: JetTarget = JetTarget()
+        public val FULL: JetTarget = Builder().build()
 
         /** `MICROJET_PRESET_NUMERIC`: bool, int, double, records, lists and host functions. */
         @JvmField
-        public val NUMERIC: JetTarget = JetTarget(strings = false, dates = false)
+        public val NUMERIC: JetTarget = Builder().apply {
+            strings = false
+            dates = false
+        }.build()
 
         /** `MICROJET_PRESET_MINIMAL`: bool, int and records. */
         @JvmField
-        public val MINIMAL: JetTarget = JetTarget(doubles = false, strings = false, lists = false, dates = false, hostFunctions = false)
+        public val MINIMAL: JetTarget = Builder().apply {
+            doubles = false
+            strings = false
+            lists = false
+            dates = false
+            hostFunctions = false
+        }.build()
     }
 }
 

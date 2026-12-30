@@ -37,8 +37,16 @@ impl Default for BytecodeOptions<'_> {
 /// The features a micro-jet build has: its `MICROJET_*` flags, as its preset sets them or
 /// overrides. `to_bytecode_with` refuses a rule that needs one the target leaves out, so the
 /// device never sees bytecode it would refuse.
+///
+/// One of the presets, or a preset with changes:
+///
+/// ```ignore
+/// let mut target = Target::FULL;
+/// target.strings = false;
+/// ```
 #[cfg(feature = "bytecode")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive] // 1.x may add fields
 pub struct Target {
     pub doubles: bool,
     pub strings: bool,
