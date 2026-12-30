@@ -119,3 +119,20 @@ fn target_file_mistakes_are_named() {
         Dir(d.0.clone()).file("device.json", text).fails(&["build", "--target", "device.json"], &format!("device.json: {message}"));
     }
 }
+
+/// The examples, the CLI's page and the sandbox point at the address each schema is published at.
+#[test]
+fn schemas_are_used_by_their_address() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    for (schema, users) in [
+        ("target.schema.json", ["examples/jet.target.json", "docs/tools/jet-cli.md", "demo/app/micro.js"].as_slice()),
+        ("test.schema.json", &["examples/shipping.jet.test.json", "docs/tools/jet-cli.md"]),
+    ] {
+        let address = format!("https://hansbinderup.github.io/jet/schema/v1/{schema}");
+        assert!(read(&format!("tools/jet-cli/{schema}")).contains(&format!("\"$id\": \"{address}\"")), "{schema}");
+        for user in users {
+            assert!(read(user).contains(&address), "{user}: {address}");
+        }
+    }
+}

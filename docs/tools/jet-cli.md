@@ -143,7 +143,7 @@ with the rule's name and `.jet.test.json`. These are some of the tests of
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/test.schema.json",
+  "$schema": "https://hansbinderup.github.io/jet/schema/v1/test.schema.json",
   "tests": [
     {
       "name": "free from 500",
@@ -227,7 +227,7 @@ nothing else from it.
 
 ```json
 {
-  "$schema": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
+  "$schema": "https://hansbinderup.github.io/jet/schema/v1/target.schema.json",
   "preset": "numeric",
   "features": { "error_strings": false },
   "functions": { "read_sensor": "int -> double" },
@@ -249,7 +249,9 @@ unless you turn it off. Set `"load_json": false` for a device that loads
 only bytecode, which halves micro-jet's flash; set `"verify": true` for one
 that takes bytecode from a source it doesn't trust (see
 [Checksum and verifier](../languages/bytecode.md#checksum-and-verifier)).
-Editors that read JSON schemas complete and check the file as you type.
+Editors that read JSON schemas complete and check the file as you type. The
+address in `$schema` is for every 1.x release: the schema there only gets new
+keys, so your files stay valid.
 
 ## Check rules
 

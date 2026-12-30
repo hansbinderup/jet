@@ -301,7 +301,7 @@ const micro = {
   showCli(file, info, hosts, result) {
     const quote = (s) => `'${s.replace(/'/g, "'\\''")}'`;
     const full = this.bc.target === "full";
-    const target = { $schema: "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json", preset: this.bc.target };
+    const target = { $schema: "https://hansbinderup.github.io/jet/schema/v1/target.schema.json", preset: this.bc.target };
     if (hosts.length) target.functions = Object.fromEntries(hosts.map((h) => [h.name, h.sig]));
     const args = full ? hosts.map((h) => ` -f ${quote(`${h.name}=${h.sig}`)}`).join("") : " --target jet.target.json";
     this.bc.cli = `jet-cli compile ${file}${args}`;

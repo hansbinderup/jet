@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/test.schema.json",
+  "$id": "https://hansbinderup.github.io/jet/schema/v1/test.schema.json",
   "title": "Jet tests",
   "description": "Examples a Jet rule must keep to, for jet-cli test: inputs and the outputs expected for them.",
   "type": "object",
