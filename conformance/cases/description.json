@@ -1,0 +1,27 @@
+{
+  "name": "A description is ignored",
+  "program": {
+    "jet": "1",
+    "description": "Adds one. Not \"evaluated\": 1 + true",
+    "inputs": {
+      "a": "int"
+    },
+    "steps": {
+      "b": "a + 1"
+    },
+    "outputs": [
+      "b"
+    ]
+  },
+  "cases": [
+    {
+      "name": "one",
+      "inputs": {
+        "a": 1
+      },
+      "outputs": {
+        "b": 2
+      }
+    }
+  ]
+}

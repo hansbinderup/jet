@@ -49,10 +49,13 @@ A program is a JSON object, conventionally stored as `*.jet.json`:
 | Key       | Required | Meaning |
 |-----------|----------|---------|
 | `jet`     | yes      | Language version. Must be `"1"`, see below. |
+| `description` | no   | A text for people. Runtimes ignore it. |
 | `types`   | no       | Named record types: name to `{ field: type }`. |
 | `inputs`  | no       | Input name to type string, optionally `type = default`. |
 | `steps`   | yes      | Step name to expression string. |
 | `outputs` | yes      | Names of inputs or steps to return. |
+
+Any other key is an error, so a misspelled one is never silently ignored.
 
 The language version is the major version of Jet: every 1.x runtime reads
 rules that say `"1"`, and a rule keeps its meaning in all of them. A 1.x
