@@ -19,7 +19,7 @@ jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
 |---|---|---|
 | [`run <rule> [inputs]`](#run-a-rule) | Evaluates one rule and prints its outputs | Yes, if there is one |
 | [`test [tests...]`](#test-rules) | Checks rules against saved inputs and expected outputs | Yes, if there is one |
-| [`compile <rule>`](#compile-one-rule) | Checks one rule and writes its bytecode | With `--target` |
+| [`compile <rule>`](#compile-one-rule) | Checks one rule and writes its bytecode | Yes, if there is one |
 | [`validate [rules...]`](#check-rules) | Checks rules, and that the device can run them | Yes, if there is one |
 | [`build`](#build-every-rule) | Compiles every rule the target file lists | Yes |
 | [`config-header`](#configure-the-device) | Prints the device's `MICROJET_*` flags, or Kconfig | Yes |
@@ -197,13 +197,13 @@ The bytecode goes next to the rule, with `.jetb` in place of `.jet.json`;
 `-o` writes it somewhere else. The source hash is a hash of the rule's text,
 and the bytecode carries it, so you can always find the rule a file came from.
 
-Without a target file, `compile` writes bytecode for a full micro-jet with no
-host functions. Name the device's target file, or the functions the rule
-calls:
+`compile` reads `jet.target.json` if there is one, and refuses a rule that
+device can't run. Without one it writes bytecode for a full micro-jet with no
+host functions. Name another target file, or the functions the rule calls:
 
 ```sh
 jet-cli compile shipping.jet.json -o out/rule.jetb
-jet-cli compile shipping.jet.json --target jet.target.json
+jet-cli compile shipping.jet.json --target thermostat.target.json
 jet-cli compile signup.jet.json -f 'matches=string, string -> bool'
 ```
 
@@ -285,6 +285,9 @@ $ jet-cli build
 `.jetb`. A rule that fails is reported with its first problem and skipped,
 the others are still written, and the command exits with 1. Run `validate`
 for every problem at once.
+
+Two rules with the same name in different folders would become one file in
+`out`. `build` then writes nothing and names both.
 
 ## Configure the device
 

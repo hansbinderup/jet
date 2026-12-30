@@ -49,6 +49,32 @@ fn build_compiles_the_targets_rules() {
 }
 
 #[test]
+fn two_rules_cant_become_one_file() {
+    let d = Dir::new("same").file("heater/fee.jet.json", FEE).file("cooler/fee.jet.json", FEE).file("other.jet.json", FEE);
+    let d = d.file("jet.target.json", r#"{ "rules": ["other.jet.json", "heater", "cooler"], "out": "out" }"#);
+    d.fails(&["build"], "fee.jetb; rename one of them");
+    assert!(!d.0.join("out").exists(), "nothing is written");
+    // Next to each rule there is no clash.
+    let d = d.file("jet.target.json", r#"{ "rules": ["heater", "cooler"] }"#);
+    d.passes(&["build"], "fee.jetb: ");
+    assert!(is_bytecode(&d, "heater/fee.jetb") && is_bytecode(&d, "cooler/fee.jetb"));
+    // Listing one rule twice is no clash: it is built once.
+    let d = d.file("jet.target.json", r#"{ "rules": ["heater/fee.jet.json", "./heater", "heater/f*.json"], "out": "out" }"#);
+    let (ok, out, err) = d.jet(&["build"], "");
+    assert!(ok && out.lines().count() == 1, "{out}{err}");
+}
+
+#[test]
+fn compile_reads_the_target_file() {
+    let d = Dir::new("compile-target").file("fee.jet.json", FEE).file("signup.jet.json", SIGNUP);
+    let d = d.file("jet.target.json", r#"{ "features": { "doubles": false }, "functions": { "matches": "string, string -> bool" } }"#);
+    d.fails(&["compile", "fee.jet.json"], "the target has no doubles (MICROJET_DOUBLES)");
+    d.passes(&["compile", "signup.jet.json"], "signup.jetb: ");
+    let d = d.file("full.json", "{}");
+    d.passes(&["compile", "fee.jet.json", "--target", "full.json"], "fee.jetb: ");
+}
+
+#[test]
 fn rules_must_fit_the_target() {
     let d = Dir::new("fit").file("fee.jet.json", FEE).file("signup.jet.json", SIGNUP);
     let target = |text: &str| Dir(d.0.clone()).file("jet.target.json", text);
