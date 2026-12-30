@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/hansbinderup/jet/main/tools/jet-cli/target.schema.json",
+  "$id": "https://hansbinderup.github.io/jet/schema/v1/target.schema.json",
   "title": "Jet target",
   "description": "A device that runs micro-jet, for jet-cli: its features, the host functions it registers and the rules to compile for it.",
   "type": "object",

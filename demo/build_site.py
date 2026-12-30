@@ -13,6 +13,7 @@ Writes:
     _site/index.html            sends visitors to latest/ (or dev/ before the first
                                 release with docs), keeping the #hash so old links work
     _site/install.sh, .ps1      jet-cli's install scripts, from main
+    _site/schema/v1/            jet-cli's JSON schemas for 1.x, from main, each at the address in its $id
 
 Needs the tags locally (actions/checkout with fetch-depth: 0). Standard library only.
 """
@@ -29,6 +30,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SITE = "https://hansbinderup.github.io/jet/"
 
 REDIRECT = """<!DOCTYPE html>
 <html lang="en">
@@ -98,6 +100,10 @@ def main() -> int:
     (out / "index.html").write_text(REDIRECT.format(target="latest/" if latest else "dev/"), encoding="utf-8")
     for script in ("install.sh", "install.ps1"):
         shutil.copy(ROOT / "tools" / "jet-cli" / script, out / script)
+    for schema in sorted((ROOT / "tools" / "jet-cli").glob("*.schema.json")):
+        path = out / json.loads(schema.read_text(encoding="utf-8"))["$id"].removeprefix(SITE)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(schema, path)
     (out / ".nojekyll").write_text("", encoding="utf-8")
     print(f"site: {', '.join(v['id'] for v in versions)} -> {out}" + (f" (latest {latest})" if latest else " (no release with docs yet)"))
     return 0
