@@ -32,8 +32,8 @@ find_package(jet REQUIRED)
 target_link_libraries(app PRIVATE jet::jet)
 ```
 
-When you ask for a version, such as `find_package(jet 0.3)`, only 0.3.x
-matches before 1.0, since a minor release may change things.
+When you ask for a version, such as `find_package(jet 1.2)`, any 1.x from 1.2
+on matches, since only a major release breaks things.
 
 **Without CMake**: download [`jet.hpp`](https://github.com/hansbinderup/jet/releases/latest/download/jet.hpp),
 and put it on your include path as `jet/jet.hpp`.

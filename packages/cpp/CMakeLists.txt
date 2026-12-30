@@ -33,9 +33,9 @@ if(JET_INSTALL)
   configure_package_config_file(cmake/jetConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/jetConfig.cmake
     INSTALL_DESTINATION ${JET_CMAKE_DIR})
-  # Before 1.0 a minor release may break things, so only the same minor version matches.
+  # Only a major release breaks things, so a request for 1.2 takes any 1.x from 1.2 on.
   write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/jetConfigVersion.cmake
-    COMPATIBILITY SameMinorVersion
+    COMPATIBILITY SameMajorVersion
     ARCH_INDEPENDENT)
   install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/jetConfig.cmake
