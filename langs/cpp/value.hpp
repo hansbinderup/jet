@@ -15,6 +15,7 @@
 #include <vector>
 
 namespace jet {
+inline namespace JET_RELEASE {
 
 /** Evaluation failed (invalid input, division by zero, index out of range, ...). */
 class RuntimeError : public std::runtime_error {
@@ -277,4 +278,5 @@ private:
 };
 
 }  // namespace detail
+}  // namespace JET_RELEASE
 }  // namespace jet

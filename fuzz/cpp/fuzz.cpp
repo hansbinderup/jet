@@ -85,7 +85,7 @@ std::optional<json> parse(const std::string& text) {
     }
     const nlohmann::json theirs = nlohmann::json::parse(text, nullptr, false);
     if (theirs.is_discarded() && mine) bug("jet::Json read text that isn't JSON", text);
-    if (!theirs.is_discarded() && !mine && nesting(text) <= jet::JsonReader::max_depth) bug("jet::Json rejected valid JSON", why);
+    if (!theirs.is_discarded() && !mine && nesting(text) <= jet::detail::JsonReader::max_depth) bug("jet::Json rejected valid JSON", why);
     if (!mine) return mine;
     if (to_nlohmann(*mine) != theirs) bug("jet::Json read something else", mine->dump() + " instead of " + theirs.dump());
     const std::string out = mine->dump();

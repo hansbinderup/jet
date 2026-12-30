@@ -56,6 +56,11 @@ find_package(jet CONFIG REQUIRED)
 target_link_libraries(app PRIVATE jet::jet)
 ```
 
+Two libraries in one program can each bring their own release of Jet: the
+classes are in a namespace of their release, and `jet::Program` finds the right
+one. So include the header instead of declaring Jet's classes yourself: `namespace
+jet { class Program; }` names another class.
+
 ## Load and evaluate
 
 ```cpp
