@@ -27,7 +27,9 @@
 #include "value.hpp"
 // jet:ide-only:end
 
-namespace jet::detail::ops {
+namespace jet {
+inline namespace JET_RELEASE {
+namespace detail::ops {
 
 // ---------------------------------------------------------------- helpers
 
@@ -999,4 +1001,6 @@ inline std::string string_of_double(double d) {
 // jet:op string_of_string
 inline std::string string_of_string(const std::string& s) { return s; }
 
-}  // namespace jet::detail::ops
+}  // namespace detail::ops
+}  // namespace JET_RELEASE
+}  // namespace jet

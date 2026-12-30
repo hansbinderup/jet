@@ -22,6 +22,11 @@
 #include <vector>
 
 namespace jet {
+inline namespace JET_RELEASE {
+
+namespace detail {
+class JsonReader;
+}
 
 /** Text that is not JSON, or a jet::Json read as a type it doesn't hold. */
 class JsonError : public std::runtime_error {
@@ -189,7 +194,7 @@ public:
     static bool whole(double d) { return std::trunc(d) == d && d > -9223372036854775808.0 && d < 9223372036854775808.0; }
 
 private:
-    friend class JsonReader;
+    friend class detail::JsonReader;
 
     struct Object;
     /** Owns an Object. JsonMember holds a Json, so an Object can't be a part of one directly. */
@@ -576,6 +581,8 @@ inline void Json::write(std::string& out) const {
     }
 }
 
+namespace detail {
+
 /** A strict JSON reader. Every method but the constructor throws jet::JsonError if the text is wrong. */
 class JsonReader {
 public:
@@ -815,15 +822,18 @@ private:
             cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
         }
         if (cp >= 0xD800 && cp <= 0xDFFF) fail("invalid \\u escape", start);  // half a surrogate pair
-        detail::append_utf8(buf_, cp);
+        append_utf8(buf_, cp);
     }
 };
 
+}  // namespace detail
+
 inline Json Json::parse(std::string_view text) {
-    JsonReader reader(text);
+    detail::JsonReader reader(text);
     Json out = reader.value();
     reader.finish();
     return out;
 }
 
+}  // namespace JET_RELEASE
 }  // namespace jet

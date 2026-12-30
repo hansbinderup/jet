@@ -434,6 +434,8 @@ def generate(spec: dict, pack: dict, pack_dir: Path, lang: str, line_directives:
         "NOTICE": (f"{c} Jet, https://github.com/hansbinderup/jet. Copyright (c) 2026 Hans Binderup. SPDX-License-Identifier: MIT\n"
                    f"{c} GENERATED from spec/jet.spec.json and langs/{lang}/ by generator/generate.py. Do not edit."),
         "VERSION": string_literal(spec["version"]),
+        # The release of Jet as an identifier: v0_8_0. C++ names its inline namespace after it.
+        "RELEASE": "v" + re.sub(r"\W", "_", (ROOT / "version.txt").read_text(encoding="utf-8").strip()),
         "KEYWORDS": ", ".join(string_literal(k) for k in spec["keywords"]),
         "RESERVED": ", ".join(string_literal(k) for k in spec["reserved"]),
         "MAX_DEPTH": str(spec["limits"]["max_depth"]),

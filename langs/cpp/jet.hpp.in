@@ -30,9 +30,16 @@
 #include <utility>
 #include <vector>
 
+// Everything is in an inline namespace named after this release of Jet, so that two libraries with
+// different releases of this header can be in one program. Write jet::Program as usual, but include
+// this header rather than declaring its classes yourself.
+#define JET_RELEASE @@RELEASE@@
+
 @@INCLUDE:json.hpp@@
 @@INCLUDE:value.hpp@@
-namespace jet::detail {
+namespace jet {
+inline namespace JET_RELEASE {
+namespace detail {
 
 /** What is wrong with a program, and its error code. */
 struct LoadMessage {
@@ -45,10 +52,13 @@ namespace msg {
 @@MESSAGES@@
 }  // namespace msg
 
-}  // namespace jet::detail
+}  // namespace detail
+}  // namespace JET_RELEASE
+}  // namespace jet
 
 @@OPS@@
 namespace jet {
+inline namespace JET_RELEASE {
 
 inline constexpr const char* VERSION = @@VERSION@@;
 
@@ -2059,4 +2069,5 @@ inline std::vector<Problem> validate_text(std::string_view text, const Functions
     return validate(p, functions);
 }
 
+}  // namespace JET_RELEASE
 }  // namespace jet

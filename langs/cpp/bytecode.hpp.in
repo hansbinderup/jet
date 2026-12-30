@@ -15,6 +15,7 @@
 #include "jet.hpp"
 
 namespace jet {
+inline namespace JET_RELEASE {
 
 /**
  * The micro-jet build a rule is compiled for: its MICROJET_* flags, as its preset sets them or
@@ -638,4 +639,5 @@ inline std::vector<std::uint8_t> to_bytecode(const std::string& text, const Targ
     return to_bytecode(text, Functions{}, target);
 }
 
+}  // namespace JET_RELEASE
 }  // namespace jet
