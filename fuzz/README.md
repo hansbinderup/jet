@@ -40,6 +40,10 @@ micro-jet loads must load there too, a rule micro-jet rejects must be
 rejected there too (unless micro-jet's reason is `unsupported` or a buffer
 that is too small), and when both evaluate the outputs must match. It also evaluates each rule again in a small arena, which must
 fail cleanly or give the same result.
+One run is also used again and again, in a buffer and with an allocator: its
+inputs are replaced, set wrong and corrected, and every answer must be what a
+fresh run with the same inputs gives. ASan alone doesn't see one input
+overwrite another inside the arena; the different answer shows it.
 micro-jet's bytecode has a harness of its own, `c-micro-bytecode`: bytes that
 start with `JETB` must load or be refused cleanly, from any buffer size, and any
 other input is a rule that must compile, load back from bytecode and evaluate
