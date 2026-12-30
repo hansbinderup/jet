@@ -2,7 +2,7 @@ import json
 import re
 from pathlib import Path
 
-from jet_runtime import Functions, Program
+from jet_lang_runtime import Functions, Program
 
 # The app supplies matches(text, regex). Arguments arrive as a list.
 functions = Functions()

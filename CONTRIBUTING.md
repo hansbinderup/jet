@@ -1,7 +1,7 @@
 # Working on Jet
 
 Users only ever see the generated single-file runtimes (`jet.hpp`, `jet.js`,
-`jet_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`,
+`jet_lang_runtime.py`, `Jet.cs`, `jet.rs`, `Jet.kt`, `Jet.swift`,
 `jet.dart`).
 This repository is how they are made:
 
@@ -22,7 +22,7 @@ flowchart LR
   packs["langs/&lt;lang&gt;/<br/>tagged functions + core"] --> gen
   gen["generator/"] --> hpp["jet.hpp"]
   gen --> js["jet.js"]
-  gen --> py["jet_runtime.py"]
+  gen --> py["jet_lang_runtime.py"]
   gen --> cs["Jet.cs"]
   gen --> rs["jet.rs"]
   gen --> kt["Jet.kt"]
@@ -40,7 +40,7 @@ Setup: Python 3.9+, Node.js 20+, CMake and a C++17 compiler, the .NET 8 SDK or n
 ```sh
 npm run test:js     # generate jet.js and run the conformance suite
 npm run test:cpp    # generate jet.hpp (with #line mapping) and run the suite
-npm run test:python # generate jet_runtime.py and run the suite
+npm run test:python # generate jet_lang_runtime.py and run the suite
 npm run test:csharp # generate Jet.cs (with #line mapping) and run the suite
 npm run test:rust   # generate jet.rs and run the suite
 npm run test:kotlin # generate Jet.kt and run the suite
@@ -300,7 +300,7 @@ Release assets:
 | `jet-vcpkg-port-X.Y.Z.tar.gz` | vcpkg port `jet-lang` for that tarball, its SHA512 filled in (for `--overlay-ports`) |
 | `jet.js` | JavaScript single module |
 | `jet-lang-runtime-X.Y.Z.tgz` | the npm package, as published |
-| `jet_runtime.py` | Python single module |
+| `jet_lang_runtime.py` | Python single module |
 | `jet_lang_runtime-X.Y.Z-py3-none-any.whl`, `jet_lang_runtime-X.Y.Z.tar.gz` | the PyPI package (`jet-lang-runtime`), as published |
 | `Jet.cs` | C# single file |
 | `JetLang.Runtime.X.Y.Z.nupkg`, `JetLang.Runtime.X.Y.Z.snupkg` | the NuGet package and its symbols, as published |

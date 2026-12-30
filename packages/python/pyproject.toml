@@ -30,7 +30,7 @@ Repository = "https://github.com/hansbinderup/jet"
 Issues = "https://github.com/hansbinderup/jet/issues"
 
 [tool.hatch.build.targets.wheel]
-packages = ["jet_runtime"]
+packages = ["jet_lang_runtime"]
 
 [tool.hatch.build.targets.sdist]
-include = ["jet_runtime", "README.md", "LICENSE"]
+include = ["jet_lang_runtime", "README.md", "LICENSE"]

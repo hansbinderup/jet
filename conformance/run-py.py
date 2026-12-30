@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the conformance suite against the generated Python runtime.
 
-    python3 conformance/run-py.py [path/to/jet_runtime.py] [filter] [--write-bytecode DIR] [--target PRESET]
+    python3 conformance/run-py.py [path/to/jet_lang_runtime.py] [filter] [--write-bytecode DIR] [--target PRESET]
 
 --write-bytecode DIR also compiles every program that runs cases to micro-jet bytecode, as
 DIR/<suite>.jetb, for micro-jet's runner to load (conformance/c-micro: --bytecode-dir DIR).
@@ -33,12 +33,12 @@ def flag(name):
 write_dir = flag("--write-bytecode")
 target_name = flag("--target") or "full"
 threads, seconds = int(flag("--threads") or 0), float(flag("--seconds") or 10)
-runtime = Path(args[0]) if len(args) > 0 else ROOT / "dist" / "python" / "jet_runtime.py"
+runtime = Path(args[0]) if len(args) > 0 else ROOT / "dist" / "python" / "jet_lang_runtime.py"
 name_filter = args[1] if len(args) > 1 else None
 
-spec = importlib.util.spec_from_file_location("jet_runtime", runtime)
+spec = importlib.util.spec_from_file_location("jet_lang_runtime", runtime)
 jet = importlib.util.module_from_spec(spec)
-sys.modules["jet_runtime"] = jet
+sys.modules["jet_lang_runtime"] = jet
 spec.loader.exec_module(jet)
 if write_dir or threads:
     spec = importlib.util.spec_from_file_location("jet_bytecode", runtime.parent / "jet_bytecode.py")

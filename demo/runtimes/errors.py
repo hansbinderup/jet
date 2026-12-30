@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from jet_runtime import JetError, JetRuntimeError, Program
+from jet_lang_runtime import JetError, JetRuntimeError, Program
 
 # A broken rule fails when it loads, so it can be rejected on upload.
 try:

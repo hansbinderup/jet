@@ -109,10 +109,10 @@ const run = {
   },
   python(source, cwd) {
     writeFileSync(join(cwd, "main.py"), source);
-    // jet_runtime as the pip package lays it out: the runtime, and bytecode.py next to it.
-    const pkg = join(cwd, "site", "jet_runtime");
+    // jet_lang_runtime as the pip package lays it out: the runtime, and bytecode.py next to it.
+    const pkg = join(cwd, "site", "jet_lang_runtime");
     mkdirSync(pkg, { recursive: true });
-    copyFileSync(join(ROOT, "dist", "python", "jet_runtime.py"), join(pkg, "__init__.py"));
+    copyFileSync(join(ROOT, "dist", "python", "jet_lang_runtime.py"), join(pkg, "__init__.py"));
     copyFileSync(join(ROOT, "dist", "python", "jet_bytecode.py"), join(pkg, "bytecode.py"));
     const env = { ...process.env, PYTHONPATH: join(cwd, "site") };
     return execFileSync(python, ["main.py"], { cwd, env, encoding: "utf8" });

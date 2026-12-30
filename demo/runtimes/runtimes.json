@@ -20,7 +20,7 @@
       "install": [
         "pip install jet-lang-runtime"
       ],
-      "installNote": "One module, standard library only, Python 3.10+. Imported as jet_runtime."
+      "installNote": "One module, standard library only, Python 3.10+. Imported as jet_lang_runtime."
     },
     {
       "id": "cpp",

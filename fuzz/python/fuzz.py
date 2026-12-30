@@ -16,7 +16,7 @@ import atheris
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "dist" / "python"))
 with atheris.instrument_imports():
-    import jet_runtime as jet
+    import jet_lang_runtime as jet
 
 
 class FuzzBug(Exception):

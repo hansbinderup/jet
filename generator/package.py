@@ -20,8 +20,8 @@ Reads the version from version.txt (kept by release-please) and writes:
     dist/release/bytecode.js           JavaScript: the optional compiler to micro-jet bytecode (next to jet.js)
     dist/release/jet-lang-runtime-<v>.tgz  JavaScript: the npm package, as `npm pack` builds it
     dist/packages/python/              the PyPI package source
-    dist/release/jet_runtime.py        Python: the single module, for copying by hand
-    dist/release/jet_bytecode.py       Python: the optional compiler to micro-jet bytecode (next to jet_runtime.py)
+    dist/release/jet_lang_runtime.py   Python: the single module, for copying by hand
+    dist/release/jet_bytecode.py       Python: the optional compiler to micro-jet bytecode (next to jet_lang_runtime.py)
     dist/release/jet_lang_runtime-<v>-py3-none-any.whl, jet_lang_runtime-<v>.tar.gz
                                        Python: the PyPI package (wheel and sdist)
     dist/packages/csharp/              the NuGet package source
@@ -191,7 +191,7 @@ def main(only: list[str]) -> int:
     add_license(micro)
     tarball(micro, release / f"jet-micro-{version}.tar.gz")
 
-    # Python: PyPI package (the module becomes jet_runtime/__init__.py, next to py.typed)
+    # Python: PyPI package (the module becomes jet_lang_runtime/__init__.py, next to py.typed)
     py = packages / "python"
     pyproject = (ROOT / "packages" / "python" / "pyproject.toml").read_text()
     if f'\nversion = "{version}"\n' not in pyproject:
@@ -199,10 +199,10 @@ def main(only: list[str]) -> int:
               "release-please keeps them in step", file=sys.stderr)
         return 1
     copy_tree(ROOT / "packages" / "python", py, skip={"example"})
-    shutil.copy2(DIST / "python" / "jet_runtime.py", py / "jet_runtime" / "__init__.py")
-    shutil.copy2(DIST / "python" / "jet_bytecode.py", py / "jet_runtime" / "bytecode.py")
+    shutil.copy2(DIST / "python" / "jet_lang_runtime.py", py / "jet_lang_runtime" / "__init__.py")
+    shutil.copy2(DIST / "python" / "jet_bytecode.py", py / "jet_lang_runtime" / "bytecode.py")
     add_license(py)
-    shutil.copy2(DIST / "python" / "jet_runtime.py", release / "jet_runtime.py")
+    shutil.copy2(DIST / "python" / "jet_lang_runtime.py", release / "jet_lang_runtime.py")
     shutil.copy2(DIST / "python" / "jet_bytecode.py", release / "jet_bytecode.py")
     try:
         import build  # noqa: F401

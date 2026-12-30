@@ -124,7 +124,7 @@ summary, the rule files it reads, and what each language prints), then one
 file per language: `<id>.js`, `<id>.py`, `<id>.cpp`, `<id>.cs` and `<id>.rs` (also listed as a
 `[[bin]]` in `demo/runtimes/Cargo.toml`). Each is a
 complete program that reads its rules from the current folder and imports the
-runtime as a user would (`@jet-lang/runtime`, `jet_runtime`, `<jet/jet.hpp>`,
+runtime as a user would (`@jet-lang/runtime`, `jet_lang_runtime`, `<jet/jet.hpp>`,
 `using Jet;` in a console app with implicit usings, `jet_lang_runtime`).
 `demo/check-runtimes.mjs` runs each one in a temporary folder with its rule
 files and fails if it prints anything else, or if the languages disagree. A new
