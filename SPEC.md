@@ -151,6 +151,7 @@ operators do not chain (`a < b < c` is an error).
 | `a / b` | int, int | int | truncates toward zero; error if `b == 0` |
 | `a / b` | double | double | IEEE (may give inf/nan) |
 | `a % b` | int, int | int | sign follows `a`; error if `b == 0` |
+| `a % b` | double | double | sign follows `a`, like C's `fmod`; nan if `b == 0` |
 | `< <= > >=` | numeric or string | bool | strings compare by code point |
 | `== !=` | bool, numeric, string | bool | records and lists are not comparable |
 | `a in b` | T, list<T> | bool | membership by `==` |
@@ -439,6 +440,12 @@ number (`3` and `3.0` are both accepted); a `double` input accepts any number.
 An int that doesn't fit in 64 bits is an error, never rounded to one that does. A number too large for
 a double is infinity or an error, depending on the platform's JSON parser. `-0` may lose its sign there
 too, because some parsers read it as an int; `-0.0` keeps it.
+
+A `double` output can be nan or infinite (`0.0 / 0.0`), which JSON can't hold.
+Where Jet writes the outputs as JSON text itself, such a double becomes `null`:
+`evaluate_text` in C++ and Rust, `JetJson.stringify` in Kotlin, `json` in
+Swift, micro-jet and jet-cli. Outputs read as values keep the nan or infinity,
+and your JSON library decides how to write it.
 
 ## 9. Conformance
 
