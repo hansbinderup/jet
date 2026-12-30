@@ -2,8 +2,8 @@
 use jet_lang_runtime::{validate, Functions, Json, Problem, Program};
 use std::io::{BufRead, Write};
 
-fn functions() -> Functions {
-    Functions::new()
+fn functions() -> Result<Functions, jet_lang_runtime::JetError> {
+    Functions::builder()
         .add("limit", "double, double, double -> double", |a| {
             let f = |i: usize| a[i].as_f64().unwrap_or(f64::NAN);
             let (x, lo, hi) = (f(0), f(1), f(2));
@@ -15,6 +15,7 @@ fn functions() -> Functions {
         .add("echo", "json -> json", |a| Ok(a[0].clone()))
         .add("bad_result", "int -> int", |_| Ok("oops".into()))
         .add("boom", "int -> int", |_| Err("boom".into()))
+        .build()
 }
 
 fn problem(p: &Problem) -> Json {
@@ -48,7 +49,7 @@ fn run(program: &str, inputs: &str, functions: &Functions) -> String {
 }
 
 fn main() {
-    let functions = functions();
+    let functions = functions().expect("good registrations");
     let mut out = std::io::stdout().lock();
     for line in std::io::stdin().lock().lines() {
         let line = line.expect("UTF-8");

@@ -19,13 +19,11 @@ sealed class FuzzBug : Exception
 static class Harness
 {
     // The same host functions in every harness, so programs that call them load everywhere.
-    static readonly Dictionary<string, JetFunction> Functions = new()
-    {
-        ["limit"] = new("double, double, double -> double", a => Math.Min(Math.Max((double)a[0]!, (double)a[1]!), (double)a[2]!)),
-        ["count_keys"] = new("json -> int", a => a[0] switch { JsonObject o => o.Count, JsonArray xs => xs.Count, _ => 0 }),
-        ["bad_result"] = new("int -> int", _ => "oops"),
-        ["boom"] = new("int -> int", _ => throw new InvalidOperationException("boom")),
-    };
+    static readonly JetFunctions Functions = new JetFunctions()
+        .Add("limit", "double, double, double -> double", a => Math.Min(Math.Max((double)a[0]!, (double)a[1]!), (double)a[2]!))
+        .Add("count_keys", "json -> int", a => a[0] switch { JsonObject o => o.Count, JsonArray xs => xs.Count, _ => 0 })
+        .Add("bad_result", "int -> int", _ => "oops")
+        .Add("boom", "int -> int", _ => throw new InvalidOperationException("boom"));
 
     static void TestOne(ReadOnlySpan<byte> data)
     {

@@ -119,21 +119,24 @@ A `JetException` thrown by the constructor carries the same fields plus
 
 ## Your own functions
 
-Pass `functions` when loading. Each `JetFunction` has a signature and a lambda
-that takes the arguments as a list and returns a value of the declared result
-type. Rules call them like methods (`email.matches('...')`) or like functions
-(`matches(email, '...')`).
+Add them to a `JetFunctions` object and pass it when loading. Each one has a
+name, a signature and a lambda that takes the arguments as a list and returns a
+value of the declared result type. Rules call them like methods
+(`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```kotlin
-val rules = JetProgram(rulesJson, mapOf(
-    "matches" to JetFunction("string, string -> bool") { args -> Regex(args[1] as String).containsMatchIn(args[0] as String) },
-    "lookup" to JetFunction("string -> json") { args -> cache[args[0] as String] },
-))
+val functions = JetFunctions()   // add throws JetException, see Errors
+    .add("matches", "string, string -> bool") { args -> Regex(args[1] as String).containsMatchIn(args[0] as String) }
+    .add("lookup", "string -> json") { args -> cache[args[0] as String] }
+
+val rules = JetProgram(rulesJson, functions)
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
+`add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
 Functions are synchronous: fetch remote data before calling `evaluate` and hand
 it to the rules as a `json` input.
 
@@ -142,9 +145,10 @@ it to the rules as a `json` input.
 ```java
 import io.github.hansbinderup.jet.*;
 
-JetProgram rules = new JetProgram(rulesJson, Map.of(
-    "twice", new JetFunction("int -> int", args -> (Long) args.get(0) * 2)));   // throws JetException
-Map<String, Object> outputs = rules.evaluate(Map.of("n", 20));                  // throws JetRuntimeException
+JetFunctions functions = new JetFunctions()
+    .add("twice", "int -> int", args -> (Long) args.get(0) * 2);   // throws JetException
+JetProgram rules = new JetProgram(rulesJson, functions);           // throws JetException
+Map<String, Object> outputs = rules.evaluate(Map.of("n", 20));     // throws JetRuntimeException
 ```
 
 Both exceptions are unchecked, so the compiler doesn't remind you to catch them.

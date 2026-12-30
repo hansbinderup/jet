@@ -55,7 +55,7 @@ abstract final class JetBytecode {
   /// `json` value, an operator or method micro-jet leaves out, a feature the target leaves out, or a rule too
   /// large for 16-bit code offsets.
   static Uint8List compile(String source,
-          {Map<String, JetFunction> functions = const {}, JetTarget target = JetTarget.full}) =>
+          {JetFunctions? functions, JetTarget target = JetTarget.full}) =>
       _BytecodeWriter(JetProgram(source, functions: functions)._loaded, target).write(source);
 }
 

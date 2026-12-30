@@ -2,11 +2,11 @@ import Foundation
 import Jet
 
 // The app supplies matches(text, regex). The arguments always have the types in the signature.
-let functions = [
-    "matches": JetFunction("string, string -> bool") { args in
+let functions = try JetFunctions([
+    "matches": ("string, string -> bool", { args in
         .bool(args[0].stringValue!.range(of: args[1].stringValue!, options: .regularExpression) != nil)
-    },
-]
+    }),
+])
 
 // Signatures are checked when the rule loads, before anything runs: a mismatch
 // is a load error, like any other mistake in the rule (see Handle errors).

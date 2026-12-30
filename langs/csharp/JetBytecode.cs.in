@@ -51,12 +51,12 @@ public static class JetBytecode
     /// <exception cref="JetException">The program doesn't load, or (code "unsupported") the target can't run it:
     /// a <c>json</c> value, an operator or method micro-jet leaves out, a feature the target leaves out, or a rule
     /// too large for 16-bit code offsets.</exception>
-    public static byte[] ToBytecode(string source, IReadOnlyDictionary<string, JetFunction>? functions = null, JetTarget? target = null)
+    public static byte[] ToBytecode(string source, JetFunctions? functions = null, JetTarget? target = null)
     {
         var program = new JetProgram(source, functions);
         try
         {
-            return Write(program.Loaded, functions ?? new Dictionary<string, JetFunction>(), target ?? JetTarget.Full, SourceHash(source));
+            return Write(program.Loaded, (functions ?? new JetFunctions()).Entries, target ?? JetTarget.Full, SourceHash(source));
         }
         catch (UnsupportedException e)
         {
@@ -65,11 +65,11 @@ public static class JetBytecode
     }
 
     /// <summary>
-    /// <see cref="ToBytecode(string, IReadOnlyDictionary{string, JetFunction}?, JetTarget?)"/> for a parsed JSON node,
-    /// like <see cref="JetProgram(JsonNode?, IReadOnlyDictionary{string, JetFunction}?)"/>. The bytecode records the hash of
+    /// <see cref="ToBytecode(string, JetFunctions?, JetTarget?)"/> for a parsed JSON node,
+    /// like <see cref="JetProgram(JsonNode?, JetFunctions?)"/>. The bytecode records the hash of
     /// the node as compact JSON text; pass the text you store instead to record its hash.
     /// </summary>
-    public static byte[] ToBytecode(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null, JetTarget? target = null) =>
+    public static byte[] ToBytecode(JsonNode? source, JetFunctions? functions = null, JetTarget? target = null) =>
         ToBytecode(source?.ToJsonString(CompactText) ?? "null", functions, target);
 
     static readonly JsonSerializerOptions CompactText = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

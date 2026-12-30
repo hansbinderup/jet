@@ -37,7 +37,7 @@ const runtime = join(root, "dist/js/jet.js");
 if (!existsSync(runtime)) {
   execFileSync("python3", [join(root, "generator/generate.py"), "js"], { stdio: "inherit" });
 }
-const { Program, validate, JetRuntimeError } = await import(pathToFileURL(runtime).href);
+const { Program, Functions, validate, JetRuntimeError } = await import(pathToFileURL(runtime).href);
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 let program = readJson(files[0]);
@@ -47,14 +47,14 @@ if (program.program) {
   program = program.program;
 }
 
-const functions = {};
+const functions = new Functions();
 if (sandboxFunctions) {
   const { SANDBOX_FUNCTIONS } = await import(pathToFileURL(join(root, "demo/functions.js")).href);
-  for (const [name, { sig, fn }] of Object.entries(SANDBOX_FUNCTIONS)) functions[name] = { sig, fn };
+  for (const [name, { sig, fn }] of Object.entries(SANDBOX_FUNCTIONS)) functions.add(name, sig, fn);
 }
 if (sigFile) {
   for (const [name, sig] of Object.entries(readJson(sigFile))) {
-    functions[name] = { sig, fn: () => { throw new Error(`host function '${name}' is only declared, not implemented`); } };
+    functions.add(name, sig, () => { throw new Error(`host function '${name}' is only declared, not implemented`); });
   }
 }
 

@@ -7,7 +7,7 @@
 //! cargo-fuzz builds with AddressSanitizer and overflow checks, so those count as bugs too.
 #![no_main]
 
-use jet_lang_runtime::{validate, Functions, Json, Program};
+use jet_lang_runtime::{validate, Functions, JetError, Json, Program};
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use std::sync::OnceLock;
@@ -15,8 +15,8 @@ use std::sync::OnceLock;
 // The same host functions in every harness, so programs that call them load everywhere.
 fn functions() -> &'static Functions {
     static FUNCTIONS: OnceLock<Functions> = OnceLock::new();
-    FUNCTIONS.get_or_init(|| {
-        Functions::new()
+    let make = || -> Result<Functions, JetError> {
+        Functions::builder()
             .add("limit", "double, double, double -> double", |a| {
                 let f = |i: usize| a[i].as_f64().unwrap_or(0.0);
                 Ok(f(0).max(f(1)).min(f(2)).into())
@@ -26,7 +26,9 @@ fn functions() -> &'static Functions {
             })
             .add("bad_result", "int -> int", |_| Ok("oops".into()))
             .add("boom", "int -> int", |_| Err("boom".into()))
-    })
+            .build()
+    };
+    FUNCTIONS.get_or_init(|| make().expect("good registrations"))
 }
 
 fn to_serde(v: &Json) -> Value {

@@ -90,23 +90,26 @@ are listed in [SPEC.md](../../SPEC.md#validation).
 
 ## Your own functions
 
-Pass `functions` when loading. Each one has a signature and a function that
-takes the arguments as a list and returns JSON of the declared result type.
-Rules call them like methods (`email.matches('...')`) or like functions
-(`matches(email, '...')`).
+Add them to a `Functions` object and pass it when loading. Each one has a name,
+a signature and a function that takes the arguments as a list and returns JSON
+of the declared result type. Rules call them like methods
+(`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```python
 import re
+from jet_runtime import Functions, Program
 
-rules = Program(rules_json, functions={
-    "matches": {"sig": "string, string -> bool", "fn": lambda a: re.search(a[1], a[0]) is not None},
-    "lookup":  {"sig": "string -> json",         "fn": lambda a: cache.get(a[0])},
-})
+functions = Functions()   # add raises JetError, see Errors
+functions.add("matches", "string, string -> bool", lambda a: re.search(a[1], a[0]) is not None)
+functions.add("lookup", "string -> json", lambda a: cache.get(a[0]))
+
+rules = Program(rules_json, functions)
 ```
 
-A `(sig, fn)` tuple works too. Signatures are checked when the rules load, so
-a call with the wrong argument types is rejected before anything runs. A
-function can't replace a built-in. An exception raised by a function becomes a
+`add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. An exception raised by a function becomes a
 `JetRuntimeError` (see [Errors](#errors)). Functions are synchronous: fetch remote data before calling
 `evaluate` and hand it to the rules as a `json` input.
 

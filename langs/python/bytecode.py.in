@@ -13,9 +13,9 @@ import struct
 from typing import Any, Mapping, Optional, Union
 
 try:  # inside the jet_runtime package
-    from . import MAX_DEPTH, VERSION, JetError, Op, Program, _parse_custom_sig
+    from . import MAX_DEPTH, VERSION, Functions, JetError, Op, Program, _parse_custom_sig
 except ImportError:  # next to jet_runtime.py
-    from jet_runtime import MAX_DEPTH, VERSION, JetError, Op, Program, _parse_custom_sig
+    from jet_runtime import MAX_DEPTH, VERSION, Functions, JetError, Op, Program, _parse_custom_sig
 
 # micro-jet's overloads as its bytecode numbers them: op -> (number, signature, whether the
 # result type joins the arguments', the micro-jet features it needs).
@@ -46,7 +46,7 @@ Target.NUMERIC = Target(strings=False, dates=False)  # type: ignore[attr-defined
 Target.MINIMAL = Target(False, False, False, False, False)  # type: ignore[attr-defined]
 
 
-def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Mapping[str, Any]] = None,
+def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Functions] = None,
                 target: Optional[Target] = None) -> bytes:
     """Compile a Jet program to micro-jet bytecode: load it, then write its checked steps as
     instructions for micro-jet's stack machine. A device running micro-jet loads the result with
@@ -70,7 +70,7 @@ def to_bytecode(source: Union[str, bytes, Mapping[str, Any]], functions: Optiona
     program = Program(text, functions)
     tg = dataclasses.asdict(target or Target.FULL)
     try:
-        return _write(program, functions or {}, tg, _source_hash(text))
+        return _write(program, functions, tg, _source_hash(text))
     except _Unsupported as e:
         raise JetError(str(e), None, "unsupported") from None
 
@@ -388,8 +388,7 @@ class _Gen:
             raise _Unsupported(_Msg.missing_host_functions(n.name))
         index = next((i for i, h in enumerate(self.hosts) if h[0] == n.name), None)
         if index is None:
-            d = self.functions[n.name]
-            sig = d.get("sig") if isinstance(d, Mapping) else d[0]
+            sig, _ = self.functions._entries[n.name]
             ps, ret = _parse_custom_sig(n.name, sig, set(self.records))
             params = [self.types.of(p) for p in ps]
             rt = self.types.of(ret)

@@ -78,8 +78,10 @@ type HostFn = Arc<dyn Fn(&[Json]) -> HostResult + Send + Sync>;
 /// (`matches(email, '...')`).
 ///
 /// ```ignore
-/// let functions = Functions::new()
-///     .add("matches", "string, string -> bool", |a| Ok(my_regex(a[0].as_str().unwrap(), a[1].as_str().unwrap()).into()));
+/// let functions = Functions::builder()
+///     .add("matches", "string, string -> bool", |a| Ok(my_regex(a[0].as_str().unwrap(), a[1].as_str().unwrap()).into()))
+///     .add("lookup", "string -> json", move |a| Ok(cache.get(a[0].as_str().unwrap())))
+///     .build()?;
 /// ```
 #[derive(Clone, Default)]
 pub struct Functions {
@@ -92,6 +94,21 @@ impl Functions {
         Self::default()
     }
 
+    /// Start adding functions; [`FunctionsBuilder::build`] checks them.
+    pub fn builder() -> FunctionsBuilder {
+        FunctionsBuilder { functions: Self::new(), error: None }
+    }
+}
+
+/// Collects host functions, made by [`Functions::builder`].
+#[derive(Clone, Debug)]
+#[must_use = "call build() to get the Functions"]
+pub struct FunctionsBuilder {
+    functions: Functions,
+    error: Option<JetError>,
+}
+
+impl FunctionsBuilder {
     /// Add (or replace) a function. `signature` lists the parameter types and the result,
     /// e.g. "string, string -> bool"; the first parameter is the value the method is called on.
     /// `f` receives the arguments as JSON values and returns a JSON value of the result type.
@@ -99,9 +116,27 @@ impl Functions {
     where
         F: Fn(&[Json]) -> HostResult + Send + Sync + 'static,
     {
-        self.list.retain(|(n, _, _)| n != name);
-        self.list.push((name.to_string(), signature.to_string(), Arc::new(f)));
+        match parse_custom_sig(name, signature, &HashSet::new()) {
+            Err(e) if e.code != "unknown_type" => {
+                self.error.get_or_insert(bad_function(e));
+            }
+            _ => {
+                let list = &mut self.functions.list;
+                list.retain(|(n, _, _)| n != name);
+                list.push((name.to_string(), signature.to_string(), Arc::new(f)));
+            }
+        }
         self
+    }
+
+    /// The functions, or the first thing wrong with one (code "invalid_function"): a name that is
+    /// built in or not a name, or a bad signature. Record types in a signature are checked when a
+    /// program loads, since the program declares them.
+    pub fn build(self) -> Result<Functions, JetError> {
+        match self.error {
+            Some(e) => Err(e),
+            None => Ok(self.functions),
+        }
     }
 }
 
@@ -2095,6 +2130,11 @@ fn parse_custom_sig(name: &str, sig: &str, records: &HashSet<&str>) -> L<(Vec<Ty
     })
 }
 
+/// The error for a host function with a bad name or signature.
+fn bad_function(e: LErr) -> JetError {
+    JetError { message: e.msg, code: "invalid_function".into(), path: None, line: None, column: None, hint: e.hint, problems: Vec::new() }
+}
+
 /// Collects located problems while loading.
 struct Problems {
     list: Vec<Problem>,
@@ -2259,7 +2299,8 @@ fn load_unsorted<'p>(p: &'p Json, functions: &Functions, empty: &'p Object) -> R
     }
     let records = Arc::new(records);
 
-    // Host functions: a bad registration is a bug in the app, not in the rules, so it is an Err.
+    // Host functions: FunctionsBuilder::build checked them, except for the record types they name.
+    // A wrong one is a bug in the app, not in the rules, so it is an Err.
     let mut customs = HashMap::new();
     for (name, sig, f) in &functions.list {
         match parse_custom_sig(name, sig, &record_names) {
@@ -2268,17 +2309,7 @@ fn load_unsorted<'p>(p: &'p Json, functions: &Functions, empty: &'p Object) -> R
                 let conv = convs.get(&ret, &records);
                 customs.insert(name.clone(), CustomFn { params, ret, convs: Arc::new(convs.list), conv, f: f.clone() });
             }
-            Err(e) => {
-                return Err(JetError {
-                    message: e.msg,
-                    code: "invalid_function".into(),
-                    path: None,
-                    line: None,
-                    column: None,
-                    hint: e.hint,
-                    problems: Vec::new(),
-                })
-            }
+            Err(e) => return Err(bad_function(e)),
         }
     }
     let mut checker = Checker { records: records.clone(), globals: HashMap::new(), customs, locals: 0, constant: false, values: Vec::new(), key: String::new() };

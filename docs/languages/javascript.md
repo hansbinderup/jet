@@ -87,23 +87,26 @@ are listed in [SPEC.md](../../SPEC.md#validation).
 
 ## Your own functions
 
-Pass `functions` when loading. Each one has a signature and a function that
-takes the arguments as an array and returns JSON of the declared result type.
-Rules call them like methods (`email.matches('...')`) or like functions
-(`matches(email, '...')`).
+Add them to a `Functions` object and pass it when loading. Each one has a name,
+a signature and a function that takes the arguments as an array and returns
+JSON of the declared result type. Rules call them like methods
+(`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```js
-const rules = new Program(rulesJson, {
-  functions: {
-    matches: { sig: "string, string -> bool", fn: ([s, re]) => new RegExp(re).test(s) },
-    lookup:  { sig: "string -> json",         fn: ([key]) => cache.get(key) ?? null },
-  },
-});
+import { Functions, Program } from "./jet.js";
+
+const functions = new Functions()   // add throws JetError, see Errors
+  .add("matches", "string, string -> bool", ([s, re]) => new RegExp(re).test(s))
+  .add("lookup", "string -> json", ([key]) => cache.get(key) ?? null);
+
+const rules = new Program(rulesJson, { functions });
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. A function that
-fails during `evaluate` causes a runtime error. [Errors](#errors) covers both. A function can't replace a built-in.
+`add` checks the name and the signature right away: a name that is built into
+Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. A function that
+fails during `evaluate` causes a runtime error. [Errors](#errors) covers both.
 Functions are synchronous: fetch remote data before calling `evaluate` and
 hand it to the rules as a `json` input.
 

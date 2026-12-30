@@ -28,12 +28,11 @@ def _boom(_args):
 
 
 # The same host functions in every harness, so programs that call them load everywhere.
-FUNCTIONS = {
-    "limit": ("double, double, double -> double", lambda a: min(max(a[0], a[1]), a[2])),
-    "count_keys": ("json -> int", lambda a: len(a[0])),
-    "bad_result": ("int -> int", lambda a: "oops"),
-    "boom": ("int -> int", _boom),
-}
+FUNCTIONS = jet.Functions()
+FUNCTIONS.add("limit", "double, double, double -> double", lambda a: min(max(a[0], a[1]), a[2]))
+FUNCTIONS.add("count_keys", "json -> int", lambda a: len(a[0]))
+FUNCTIONS.add("bad_result", "int -> int", lambda a: "oops")
+FUNCTIONS.add("boom", "int -> int", _boom)
 
 
 def test_one(data: bytes) -> None:

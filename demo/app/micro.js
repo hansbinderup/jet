@@ -362,7 +362,7 @@ const micro = {
 
 /** Host functions the converter compiles with: the sandbox's, and reading() from the micro-jet
  * "Your own functions" program. Compiling records their names and signatures; it never calls them. */
-const DEVICE_FUNCTIONS = { ...SANDBOX_FUNCTIONS, reading: { sig: "string -> double", fn: () => 0 } };
+const DEVICE_FUNCTIONS = hostFunctions({ ...SANDBOX_FUNCTIONS, reading: { sig: "string -> double", fn: () => 0 } });
 
 /** How each language loads the bytes on the device; shown under the converter. */
 const BYTECODE_LOAD = {

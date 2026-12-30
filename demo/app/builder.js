@@ -147,7 +147,7 @@ const builder = {
     s.steps.forEach((st, i) => { if (!st.name.trim() && st.expr.trim()) r.steps.set(i, { error: "Give this step a name" }); });
 
     const stepNames = s.steps.map((st) => st.name.trim());
-    const fns = { functions: SANDBOX_FUNCTIONS };
+    const fns = { functions: HOST_FUNCTIONS };
     const strip = (msg) => msg.replace(/^[\w.]+(, column \d+)?: /, "");
     const placeError = (e) => {
       const [kind, name] = (e.where ?? "").split(".");

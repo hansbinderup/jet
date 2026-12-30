@@ -7,18 +7,16 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Jet;
 
-var functions = new Dictionary<string, JetFunction>
-{
-    ["limit"] = new("double, double, double -> double", a =>
+var functions = new JetFunctions()
+    .Add("limit", "double, double, double -> double", a =>
     {
         double x = (double)a[0]!, lo = (double)a[1]!, hi = (double)a[2]!;
         return x < lo ? lo : x > hi ? hi : x;
-    }),
-    ["count_keys"] = new("json -> int", a => a[0] switch { JsonObject o => o.Count, JsonArray xs => xs.Count, _ => 0 }),
-    ["echo"] = new("json -> json", a => a[0]?.DeepClone()),
-    ["bad_result"] = new("int -> int", _ => "oops"),
-    ["boom"] = new("int -> int", _ => throw new InvalidOperationException("boom")),
-};
+    })
+    .Add("count_keys", "json -> int", a => a[0] switch { JsonObject o => o.Count, JsonArray xs => xs.Count, _ => 0 })
+    .Add("echo", "json -> json", a => a[0]?.DeepClone())
+    .Add("bad_result", "int -> int", _ => "oops")
+    .Add("boom", "int -> int", _ => throw new InvalidOperationException("boom"));
 
 using var input = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
 using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };

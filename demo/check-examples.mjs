@@ -8,7 +8,9 @@ import { SANDBOX_FUNCTIONS } from "./functions.js";
 
 const root = resolve(import.meta.dirname, "..");
 const runtime = resolve(process.argv[2] ?? join(root, "dist/js/jet.js"));
-const { Program, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
+const { Program, Functions, JetError, JetRuntimeError } = await import(pathToFileURL(runtime).href);
+const functions = new Functions();
+for (const [name, { sig, fn }] of Object.entries(SANDBOX_FUNCTIONS)) functions.add(name, sig, fn);
 
 const dir = join(root, "demo/examples");
 const failures = [];
@@ -20,7 +22,7 @@ for (const file of files) {
   let got;
   try {
     for (const f of ex.functions ?? []) if (!SANDBOX_FUNCTIONS[f]) throw new Error(`unknown sandbox function '${f}'`);
-    const out = new Program(ex.program, { functions: SANDBOX_FUNCTIONS }).evaluate(ex.inputs);
+    const out = new Program(ex.program, { functions }).evaluate(ex.inputs);
     got = "ok";
     if (expect === "ok") console.log(`${file}: ${JSON.stringify(out)}`);
   } catch (e) {

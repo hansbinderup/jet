@@ -7,7 +7,7 @@
 // It also compiles every rule that loads to micro-jet bytecode, which throws only JetException.
 import io.github.hansbinderup.jet.JetBytecode
 import io.github.hansbinderup.jet.JetException
-import io.github.hansbinderup.jet.JetFunction
+import io.github.hansbinderup.jet.JetFunctions
 import io.github.hansbinderup.jet.JetProgram
 import io.github.hansbinderup.jet.JetRuntimeException
 
@@ -15,12 +15,11 @@ class FuzzBug(message: String, cause: Throwable? = null) : Error(message, cause)
 
 object Fuzz {
     // The same host functions in every harness, so programs that call them load everywhere.
-    private val functions = mapOf(
-        "limit" to JetFunction("double, double, double -> double") { a -> minOf(maxOf(a[0] as Double, a[1] as Double), a[2] as Double) },
-        "count_keys" to JetFunction("json -> int") { a -> (a[0] as? Map<*, *>)?.size ?: (a[0] as? List<*>)?.size ?: 0 },
-        "bad_result" to JetFunction("int -> int") { "oops" },
-        "boom" to JetFunction("int -> int") { error("boom") },
-    )
+    private val functions = JetFunctions()
+        .add("limit", "double, double, double -> double") { a -> minOf(maxOf(a[0] as Double, a[1] as Double), a[2] as Double) }
+        .add("count_keys", "json -> int") { a -> (a[0] as? Map<*, *>)?.size ?: (a[0] as? List<*>)?.size ?: 0 }
+        .add("bad_result", "int -> int") { "oops" }
+        .add("boom", "int -> int") { error("boom") }
 
     @JvmStatic
     fun fuzzerTestOneInput(data: ByteArray) {

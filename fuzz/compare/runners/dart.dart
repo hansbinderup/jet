@@ -4,17 +4,15 @@ import 'dart:io';
 
 import '../../../dist/dart/jet.dart';
 
-final functions = {
-  'limit': JetFunction('double, double, double -> double', (a) {
+final functions = JetFunctions()
+  ..add('limit', 'double, double, double -> double', (a) {
     final [x as double, lo as double, hi as double] = a;
     return x < lo ? lo : (x > hi ? hi : x);
-  }),
-  'count_keys': JetFunction(
-      'json -> int', (a) => switch (a[0]) { Map(:final length) => length, List(:final length) => length, _ => 0 }),
-  'echo': JetFunction('json -> json', (a) => a[0]),
-  'bad_result': JetFunction('int -> int', (_) => 'oops'),
-  'boom': JetFunction('int -> int', (_) => throw 'boom'),
-};
+  })
+  ..add('count_keys', 'json -> int', (a) => switch (a[0]) { Map(:final length) => length, List(:final length) => length, _ => 0 })
+  ..add('echo', 'json -> json', (a) => a[0])
+  ..add('bad_result', 'int -> int', (_) => 'oops')
+  ..add('boom', 'int -> int', (_) => throw 'boom');
 
 Map<String, Object?> run(String program, String inputs) {
   try {

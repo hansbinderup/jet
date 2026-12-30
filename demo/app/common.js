@@ -5,6 +5,14 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const fmtMs = (ms) => (ms < 0.01 ? `${(ms * 1000).toFixed(1)} µs` : ms < 1 ? `${(ms * 1000).toFixed(0)} µs` : `${ms.toFixed(2)} ms`);
 const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
+/** The runtime's Functions for a table like SANDBOX_FUNCTIONS. */
+function hostFunctions(table) {
+  const functions = new Functions();
+  for (const [name, { sig, fn }] of Object.entries(table)) functions.add(name, sig, fn);
+  return functions;
+}
+const HOST_FUNCTIONS = hostFunctions(SANDBOX_FUNCTIONS);
+
 /** JSON with short arrays/objects kept on one line; "steps" always one per line. */
 function fmt(v, ind = 0, key = "") {
   const flat = JSON.stringify(v);

@@ -164,25 +164,30 @@ listed in [SPEC.md](../../SPEC.md#validation). Columns count Unicode scalars.
 
 ## Your own functions
 
-Pass `functions` when loading. Each `JetFunction` has a signature and a closure
-that takes the arguments as a list and returns a value of the declared result
-type. Rules call them like methods (`email.matches('...')`) or like functions
-(`matches(email, '...')`).
+List them in a `JetFunctions` value and pass it when loading. Each one has a
+name, a signature and a closure that takes the arguments as a list and returns a
+value of the declared result type. Rules call them like methods
+(`email.matches('...')`) or like functions (`matches(email, '...')`).
 
 ```swift
-let rules = try JetProgram(rulesJSON, functions: [   // throws JetError
-    "matches": JetFunction("string, string -> bool") { args in
+let functions = try JetFunctions([   // throws JetError
+    "matches": ("string, string -> bool", { args in
         .bool(args[0].stringValue!.range(of: args[1].stringValue!, options: .regularExpression) != nil)
-    },
+    }),
+    "lookup": ("string -> json", { args in cache[args[0].stringValue!] ?? .null }),
 ])
+
+let rules = try JetProgram(rulesJSON, functions: functions)   // throws JetError
 ```
 
-Signatures are checked when the rules load, so a call with the wrong argument
-types is rejected before anything runs: that is a load error. The closure
+`JetFunctions` checks the names and signatures right away: a name that is built
+into Jet, or a signature it can't read, is a load error (code `invalid_function`).
+Calls are checked against the signatures when the rules load, so one with the
+wrong argument types is rejected before anything runs. To register one function
+at a time, use `try functions.add(name, signature) { args in ... }`. The closure
 therefore always gets the number and types of arguments in its signature, and
 unwrapping them with `!` is safe. An error it throws during `evaluate` becomes a
-`JetRuntimeError`, with the original in `cause`. A function can't replace a
-built-in. Functions are synchronous: fetch remote data before calling `evaluate`
+`JetRuntimeError`, with the original in `cause`. Functions are synchronous: fetch remote data before calling `evaluate`
 and hand it to the rules as a `json` input.
 
 ## Compiling rules for micro-jet

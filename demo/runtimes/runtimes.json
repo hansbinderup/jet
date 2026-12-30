@@ -181,7 +181,7 @@
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
       },
-      "throws": "A rule that calls a function you didn't register, or calls one with the wrong types, fails to load. An exception inside your function becomes a runtime error."
+      "throws": "Registering a function with a built-in name or a bad signature fails right away. A rule that calls a function you didn't register, or calls one with the wrong types, fails to load. An exception inside your function becomes a runtime error."
     },
     {
       "id": "errors",

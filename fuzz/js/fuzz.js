@@ -4,17 +4,16 @@
 //   2. new Program() throws only JetError.
 //   3. validate() reports no problems exactly when new Program() succeeds.
 //   4. evaluate() throws only JetRuntimeError.
-import { Program, JetError, JetRuntimeError, validate } from "../../dist/js/jet.js";
+import { Functions, Program, JetError, JetRuntimeError, validate } from "../../dist/js/jet.js";
 
 class FuzzBug extends Error {}
 
 // The same host functions in every harness, so programs that call them load everywhere.
-const functions = {
-  limit: { sig: "double, double, double -> double", fn: ([x, lo, hi]) => Math.min(Math.max(x, lo), hi) },
-  count_keys: { sig: "json -> int", fn: ([j]) => Object.keys(j).length },
-  bad_result: { sig: "int -> int", fn: () => "oops" },
-  boom: { sig: "int -> int", fn: () => { throw new Error("boom"); } },
-};
+const functions = new Functions()
+  .add("limit", "double, double, double -> double", ([x, lo, hi]) => Math.min(Math.max(x, lo), hi))
+  .add("count_keys", "json -> int", ([j]) => Object.keys(j).length)
+  .add("bad_result", "int -> int", () => "oops")
+  .add("boom", "int -> int", () => { throw new Error("boom"); });
 
 const decoder = new TextDecoder("utf-8", { fatal: false });
 

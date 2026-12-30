@@ -70,7 +70,7 @@ internal sealed class Skipped : JetException
     public Skipped(string message, int? pos) : base(message, pos) { }
 }
 
-/// <summary>One problem found by <see cref="JetProgram.Validate(string, IReadOnlyDictionary{string, JetFunction}?)"/>.</summary>
+/// <summary>One problem found by <see cref="JetProgram.Validate(string, JetFunctions?)"/>.</summary>
 /// <param name="Code">Stable category, as <see cref="JetException.Code"/>.</param>
 /// <param name="Message">What is wrong, without the location.</param>
 /// <param name="Path">Where in the program, as <see cref="JetException.Path"/>.</param>
@@ -80,13 +80,38 @@ internal sealed class Skipped : JetException
 public sealed record Problem(string Code, string Message, string Path, int? Line = null, int? Column = null, string? Hint = null);
 
 /// <summary>
-/// A host function callable from the rules as a method, e.g.
-/// <c>new JetFunction("string, string -> bool", args => Regex.IsMatch((string)args[0]!, (string)args[1]!))</c>.
-/// <c>Fn</c> receives the arguments as a JSON array and returns a JSON value.
+/// Functions the app makes callable from rules, as methods on their first argument, e.g.
+/// <c>new JetFunctions().Add("matches", "string, string -> bool", args => Regex.IsMatch((string)args[0]!, (string)args[1]!))</c>.
 /// </summary>
-/// <param name="Signature">Parameter types and result, e.g. "string, string -> bool". The first parameter is the value the method is called on.</param>
-/// <param name="Fn">The implementation: JSON arguments in, a JSON value out. An exception becomes a <see cref="JetRuntimeException"/>.</param>
-public sealed record JetFunction(string Signature, Func<JsonArray, JsonNode?> Fn);
+public sealed class JetFunctions
+{
+    internal readonly Dictionary<string, JetFunction> Entries = new();
+
+    /// <summary>Register a function, or replace the one registered with that name. Returns this object, so calls chain.</summary>
+    /// <param name="name">What the rules call it.</param>
+    /// <param name="signature">Parameter types and result, e.g. "string, string -> bool". The first parameter is the value the
+    /// method is called on. Record types are checked when a program loads, since the program declares them.</param>
+    /// <param name="fn">The implementation: JSON arguments in, a JSON value out. An exception becomes a <see cref="JetRuntimeException"/>.</param>
+    /// <exception cref="JetException">The name is built in or not a name, or the signature is wrong. <c>Code</c> is "invalid_function".</exception>
+    public JetFunctions Add(string name, string signature, Func<JsonArray, JsonNode?> fn)
+    {
+        try
+        {
+            Loader.ParseCustomSig(name, signature, Array.Empty<string>());
+        }
+        catch (JetException e) when (e.Code != "unknown_type")
+        {
+            e.Code = "invalid_function";
+            throw;
+        }
+        catch (JetException) { }  // it may be a record of the program
+        if (fn == null) throw new JetException($"function '{name}': no function given", null, "invalid_function");
+        Entries[name] = new JetFunction(signature, fn);
+        return this;
+    }
+}
+
+internal sealed record JetFunction(string Signature, Func<JsonArray, JsonNode?> Fn);
 
 /// <summary>A loaded, checked Jet program. Load once, evaluate many times; Evaluate is thread-safe.</summary>
 public sealed class JetProgram
@@ -101,11 +126,11 @@ public sealed class JetProgram
     /// <summary>Load a Jet program from JSON text. Throws <see cref="JetException"/> if it is invalid.</summary>
     /// <param name="source">The Jet program as JSON text.</param>
     /// <param name="functions">Host functions callable from the rules as methods.</param>
-    public JetProgram(string source, IReadOnlyDictionary<string, JetFunction>? functions = null)
+    public JetProgram(string source, JetFunctions? functions = null)
         : this(Loader.Load(Data.Parse(source, out var error), error, functions)) { }
 
     /// <summary>Load a Jet program from a parsed JSON node. Throws <see cref="JetException"/> if it is invalid.</summary>
-    public JetProgram(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null)
+    public JetProgram(JsonNode? source, JetFunctions? functions = null)
         : this(Loader.Load(Data.FromNode(source), null, functions)) { }
 
     private JetProgram((Loaded? Program, List<JetException> Problems) loaded)
@@ -126,11 +151,11 @@ public sealed class JetProgram
     /// sorted by path and position; an empty list means the program loads. Never throws for problems in the
     /// program itself.
     /// </summary>
-    public static IReadOnlyList<Problem> Validate(string source, IReadOnlyDictionary<string, JetFunction>? functions = null) =>
+    public static IReadOnlyList<Problem> Validate(string source, JetFunctions? functions = null) =>
         Reported(Loader.Load(Data.Parse(source, out var error), error, functions).Problems);
 
-    /// <inheritdoc cref="Validate(string, IReadOnlyDictionary{string, JetFunction}?)"/>
-    public static IReadOnlyList<Problem> Validate(JsonNode? source, IReadOnlyDictionary<string, JetFunction>? functions = null) =>
+    /// <inheritdoc cref="Validate(string, JetFunctions?)"/>
+    public static IReadOnlyList<Problem> Validate(JsonNode? source, JetFunctions? functions = null) =>
         Reported(Loader.Load(Data.FromNode(source), null, functions).Problems);
 
     /// <summary>Names of the declared inputs, in declaration order.</summary>
@@ -1297,7 +1322,7 @@ internal static class Loader
 
     /// <summary>Load and check a program, collecting problems.</summary>
     internal static (Loaded? Program, List<JetException> Problems) Load(object? p, string? jsonError,
-                                                                       IReadOnlyDictionary<string, JetFunction>? functions)
+                                                                       JetFunctions? functions)
     {
         var problems = new List<JetException>();
         if (jsonError != null)
@@ -1419,12 +1444,12 @@ internal static class Loader
         foreach (var name in recordNames.OrderBy(n => n, StringComparer.Ordinal))
             if (!Do($"types.{name}", () => Visit(name, new List<string>()))) return (null, Done());
 
-        // Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
+        // Host functions: JetFunctions.Add checked them, except for the record types they name.
+        // A wrong one is a bug in the app, not in the rules, so it throws.
         var globals = new Dictionary<string, (int Slot, string Type)>();
         var customs = new Dictionary<string, CustomFn>();
-        foreach (var (name, def) in functions ?? new Dictionary<string, JetFunction>())
+        foreach (var (name, def) in (functions ?? new JetFunctions()).Entries)
         {
-            if (def?.Fn == null) throw new JetException($"function '{name}': expected a JetFunction with a signature and a function", null, "invalid_function");
             try
             {
                 var (ps, ret) = ParseCustomSig(name, def.Signature, recordNames);

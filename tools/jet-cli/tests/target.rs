@@ -17,6 +17,7 @@ fn compile_writes_bytecode() {
     d.fails(&["compile", "signup.jet.json"], "unknown method 'matches'");
     d.passes(&["compile", "signup.jet.json", "-f", MATCHES], "signup.jetb: ");
     d.fails(&["compile", "signup.jet.json", "-f", "matches"], "-f 'matches': expected 'name=signature'");
+    d.fails(&["compile", "signup.jet.json", "-f", "size=string -> int"], "function 'size': 'size' is a built-in method and cannot be replaced");
     d.fails(&["compile", "bad.jet.json"], "bad.jet.json: steps.fee, column 17: unknown name 'totl'");
     assert!(!d.0.join("bad.jetb").exists());
     d.fails(&["compile", "gone.jet.json"], "gone.jet.json: cannot read");

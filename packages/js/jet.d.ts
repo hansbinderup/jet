@@ -10,17 +10,21 @@ export type JsonValue = null | boolean | number | string | JsonValue[] | { [key:
 /** A Jet program: a parsed object or its JSON text. */
 export type ProgramSource = string | { [key: string]: unknown };
 
-/** A function the app registers so rules can call it, e.g. `email.matches('...')`. */
-export interface HostFunction {
-  /** Typed signature, e.g. "string, string -> bool". Checked when the rules load. */
-  sig: string;
-  /** Receives the arguments as an array of JSON values and returns JSON of the result type. */
-  fn: (args: JsonValue[]) => JsonValue;
+/** Functions the app registers so rules can call them, e.g. `email.matches('...')`. */
+export class Functions {
+  constructor();
+  /**
+   * Registers a function, or replaces the one registered with that name. Returns this, so calls chain.
+   * Throws JetError (code "invalid_function") for a name that is built in or not a name, or a bad signature.
+   * @param sig Typed signature, e.g. "string, string -> bool". Record types in it are checked when rules load.
+   * @param fn Receives the arguments as an array of JSON values and returns JSON of the result type.
+   */
+  add(name: string, sig: string, fn: (args: JsonValue[]) => JsonValue): this;
 }
 
 export interface Options {
-  /** Host functions callable from the rules, keyed by name. Can't replace a built-in. */
-  functions?: Record<string, HostFunction>;
+  /** Host functions callable from the rules. */
+  functions?: Functions;
 }
 
 /** One problem found while loading, in the same shape as every other runtime. */

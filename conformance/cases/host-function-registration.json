@@ -1,5 +1,5 @@
 {
-  "name": "A host function registered wrongly is a load error",
+  "name": "A host function registered wrongly is an error",
   "bad_functions": [
     {
       "name": "not a name",
@@ -24,7 +24,8 @@
     {
       "name": "f",
       "sig": "int -> Order",
-      "error": "unknown type 'Order'"
+      "error": "unknown type 'Order'",
+      "when_loading": true
     },
     {
       "name": "f",

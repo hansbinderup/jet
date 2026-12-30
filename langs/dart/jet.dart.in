@@ -110,20 +110,35 @@ class JetProblem {
   String toString() => 'JetProblem(${jsonEncode(this)})';
 }
 
-/// A host function callable from the rules as a method:
+/// Functions the app makes callable from rules, as methods on their first argument:
 ///
 /// ```dart
-/// JetFunction('string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String))
+/// final functions = JetFunctions()
+///   ..add('matches', 'string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String));
+/// final rules = JetProgram(rulesJson, functions: functions);   // rules can now say: email.matches('^.+@')
 /// ```
-class JetFunction {
-  /// Creates a function to pass to [JetProgram.new].
-  const JetFunction(this.signature, this.body);
+class JetFunctions {
+  final Map<String, _JetFunction> _entries = {};
 
-  /// Parameter types and result; the first parameter is the value the method is called on.
+  /// Registers a function, or replaces the one registered with that [name].
+  ///
+  /// [signature] lists the parameter types and the result; the first parameter is the value the method is
+  /// called on. Record types in it are checked when a program loads, since the program declares them.
+  /// [body] is the implementation: the arguments in, a value of the result type out (see
+  /// [JetProgram.evaluate] for how types map). It can't be async. Anything it throws becomes a
+  /// [JetRuntimeException].
+  ///
+  /// Throws a [JetException] with the code `invalid_function` if the name is built in or not a name, or the
+  /// signature is wrong.
+  void add(String name, String signature, Object? Function(List<Object?> args) body) {
+    _Loader.parseSignature(name, signature, null);
+    _entries[name] = _JetFunction(signature, body);
+  }
+}
+
+class _JetFunction {
+  const _JetFunction(this.signature, this.body);
   final String signature;
-
-  /// The implementation: the arguments in, a value of the result type out (see [JetProgram.evaluate]
-  /// for how types map). It can't be async. Anything it throws becomes a [JetRuntimeException].
   final Object? Function(List<Object?> args) body;
 }
 
@@ -132,12 +147,12 @@ class JetProgram {
   /// Loads a program from its JSON text. The rules can call [functions] by name.
   ///
   /// Throws a [JetException] if the program is invalid.
-  JetProgram(String source, {Map<String, JetFunction> functions = const {}}) : this._(_load(source, functions));
+  JetProgram(String source, {JetFunctions? functions}) : this._(_load(source, functions));
 
   /// Loads a program from JSON that is already decoded, as `jsonDecode` gives it.
   ///
   /// Throws a [JetException] if the program is invalid.
-  JetProgram.fromJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}})
+  JetProgram.fromJson(Map<String, Object?> source, {JetFunctions? functions})
       : this._(_loadJson(source, functions));
 
   JetProgram._(_LoadResult result) : _loaded = result.program ?? (throw JetException._(result.problems.first, result.list()));
@@ -202,15 +217,15 @@ class JetProgram {
   /// Checks a program and returns every problem, sorted by path and position, instead of stopping at the
   /// first. An empty list means the program loads. Never throws for problems in the program itself.
   ///
-  /// Throws a [JetException] only if one of [functions] has a bad name or signature.
-  static List<JetProblem> validate(String source, {Map<String, JetFunction> functions = const {}}) =>
+  /// Throws a [JetException] only if one of [functions] names a record type the program doesn't declare.
+  static List<JetProblem> validate(String source, {JetFunctions? functions}) =>
       _load(source, functions).list();
 
   /// [validate] for JSON that is already decoded, as `jsonDecode` gives it.
-  static List<JetProblem> validateJson(Map<String, Object?> source, {Map<String, JetFunction> functions = const {}}) =>
+  static List<JetProblem> validateJson(Map<String, Object?> source, {JetFunctions? functions}) =>
       _loadJson(source, functions).list();
 
-  static _LoadResult _load(String source, Map<String, JetFunction> functions) {
+  static _LoadResult _load(String source, JetFunctions? functions) {
     final Object? json;
     try {
       json = jsonDecode(source);
@@ -220,7 +235,7 @@ class JetProgram {
     return _loadJson(json, functions);
   }
 
-  static _LoadResult _loadJson(Object? source, Map<String, JetFunction> functions) {
+  static _LoadResult _loadJson(Object? source, JetFunctions? functions) {
     final Object? json;
     try {
       json = _plain(source, 1);
@@ -426,7 +441,7 @@ class _OpNode extends _Node {
 class _HostNode extends _Node {
   _HostNode(this.name, this.fn, this.args, this.params, this.ret, super.type);
   final String name;
-  final JetFunction fn;
+  final _JetFunction fn;
   final List<_Node> args;
   final List<_Conv> params;
   final _Conv ret;
@@ -1168,7 +1183,7 @@ class _HostFn {
   _HostFn(this.params, this.ret, this.fn);
   final List<String> params;
   final String ret;
-  final JetFunction fn;
+  final _JetFunction fn;
 }
 
 /// A step that uses a name whose own definition failed: not reported again.
@@ -1343,7 +1358,7 @@ class _Checker {
 /// Loads and checks one program, collecting problems.
 class _Loader {
   _Loader(this.functions);
-  final Map<String, JetFunction> functions;
+  final JetFunctions? functions;
   final List<_Problem> _problems = [];
   final Set<String> _names = {};
 
@@ -1472,8 +1487,9 @@ class _Loader {
     return records;
   }
 
-  /// Host functions: a bad registration is a bug in the app, not in the rules, so it throws.
-  Map<String, _HostFn> _hosts(Iterable<String> records) => functions.map((name, fn) {
+  /// Host functions, checked by [JetFunctions.add] except for the record types they name. A wrong one is a
+  /// bug in the app, not in the rules, so it throws.
+  Map<String, _HostFn> _hosts(Iterable<String> records) => (functions?._entries ?? const <String, _JetFunction>{}).map((name, fn) {
         final (params, ret) = parseSignature(name, fn.signature, records);
         return MapEntry(name, _HostFn(params, ret, fn));
       });
@@ -1566,7 +1582,8 @@ class _Loader {
   }
 
   /// Parses a host function signature such as "string, string -> bool" into its parameters and result.
-  static (List<String>, String) parseSignature(String name, String signature, Iterable<String> records) {
+  /// [records] is null when no program is loaded yet: a type that isn't known may then be a record.
+  static (List<String>, String) parseSignature(String name, String signature, Iterable<String>? records) {
     try {
       if (!_Lang.isName(name)) throw _Problem(_Msg.function_name());
       if (_Lang.methods.contains(name)) throw _Problem(_Msg.function_builtin(name));
@@ -1575,11 +1592,12 @@ class _Loader {
       // No type has a comma in it, so every comma separates two parameters.
       final params = [
         for (final p in signature.substring(0, arrow).split(','))
-          if (_Lang.trim(p).isNotEmpty) _Lang.parseType(p, records)
+          if (_Lang.trim(p).isNotEmpty) _Lang.parseType(p, records ?? const [])
       ];
       if (params.isEmpty) throw _Problem(_Msg.function_parameters());
-      return (params, _Lang.parseType(signature.substring(arrow + 2), records));
+      return (params, _Lang.parseType(signature.substring(arrow + 2), records ?? const []));
     } on _Problem catch (e) {
+      if (records == null && e.code == 'unknown_type') return (const [], '');
       throw JetException._(_Problem(_LoadMessage('invalid_function', "function '$name': ${e.text}")), const []);
     }
   }

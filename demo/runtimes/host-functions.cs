@@ -3,10 +3,8 @@ using System.Text.RegularExpressions;
 using Jet;
 
 // The app supplies matches(text, regex). Arguments arrive as a JSON array.
-var functions = new Dictionary<string, JetFunction>
-{
-    ["matches"] = new("string, string -> bool", args => Regex.IsMatch((string)args[0]!, (string)args[1]!)),
-};
+var functions = new JetFunctions()
+    .Add("matches", "string, string -> bool", args => Regex.IsMatch((string)args[0]!, (string)args[1]!));
 
 // Signatures are checked when the rule loads, before anything runs: a mismatch
 // is a load error, like any other mistake in the rule (see Handle errors).

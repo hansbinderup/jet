@@ -19,9 +19,6 @@ import re
 import types as _types
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
-# Host functions: name -> {"sig": "string, string -> bool", "fn": callable} or (sig, fn).
-Functions = Mapping[str, Union[Mapping[str, Any], Tuple[str, Callable[[List[Any]], Any]]]]
-
 __all__ = ["VERSION", "Program", "validate", "JetError", "JetRuntimeError", "Functions"]
 
 VERSION = @@VERSION@@
@@ -685,6 +682,37 @@ class _Checker:
 
 # ------------------------------------------------------------------ host functions
 
+class Functions:
+    """Functions the app makes callable from rules, as methods on their first argument:
+
+        functions = Functions()
+        functions.add("matches", "string, string -> bool", lambda args: re.search(args[1], args[0]) is not None)
+        program = Program(rules, functions)   # rules can now say: email.matches('^.+@')
+    """
+
+    def __init__(self) -> None:
+        self._entries: Dict[str, Tuple[str, Callable[[List[Any]], Any]]] = {}
+
+    def add(self, name: str, sig: str, fn: Callable[[List[Any]], Any]) -> Functions:
+        """Register a function, or replace the one registered with that name. Returns self, so calls chain.
+
+        `sig` lists the parameter types and the result, e.g. "string, string -> bool". `fn` receives
+        the arguments as a list of JSON values and returns a JSON value.
+        Raises JetError (code "invalid_function") for a name that is built in or not a name, or a bad
+        signature. Record types in it are checked when a program loads, since the program declares them.
+        """
+        try:
+            _parse_custom_sig(name, sig, ())
+        except JetError as e:
+            if e.code != "unknown_type":
+                e.code = "invalid_function"
+                raise
+        if not callable(fn):
+            raise JetError(f"function '{name}': no function given", None, "invalid_function")
+        self._entries[name] = (sig, fn)
+        return self
+
+
 def _parse_custom_sig(name, sig, records):
     """Parse a host function signature such as "string, string -> bool"."""
     where = f"function '{name}'"
@@ -1117,18 +1145,15 @@ def _load(source, functions):
         if failed(at(f"types.{name}", lambda name=name: visit(name, []))):
             return done()
 
-    # Host functions: a bad registration is a bug in the app, not in the rules, so it raises.
+    # Host functions: Functions.add checked them, except for the record types they name.
+    # A wrong one is a bug in the app, not in the rules, so it raises.
     globals_ = {}
     customs = {}
-    for name, d in (functions or {}).items():
-        if isinstance(d, dict):
-            sig, fn = d.get("sig"), d.get("fn")
-        elif isinstance(d, (tuple, list)) and len(d) == 2:
-            sig, fn = d
-        else:
-            sig, fn = None, None
-        if not callable(fn):
-            raise JetError(f"function '{name}': expected {{'sig': ..., 'fn': ...}} or (sig, fn)", None, "invalid_function")
+    if functions is None:
+        functions = Functions()
+    if not isinstance(functions, Functions):
+        raise JetError("functions: expected a Functions object", None, "invalid_function")
+    for name, (sig, fn) in functions._entries.items():
         try:
             params, ret = _parse_custom_sig(name, sig, record_names)
         except JetError as e:
@@ -1270,10 +1295,7 @@ class Program:
     def __init__(self, source: Union[str, bytes, Mapping[str, Any]], functions: Optional[Functions] = None) -> None:
         """Load a Jet program: a parsed dict or a JSON string. Raises JetError if it is invalid.
 
-        `functions` registers host functions callable from the rules as methods, e.g.
-        {"matches": {"sig": "string, string -> bool", "fn": lambda args: re.search(args[1], args[0]) is not None}}.
-        `fn` receives the arguments as a list of JSON values and returns a JSON value.
-        A (sig, fn) tuple works too.
+        `functions` holds the host functions the rules can call.
         """
         program, problems = _load(source, functions)
         if problems:

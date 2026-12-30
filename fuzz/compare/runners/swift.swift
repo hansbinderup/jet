@@ -5,16 +5,16 @@ struct Boom: Error, CustomStringConvertible {
     let description = "boom"
 }
 
-let functions: [String: JetFunction] = [
-    "limit": JetFunction("double, double, double -> double") { a in
+let functions: JetFunctions = try! JetFunctions([
+    "limit": ("double, double, double -> double", { a in
         let x = a[0].doubleValue!, lo = a[1].doubleValue!, hi = a[2].doubleValue!
         return .double(x < lo ? lo : x > hi ? hi : x)
-    },
-    "count_keys": JetFunction("json -> int") { a in .int(Int64(a[0].objectValue?.count ?? a[0].listValue?.count ?? 0)) },
-    "echo": JetFunction("json -> json") { a in a[0] },
-    "bad_result": JetFunction("int -> int") { _ in "oops" },
-    "boom": JetFunction("int -> int") { _ in throw Boom() },
-]
+    }),
+    "count_keys": ("json -> int", { a in .int(Int64(a[0].objectValue?.count ?? a[0].listValue?.count ?? 0)) }),
+    "echo": ("json -> json", { a in a[0] }),
+    "bad_result": ("int -> int", { _ in "oops" }),
+    "boom": ("int -> int", { _ in throw Boom() }),
+])
 
 func show(_ p: JetProblem) -> JetValue {
     var members: [(String, JetValue)] = [("code", .string(p.code)), ("message", .string(p.message)), ("path", .string(p.path))]

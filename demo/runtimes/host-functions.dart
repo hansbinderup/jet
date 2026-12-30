@@ -5,9 +5,8 @@ import 'package:jet_lang_runtime/jet_lang_runtime.dart';
 
 void main() {
   // The app supplies matches(text, regex). Arguments arrive as a list.
-  final functions = {
-    'matches': JetFunction('string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String)),
-  };
+  final functions = JetFunctions()
+    ..add('matches', 'string, string -> bool', (args) => RegExp(args[1] as String).hasMatch(args[0] as String));
 
   // Signatures are checked when the rule loads, before anything runs: a mismatch
   // is a load error, like any other mistake in the rule (see Handle errors).
