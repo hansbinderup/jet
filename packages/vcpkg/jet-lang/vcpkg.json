@@ -1,6 +1,6 @@
 {
   "name": "jet-lang",
-  "version-semver": "0.7.0",
+  "version-semver": "0.8.0",
   "description": "C++17 runtime for Jet: readable, CEL-like rules written in JSON, loaded and type-checked at runtime. Header-only.",
   "homepage": "https://github.com/hansbinderup/jet",
   "license": "MIT",
