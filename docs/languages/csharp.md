@@ -51,7 +51,7 @@ page leave the handling out to stay short; in your app, handle both.
 
 | Exception | From | Means | What to do |
 |---|---|---|---|
-| `JetException` | `new JetProgram` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. |
+| `JetException` | `new JetProgram` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
 | `JetRuntimeException` | `Evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
 
 ```csharp
