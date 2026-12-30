@@ -18,7 +18,13 @@
       "zero_to_negative": "pow(zero, -1.0) > 1e300",
       "minus_zero_to_odd": "pow(-zero, -1.0) < -1e300",
       "minus_zero_to_even": "pow(-zero, -2.0) > 1e300",
-      "half_to_infinity": "pow(0.5, 1.0 / zero)"
+      "half_to_infinity": "pow(0.5, 1.0 / zero)",
+      "minus_zero_to_huge_fraction": "pow(-zero, -4503599627370485.5) > 1e300",
+      "minus_zero_to_huge_odd": "pow(-zero, -4503599627370485.0) < -1e300",
+      "minus_infinity_to_huge_fraction": "1.0 / pow(-1.0 / zero, -4503599627370485.5) > 1e300",
+      "minus_infinity_to_huge_odd": "1.0 / pow(-1.0 / zero, -4503599627370485.0) < -1e300",
+      "minus_infinity_to_odd": "pow(-1.0 / zero, 3.0) < -1e300",
+      "infinity_to_negative": "pow(1.0 / zero, -3.0)"
     },
     "outputs": [
       "fraction",
@@ -33,7 +39,13 @@
       "zero_to_negative",
       "minus_zero_to_odd",
       "minus_zero_to_even",
-      "half_to_infinity"
+      "half_to_infinity",
+      "minus_zero_to_huge_fraction",
+      "minus_zero_to_huge_odd",
+      "minus_infinity_to_huge_fraction",
+      "minus_infinity_to_huge_odd",
+      "minus_infinity_to_odd",
+      "infinity_to_negative"
     ]
   },
   "cases": [
@@ -55,7 +67,13 @@
         "zero_to_negative": true,
         "minus_zero_to_odd": true,
         "minus_zero_to_even": true,
-        "half_to_infinity": 0
+        "half_to_infinity": 0,
+        "minus_zero_to_huge_fraction": true,
+        "minus_zero_to_huge_odd": true,
+        "minus_infinity_to_huge_fraction": true,
+        "minus_infinity_to_huge_odd": true,
+        "minus_infinity_to_odd": true,
+        "infinity_to_negative": 0
       }
     }
   ]

@@ -628,7 +628,13 @@ private fun pow_int(a: Long, b: Long): Long {
 }
 
 // jet:op pow_double
-private fun pow_double(a: Double, b: Double): Double = a.pow(b)  // the same special cases as JavaScript
+private fun pow_double(a: Double, b: Double): Double {  // the same special cases as JavaScript
+    if (!(a == 0.0 || a.isInfinite()) || b == 0.0 || b.isNaN()) return a.pow(b)
+    // The JVM's Math.pow gets the sign wrong for -0.0 and -infinity when |b| is from 2^51 to 2^52.
+    val size = if ((a == 0.0) == (b > 0)) 0.0 else Double.POSITIVE_INFINITY
+    val odd = abs(b % 2.0) == 1.0
+    return if (odd && (a < 0 || 1 / a < 0)) -size else size
+}
 
 // jet:op sqrt_double
 private fun sqrt_double(a: Double): Double {
