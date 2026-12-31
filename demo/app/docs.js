@@ -199,9 +199,11 @@ const docs = {
       h.insertAdjacentHTML("beforeend", ` <a class="h-anchor" href="#docs/${esc(page.id)}/${esc(id)}" aria-label="Link to this section">#</a>`);
     }
     for (const t of prose.querySelectorAll("table")) t.classList.add("doc-table");
+    this.enhanceTables(prose);
     this.enhanceLanguageTables(prose);
     this.enhanceCards(prose);
     this.enhanceCode(prose);
+    this.watchScrollers(prose);
     this.renderToc(page);
   },
 
@@ -217,7 +219,10 @@ const docs = {
       for (const e of entries) seen.set(e.target.id.slice(2), e.isIntersecting);
       const first = toc.find((h) => seen.get(h.id));
       if (!first) return;
-      for (const a of $("docs-toc").querySelectorAll("a")) a.classList.toggle("on", a.dataset.id === first.id);
+      for (const a of $("docs-toc").querySelectorAll("a")) {
+        a.classList.toggle("on", a.dataset.id === first.id);
+        if (a.dataset.id === first.id) a.setAttribute("aria-current", "location"); else a.removeAttribute("aria-current");
+      }
     }, { root: $("docs-main"), rootMargin: "0px 0px -60% 0px" });
     for (const h of toc) { const el = document.getElementById(`d-${h.id}`); if (el) this.observer.observe(el); }
   },
@@ -242,6 +247,47 @@ const docs = {
     }
   },
 
+  /** Tables with three or more columns become a card per row on phones: each cell carries its column's name. */
+  enhanceTables(root) {
+    for (const table of root.querySelectorAll("table")) {
+      const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+      if (heads.length < 3) continue;
+      table.classList.add("stack");
+      // The card layout changes "display", which would drop the table roles for screen readers.
+      table.setAttribute("role", "table");
+      for (const row of table.rows) {
+        row.setAttribute("role", "row");
+        [...row.cells].forEach((c, k) => {
+          c.setAttribute("role", c.tagName === "TH" ? "columnheader" : "cell");
+          if (c.tagName === "TD" && heads[k]) {
+            c.dataset.label = heads[k];
+            const value = document.createElement("span");   // one grid item next to the name
+            value.append(...c.childNodes);
+            c.append(value);
+          }
+          c.classList.toggle("empty", !c.textContent.trim());
+        });
+      }
+    }
+  },
+
+  /** Whatever scrolls sideways can get keyboard focus and shows an edge fade while there is more to see. */
+  watchScrollers(root) {
+    this.scrollers?.disconnect();
+    const update = (el) => {
+      const more = el.scrollWidth - el.clientWidth;
+      const tabs = el.classList.contains("code-tabs");
+      el.classList.toggle("more-right", more > 2 && el.scrollLeft < more - 2);
+      if (tabs) return;   // its buttons take the focus
+      if (more > 2) el.tabIndex = 0; else el.removeAttribute("tabindex");
+    };
+    this.scrollers = new ResizeObserver((entries) => { for (const e of entries) update(e.target); });
+    for (const el of root.querySelectorAll(".table-wrap, .code-tabs, pre.code-block, .doc-figure")) {
+      el.addEventListener("scroll", () => update(el), { passive: true });
+      this.scrollers.observe(el);
+    }
+  },
+
   /** A table with a column per language shows one language at a time, with a picker above it.
    *  Columns of numbers (right-aligned, as on the Performance page) are there to compare, so they all stay. */
   enhanceLanguageTables(root) {
@@ -259,6 +305,8 @@ const docs = {
       const show = (lang) => {
         for (const b of pick.children) b.setAttribute("aria-pressed", String(b.dataset.lang === lang));
         for (const c of table.querySelectorAll("[data-col]")) c.hidden = lang !== "All" && c.dataset.col !== lang;
+        table.classList.toggle("one-lang", lang !== "All");   // fixed columns, so switching doesn't move them
+        table.classList.toggle("stack", lang === "All");
       };
       pick.addEventListener("click", (e) => {
         const b = e.target.closest("button[data-lang]");
@@ -291,11 +339,24 @@ const docs = {
         prefs.set("docs-lang", b.dataset.lang);
         for (const g of document.querySelectorAll(".doc-tabs")) this.showTab(g, b.dataset.lang);
       });
+      group.querySelector(".code-tabs").addEventListener("keydown", (e) => {
+        const tabs = [...e.currentTarget.children];
+        const at = tabs.indexOf(e.target);
+        const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1 }[e.key];
+        if (at < 0 || to === undefined) return;
+        e.preventDefault();
+        tabs[to].click();
+        tabs[to].focus();
+      });
     }
     pre.dataset.src = src;
     group.querySelector(".code-tabs").insertAdjacentHTML("beforeend",
       `<button type="button" role="tab" data-lang="${esc(label)}">${esc(label)}</button>`);
     group.append(pre);
+    if (!pre.id) pre.id = `code-${document.querySelectorAll(".doc-tabs").length}-${group.querySelectorAll("pre").length}`;
+    pre.setAttribute("role", "tabpanel");
+    pre.setAttribute("aria-label", label);
+    group.querySelector(".code-tabs").lastElementChild.setAttribute("aria-controls", pre.id);
     this.showTab(group, prefs.get("docs-lang", ""));
   },
 
@@ -305,8 +366,13 @@ const docs = {
     const pres = [...group.querySelectorAll("pre.code-block")];
     tabs.forEach((b, k) => {
       b.setAttribute("aria-selected", String(b === pick));
+      b.tabIndex = b === pick ? 0 : -1;
       pres[k].hidden = b !== pick;
     });
+    // Bring the picked tab into view on a phone, without scrolling the page.
+    const bar = pick.parentElement;
+    const [left, right] = [pick.offsetLeft - bar.offsetLeft, pick.offsetLeft - bar.offsetLeft + pick.offsetWidth];
+    if (left < bar.scrollLeft || right > bar.scrollLeft + bar.clientWidth - 24) bar.scrollLeft = left - 24;
   },
 
   enhanceCode(root) {
