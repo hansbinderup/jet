@@ -6,15 +6,6 @@ compiles them to [bytecode](../languages/bytecode.md) for devices running
 here with the same problem, path, line and column as in every other runtime,
 and before it ever reaches an app or a device.
 
-```sh
-jet-cli run shipping.jet.json in.json  # one rule: prints its outputs
-jet-cli test                           # every rule, against its saved examples
-jet-cli compile shipping.jet.json      # one rule: writes shipping.jetb
-jet-cli validate                       # every rule in jet.target.json, for that device
-jet-cli build                          # every rule in jet.target.json, to bytecode
-jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
-```
-
 | Command | Does | Reads a target file |
 |---|---|---|
 | [`run <rule> [inputs]`](#run-a-rule) | Evaluates one rule and prints its outputs | Yes, if there is one |
@@ -24,9 +15,8 @@ jet-cli config-header > jet_config.h   # the device's MICROJET_* flags
 | [`build`](#build-every-rule) | Compiles every rule the target file lists | Yes |
 | [`config-header`](#configure-the-device) | Prints the device's `MICROJET_*` flags, or Kconfig | Yes |
 
-`jet-cli help <command>` lists a command's options. Every command exits with 0
-when all is well and 1 when a rule has a problem, so it fits in a CI step or a
-build script as it is.
+`jet-cli help <command>` lists a command's options. Every command exits with 1
+when a rule has a problem, so it fits in a CI step as it is.
 
 ## Install
 
@@ -56,7 +46,9 @@ curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 0.8.0  # x-rele
 `jet-cli` goes to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\jet-cli` on
 Windows. Set `JET_CLI_DIR` for another folder.
 
-Or download it from the latest
+### Download it
+
+Get it from the latest
 [release](https://github.com/hansbinderup/jet/releases/latest). It's one file
 that needs nothing else installed, so put it in any folder on your `PATH`:
 
@@ -68,20 +60,23 @@ that needs nothing else installed, so put it in any folder on your `PATH`:
 | macOS, Intel | [jet-cli-macos-x64.tar.gz](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-macos-x64.tar.gz) |
 | Windows | [jet-cli-windows-x64.zip](https://github.com/hansbinderup/jet/releases/latest/download/jet-cli-windows-x64.zip) |
 
+> [!NOTE]
+> macOS and Windows may warn about a file you got with a browser, since the
+> downloads have no Apple or Microsoft signature. The install scripts avoid that.
+> On macOS, run `xattr -d com.apple.quarantine jet-cli`. On Windows, choose **More
+> info** and then **Run anyway**.
+
 The install scripts check the download against the release's
-`jet-cli-sha256.txt`. GitHub also signs a record of which commit and build each
-file came from. To check it, with the [GitHub CLI](https://cli.github.com):
+`jet-cli-sha256.txt`. To check which commit and build a file came from, use the
+[GitHub CLI](https://cli.github.com):
 
 ```sh
 gh attestation verify jet-cli-linux-x64.tar.gz --repo hansbinderup/jet
 ```
 
-The downloads have no Apple or Microsoft signature, so macOS and Windows may
-warn about one you got with a browser; the install scripts avoid that. On
-macOS, clear the warning with `xattr -d com.apple.quarantine jet-cli`. On
-Windows, choose **More info** and then **Run anyway**.
+### Build it yourself
 
-You can also build it with Cargo (it needs Rust and Python 3):
+With Cargo (it needs Rust and Python 3):
 
 ```sh
 cargo install --git https://github.com/hansbinderup/jet jet-cli
@@ -94,9 +89,11 @@ nix run github:hansbinderup/jet -- compile shipping.jet.json   # run it once
 nix profile install github:hansbinderup/jet                     # put jet-cli on your PATH
 ```
 
-`jet-cli` has the same version as the runtimes, and `jet-cli --version` prints
-it: `jet-cli` 1.2 goes with the 1.2 runtimes. Bytecode is tied to a micro-jet
-release, so use the `jet-cli` from the release your devices run.
+### Which version
+
+`jet-cli` has the same version as the runtimes: 1.2 goes with the 1.2 runtimes.
+Bytecode is tied to a micro-jet release, so compile with the `jet-cli` from the
+release your devices run.
 
 ## Run a rule
 
@@ -131,9 +128,13 @@ answers come from a JSON file:
 jet-cli run signup.jet.json in.json -f 'matches=string, string -> bool' --answers answers.json
 ```
 
-The first entry whose `args` equal the call's answers it, and one without
-`args` answers any call. `"error": "message"` in place of `returns` makes the
-function fail. A call that nothing answers stops the run and prints the call.
+| Entry | Meaning |
+|---|---|
+| `args` | The call it answers. The first entry that matches is used, and one without `args` answers any call |
+| `returns` | What the function returns |
+| `error` | In place of `returns`: the function fails with this message |
+
+A call that nothing answers stops the run and prints the call.
 
 ## Test rules
 
@@ -181,10 +182,12 @@ $ jet-cli test
 Numbers compare by value, so `39` equals `39.0`. A fraction may be off by a
 billionth, so rounding in `0.1 + 0.2` doesn't fail a test that expects `0.3`.
 
-At the top of the file, `functions` gives answers for all its tests; a test's
-own answers go first. `rule` is the path of the rule, for a test file that has
-another name or is in another folder. Rules without tests are listed when a
-target file names the rules, but don't fail the command.
+Two keys go at the top of the file, next to `tests`:
+
+| Key | Means |
+|---|---|
+| `functions` | Answers for all its tests. A test's own answers go first |
+| `rule` | The path of the rule, for a test file with another name or in another folder |
 
 ## Compile one rule
 
@@ -216,14 +219,9 @@ signup.jet.json: steps.email_ok, column 22: unknown method 'matches'
 
 ## A target file
 
-Describe the device once, in `jet.target.json` next to your rules: the
-micro-jet preset it's built with, the features that differ from the preset,
-the host functions it registers, and the rules to build for it. `run`, `test`,
-`validate`, `build` and `config-header` read it from the current folder, or
-from `--target`.
-
-Without devices, `rules` and `functions` are all you need: `run` and `test` use
-nothing else from it.
+Describe the device once, in `jet.target.json` next to your rules. Every command
+reads it from the current folder, or from `--target`. Without devices, `rules`
+and `functions` are all you need.
 
 ```json
 {
@@ -244,13 +242,13 @@ nothing else from it.
 | `rules` | Rule files, folders (their `*.jet.json`) or names with `*`, relative to the target file | none |
 | `out` | Where `build` writes the bytecode, relative to the target file | next to each rule |
 
-Every device a target file describes loads bytecode, so `bytecode` is on
-unless you turn it off. Two more features are about how a device loads rules:
+Three features are about how the device loads rules:
 
-* `"load_json": false` is for a device that loads only bytecode. It halves
-  micro-jet's flash.
-* `"verify": true` is for one that takes bytecode from a source it doesn't trust
-  (see [Checksum and verifier](../languages/bytecode.md#checksum-and-verifier)).
+| Feature | Default | Set it |
+|---|---|---|
+| `bytecode` | on | to `false` for a device that loads only JSON |
+| `load_json` | the preset's | to `false` for a device that loads only bytecode, which halves micro-jet's flash |
+| `verify` | off | to `true` for a device that takes bytecode from a source it doesn't trust ([Checksum and verifier](../languages/bytecode.md#checksum-and-verifier)) |
 
 Editors that read JSON schemas complete and check the file as you type. The
 address in `$schema` is for every 1.x release: the schema there only gets new
@@ -259,10 +257,8 @@ keys, so your files stay valid.
 ## Check rules
 
 `validate` checks every rule the target file lists, or the rules you name,
-with the target file's host functions. A rule that loads fine on a server but
-needs a feature the device leaves out fails here, naming the feature:
-
-With the target file above:
+with the target file's host functions. With the target file above, a rule that
+needs strings fails, though it loads fine on a server:
 
 ```sh
 $ jet-cli validate

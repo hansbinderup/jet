@@ -1,68 +1,29 @@
 # How Jet runs
 
-Jet splits the work in two. **Loading** a rule reads its JSON and type checks
-every step. **Evaluating** runs the loaded rule on a set of inputs. Both are
-fast: loading takes tens to hundreds of microseconds, evaluating a few. But
-loading does more work, so do it once per rule and keep the result, and
-evaluate as often as you like.
-
-The rule and the data change at different speeds. The rule, its expressions,
-changes rarely: when someone edits it. The inputs change all the time: every
-sensor reading, request, order or form field is new data. So the app loads
-the rule once and then feeds the same `Program` fresh inputs, again and again.
-Each evaluation gives a new result for the new data, and that part takes only
-a few microseconds.
+Jet splits the work in two: **load** a rule once, then **evaluate** it on every
+new set of inputs. The rule changes when someone edits it. The inputs change all
+the time.
 
 ![Load once, evaluate many: the server sends a rule, the app loads it once into a Program, then evaluates that Program on every call.](../assets/load-once.svg)
 
-A typical setup looks like this:
-
-1. Your server holds the rules, each with an id and a version.
-2. The app downloads them at startup, or when the server says something
-   changed, and loads each one into a `Program`.
-3. The app keeps the programs in memory and evaluates them on every request,
-   event or sensor reading.
-4. When a new version arrives, the app loads it and swaps it in. If it fails
-   to load, the old version keeps running.
-
-## Load once
-
-Loading parses the JSON, checks every name and type, and resolves every
-operator up front. All mistakes in a rule surface here, as a load error with
-the step, line and column, so they never show up halfway through an
-evaluation.
-
 |  | Load | Evaluate |
 |---|---|---|
-| **What it does** | Parse, type check, prepare the steps | Run the steps on the inputs |
-| **How often** | Once per rule version | Every call |
-| **Typical time** | Tens to hundreds of microseconds | A few microseconds for a typical rule |
-| **Fails with** | A load error: the rule is wrong | A runtime error: the inputs are wrong, or division by zero |
+| **What it does** | Parse, type check, prepare the steps | Check the inputs, run the steps |
+| **How often** | Once per rule version | Every request, event or reading |
+| **Typical time** | Tens to hundreds of microseconds | A few microseconds |
+| **Fails with** | A load error: the rule is wrong | A runtime error: the inputs are wrong |
 
-In the [benchmarks](performance.md), loading a rule costs about
-20 to 200 times as much as evaluating it once, depending on the runtime. So a
-rule that is loaded again for every call is still fast, but spends most of its
-time loading instead of evaluating.
-
-## Evaluate many times
-
-This is the part that runs all the time, and it is very fast: a few
-microseconds for a typical rule. Pass new inputs on every call, such as the
-latest sensor reading or the current basket, and get the result for that data.
-
-A loaded `Program` holds no state between calls and never changes. Evaluating
-only checks the inputs against their declared types and runs the steps: no
-parsing and no type checking of the rule.
-
-The same `Program` can serve any number of calls, so keep it next to the code
-that uses it: in a field, a map, or a module variable.
+A mistake in a rule always shows up when it loads, with the step, line and
+column, never halfway through an evaluation. [Performance](performance.md) has
+the times for each runtime.
 
 ## Keep programs in a cache
 
-Key the cache by rule id, and store the version (or a hash of the JSON) next
-to each program, so the app only reloads a rule when it actually changed. Load
-the new version before you replace the old one: if it fails, report it and
-keep running the version you have.
+Your server holds the rules, each with an id and a version. The app then:
+
+1. downloads the rules at startup, or when the server says one changed;
+2. loads a rule only if its version is new;
+3. swaps it in once it has loaded. If it fails, the old version keeps running.
 
 In pseudo code (each language guide under **Runtimes** has the exact names
 for its runtime):
@@ -98,10 +59,9 @@ written or uploaded, such as an admin page or the server's upload endpoint,
 so a broken rule is rejected before any device downloads it. See
 [Use cases](use-cases.md#rule-editors-and-admin-pages) for an example.
 
-The app should still handle a load error, because a rule can be valid on the
-server and fail on a device. The usual causes are a rule that calls a host
-function the app doesn't register, or a rule written for a newer version of
-Jet.
+The app still needs to handle a load error. A rule that is valid on the server
+can fail in an app that doesn't register a host function it calls, or that runs
+an older version of Jet.
 
 ## Threads
 
@@ -119,17 +79,14 @@ Two things are up to your app:
   such as a cache or a counter, it needs its own lock.
 - **Inputs** must not change while an evaluation reads them.
 
-Every change to Jet is tested with dozens of threads that load, swap and
-evaluate the same programs. The native runtimes run that under ThreadSanitizer,
-a tool that reports data races.
+CI tests this with dozens of threads, and runs the native runtimes under
+ThreadSanitizer, which reports data races.
 
 ## Common mistakes
 
-- **Loading inside the request handler.** `new Program(text).evaluate(inputs)`
-  on every request pays for the load each time. Load when the rule arrives.
-- **Reloading when nothing changed.** Compare the version or a hash before
-  you load. Polling the server is fine, loading on every poll is not.
-- **Dropping the old program first.** Load the new version, then swap. If
-  the new one fails, the app still has a working rule.
-- **Ignoring load errors on the device.** Report them back with the rule id
-  and version, so the person who wrote the rule finds out.
+| Mistake | Do this instead |
+|---|---|
+| Loading in the request handler: `new Program(text).evaluate(inputs)` | Load when the rule arrives, and keep the program |
+| Reloading on every poll | Compare the version or a hash first |
+| Dropping the old program before the new one has loaded | Load, then swap |
+| Hiding load errors on the device | Report them with the rule id and version, so the author finds out |

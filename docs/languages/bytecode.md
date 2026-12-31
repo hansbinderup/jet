@@ -16,7 +16,7 @@ the other runtimes load the JSON.
 
 ![Two ways onto the device: send the rule's JSON as it is, and micro-jet parses and type checks it on the device; or compile it ahead of time with jet-cli, to_bytecode or in the browser, and the device only loads and evaluates it, in half the flash.](../assets/micro-bytecode.svg)
 
-There are three places to compile, and all of them write the same bytes:
+You can compile in three places, and all of them write the same bytes:
 
 | Where | How | Fits |
 |---|---|---|
@@ -34,12 +34,9 @@ or Windows, then:
 jet-cli compile shipping.jet.json        # writes shipping.jetb
 ```
 
-For a device built with fewer features, or one that registers host
-functions, describe it once in a [target file](../tools/jet-cli.md#a-target-file),
-`jet.target.json`. Then `jet-cli validate` checks every rule against it,
-`jet-cli build` compiles them all, and `jet-cli config-header` writes the
-device's `MICROJET_*` flags, so the firmware and the compiler can't disagree.
-The [jet-cli page](../tools/jet-cli.md) has every command and option.
+Describe a device built with fewer features, or one with host functions, in a
+[target file](../tools/jet-cli.md#a-target-file). `jet-cli` then checks and
+compiles every rule for it, and writes the flags to build the firmware with.
 
 ## Compile from your server
 
@@ -134,18 +131,15 @@ final calls = JetBytecode.compile(rulesJson, functions: functions, target: JetTa
 | [Dart](dart.md#compiling-rules-for-micro-jet) | `JetBytecode.compile` | the same library: the build leaves it out if unused |
 | C and C++, on a host | `microjet_compile`, `microjet::compile` | [micro-jet](micro.md) itself |
 
-* **Rule:** pass the JSON text where you can. The bytecode records its hash, and
-  numbers records and inputs in the order the text declares them.
-* **Target:** full (the default), numeric, minimal, or your own set of
-  `doubles`, `strings`, `lists`, `dates` and `host_functions`, matching the
-  device's `MICROJET_*` flags.
-* **Host functions:** pass them as the devices register them. They are never
-  called while compiling: the bytecode records each name and signature, and the
-  device matches them when it loads.
-* **Errors:** a rule with problems fails as it does when loading. One the device
-  can't run, because of a `json` value or a feature the target leaves out,
-  fails with the code `unsupported`. So a device never gets bytecode it would
-  refuse.
+| Pass | What to know |
+|---|---|
+| **The rule** | As JSON text where you can. The bytecode records its hash, and numbers records and inputs in the order the text declares them |
+| **The target** | Full (the default), numeric, minimal, or your own set of `doubles`, `strings`, `lists`, `dates` and `host_functions`, matching the device's `MICROJET_*` flags |
+| **Host functions** | As the devices register them. They are never called: the bytecode records each name and signature, and the device matches them when it loads |
+
+A rule with problems fails as it does when loading. One the device can't run,
+because of a `json` value or a feature the target leaves out, fails with the code
+`unsupported`. So a device never gets bytecode it would refuse.
 
 ## Load on the device
 

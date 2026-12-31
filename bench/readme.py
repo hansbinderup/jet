@@ -348,12 +348,13 @@ def micro_section(rows, svg_path, subtitle):
         "",
         f"{subtitle}.",
         "",
-        "**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type;"
-        " [what is measured](../../bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs"
-        " from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type"
-        " check it" + (", or load the same rule as [bytecode](../languages/bytecode.md) compiled ahead of time"
-                       if has_bytecode else "") + ". **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes."
-        " micro-jet makes no allocations.",
+        "| Column | What it is |",
+        "|---|---|",
+        "| Evaluate | A run whose inputs are already set ([what is measured](../../bench/README.md#what-is-measured)) |",
+        "| JSON round | Read the inputs from JSON text, evaluate, and write the outputs as JSON |",
+        "| Load | Parse and type check the rule's JSON text"
+        + (", or load the same rule as [bytecode](../languages/bytecode.md)" if has_bytecode else "") + " |",
+        "| Arena, load buffer | The smallest buffers that work. micro-jet makes no allocations |",
         "",
         "\n".join(lines),
         "",

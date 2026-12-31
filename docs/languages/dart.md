@@ -87,13 +87,13 @@ A rule that is part of a bigger JSON document can load from the decoded map:
 
 ## Errors
 
-Loading and evaluating are the only calls that can fail. The examples on this
-page leave the handling out to stay short; in your app, handle both.
+Only loading and evaluating can fail. The other examples on this page leave the
+handling out to stay short.
 
 | Exception | From | Means | What to do |
 |---|---|---|---|
-| `JetException` | `JetProgram(...)`, `JetProgram.fromJson` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
-| `JetRuntimeException` | `evaluate`, `evaluateText` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
+| `JetException` | `JetProgram(...)`, `JetProgram.fromJson` | The rule is wrong: bad syntax, an unknown name, a type mismatch | Reject the rule, report the message and keep the version you have |
+| `JetRuntimeException` | `evaluate`, `evaluateText` | These inputs are wrong: one is missing, a division by zero, a host function threw | Fail this call only. The program is fine for the next one |
 
 ```dart
 // Loading: the rule is wrong. Reject it and keep the version you have.
@@ -111,9 +111,9 @@ try {
 }
 ```
 
-Check rules before they reach the app with `validate` (below), so load errors
-are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
-keeps the old version when a new one fails to load.
+In code, match on the error's `code`, not on its message, which can change in any
+release. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) has a cache that keeps the old version when a new one
+fails to load.
 
 ## Validating rules in an editor
 
@@ -131,8 +131,8 @@ for (final p in problems) {
 ```
 
 A `JetException` thrown by the constructor carries the same fields plus
-`problems`, the full list. The codes are listed in
-[SPEC.md](../../SPEC.md#validation).
+`problems`, the full list. [Problem codes](../../SPEC.md#problem-codes)
+lists the codes.
 
 ## Your own functions
 
@@ -149,15 +149,11 @@ final functions = JetFunctions()   // add throws JetException, see Errors
 final rules = JetProgram(rulesJson, functions: functions);
 ```
 
-Mistakes surface as early as they can:
-
-* **When you register it:** `add` checks the name and the signature. A name that is built into Jet, or a
-  signature it can't read, is a `JetException` with the code `invalid_function`.
-* **When a rule loads:** calls are checked against the signatures, so one with
-  the wrong argument types is rejected before anything runs.
-* **When a rule runs:** a function that throws fails the call with a `JetRuntimeException`.
-
-[Errors](#errors) shows how to handle both.
+| When | What fails | You get |
+|---|---|---|
+| You register it (`add`) | A name built into Jet, or a signature it can't read | `JetException`, `invalid_function` |
+| A rule loads | A call with the wrong argument types | `JetException` |
+| A rule runs | The function threw | `JetRuntimeException` |
 
 > [!NOTE]
 > Functions are synchronous. `await` remote data before you call `evaluate`, and
@@ -181,18 +177,11 @@ final Uint8List bytes = JetBytecode.compile(rulesJson);
 final small = JetBytecode.compile(rulesJson, functions: functions, target: JetTarget.numeric);
 ```
 
-* **Host functions:** pass them as the devices register them, with the same
-  signatures. They are never called.
-* **Target:** the micro-jet build of your devices. Use a preset (full, the
-  default, numeric or minimal) or a `JetTarget` with `doubles`, `strings`, `lists`, `dates` and `hostFunctions`.
-* **Errors:** throws `JetException`, as loading does. The code is `unsupported`
-  when the device can't run the rule: it uses a `json` value, or a feature the
-  target leaves out, which the message names.
-* **Release:** compile for the micro-jet release your devices run. They refuse
-  bytecode from another one.
+The **target** is the micro-jet build of your devices. Use a preset (full, the
+default, numeric or minimal) or a `JetTarget` with `doubles`, `strings`, `lists`, `dates` and `hostFunctions`.
 
-Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
-on the device.
+[Bytecode](bytecode.md) covers the rest: host functions, errors, and loading on the
+device.
 
 ## Types at the boundary
 
@@ -206,32 +195,16 @@ on the device.
 | record | `Map` with the declared fields | `Map<String, Object?>`, in declaration order |
 | `json` | any of these, `null` included | the same, with whole numbers as `int` |
 
-Inputs with a default (`"bool = false"`) may be left out. To get a typed list
-from an output, use `cast`: `(outputs['names'] as List).cast<String>()`.
+* Inputs with a default (`"bool = false"`) may be left out.
+* To get a typed list from an output, use `cast`:
+  `(outputs['names'] as List).cast<String>()`.
+* Strings count Unicode code points, so `'😀'.length()` is 1, not its 2 UTF-16
+  units.
+* A `double` can be NaN or infinite (`0.0 / 0.0`), which `jsonEncode` refuses to
+  write, since JSON can't hold it.
+* An `int` that overflows 64 bits is an error.
 
-Strings count Unicode code points, as in every Jet runtime, so `'😀'.length()` is
-1 although Dart stores it as two UTF-16 units. A `double` output can be NaN or
-infinite (`0.0 / 0.0`), which `jsonEncode` refuses to write, since JSON can't
-hold them.
-
-Integers are 64 bits, and overflow is an error. Compiled to JavaScript, Dart's
-numbers are JavaScript's, so there an integer can be at most 2^53 - 1 either way,
-as in the JavaScript runtime, and a whole `double` prints and encodes without
-the `.0`.
-
-## Building from source
-
-The file is generated from this repository; don't edit it by hand. See
-[CONTRIBUTING.md](../../CONTRIBUTING.md). To build and test it locally you need
-Dart 3.0 or newer (it comes with Flutter):
-
-```sh
-npm run test:dart       # generate jet.dart and run the conformance suite
-npm run test:dart-web   # the same suite, compiled to JavaScript and to WebAssembly
-```
-
-or, without Node.js:
-
-```sh
-python3 generator/generate.py dart && dart conformance/dart/run.dart
-```
+> [!NOTE]
+> Compiled to JavaScript, Dart's numbers are JavaScript's. There an `int` is exact
+> up to 2^53 - 1, as in the JavaScript runtime, and a whole `double` prints and
+> encodes without the `.0`.

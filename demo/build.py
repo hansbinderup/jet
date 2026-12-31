@@ -149,7 +149,7 @@ def load_docs(site_version: str) -> dict:
                     title = re.sub(r"^\d+[a-z]?(\.\d+)*\.?\s+", "", markdown.strip_inline(raw))
                     pid = markdown.slug(title)
                     anchors[(entry["file"], markdown.slug(markdown.strip_inline(raw)))] = (pid, "")
-                    label = title
+                    title = label = entry.get("labels", {}).get(pid, title)
                     body = _raise_headings(body)
                 else:
                     title, body = _take_title(body)
@@ -157,9 +157,16 @@ def load_docs(site_version: str) -> dict:
                 first_page.setdefault(entry["file"], pid)
                 for h in markdown.render(body).headings:
                     anchors.setdefault((entry["file"], h.id), (pid, h.id))
-                pages.append({"id": pid, "title": title, "label": label, "section": section["title"],
+                pages.append({"id": pid, "title": title, "label": label,
+                              "section": entry.get("move", {}).get(pid, section["title"]),
                               "file": entry["file"], "body": body, "split": bool(entry.get("split")) and k > 0})
+    # A split page can sit in another section of the menu ("move"), so keep the sections' order.
+    order = [s["title"] for s in config["sections"]]
+    pages.sort(key=lambda p: order.index(p["section"]))
     ids = [p["id"] for p in pages]
+    for entry in (e for s in config["sections"] for e in s["pages"]):
+        if missing := (entry.get("move", {}).keys() | entry.get("labels", {}).keys()) - set(ids):
+            raise SystemExit(f"demo/docs.json: no such page: {sorted(missing)}")
     if len(ids) != len(set(ids)):
         raise SystemExit(f"demo/docs.json: duplicate page ids: {sorted({i for i in ids if ids.count(i) > 1})}")
 

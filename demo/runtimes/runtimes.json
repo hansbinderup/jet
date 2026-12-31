@@ -99,7 +99,7 @@
     {
       "id": "load-and-evaluate",
       "title": "Load and evaluate",
-      "summary": "Load a rule once, then evaluate it with different inputs. Loading parses and type-checks the rule, so evaluating is cheap.",
+      "summary": "Load a rule once, then evaluate it on every new set of inputs.",
       "rules": [
         "shipping.jet.json"
       ],
@@ -138,7 +138,7 @@
           "{\"fee\":0,\"total\":271.0}"
         ]
       },
-      "throws": "Loading throws a load error if the rule is broken, and every evaluate throws a runtime error if the inputs are bad. Catch both in your app."
+      "throws": "Loading throws a load error if the rule is broken. Evaluating throws a runtime error if the inputs are bad."
     },
     {
       "id": "host-functions",
@@ -181,12 +181,12 @@
           "{\"valid\":false,\"email_ok\":false,\"username_ok\":false}"
         ]
       },
-      "throws": "Registering a function with a built-in name or a bad signature fails right away. A rule that calls a function you didn't register, or calls one with the wrong types, fails to load. An exception inside your function becomes a runtime error."
+      "throws": "Registering fails on a built-in name or a bad signature, and loading on a call that doesn't fit. An exception inside your function becomes a runtime error."
     },
     {
       "id": "errors",
       "title": "Handle errors",
-      "summary": "The two kinds of error and how to catch them. A load error means the rule is wrong: reject it and keep the version you have. A runtime error means these inputs are wrong: the program is still fine for the next call.",
+      "summary": "A load error means the rule is wrong: keep the version you have. A runtime error means these inputs are wrong: the program is fine for the next call.",
       "rules": [
         "typo.jet.json",
         "split.jet.json"
@@ -237,7 +237,7 @@
     {
       "id": "validate",
       "title": "Validate in an editor",
-      "summary": "validate returns every problem with its position and a hint instead of throwing at the first one, so a rule editor can underline them all.",
+      "summary": "validate returns every problem at once, with its position and a hint, so an editor can underline them all.",
       "rules": [
         "typo.jet.json"
       ],
@@ -279,11 +279,11 @@
     {
       "id": "compile-for-micro",
       "title": "Compile for micro-jet",
-      "summary": "Compile a rule to bytecode for devices running micro-jet, which load it without parsing or type checking. Pass the device's micro-jet build as the target, so a rule it can't run fails here and never reaches the device.",
+      "summary": "Compile a rule to bytecode, which devices running micro-jet load faster. Pass the device's build as the target, so a rule it can't run fails here and never reaches it.",
       "rules": [
         "shipping.jet.json"
       ],
-      "throws": "Compiling throws a load error for a broken rule, like loading, and the code unsupported for a rule the target can't run.",
+      "throws": "Compiling throws a load error for a broken rule. For one the target can't run, its code is unsupported.",
       "prints": {
         "js": [
           "shipping.jetb: 370 bytes",

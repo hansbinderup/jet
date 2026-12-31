@@ -78,7 +78,7 @@
     {
       "id": "memory-pool",
       "title": "Many rules from a memory pool",
-      "summary": "Load rules with memory from your own heap or pool. Each holds exactly its own size, runs take chunks as they need them, and everything goes back when they go.",
+      "summary": "Load rules with memory from your own heap or pool. Everything goes back when the programs and runs go.",
       "rules": ["shipping.jet.json", "split.jet.json"],
       "prints": ["{\"fee\":39,\"total\":271}", "{\"share\":25}", "pool: 0 bytes in use"]
     },

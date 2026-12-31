@@ -21,7 +21,20 @@
     {
       "title": "Language",
       "pages": [
-        { "id": "spec", "file": "SPEC.md", "split": true, "label": "Overview" }
+        { "id": "spec", "file": "SPEC.md", "split": true, "label": "Overview",
+          "labels": {
+            "member-access-and-list-operations": "Lists, strings and dates",
+            "function-call-syntax-math-and-conversions": "Math and conversions",
+            "inputs-and-outputs-at-the-boundary": "Inputs and outputs",
+            "runtime-api": "Compare the APIs",
+            "bytecode-optional": "Bytecode format"
+          },
+          "move": {
+            "runtime-api": "Runtimes",
+            "how-operators-are-defined": "Under the hood",
+            "conformance": "Under the hood",
+            "bytecode-optional": "Under the hood"
+          } }
       ]
     },
     {
@@ -50,6 +63,7 @@
         { "id": "jet-cli", "file": "docs/tools/jet-cli.md", "label": "jet-cli" }
       ]
     },
+    { "title": "Under the hood", "pages": [] },
     {
       "title": "Project",
       "pages": [

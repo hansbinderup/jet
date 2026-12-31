@@ -4,10 +4,10 @@ Jet is a small, typed expression language that lives inside JSON. You write a
 rule as a JSON object: the **inputs** it takes, a few named **steps** that
 read like code, and the **outputs** to return.
 
-Every runtime loads that JSON directly and evaluates it. There is no compile
-step and no build server, so a rule can be edited in the cloud and sent to a
-device while it runs. Jet gives the same answer in the browser, on servers and,
-with [micro-jet](../languages/micro.md), on microcontrollers.
+Every runtime loads that JSON directly, with no compile step and no build
+server. So you can edit a rule in the cloud and send it to a device while it
+runs, and get the same answer in the browser, on servers and on
+[microcontrollers](../languages/micro.md).
 
 ```json
 {
@@ -28,15 +28,11 @@ with [micro-jet](../languages/micro.md), on microcontrollers.
 { "orders": [{ "price": 120, "qty": 2 }, { "price": 45.5, "qty": 1 }], "country": "DK" }
 ```
 
-Press **Try it** on any rule in these docs to open it in the playground with
+Press **Try it** on any rule in these docs to open it in the sandbox with
 its inputs, then change either side and watch the outputs update.
 
-> **Load once, evaluate many.** Both steps are fast. Loading a rule parses and
-> type checks it, which takes tens to hundreds of microseconds. Evaluating the
-> loaded rule takes a few. The rule stays the same while the data changes: an
-> app loads each rule once, when it arrives, then evaluates it on every new
-> sensor reading, request or form change. [How Jet runs](how-jet-runs.md) shows the pattern, and
-> [Use cases](use-cases.md) shows where it fits.
+An app loads each rule once, when it arrives, and then evaluates it on every new
+set of inputs. [How Jet runs](how-jet-runs.md) shows the pattern.
 
 ## Why Jet
 

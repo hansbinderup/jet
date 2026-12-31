@@ -56,10 +56,10 @@ find_package(jet CONFIG REQUIRED)
 target_link_libraries(app PRIVATE jet::jet)
 ```
 
-Two libraries in one program can each bring their own release of Jet: the
-classes are in a namespace of their release, and `jet::Program` finds the right
-one. So include the header instead of declaring Jet's classes yourself: `namespace
-jet { class Program; }` names another class.
+> [!NOTE]
+> Include the header instead of declaring Jet's classes yourself. They are in a
+> namespace of their release, so two libraries in one program can each bring their
+> own.
 
 ## Load and evaluate
 
@@ -132,13 +132,13 @@ faster for small inputs. For long lists, text is the faster way.
 
 ## Errors
 
-Loading and evaluating are the only calls that can fail. The examples on this
-page leave the handling out to stay short; in your app, handle both.
+Only loading and evaluating can fail. The other examples on this page leave the
+handling out to stay short.
 
 | Exception | From | Means | What to do |
 |---|---|---|---|
-| `jet::Error` | `jet::Program` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
-| `jet::RuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
+| `jet::Error` | `jet::Program` | The rule is wrong: bad syntax, an unknown name, a type mismatch | Reject the rule, report the message and keep the version you have |
+| `jet::RuntimeError` | `evaluate` | These inputs are wrong: one is missing, a division by zero, a host function threw | Fail this call only. The program is fine for the next one |
 
 Both derive from `std::runtime_error`, so `what()` gives the message.
 
@@ -158,9 +158,9 @@ try {
 }
 ```
 
-Check rules before they reach the app with `validate` (below), so load errors
-are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
-keeps the old version when a new one fails to load.
+In code, match on the error's `code`, not on its message, which can change in any
+release. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) has a cache that keeps the old version when a new one
+fails to load.
 
 ## Validating rules in an editor
 
@@ -177,8 +177,8 @@ for (const auto& p : problems) report.push_back(p.to_json());   // same shape as
 ```
 
 `jet::Error`, thrown by loading, carries the first one as `problem` and all of
-them as `problems`. The codes are listed in
-[SPEC.md](../../SPEC.md#validation).
+them as `problems`. [Problem codes](../../SPEC.md#problem-codes)
+lists the codes.
 
 ## Your own functions
 
@@ -201,15 +201,11 @@ fns.add("fetch", "string -> json", [](const jet::Json& args) -> jet::Json {
 auto rules = jet::Program::parse(rules_text, fns);
 ```
 
-Mistakes surface as early as they can:
-
-* **When you register it:** `add` checks the name and the signature. A name that is built into Jet, or a
-  signature it can't read, is a `jet::Error` with the code `invalid_function`.
-* **When a rule loads:** calls are checked against the signatures, so one with
-  the wrong argument types is rejected before anything runs.
-* **When a rule runs:** a function that throws fails the call with a `jet::RuntimeError`.
-
-[Errors](#errors) shows how to handle both.
+| When | What fails | You get |
+|---|---|---|
+| You register it (`add`) | A name built into Jet, or a signature it can't read | `jet::Error`, `invalid_function` |
+| A rule loads | A call with the wrong argument types | `jet::Error` |
+| A rule runs | The function threw | `jet::RuntimeError` |
 
 ## Compiling rules for micro-jet
 
@@ -231,18 +227,11 @@ auto small = jet::to_bytecode(rules_text, functions, jet::Target::numeric);
 ```
 
 * **Rule:** pass the JSON text. The bytecode records its hash, and numbers records and inputs in the order the text declares them.
-* **Host functions:** pass them as the devices register them, with the same
-  signatures. They are never called.
 * **Target:** the micro-jet build of your devices. Use a preset (full, the
   default, numeric or minimal) or a `jet::Target` with `doubles`, `strings`, `lists`, `dates` and `host_functions`.
-* **Errors:** throws `jet::Error`, as loading does. The code is `unsupported`
-  when the device can't run the rule: it uses a `json` value, or a feature the
-  target leaves out, which the message names.
-* **Release:** compile for the micro-jet release your devices run. They refuse
-  bytecode from another one.
 
-Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
-on the device.
+[Bytecode](bytecode.md) covers the rest: host functions, errors, and loading on the
+device.
 
 ## Types at the boundary
 
@@ -257,12 +246,3 @@ on the device.
 | `json` | anything, `null` included | as is |
 
 Inputs with a default (`"bool = false"`) may be left out.
-
-## Building from source
-
-The header is generated from this repository; don't edit it by hand. See
-[CONTRIBUTING.md](../../CONTRIBUTING.md). To build and test it locally:
-
-```sh
-npm run test:cpp     # generate jet.hpp, build the conformance runner, run it
-```

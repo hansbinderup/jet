@@ -1,7 +1,7 @@
 {
   "title": "Shipping fee",
   "category": "Getting started",
-  "summary": "The README example. Steps can refer to each other in any order; Jet works out the dependency order.",
+  "summary": "Free from 500 or for members, otherwise by country. Steps can use each other in any order.",
   "program": {
     "jet": "1",
     "description": "Shipping fee for an order basket",

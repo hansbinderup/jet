@@ -32,6 +32,8 @@ what this table lists. The command generates the runtime and runs its suite:
 | Dart | Dart 3.0 or newer | `npm run test:dart`, and `npm run test:dart-web` for the same suite compiled to JavaScript and WebAssembly |
 | micro-jet | CMake, a C and a C++ compiler | `npm run test:c-micro` |
 
+Without Node.js, `python3 generator/generate.py <lang>` generates a runtime.
+
 The C++ and C# suites build with `#line` mapping, so errors point at the
 sources in `langs/`.
 

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="290" viewBox="0 0 960 290" role="img" aria-labelledby="rs-t rs-d">
+  <title id="rs-t">Steps can use each other</title>
+  <desc id="rs-d">The inputs temperature and target feed the step gap. The step too_cold uses gap, and power uses gap and too_cold. The outputs are too_cold and power. Jet runs gap first, then too_cold, then power.</desc>
+  <defs>
+    <pattern id="rs-grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#1f2a44" stroke-width="1"/>
+    </pattern>
+    <marker id="rs-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1L9 5L1 9" fill="none" stroke="#64748b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="rs-arrow-g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M1 1L9 5L1 9" fill="none" stroke="#22c55e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="290" rx="16" fill="#0b1120"/>
+  <rect width="960" height="290" rx="16" fill="url(#rs-grid)" opacity="0.5"/>
+
+  <g font-family="'IBM Plex Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif">
+    <text x="28" y="42" fill="#94a3b8" font-size="14" font-weight="600" letter-spacing="2">INPUTS</text>
+    <text x="262" y="42" fill="#94a3b8" font-size="14" font-weight="600" letter-spacing="2">STEPS, IN THE ORDER JET RUNS THEM</text>
+    <text x="796" y="42" fill="#94a3b8" font-size="14" font-weight="600" letter-spacing="2">OUTPUTS</text>
+    <rect x="28" y="66" width="150" height="64" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <text x="44" y="94" fill="#f1f5f9" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">target</text>
+    <text x="44" y="116" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">21</text>
+    <rect x="28" y="150" width="150" height="64" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <text x="44" y="178" fill="#f1f5f9" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">temperature</text>
+    <text x="44" y="200" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">19.2</text>
+    <rect x="262" y="108" width="204" height="64" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <text x="278" y="136" fill="#f1f5f9" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">gap</text>
+    <text x="278" y="158" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">target - temperature</text>
+    <rect x="520" y="66" width="206" height="64" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <text x="536" y="94" fill="#f1f5f9" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">too_cold</text>
+    <text x="536" y="116" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">gap &gt; 0.5</text>
+    <rect x="520" y="196" width="206" height="64" rx="10" fill="#111a2e" stroke="#2a3754"/>
+    <text x="536" y="224" fill="#f1f5f9" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">power</text>
+    <text x="536" y="246" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">if too_cold …</text>
+    <rect x="796" y="66" width="136" height="64" rx="10" fill="#0f2a1d" stroke="#22c55e"/>
+    <text x="812" y="94" fill="#4ade80" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">too_cold</text>
+    <text x="812" y="116" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">true</text>
+    <rect x="796" y="196" width="136" height="64" rx="10" fill="#0f2a1d" stroke="#22c55e"/>
+    <text x="812" y="224" fill="#4ade80" font-size="17" font-weight="600" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">power</text>
+    <text x="812" y="246" fill="#94a3b8" font-size="14" font-family="'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace">36</text>
+    <path d="M178 98C216 98 220 130 256 134" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#rs-arrow)"/>
+    <path d="M178 182C216 182 220 150 256 146" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#rs-arrow)"/>
+    <path d="M466 130C492 126 490 98 514 98" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#rs-arrow)"/>
+    <path d="M466 150C498 156 486 236 514 236" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#rs-arrow)"/>
+    <path d="M623 130V190" fill="none" stroke="#64748b" stroke-width="1.8" marker-end="url(#rs-arrow)"/>
+    <path d="M726 98H790" fill="none" stroke="#22c55e" stroke-width="1.8" marker-end="url(#rs-arrow-g)"/>
+    <path d="M726 228H790" fill="none" stroke="#22c55e" stroke-width="1.8" marker-end="url(#rs-arrow-g)"/>
+  </g>
+</svg>

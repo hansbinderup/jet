@@ -202,6 +202,7 @@ const docs = {
     this.enhanceTables(prose);
     this.enhanceLanguageTables(prose);
     this.enhanceCards(prose);
+    this.enhanceFlows(prose);
     this.enhanceCode(prose);
     this.watchScrollers(prose);
     this.renderToc(page);
@@ -244,6 +245,19 @@ const docs = {
         const text = li.innerHTML.replace(/^\s*:\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
         li.innerHTML = `<a class="use-card" href="${esc(a.getAttribute("href"))}"><strong>${a.innerHTML}${icon("right")}</strong><span>${text}</span></a>`;
       }
+    }
+  },
+
+  /** A paragraph such as "**Flow:** one → two → three" becomes numbered steps in a row. */
+  enhanceFlows(root) {
+    for (const p of root.querySelectorAll("p")) {
+      if (p.firstElementChild?.tagName !== "STRONG" || p.firstChild.textContent !== "Flow:") continue;
+      p.firstElementChild.remove();
+      const ol = document.createElement("ol");
+      ol.className = "flow";
+      ol.setAttribute("aria-label", "Flow");
+      ol.innerHTML = p.innerHTML.split("→").map((s) => `<li><span>${s.trim().replace(/^[a-z]/, (c) => c.toUpperCase())}</span></li>`).join("");
+      p.replaceWith(ol);
     }
   },
 
