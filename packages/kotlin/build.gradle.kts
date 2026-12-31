@@ -12,7 +12,7 @@ plugins {
 }
 
 group = "io.github.hansbinderup"
-version = "1.0.0" // x-release-please-version
+version = "1.0.1" // x-release-please-version
 description = "Jet runtime for Kotlin, Java and Android: load and evaluate readable, CEL-like rules written in JSON."
 
 repositories { mavenCentral() }

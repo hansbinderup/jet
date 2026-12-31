@@ -36,11 +36,11 @@ That installs the latest release; run it again to update. For another release,
 add its version:
 
 ```sh
-curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 1.0.0  # x-release-please-version
+curl -fsSL https://hansbinderup.github.io/jet/install.sh | sh -s 1.0.1  # x-release-please-version
 ```
 
 ```powershell
-& ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 1.0.0  # x-release-please-version
+& ([scriptblock]::Create((irm https://hansbinderup.github.io/jet/install.ps1))) 1.0.1  # x-release-please-version
 ```
 
 `jet-cli` goes to `~/.local/bin`, or `%LOCALAPPDATA%\Programs\jet-cli` on
@@ -313,6 +313,6 @@ for your server to send. Pin `jet-cli` to the release your devices run:
 ```yaml
 - run: curl -fsSL "https://github.com/hansbinderup/jet/releases/download/v$JET_VERSION/jet-cli-linux-x64.tar.gz" | sudo tar xz -C /usr/local/bin jet-cli
   env:
-    JET_VERSION: 1.0.0  # x-release-please-version
+    JET_VERSION: 1.0.1  # x-release-please-version
 - run: jet-cli validate && jet-cli test && jet-cli build
 ```
