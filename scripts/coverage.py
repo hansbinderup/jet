@@ -119,8 +119,11 @@ def kotlin(work):
     jars = {}
     for name, suffix in (("agent", "runtime"), ("cli", "nodeps")):
         jars[name] = work / f"{name}.jar"
-        run("curl", "-fsSL", "--retry", "3", "-o", jars[name],
-            f"https://repo1.maven.org/maven2/org/jacoco/org.jacoco.{name}/{JACOCO}/org.jacoco.{name}-{JACOCO}-{suffix}.jar")
+        path = f"org/jacoco/org.jacoco.{name}/{JACOCO}/org.jacoco.{name}-{JACOCO}-{suffix}.jar"
+        try:
+            run("curl", "-fsSL", "--retry", "3", "-o", jars[name], f"https://repo1.maven.org/maven2/{path}")
+        except RuntimeError:  # Maven Central refuses CI's shared addresses at busy times; Google mirrors it
+            run("curl", "-fsSL", "--retry", "3", "-o", jars[name], f"https://maven-central.storage-download.googleapis.com/maven2/{path}")
     run("gradle", "--quiet", "--project-dir", "conformance/kotlin", "installDist")
     build = ROOT / "build" / "conformance-kotlin"
     lib = next((build / "install").glob("*/lib"))
