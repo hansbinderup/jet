@@ -9,7 +9,7 @@ records, strings, dates, untyped `json` data, and functions your app registers.
 A program can't loop forever or read anything but its inputs and what those
 functions return. Every runtime gives the same answer.
 
-Try everything here in the **[Jet sandbox](https://hansbinderup.github.io/jet/)**,
+Try everything here in the **[Jet sandbox](https://hansbinderup.github.io/jet/#sandbox)**,
 which runs the JavaScript runtime in the browser:
 
 * [Reference](https://hansbinderup.github.io/jet/#reference) lists every

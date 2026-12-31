@@ -14,7 +14,8 @@
       "title": "Using Jet",
       "pages": [
         { "id": "how-jet-runs", "file": "docs/guide/how-jet-runs.md" },
-        { "id": "use-cases", "file": "docs/guide/use-cases.md" }
+        { "id": "use-cases", "file": "docs/guide/use-cases.md" },
+        { "id": "performance", "file": "docs/guide/performance.md" }
       ]
     },
     {
@@ -52,8 +53,7 @@
     {
       "title": "Project",
       "pages": [
-        { "id": "changelog", "file": "CHANGELOG.md" },
-        { "id": "contributing", "file": "CONTRIBUTING.md", "label": "Contributing" }
+        { "id": "changelog", "file": "CHANGELOG.md" }
       ]
     }
   ]
