@@ -1,5 +1,64 @@
 # Changelog
 
+## [1.0.0](https://github.com/hansbinderup/jet/compare/v0.8.0...v1.0.0) (2026-12-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **python:** write `from jet_lang_runtime import Program` instead of `from jet_runtime import Program`, and `jet_lang_runtime.bytecode` for the bytecode compiler. The file on the release is jet_lang_runtime.py.
+* **c-micro:** micro-jet's getters return MICROJET_ERR_NOT_EVALUATED, not MICROJET_ERR_LOAD, when there are no outputs to read. microjet_eval returns MICROJET_ERR_MISSING_INPUT if a record input has fields that were never set.
+* **cli:** jet-cli build fails for two rules with the same file name and one "out" folder. jet-cli compile uses the jet.target.json in the current folder: name another one with --target.
+* **cpp:** jet::JsonReader is now internal: use jet::Json::parse. Code can no longer declare Jet's classes itself, as in namespace jet { class Program; }: include jet.hpp instead.
+* The internal offset pos (Pos) is gone from the errors of JavaScript, Python, C++ and C#; use line and column. In JavaScript, Python and C#, an error's problems are plain problems, as validate() returns them, instead of errors. Apps can no longer create a JetException in C#.
+* In Rust, Problem, JetError and Target are non_exhaustive: start from a preset and set its fields. In C#, Problem and JetTarget have properties instead of constructor parameters, as in JetTarget.Full with { Strings = false }. In Kotlin, JetProblem and JetTarget are no longer data classes, and a target of your own comes from toBuilder().
+* null, and, or, not and let are reserved. A rule that names an input, step, type or lambda parameter with one of them no longer loads, and a host function can't be registered under one of them.
+* "jet": "0.1" in a rule is an error; change it to "1". Bytecode has to be compiled again.
+* host functions are passed as a Functions (JavaScript, Python) or JetFunctions (C#, Kotlin, Swift, Dart) object, filled with add, not as a map; JetFunction is gone. Rust adds them with Functions::builder() and one build()?, and Functions::add throws jet::Error in C++.
+
+### Features
+
+* **c-micro:** errors for half-set records and outputs read too early ([73a23cf](https://github.com/hansbinderup/jet/commit/73a23cf036451e2fd46d5d266497195cd81e5bee))
+* **cli:** catch two files that would surprise the device ([29bbbb7](https://github.com/hansbinderup/jet/commit/29bbbb7c873e21000c677c4b0831dfb5e5377454))
+* **cli:** publish the JSON schemas at a fixed address for 1.x ([5b8e711](https://github.com/hansbinderup/jet/commit/5b8e7116692c270c8a833a219b993d1c5aa35024))
+* **cpp:** find_package accepts any 1.x release from the one asked for ([35ac298](https://github.com/hansbinderup/jet/commit/35ac2987125b9b671e1a97825c39c0fca2e8a693))
+* **cpp:** hide the JSON parser and version the namespace ([c1fd5cc](https://github.com/hansbinderup/jet/commit/c1fd5cc7369d1644ac039e8fb875ce6cdf8ff193))
+* give load errors the same shape in every runtime ([5b20f8d](https://github.com/hansbinderup/jet/commit/5b20f8dea54b1f93dae0394796e2d9d2a3549ed8))
+* leave room for new fields in the Rust, C# and Kotlin types ([d9b1131](https://github.com/hansbinderup/jet/commit/d9b1131041b5727ae557006233e0e7cffae6e354))
+* make "1" the language version of rules ([f807b5f](https://github.com/hansbinderup/jet/commit/f807b5f6298ff7b0ae2fe4053baf97421dc9dc1b))
+* **python:** import the package as jet_lang_runtime ([038447f](https://github.com/hansbinderup/jet/commit/038447fe25a34ad777b228b9f2724055f070a0db))
+* report a bad host function when it is registered ([61352a0](https://github.com/hansbinderup/jet/commit/61352a040a6a1e26d6b08a0b3595e2c07fa95590))
+* reserve null, and, or, not and let ([643e789](https://github.com/hansbinderup/jet/commit/643e789900624085cb10ab15d03e23223a2e76a8))
+* **sandbox:** older-version notice in every view, and a Dates group ([b0713b9](https://github.com/hansbinderup/jet/commit/b0713b91da067d98245bf247414879d561f7a2fd))
+
+
+### Bug fixes
+
+* **c-micro:** keep the inputs before a wrong one valid ([cba28dc](https://github.com/hansbinderup/jet/commit/cba28dcba0a0e6d996ffa7110d9f10766ed6a166))
+* **c-micro:** never use a host function's result that was cut off ([19dcdfe](https://github.com/hansbinderup/jet/commit/19dcdfec96a29e20a2afc59d8d071ac1f53301bb))
+* **dart:** put list&lt;double&gt; in backticks in a doc comment ([dbc45fe](https://github.com/hansbinderup/jet/commit/dbc45fe403c798adfbe5bd24b06b4e69658aba92))
+* **kotlin:** the sign of pow() for -0.0 and -infinity with a huge exponent ([3716e10](https://github.com/hansbinderup/jet/commit/3716e101c5937115ea37ef4205d3a7af0cc3d442))
+
+
+### Documentation
+
+* bring the language overview and a few guide details up to date ([e98a3a1](https://github.com/hansbinderup/jet/commit/e98a3a1e761c202329fcd6f43ecc4a60bc31b5bb))
+* **dart:** use the pub.dev package in the Flutter demo ([3008d4b](https://github.com/hansbinderup/jet/commit/3008d4bd5c291d57e364e027e691d69e8f13e2b9))
+* describe the "description" key ([118974a](https://github.com/hansbinderup/jet/commit/118974ac6a6540c3c794aa74ec7aaac86fc4fc4f))
+* link "Try it" in the READMEs to the sandbox ([f3aad20](https://github.com/hansbinderup/jet/commit/f3aad2000930e5694d651e46c8937b3b7c942f6f))
+* link every runtime's package, and count pub.dev downloads ([c846d24](https://github.com/hansbinderup/jet/commit/c846d24a5a3293591ec2a9be129ef45baaa8dd59))
+* make the site easier to read on phones and by keyboard ([f70a5a8](https://github.com/hansbinderup/jet/commit/f70a5a8d9b62a62fc70b2a6da09e937caf103dcb))
+* promise that error codes stay the same in 1.x ([df55faa](https://github.com/hansbinderup/jet/commit/df55faab43cdb85749c29c5879aad090dd3eccef))
+* replace dense paragraphs with tables, lists and notes ([1d2ffd1](https://github.com/hansbinderup/jet/commit/1d2ffd15c74820d495bc251a04db1feaaf99c509))
+* say what min(), max() and clamp() give for 0.0 and -0.0 in lists too ([809479a](https://github.com/hansbinderup/jet/commit/809479a50bf70b022dd8a5457531e3f330cccb88))
+* shorten every section, with diagrams and tables for the dense ones ([7c7797a](https://github.com/hansbinderup/jet/commit/7c7797a24f6c87509d2d650979df23f31f2b120b))
+* shorten the README and give the site a Performance page ([12a2640](https://github.com/hansbinderup/jet/commit/12a2640a421aa6be0c54220828fd304052d2c41f))
+* **spec:** list % for doubles, and what nan and infinity become in JSON ([d6ed19f](https://github.com/hansbinderup/jet/commit/d6ed19f62fa09323c899dc62076b36521fb4b4c9))
+
+
+### Chores
+
+* make the next release 1.0.0 ([78ecfa2](https://github.com/hansbinderup/jet/commit/78ecfa2d7d4cdd2ae534aeb837967369104059d5))
+
 ## [0.8.0](https://github.com/hansbinderup/jet/compare/v0.7.0...v0.8.0) (2026-12-30)
 
 

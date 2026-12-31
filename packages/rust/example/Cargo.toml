@@ -7,6 +7,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-jet-lang-runtime = "0.8.0" # x-release-please-version
+jet-lang-runtime = "1.0.0" # x-release-please-version
 
 [workspace]
