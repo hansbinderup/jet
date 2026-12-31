@@ -13,7 +13,7 @@ include path and C++17 with it.
 
 ```cmake
 include(FetchContent)
-set(JET_VERSION 0.8.0)  # x-release-please-version
+set(JET_VERSION 1.0.0)  # x-release-please-version
 FetchContent_Declare(jet URL https://github.com/hansbinderup/jet/releases/download/v${JET_VERSION}/jet-cpp-${JET_VERSION}.tar.gz)
 FetchContent_MakeAvailable(jet)
 
