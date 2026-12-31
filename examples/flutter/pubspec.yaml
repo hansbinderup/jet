@@ -8,7 +8,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  jet_lang_runtime: ^0.8.0 # raise it together with "jet" in assets/shipping.jet.json; in your own app: flutter pub add jet_lang_runtime
+  jet_lang_runtime: ^1.0.0
   material_ui: ^1.14.0
 
 dev_dependencies:

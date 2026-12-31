@@ -66,7 +66,12 @@ class _DemoState extends State<Demo> {
     var fee = '–';
     var problem = error;
     try {
-      fee = '${program.evaluate({'total': total})['fee']} kr';
+      final value = program.evaluate({'total': total})['fee'];
+      if (value == null) {
+        problem ??= "the rule has no output 'fee'";
+      } else {
+        fee = '$value kr';
+      }
     } on JetRuntimeException catch (e) {
       problem ??= e.message;
     }

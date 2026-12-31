@@ -24,5 +24,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining("unknown name 'fre'"), findsOneWidget);
     expect(find.text('25 kr'), findsOneWidget);
+
+    // A rule can load and still not give the app what it needs.
+    await tester.enterText(find.byType(TextField), rule.replaceFirst('["fee"]', '["free"]'));
+    await tester.pumpAndSettle();
+    expect(find.text("the rule has no output 'fee'"), findsOneWidget);
+    expect(find.textContaining('null'), findsNothing);
   });
 }
