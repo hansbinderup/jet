@@ -87,9 +87,10 @@ outputs["items"]?[0]?["name"]?.stringValue      // String?
 | record | `.object` with the declared fields | `.object`, in declaration order |
 | `json` | any value, `.null` included | any value |
 
-Inputs with a default (`"bool = false"`) may be left out. Strings compare and
-count by Unicode code point, as in every Jet runtime, not by `Character` as in
-Swift: `'👨‍👩‍👧'.length()` is 5. Integer overflow beyond 64 bits is an error.
+* Inputs with a default (`"bool = false"`) may be left out.
+* Strings compare and count by Unicode code point, not by `Character` as in Swift:
+  `'👨‍👩‍👧'.length()` is 5.
+* An `int` that overflows 64 bits is an error.
 
 ## JSON in and out
 
@@ -117,13 +118,13 @@ let rules = try JetProgram(config.shippingRule)      // throws JetError
 
 ## Errors
 
-Loading and evaluating are the only calls that can fail. The examples on this
-page leave the handling out to stay short; in your app, handle both.
+Only loading and evaluating can fail. The other examples on this page leave the
+handling out to stay short.
 
 | Error | From | Means | What to do |
 |---|---|---|---|
-| `JetError` | `JetProgram(...)` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
-| `JetRuntimeError` | `evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
+| `JetError` | `JetProgram(...)` | The rule is wrong: bad syntax, an unknown name, a type mismatch | Reject the rule, report the message and keep the version you have |
+| `JetRuntimeError` | `evaluate` | These inputs are wrong: one is missing, a division by zero, a host function threw | Fail this call only. The program is fine for the next one |
 
 ```swift
 // Loading: the rule is wrong. Reject it and keep the version you have.
@@ -143,9 +144,9 @@ do {
 
 Both have the message as their `localizedDescription` too.
 
-Check rules before they reach the app with `validate` (below), so load errors
-are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
-keeps the old version when a new one fails to load.
+In code, match on the error's `code`, not on its message, which can change in any
+release. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) has a cache that keeps the old version when a new one
+fails to load.
 
 ## Validating rules in an editor
 
@@ -159,8 +160,8 @@ let problems: [JetProblem] = JetProgram.validate(rulesJSON)   // empty when the 
 //            line: 1, column: 29, hint: "did you mean 'qty'?")
 ```
 
-A `JetError` thrown by the initializer has them all in `problems`. The codes are
-listed in [SPEC.md](../../SPEC.md#validation). Columns count Unicode scalars.
+A `JetError` thrown by the initializer has them all in `problems`. [Problem codes](../../SPEC.md#problem-codes)
+lists the codes. Columns count Unicode scalars.
 
 ## Your own functions
 
@@ -180,16 +181,11 @@ let functions = try JetFunctions([   // throws JetError
 let rules = try JetProgram(rulesJSON, functions: functions)   // throws JetError
 ```
 
-Mistakes surface as early as they can:
-
-* **When you register it:** `JetFunctions` checks the names and signatures. A name that is built into Jet, or a
-  signature it can't read, is a `JetError` with the code `invalid_function`.
-* **When a rule loads:** calls are checked against the signatures, so one with
-  the wrong argument types is rejected before anything runs.
-* **When a rule runs:** an error the function throws fails the call with a
-  `JetRuntimeError`, which has the original in `cause`.
-
-[Errors](#errors) shows how to handle both.
+| When | What fails | You get |
+|---|---|---|
+| You register it (`JetFunctions`) | A name built into Jet, or a signature it can't read | `JetError`, `invalid_function` |
+| A rule loads | A call with the wrong argument types | `JetError` |
+| A rule runs | The function threw | `JetRuntimeError`, with the original in `cause` |
 
 > [!NOTE]
 > Functions are synchronous. Fetch remote data before you call `evaluate`, and
@@ -217,25 +213,8 @@ let bytes: [UInt8] = try JetBytecode.compile(rulesJSON)
 let small = try JetBytecode.compile(rulesJSON, functions: functions, target: .numeric)
 ```
 
-* **Host functions:** pass them as the devices register them, with the same
-  signatures. They are never called.
-* **Target:** the micro-jet build of your devices. Use a preset (full, the
-  default, numeric or minimal) or a `JetTarget` with `doubles`, `strings`, `lists`, `dates` and `hostFunctions`.
-* **Errors:** throws `JetError`, as loading does. The code is `unsupported`
-  when the device can't run the rule: it uses a `json` value, or a feature the
-  target leaves out, which the message names.
-* **Release:** compile for the micro-jet release your devices run. They refuse
-  bytecode from another one.
+The **target** is the micro-jet build of your devices. Use a preset (full, the
+default, numeric or minimal) or a `JetTarget` with `doubles`, `strings`, `lists`, `dates` and `hostFunctions`.
 
-Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
-on the device.
-
-## Building from source
-
-The file is generated from this repository; don't edit it by hand. See
-[CONTRIBUTING.md](../../CONTRIBUTING.md). To build and test it locally you need
-Swift 5.9 or newer (Xcode 15 or newer on a Mac):
-
-```sh
-npm run test:swift   # generate Jet.swift and run the conformance suite
-```
+[Bytecode](bytecode.md) covers the rest: host functions, errors, and loading on the
+device.

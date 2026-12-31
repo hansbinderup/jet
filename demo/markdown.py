@@ -129,6 +129,7 @@ def _split_row(line: str) -> list[str]:
 
 LIST_ITEM = re.compile(r"^( *)([*+-]|\d+[.)])\s+(.*)$")
 FOLD = re.compile(r"^\s*(<details>|</details>|<summary>[^<]*</summary>)\s*$")
+RELEASE_MARK = re.compile(r"\s*(#|//) x-release-please-version\s*$")   # for the release bot, not for readers
 COMMENT = re.compile(r"^\s*<!--.*-->\s*$")
 FENCE = re.compile(r"^( *)(```+|~~~+)\s*([\w+#.-]*)\s*(.*)$")
 
@@ -169,7 +170,7 @@ class _Blocks:
                     body.append(line_i[indent:] if not line_i[:indent].strip() else line_i.lstrip())
                     i += 1
                 i += 1
-                code = "\n".join(body)
+                code = "\n".join(RELEASE_MARK.sub("", line) for line in body)
                 attrs = f' data-lang="{html.escape(lang)}"' + (f' data-meta="{html.escape(meta)}"' if meta else "")
                 out.append(f'<pre class="code-block"{attrs}><code>{html.escape(code, quote=False)}</code></pre>')
                 continue

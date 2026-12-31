@@ -4,17 +4,11 @@ micro-jet runs Jet rules on devices such as the ESP32 and Cortex-M chips. It
 loads the same `.jet.json` text as every other runtime and gives the same
 results, with three differences that suit firmware:
 
-- **No malloc.** The app decides where memory comes from: one fixed buffer,
-  or a heap or pool of its own ([Memory](#memory)). A rule or an input that
-  needs more than it may have fails with `MICROJET_ERR_NO_MEMORY`; nothing is
-  written past the end of a buffer.
-- **No recursion.** Parsing, checking and evaluating use loops and explicit
-  stacks in those buffers, so the call stack stays small (the tests load and
-  run a rule nested 95 levels deep in a 32 KB thread stack).
-- **A subset of Jet.** Everything except the `json` type, and you can leave
-  out more to save flash ([Features](#features)). A rule that needs something
-  this build doesn't have fails to load with the problem code `unsupported`,
-  so a device never evaluates a rule it can't run the same way as the server.
+| | |
+|---|---|
+| **No malloc** | You choose where [memory](#memory) comes from: one fixed buffer, or a heap or pool of your own. Too little of it is an error, `MICROJET_ERR_NO_MEMORY`, never a write past the end. |
+| **No recursion** | The call stack stays small: a rule nested 95 levels deep runs in a 32 KB thread stack. |
+| **A subset of Jet** | Everything except the `json` type, and you can leave out more to save flash ([Features](#features)). A rule that needs something this build doesn't have fails to load, with the code `unsupported`. |
 
 The core is C99 in one header, `microjet.h`. `microjet.hpp` is a C++17 layer
 over it that needs no exceptions, RTTI, virtual functions or heap.
@@ -59,14 +53,9 @@ includes it:
 | `CONFIG_JET_MICRO_CHUNK_SIZE`, `_LOAD_SIZE` | 1024, 4096 | How runs and loading take memory from a pool ([A memory pool](#a-memory-pool)). |
 | `CONFIG_JET_MICRO_CPP` | y with C++ | The C++ wrapper; selects the full C++ library. |
 
-For many rules, load them from a `k_heap` with an allocator of a few lines
-([A memory pool](#a-memory-pool)).
-
-`zephyr/samples/micro-jet` loads rules into a fixed buffer and from a
-`k_heap`, and `zephyr/tests/micro-jet` runs with each preset in CI, on
-`native_sim` and on a Cortex-M3 without an FPU. The programs on
-[the site's micro-jet page](https://hansbinderup.github.io/jet/#micro) are
-Zephyr apps too.
+[`zephyr/samples/micro-jet`](../../zephyr/samples/micro-jet) is a sample app. The
+programs on [the site's micro-jet page](https://hansbinderup.github.io/jet/#micro)
+are Zephyr apps too.
 
 ### CMake
 
@@ -106,9 +95,9 @@ for C++) into a component, add one `.c` file that holds the implementation,
 
 and register it: `idf_component_register(SRCS "microjet.c" INCLUDE_DIRS ".")`.
 
-## Load and evaluate (C++)
+## Load and evaluate
 
-```cpp
+```cpp tab
 #include <microjet/microjet.hpp>
 
 static unsigned char buf[4096];        // the program, and room to load and run it
@@ -132,23 +121,7 @@ if (run.eval() == MICROJET_OK) {
 }
 ```
 
-`Run` also takes inputs as a JSON object, like every other runtime, and writes
-outputs the same way:
-
-```cpp
-run.set_json(R"({"temp": 21.5, "room": "kitchen"})");
-run.eval();
-char out[256];
-run.outputs_json(out);                 // {"fan":2}
-```
-
-or all at once: `microjet::evaluate(rules, inputs_json, out)`.
-
-Getters return `Result<T>`: check `ok()` or use `value_or()`. Nothing throws.
-
-## Load and evaluate (C)
-
-```c
+```c tab
 #include <microjet/microjet.h>
 
 static unsigned char buf[4096];
@@ -175,28 +148,48 @@ if (microjet_eval(&run) == MICROJET_OK) {
 }
 ```
 
-Record inputs and outputs can be set and read field by field
-(`microjet_input_field`, `microjet_set_field_int`, `microjet_get_field_double`,
-...) or as JSON (`microjet_set_inputs_json`, `microjet_get_outputs_json`).
-Set every field of a record input: with only some of them, `microjet_eval`
-returns `MICROJET_ERR_MISSING_INPUT` and the run's error names the missing one.
+Nothing throws. In C++, getters return a `Result<T>`: check `ok()` or use
+`value_or()`. In C, look an input or output up once and keep its index.
+
+### Inputs and outputs as JSON
+
+A run also takes its inputs as a JSON object, like every other runtime, and
+writes its outputs the same way:
+
+```cpp tab
+run.set_json(R"({"temp": 21.5, "room": "kitchen"})");
+run.eval();
+char out[256];
+run.outputs_json(out);                 // {"fan":2}
+```
+
+```c tab
+char out[256];
+microjet_set_inputs_json(&run, json, json_len);
+microjet_eval(&run);
+microjet_get_outputs_json(&run, out, sizeof out, NULL);   // {"fan":2}
+```
+
+In C++, `microjet::evaluate(rules, inputs_json, out)` does it all at once.
+
+### Records
+
+Set and read a record field by field (`microjet_input_field`,
+`microjet_set_field_int`, `microjet_get_field_double`, ...) or as JSON. Set every
+field of a record input: with only some of them, `microjet_eval` returns
+`MICROJET_ERR_MISSING_INPUT`, and the run's error names the missing one.
 
 ## Using your own JSON library
 
-micro-jet has no JSON dependency. It reads the rule, and inputs given as JSON,
-with its own small reader that works on the text in place, and it writes
-outputs as text into a buffer you pass. Use whatever JSON library your firmware
-already has (ArduinoJson, Zephyr's JSON API, cJSON, ...) next to it, in one of
-two ways:
+micro-jet reads and writes JSON itself, so it works next to the library your
+firmware already has (ArduinoJson, Zephyr's JSON API, cJSON, ...):
 
-- **As text.** Serialize the inputs with your library and pass the text to
-  `microjet_set_inputs_json`; parse the text `microjet_get_outputs_json` writes.
-- **Without JSON.** Read the values out of your library's document and pass
-  them with the typed setters (`microjet_set_int`, `microjet_set_field_double`,
-  ...), and read results with the typed getters. Nothing is serialized.
+| | Inputs | Outputs |
+|---|---|---|
+| **As text** | Serialize them with your library, then `microjet_set_inputs_json` | `microjet_get_outputs_json`, then parse the text |
+| **Without JSON text** | Typed setters, such as `microjet_set_int` | Typed getters, such as `microjet_get_int` |
 
-Host functions get their arguments as JSON text and return JSON text, so the
-same applies to them.
+Host functions get their arguments as JSON text and return JSON text.
 
 ## Memory
 
@@ -217,21 +210,13 @@ when a device keeps more rules.
 
 ### A fixed buffer
 
-micro-jet works in one buffer you pass when loading:
+![The buffer while loading: the program grows from the start and the parser's scratch space takes the rest. After loading: the program stays at the start, and the rest is free for runs, which reuse it every time.](../assets/micro-buffer.svg)
 
-```
-loading:  [ program →                    ← parser scratch ]
-after:    [ program | arena for runs                       ]
-```
-
-Loading keeps the program at the start of the buffer and parses and checks
-the rule in the rest. When it returns, the scratch space is free again, and
-runs (`microjet_begin`, `microjet::Run run(rules)`) use it for their inputs,
-outputs, and the lists and strings the rule makes. Evaluating again reuses
-the same space.
+Evaluating again reuses the same space.
 
 How big the buffer needs to be depends on the rule and its inputs. Load your
-rules on a desktop first and measure:
+rules on a desktop first and measure. A buffer that is too small is never a
+crash: you get `MICROJET_ERR_NO_MEMORY`.
 
 | Needed for | How much |
 |---|---|
@@ -239,9 +224,6 @@ rules on a desktop first and measure:
 | Loading it | about two and a half times the program, since it is parsed and checked one step at a time |
 | A run | at least `microjet_run_size`, or `Program::run_size()` in C++ |
 | Lists and strings in a run | the largest you expect, on top of that |
-
-A buffer that is too small is never a crash: loading or evaluating returns
-`MICROJET_ERR_NO_MEMORY`.
 
 For the rules in [`bench/cases`](../../bench/cases) on a 64-bit desktop (a
 32-bit microcontroller needs less, since its pointers are half the size):
@@ -252,10 +234,11 @@ For the rules in [`bench/cases`](../../bench/cases) on a 64-bit desktop (a
 | `checkout`: 13 steps over 12 cart lines | 1.5 KB | 3.6 KB | 1.2 KB |
 | `orders-10k`: 7 steps over 10,000 orders | 1.0 KB | 2.4 KB | 830 KB (625 KB of it the inputs) |
 
-A step that ends in a bool, int or double gives back the lists and strings it
-made on the way, and one that ends in a string or a list of numbers keeps only
-that. So a run needs room for its inputs, the lists and strings that steps
-keep, and the most that one step makes at a time.
+A step gives back the lists and strings it made on the way. So a run needs room
+for its inputs, the results of the steps, and the most that one step makes at a
+time.
+
+#### Reusing a run
 
 A run can live as long as the program and be evaluated again and again. Setting
 an input discards the last evaluation's outputs and the space they used.
@@ -275,25 +258,27 @@ for (;;) {
 }
 ```
 
-The free part of the buffer holds one run at a time. A loaded program is
-read-only, so to evaluate it in two tasks at once, give the second run an
-arena of its own: `microjet_begin_in(&run, &prog, arena, sizeof arena)`
-(`microjet::Run run(rules, arena)`). Runs that take their memory from an
-allocator can also go on at once, if the allocator is thread-safe. A run itself belongs to
-one task at a time.
+#### Several tasks
+
+A loaded program is read-only, so tasks can share it, but a run belongs to one
+task at a time. The free part of the buffer holds one run. Give each further run
+an arena of its own, or an allocator that is thread-safe:
+
+```cpp tab
+microjet::Run run(rules, arena);
+```
+
+```c tab
+microjet_begin_in(&run, &prog, arena, sizeof arena);
+```
 
 ### A memory pool
 
 Any heap or pool works: Zephyr's `k_heap`, FreeRTOS's `pvPortMalloc`, TLSF, a
-`std::pmr` resource, or plain `malloc`. micro-jet only allocates and frees; it
-never reallocates. You write the allocator, which takes a few lines; here it is
-over a Zephyr `k_heap`.
+`std::pmr` resource, or plain `malloc`. You write an allocator of two functions,
+allocate and free. Here it is over a Zephyr `k_heap`:
 
-In C++, an allocator is any type with `allocate` and `deallocate`, passed as a
-template parameter, so there are no virtual functions. One with no state is
-made as needed:
-
-```cpp
+```cpp tab
 #include <zephyr/kernel.h>
 #include <microjet/microjet.hpp>
 
@@ -314,34 +299,7 @@ run.eval();
 // the run and the programs give their memory back when they go
 ```
 
-One with state, such as a heap picked at run time, is passed by reference and
-must outlive the programs and runs that use it:
-
-```cpp
-struct KHeap {
-    k_heap* heap;
-    void* allocate(std::size_t n) { return k_heap_alloc(heap, n, K_NO_WAIT); }
-    void deallocate(void* p) { k_heap_free(heap, p); }
-};
-KHeap pool{&rules_heap};
-auto rules = microjet::Program<KHeap>::parse(text, pool);
-```
-
-Don't let the allocator wait (`K_NO_WAIT`, or your heap's equivalent): when
-the heap is full, return `nullptr` and micro-jet reports
-`MICROJET_ERR_NO_MEMORY`. A `k_heap` is thread-safe, so programs and runs in
-several threads can share one.
-
-`Program<Pool>` and `Run` are move-only and free what they hold in their
-destructors, so they can live in containers and class members, and swapping in
-a rule that just arrived is an assignment: `thermostat = Rules::parse(new_text);`.
-A program must not move while runs of it exist. `microjet::Pmr` adapts a
-`std::pmr::memory_resource` where the toolchain has one (not on Zephyr).
-
-In C, describe the allocator once, as two functions and the pointer they get;
-programs and runs keep a copy:
-
-```c
+```c tab
 #include <zephyr/kernel.h>
 #include <microjet/microjet.h>
 
@@ -360,22 +318,45 @@ microjet_end(&run);                    // gives them back
 microjet_program_free(&prog);
 ```
 
-How it uses the pool:
+> [!WARNING]
+> Don't let the allocator wait. When the heap is full, return `nullptr`
+> (`K_NO_WAIT` does that), and micro-jet reports `MICROJET_ERR_NO_MEMORY`.
 
-- **Loading** takes a block of `MICROJET_LOAD_SIZE` bytes (4 KB) and doubles
-  it until the rule fits, then loads once more into a block of exactly the
-  program's size and gives the big one back. A small rule ends up holding
-  well under 1 KB.
-- **Runs** take chunks of `MICROJET_CHUNK_SIZE` bytes (1 KB) as they need
-  them; a list or string bigger than that gets a chunk of its own. Evaluating
-  again, `reset()` and destroying the run give chunks back, so a long-lived
-  run stays flat.
-- **A cap.** `max_bytes` (the last argument of `parse`, or the
-  `microjet_allocator` field) limits what one program, and one run, holds at
-  a time, so one bad rule or input can't drain the pool. Give a run its own
-  cap with `microjet_begin_alloc(&run, &prog, &capped)`.
-- **Fixed-size blocks** (`k_mem_slab`) work if `MICROJET_CHUNK_SIZE` matches
-  the block size, but a list bigger than one block can't be evaluated.
+A `k_heap` is thread-safe, so programs and runs in several threads can share one.
+
+#### In C++
+
+* **Swapping a rule** is an assignment: `thermostat = Rules::parse(new_text);`.
+  Programs and runs are move-only and free what they hold, so they can live in
+  containers and class members. Don't move a program while it has runs.
+* **An allocator with state**, such as a heap picked at run time, is passed by
+  reference and must outlive the programs and runs that use it.
+* **`microjet::Pmr`** adapts a `std::pmr::memory_resource` where the toolchain has
+  one (not on Zephyr).
+
+```cpp
+struct KHeap {
+    k_heap* heap;
+    void* allocate(std::size_t n) { return k_heap_alloc(heap, n, K_NO_WAIT); }
+    void deallocate(void* p) { k_heap_free(heap, p); }
+};
+KHeap pool{&rules_heap};
+auto rules = microjet::Program<KHeap>::parse(text, pool);
+```
+
+#### How it uses the pool
+
+| | Takes | Gives back |
+|---|---|---|
+| **Loading** | A block of `MICROJET_LOAD_SIZE` (4 KB), doubled until the rule fits | That block, once the program has one of exactly its own size: well under 1 KB for a small rule |
+| **A run** | Chunks of `MICROJET_CHUNK_SIZE` (1 KB) as it needs them, and one of its own for a bigger list or string | Its chunks when you evaluate again, call `reset()` or end it, so a long-lived run stays flat |
+
+* **Set a cap** with `max_bytes`, the last argument of `parse` or the field of
+  `microjet_allocator`, so one bad rule or input can't drain the pool. It limits
+  what one program, and one run, holds at a time. A run gets its own with
+  `microjet_begin_alloc(&run, &prog, &capped)`.
+* **Fixed-size blocks** (`k_mem_slab`) work if `MICROJET_CHUNK_SIZE` matches the
+  block size, but a list bigger than one block can't be evaluated.
 
 `MICROJET_ALLOCATOR=0` leaves pool support out (about 1.5 KB of flash); the
 `MINIMAL` preset does.
@@ -383,10 +364,8 @@ How it uses the pool:
 ## Host functions
 
 Functions the app provides work as in the other runtimes: a name, a signature
-and a callback that gets its arguments as a JSON array and writes its result
-as JSON. A double argument that is nan or infinite arrives as `null`, since JSON
-can't hold it. A result that doesn't fit in `result_size` is never used: let
-`snprintf` cut it off, and evaluating returns `MICROJET_ERR_NO_MEMORY`.
+and a callback. It gets its arguments as a JSON array and writes its result as
+JSON.
 
 ```c
 static struct sensor_value cpu_temp;   // sensor_channel_get(dev, SENSOR_CHAN_DIE_TEMP, &cpu_temp)
@@ -404,6 +383,10 @@ microjet_load_json_with(&prog, text, len, functions, 1, buf, sizeof buf, &proble
 A rule calls it like any function, `reading('cpu_temp') > max_temp`, or as a
 method on its first argument: `'cpu_temp'.reading()`.
 
+* A result that doesn't fit in `result_size` is never used. Let `snprintf` cut it
+  off, and evaluating returns `MICROJET_ERR_NO_MEMORY`.
+* A double argument that is nan or infinite arrives as `null`, since JSON can't
+  hold it.
 
 ## Errors
 
@@ -419,10 +402,8 @@ method on its first argument: `'cpu_temp'.reading()`.
 ## Bytecode
 
 A device can load rules compiled ahead of time, as bytecode, instead of JSON.
-It skips the parser and the type checker, so it loads 4 to 10 times faster
-in less than half the memory, and a build that loads only bytecode takes less
-than half the flash (see [Size](#size)). Compile with `jet-cli` or with
-`to_bytecode` in any runtime, and load with `microjet_load_bytecode`:
+They load 4 to 10 times faster in less than half the memory, and a build that
+loads nothing else takes less than half the flash (see [Size](#size)).
 
 ```sh
 jet-cli compile shipping.jet.json        # writes shipping.jetb
@@ -432,9 +413,8 @@ jet-cli compile shipping.jet.json        # writes shipping.jetb
 microjet_load_bytecode(&prog, bytes, len, buf, sizeof buf, &problem);
 ```
 
-[Bytecode](bytecode.md) covers it all: compiling from each language, loading,
-and the checksum and verifier. [jet-cli](../tools/jet-cli.md) covers the
-command line and the target file that describes a device.
+[Bytecode](bytecode.md) covers compiling from each language, loading, and the
+checksum and verifier.
 
 ## Features
 
@@ -461,22 +441,21 @@ features on or off on top of it (on Zephyr with Kconfig, `CONFIG_JET_MICRO_DATES
 | `MICROJET_BYTECODE` | [bytecode](#bytecode). On in the full preset, and whenever `MICROJET_LOAD_JSON` is 0; set it to 1 to add it to another preset. |
 | `MICROJET_VERIFY` | off in every preset. Set it to 1 to [verify bytecode](#bytecode) as it loads, on a device that takes bytecode from a source it doesn't trust (about 5 KB). |
 
-A rule that needs a feature this build leaves out fails to load with the code
-`unsupported`. Since the overloads that need it are left out too, a call that
-matches none of the overloads that remain also reports `unsupported` (not
-`type_mismatch`) in a build with any feature left out: the rule may be fine on
-a full build. Check rules against the build your devices run before you send
-them.
+> [!NOTE]
+> A rule that needs a feature this build leaves out fails to load with the code
+> `unsupported`. In such a build a call with the wrong types also says
+> `unsupported`, not `type_mismatch`, since the rule may be fine on a full build.
+> Check rules against the build your devices run before you send them.
 
 ## Size
 
-CI compiles micro-jet for a few microcontrollers at `-Os` and reports the
-flash its own code takes, and the stack below (`scripts/micro-size.sh`). The
-size depends most on how the device loads rules. At this release:
+### Flash
 
-**Loads JSON** (`MICROJET_BYTECODE=0`). The device checks each rule itself, so
-a bad one fails with its path, line and column, and rules need no compile
-step.
+The size depends most on how the device loads rules. These are micro-jet's own
+code at `-Os`, measured by CI (`scripts/micro-size.sh`).
+
+**Loads JSON** (`MICROJET_BYTECODE=0`): the device checks each rule itself, and
+rules need no compile step.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
@@ -484,10 +463,8 @@ step.
 | Cortex-M4F | 71 KB | 60 KB | 40 KB | 36 KB |
 | RISC-V rv32imc (ESP32-C3) | 78 KB | 65 KB | 44 KB | 39 KB |
 
-**Loads bytecode only** (`MICROJET_LOAD_JSON=0`). The parser and type checker
-stay on the server, so the build is about half the size, and rules load 4 to
-10 times faster in less than half the memory. Rules are checked when
-`jet-cli` compiles them, for the release the device runs.
+**Loads bytecode only** (`MICROJET_LOAD_JSON=0`): the parser and type checker stay
+on the server, so the build is about half the size.
 
 | Target | Full | Numeric | Minimal | Minimal without error strings |
 |---|---:|---:|---:|---:|
@@ -499,12 +476,15 @@ stay on the server, so the build is about half the size, and rules load 4 to
 a Cortex-M0+. That's the full preset's default; the other presets load JSON
 only unless you set `MICROJET_BYTECODE=1`.
 
-Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...),
-which most firmware links already. It has no static data: all the RAM it uses
-is the buffers you pass in, or what it takes from your pool.
+Add the C library functions it calls (`snprintf`, `strtod`, `pow`, ...), which
+most firmware links already.
 
-Nothing in micro-jet recurses, so its stack has a fixed worst case, which CI
-adds up from the compiler's frame sizes. With the full preset:
+### RAM and stack
+
+micro-jet has no static data: all the RAM it uses is the buffers you pass in, or
+what it takes from your pool.
+
+Nothing in it recurses, so its stack has a fixed worst case. With the full preset:
 
 | Target | Load JSON | Load bytecode | Set inputs as JSON | Evaluate | Get outputs as JSON |
 |---|---:|---:|---:|---:|---:|

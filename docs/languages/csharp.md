@@ -46,13 +46,13 @@ copy of a shared node (`node.DeepClone()`), or pass JSON text instead.
 
 ## Errors
 
-Loading and evaluating are the only calls that can fail. The examples on this
-page leave the handling out to stay short; in your app, handle both.
+Only loading and evaluating can fail. The other examples on this page leave the
+handling out to stay short.
 
 | Exception | From | Means | What to do |
 |---|---|---|---|
-| `JetException` | `new JetProgram` | The rule is wrong: syntax, unknown name, type mismatch, cycle, an unknown function | Reject the rule and keep running the version you have. Report the message: it names the step, line and column. In code, use the error's code: the texts can change in any release. |
-| `JetRuntimeException` | `Evaluate` | These inputs are wrong: a missing or mistyped input, division by zero, index out of range, a host function threw | Fail this call only. The program is fine and can evaluate the next inputs. |
+| `JetException` | `new JetProgram` | The rule is wrong: bad syntax, an unknown name, a type mismatch | Reject the rule, report the message and keep the version you have |
+| `JetRuntimeException` | `Evaluate` | These inputs are wrong: one is missing, a division by zero, a host function threw | Fail this call only. The program is fine for the next one |
 
 ```csharp
 // Loading: the rule is wrong. Reject it and keep the version you have.
@@ -76,9 +76,9 @@ catch (JetRuntimeException e)
 }
 ```
 
-Check rules before they reach the app with `validate` (below), so load errors
-are rare in production. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) shows a cache that
-keeps the old version when a new one fails to load.
+In code, match on the error's `Code`, not on its message, which can change in any
+release. [How Jet runs](../guide/how-jet-runs.md#keep-programs-in-a-cache) has a cache that keeps the old version when a new one
+fails to load.
 
 ## Validating rules in an editor
 
@@ -93,8 +93,8 @@ IReadOnlyList<Problem> problems = JetProgram.Validate(rulesJson);   // empty whe
 ```
 
 A `JetException` thrown by the constructor carries the same fields (`Code`,
-`Path`, `Line`, `Column`, `Hint`) plus `Problems`, the full list. The codes
-are listed in [SPEC.md](../../SPEC.md#validation).
+`Path`, `Line`, `Column`, `Hint`) plus `Problems`, the full list. [Problem codes](../../SPEC.md#problem-codes)
+lists the codes.
 
 ## Your own functions
 
@@ -113,15 +113,11 @@ var functions = new JetFunctions()   // Add throws JetException, see Errors
 var rules = new JetProgram(rulesJson, functions);
 ```
 
-Mistakes surface as early as they can:
-
-* **When you register it:** `Add` checks the name and the signature. A name that is built into Jet, or a
-  signature it can't read, is a `JetException` with the code `invalid_function`.
-* **When a rule loads:** calls are checked against the signatures, so one with
-  the wrong argument types is rejected before anything runs.
-* **When a rule runs:** a function that throws fails the call with a `JetRuntimeException`.
-
-[Errors](#errors) shows how to handle both.
+| When | What fails | You get |
+|---|---|---|
+| You register it (`Add`) | A name built into Jet, or a signature it can't read | `JetException`, `invalid_function` |
+| A rule loads | A call with the wrong argument types | `JetException` |
+| A rule runs | The function threw | `JetRuntimeException` |
 
 > [!NOTE]
 > Functions are synchronous. Fetch remote data before you call `Evaluate`, and
@@ -151,18 +147,11 @@ byte[] small = JetBytecode.ToBytecode(rulesJson, functions, JetTarget.Numeric);
 ```
 
 * **Rule:** pass the JSON text rather than a node, so the bytecode records its hash.
-* **Host functions:** pass them as the devices register them, with the same
-  signatures. They are never called.
 * **Target:** the micro-jet build of your devices. Use a preset (full, the
   default, numeric or minimal) or one with changes, such as `JetTarget.Full with { Strings = false }`.
-* **Errors:** throws `JetException`, as loading does. The code is `unsupported`
-  when the device can't run the rule: it uses a `json` value, or a feature the
-  target leaves out, which the message names.
-* **Release:** compile for the micro-jet release your devices run. They refuse
-  bytecode from another one.
 
-Every runtime writes the same bytes. [Bytecode](bytecode.md) covers loading them
-on the device.
+[Bytecode](bytecode.md) covers the rest: host functions, errors, and loading on the
+device.
 
 ## Types at the boundary
 
@@ -176,24 +165,9 @@ on the device.
 | record | an object with the declared fields | `JsonObject` |
 | `json` | any JSON value, `null` included | as is |
 
-Inputs with a default (`"bool = false"`) may be left out. Strings count Unicode
-code points, as in every Jet runtime, so `'😀'.length()` is 1 although .NET
-stores it as two UTF-16 units. Integer overflow beyond 64 bits is an error. A
-`double` output that is NaN or infinite (`0.0 / 0.0`) is a `JsonValue` holding
-that double, which `ToJsonString()` can't write; the other outputs always can.
-
-## Building from source
-
-The file is generated from this repository; don't edit it by hand. See
-[CONTRIBUTING.md](../../CONTRIBUTING.md). To build and test it locally you need
-the .NET 8 SDK or newer:
-
-```sh
-npm run test:csharp   # generate Jet.cs and run the conformance suite
-```
-
-or, without Node.js:
-
-```sh
-python3 generator/generate.py csharp && dotnet run --project conformance/csharp
-```
+* Inputs with a default (`"bool = false"`) may be left out.
+* Strings count Unicode code points, so `'😀'.length()` is 1, not its 2 UTF-16
+  units.
+* An `int` that overflows 64 bits is an error.
+* A `double` can be NaN or infinite (`0.0 / 0.0`), which `ToJsonString()` can't
+  write. It can write every other output.

@@ -1,7 +1,7 @@
 # Your first rule
 
 This page builds one rule from nothing, a step at a time. Each rule has a
-**Try it** button that opens it in the playground with its inputs, so you can
+**Try it** button that opens it in the sandbox with its inputs, so you can
 change things as you read.
 
 ## Inputs, steps and outputs
@@ -33,8 +33,10 @@ The `jet` key is the language version. It is `"1"` in every 1.x release of Jet.
 
 ## More steps
 
-Steps can refer to each other in any order. Jet works out the order for you
+Steps can use each other, written in any order. Jet works out which comes first,
 and rejects a step that ends up depending on itself.
+
+![The rule below as a graph: the inputs target and temperature feed the step gap, gap feeds too_cold, and power uses gap and too_cold. The outputs are too_cold and power.](../assets/rule-steps.svg)
 
 ```json
 {
@@ -135,7 +137,7 @@ step and column:
 { "rooms": [{ "name": "Kitchen", "temperature": 21.4 }] }
 ```
 
-Try it, and the playground marks the line and suggests `temperature`. Errors
+Try it, and the sandbox marks the line and suggests `temperature`. Errors
 that depend on the data, such as dividing by zero or reading past the end of a
 list, are reported when the rule is evaluated instead. The
 [errors section](../../SPEC.md#6-errors) of the specification lists both kinds.

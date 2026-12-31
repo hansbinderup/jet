@@ -687,7 +687,7 @@
     table.stack tr { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
     table.stack tr:last-child { border-bottom: 0; }
     table.stack td { padding: 3px 0; border: 0; text-align: left !important; overflow-wrap: anywhere; }
-    table.stack td code { white-space: normal; }
+    .doc-table td code { white-space: normal; overflow-wrap: anywhere; }
     table.stack td:first-child { font-weight: 600; color: var(--fg); }
     table.stack td:not(:first-child)[data-label] { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: var(--space-3); }
     table.stack td:not(:first-child)[data-label]::before { content: attr(data-label); color: var(--fg-muted); font: 400 13px/1.7 var(--font-sans); white-space: normal; }
@@ -707,6 +707,15 @@
   @media (max-width: 720px) {   /* keep diagram text readable on phones: scroll sideways instead of shrinking */
     .prose .doc-figure { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .doc-figure svg { min-width: 640px; }
+  }
+  .prose .flow { display: flex; gap: var(--space-5); margin: 0 0 var(--space-4); padding: 0; list-style: none; counter-reset: flow; }
+  .prose .flow li { position: relative; flex: 1 1 0; min-width: 0; margin: 0; padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); font-size: 14px; line-height: 1.45; counter-increment: flow; }
+  .prose .flow li::before { content: counter(flow); display: block; margin-bottom: 2px; color: var(--accent-hover); font: 600 12px var(--font-mono); }
+  .prose .flow li:not(:last-child)::after { content: "→"; position: absolute; top: 50%; right: calc(-1 * var(--space-5)); width: var(--space-5); transform: translateY(-50%); text-align: center; color: var(--fg-muted); }
+  @media (max-width: 720px) {
+    .prose .flow { flex-direction: column; gap: var(--space-5); }
+    .prose .flow li { display: flex; gap: var(--space-3); }
+    .prose .flow li:not(:last-child)::after { content: "↓"; top: auto; bottom: calc(-1 * var(--space-5)); left: 0; right: 0; width: auto; transform: none; line-height: var(--space-5); }
   }
   .prose .card-grid { list-style: none; padding: 0; margin: var(--space-5) 0 var(--space-6); display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--space-3); }
   .prose .card-grid li { margin: 0; }

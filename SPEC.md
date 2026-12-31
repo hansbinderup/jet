@@ -59,11 +59,11 @@ A program is a JSON object, conventionally stored as `*.jet.json`:
 
 Any other key is an error, so a misspelled one is never silently ignored.
 
-The language version is the major version of Jet: every 1.x runtime reads
-rules that say `"1"`, and a rule keeps its meaning in all of them. A 1.x
-release can add functions without changing it. A runtime that is too old for
-a function a rule calls refuses to load the rule, with `unknown_method`. The
-value is the text `"1"`; `"1.0"`, `"1.2"` and the number `1` are errors.
+> [!NOTE]
+> `"jet"` is the major version. Every 1.x runtime reads rules that say `"1"`, and
+> a rule keeps its meaning in all of them. A 1.x release can add functions, and an
+> older runtime refuses a rule that calls one, with `unknown_method`. Any other
+> value, such as `"1.0"` or the number `1`, is an error.
 
 Rules:
 
@@ -88,7 +88,7 @@ Rules:
 | `int`       | 64-bit signed integer | JS target: exact up to 2^53. |
 | `double`    | IEEE-754 binary64 | |
 | `string`    | UTF-8 text | |
-| `json`      | any JSON value, including `null` | untyped data; see 5b |
+| `json`      | any JSON value, including `null` | untyped data, see [The json type](#5b-the-json-type) |
 | `list<T>`   | ordered list of `T` | |
 | `Name`      | record declared in `types` | fields are read-only |
 
@@ -126,8 +126,8 @@ literal     = INT | DOUBLE | STRING | "true" | "false" ;
 Lexical rules:
 
 * `INT`: decimal digits, e.g. `42`, with no leading zero. An integer
-  literal must not exceed 2^53 - 1 so that it is exact on every target. `DOUBLE`: digits with a fraction and/or
-  exponent, e.g. `1.5`, `2e3`, `0.25`.
+  literal must not exceed 2^53 - 1 so that it is exact on every target.
+* `DOUBLE`: digits with a fraction and/or exponent, e.g. `1.5`, `2e3`, `0.25`.
 * `STRING`: single or double quoted. Escapes: `\\ \' \" \n \t \r \u{XXXX}`.
 * Whitespace is insignificant: spaces, tabs, line feeds and carriage returns. Any
   other space character outside a string, such as a no-break space (U+00A0), is a
@@ -156,7 +156,7 @@ operators do not chain (`a < b < c` is an error).
 | `== !=` | bool, numeric, string | bool | records and lists are not comparable |
 | `a in b` | T, list<T> | bool | membership by `==` |
 | `a && b`, `a \|\| b` | bool | bool | short-circuit |
-| `a ?? b` | json, T | T | fallback: `b` when `a` is null or missing (see 5b) |
+| `a ?? b` | json, T | T | fallback: `b` when `a` is null or missing, see [The json type](#5b-the-json-type) |
 | `if c then a else b` | bool, T, T | T | only the chosen branch is evaluated; an int and a double branch give a double |
 
 Integer overflow is an error on targets that can detect it cheaply and
@@ -164,29 +164,25 @@ undefined otherwise; programs must not depend on it.
 
 ## 5. Member access and list operations
 
+### Fields and items
+
 * `r.field` reads a record field.
 * `xs[i]` reads list element `i` (an `int`, zero-based). Out of range is an
   error.
 
-List methods (the `for` family). `x => body` is a lambda whose parameter is
-bound to each element in turn; lambdas can read every name in scope but
-cannot be stored or returned.
+### Lists
+
+`x => body` is a lambda: `x` is each element in turn. It can read every name in
+scope, but can't be stored or returned.
 
 | Method | Result | Meaning |
 |--------|--------|---------|
 | `xs.map(x => e)` | list<typeof e> | transform each element |
 | `xs.filter(x => p)` | list<T> | keep elements where `p` is true |
-| `xs.all(x => p)` | bool | true if `p` holds for every element (true for empty) |
-| `xs.any(x => p)` | bool | true if `p` holds for some element (false for empty) |
+| `xs.all(x => p)` | bool | true if `p` holds for every element (true for empty); stops at the first false |
+| `xs.any(x => p)` | bool | true if `p` holds for some element (false for empty); stops at the first true |
 | `xs.sum()` | int or double | sum of a numeric list (0 for empty) |
 | `xs.size()` | int | number of elements |
-
-`all` and `any` stop at the first deciding element.
-
-More list helpers:
-
-| Method | Result | Meaning |
-|--------|--------|---------|
 | `xs.count(x => p)` | int | number of elements where `p` is true |
 | `xs.first()`, `xs.last()` | T | first or last element; error if empty |
 | `xs.reverse()` | list<T> | elements in reverse order |
@@ -198,7 +194,9 @@ More list helpers:
 | `xs.avg()` | double | arithmetic mean; error if empty |
 | `xs.join(sep)` | string | joins a list of strings with `sep` between them |
 
-String helpers. Positions and lengths count characters (Unicode code points),
+### Strings
+
+Positions and lengths count characters (Unicode code points),
 so `'a😀b'.length()` is 3.
 
 | Method | Result | Meaning |
@@ -212,11 +210,11 @@ so `'a😀b'.length()` is 3.
 | `s.replace(from, to)` | string | replaces every `from`, left to right; an empty `from` is an error |
 | `s.split(sep)` | list<string> | pieces between each `sep` (`'a,,b'` gives `['a', '', 'b']`); an empty `sep` splits into characters |
 
-Join a list back with `xs.join(sep)`.
+### Dates and times
 
-Dates and times. A time is an `int` of Unix seconds, so times compare with
-`<` and subtract to give seconds. Every helper reads times in UTC, using the
-Gregorian calendar for years 0000 to 9999.
+A time is an `int` of Unix seconds, so times compare with `<` and subtract to
+give seconds. Every helper reads times in UTC, using the Gregorian calendar for
+years 0000 to 9999.
 
 | Function | Result | Meaning |
 |----------|--------|---------|
@@ -230,8 +228,9 @@ Gregorian calendar for years 0000 to 9999.
 | `add_months(t, n)` | int | `n` calendar months later; the day is clamped, so Jan 31 plus one month is Feb 28 or 29 |
 | `days_between(a, b)` | int | calendar days from `a`'s date to `b`'s; negative if `b` is earlier |
 
-There is no `now()`: rules stay deterministic, and the app passes the current
-time as an input, e.g. `"now": "int"`.
+> [!NOTE]
+> There is no `now()`, so a rule gives the same answer every time. Pass the current
+> time as an input, such as `"now": "int"`.
 
 ## 5.1 Function-call syntax, math and conversions
 
@@ -270,20 +269,19 @@ Each host function is registered with a name and a signature written in the
 same type syntax as inputs, e.g. `"string, string -> bool"` or
 `"list<Item> -> int"` (record names refer to the program's `types`).
 
-* A program that calls a function that isn't registered, or calls it with
-  arguments that don't fit the signature, fails to **load**. Lambdas cannot
-  be passed to host functions. `int` arguments promote to `double` as usual.
-* Host functions cannot replace built-in methods. Registering one with a
-  built-in's name, a name that isn't valid or a bad signature is a load error
-  (`invalid_function`) at that moment, before any program loads. So an app
-  finds out at startup when a new Jet version takes a name it uses.
-* A record name in a signature is checked when a program loads. micro-jet, where
-  the app passes a fixed table, checks everything then.
-* At evaluation the function receives its arguments as a JSON array and must
-  return a JSON value of the declared result type. A wrong result type, or
-  an exception from the function, is a runtime error.
-* Host functions should be pure. Jet does not guarantee how often or in
-  which order they are called beyond left-to-right argument evaluation.
+| When | What is checked | Fails with |
+|---|---|---|
+| The app registers a function | Its name and signature. The name can't be a built-in's | load error, `invalid_function` |
+| A rule loads | Every call: the function is registered, and the arguments fit its signature | load error |
+| A rule runs | The function returned the declared type, and didn't throw | runtime error |
+
+* An app finds out at startup when a new Jet version takes a name it uses.
+* A record name in a signature is checked when a rule loads. micro-jet, where the
+  app passes a fixed table, checks everything then.
+* A function receives its arguments as a JSON array and returns a JSON value.
+  `int` arguments promote to `double` as usual, and a lambda can't be passed.
+* Host functions should be pure. Arguments are evaluated left to right, but Jet
+  doesn't promise how often or in which order functions are called.
 
 ## 5b. The `json` type
 
@@ -335,35 +333,41 @@ Everything else stays typed:
 
 ## 6. Errors
 
-* **Load errors** (syntax, unknown name, type mismatch, circular reference)
-  are reported when a runtime loads the program, before anything is
-  evaluated. The message names the location and the column in the
-  expression, e.g. `steps.total, column 12: unknown name 'qty'`.
-* **Runtime errors** (division by zero, index out of range, invalid input)
-  abort the whole evaluation. Generated code and runtimes throw or return an
-  error; they never return partial outputs.
+| | Load error | Runtime error |
+|---|---|---|
+| **When** | The rule loads, before anything runs | The rule is evaluated |
+| **Causes** | Bad syntax, an unknown name, a type mismatch, a circular reference | Division by zero, an index out of range, invalid input |
+| **What you get** | The step, the column and what is wrong: `steps.total, column 12: unknown name 'qty'` | A message. There are never partial outputs |
 
 ### Validation
 
-Every runtime also has `validate(program)`, for editors and tools that build
-rules. Instead of stopping at the first load error it reports all of them,
-and it never throws for problems in the program. An empty list means the
-program loads. Each problem has the same JSON shape in every runtime:
+`validate(program)` is for editors and tools that build rules. It returns every
+problem instead of throwing the first, and an empty list when the program loads.
+A problem has the same JSON shape in every runtime:
 
 ```json
 { "code": "unknown_field", "message": "Order has no field 'qnty'",
   "path": "steps.total", "line": 1, "column": 29, "hint": "did you mean 'qty'?" }
 ```
 
-* `path` is where in the program: `program`, `types.Order`, `inputs.flag`,
-  `steps.total`, `outputs[1]`.
-* `line` and `column` (1-based) point into that expression. Columns count
-  characters (Unicode code points), like string positions. They are left out
-  when the problem has no position, e.g. a missing key.
-* `hint`, when present, suggests a fix. Unknown names, fields, methods, types
-  and top-level keys get "did you mean" hints, using the closest known name
-  within an edit distance of a third of its length.
-* `code` is one of:
+| Field | Holds |
+|---|---|
+| `code` | What kind of problem it is, see [Problem codes](#problem-codes) |
+| `message` | What is wrong, for people |
+| `path` | Where in the program: `program`, `types.Order`, `inputs.flag`, `steps.total`, `outputs[1]` |
+| `line`, `column` | Where in that expression, from 1, counted in characters (Unicode code points). Left out when the problem has no position, such as a missing key |
+| `hint` | A suggested fix, when there is one: the closest known name, within an edit distance of a third of its length |
+
+Problems are sorted by section (program, types, inputs, steps, outputs), then
+path, then position. Loading throws the first one, with all of them attached.
+
+* A step that uses a step or input that failed is not reported again.
+* A problem in `types` ends the check, since everything after depends on the
+  records.
+* Of several record cycles, or several unknown top-level keys, only the first by
+  name is reported.
+
+### Problem codes
 
 | Code | Meaning |
 |------|---------|
@@ -380,35 +384,22 @@ program loads. Each problem has the same JSON shape in every runtime:
 | `invalid_function` | a host function with a bad name or signature, or a built-in's name |
 | `unsupported` | micro-jet, or the target the rule is compiled for, can't run something the rule uses |
 
-Codes are part of Jet's promise of compatibility: in every 1.x release a
-problem keeps its `code` and its `path`, `line` and `column` keep their
-meaning. A release may add codes, so treat one you don't know as a rule that
-doesn't load. The texts, `message` and `hint` here and the message of a runtime
-error, are for people and can change in any release. Don't match on them in an app.
-
-Problems are sorted by section (program, types, inputs, steps, outputs), then
-path, then position. A step that uses a step or input that failed is not
-reported again. A problem in `types` ends the check, since everything after
-depends on the records. Of several record cycles, or several unknown top-level
-keys, only the first by name is reported. Loading a program throws the first
-problem in this order, with every problem attached.
+> [!WARNING]
+> Match on `code`, never on the texts. In every 1.x release a problem keeps its
+> `code`, `path`, `line` and `column`, but `message`, `hint` and the message of a
+> runtime error can change. A release may add codes, so treat one you don't know
+> as a rule that doesn't load.
 
 ### Limits
 
-Rules are often uploaded at runtime, so no program or input may make a runtime
-run out of stack. Nesting is capped at 100 levels (`limits.max_depth` in
-[`spec/jet.spec.json`](spec/jet.spec.json)):
+No program or input can make a runtime run out of stack: nesting is capped at 100
+levels (`limits.max_depth` in [`spec/jet.spec.json`](spec/jet.spec.json)).
 
-* **Expressions.** Each `(...)`, `[...]`, `if`, call argument, lambda body
-  and unary operator counts one level, and so does each binary operator,
-  `.member` and `[index]` in a chain (`a + b + c` is three levels deep). A
-  deeper expression is a `syntax` problem.
-* **Types.** `list<...>` nesting, whether declared or produced by a step,
-  and records that contain other records. Deeper types are an
-  `invalid_program` problem.
-* **Input data.** Records can hold lists of themselves, so their data can nest
-  without end. Each list and record in an input or a host function result
-  counts one level; deeper data is a runtime error.
+| In | One level is | Deeper fails with |
+|---|---|---|
+| Expressions | each `(...)`, `[...]`, `if`, call argument, lambda body and unary operator, and each binary operator, `.member` and `[index]` in a chain: `a + b + c` is three | `syntax` |
+| Types | each `list<...>`, declared or made by a step, and each record in a record | `invalid_program` |
+| Input data | each list and record, in an input or in what a host function returns | a runtime error |
 
 ## 7. How operators are defined
 

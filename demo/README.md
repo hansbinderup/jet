@@ -89,7 +89,9 @@ Write the page in Markdown anywhere in the repository (guides live in
 
 The page's `# Title` becomes its heading; `label` is optional. A file with
 `"split": true` becomes one page per `##` section (that is how `SPEC.md` is
-shown). Write links the way GitHub expects them: links to another docs file
+shown). Its `labels` give pages another title, and `move` puts pages in
+another section of the menu; both name a page by its id. A paragraph such as `**Flow:** one → two → three`
+becomes a row of numbered steps. Write links the way GitHub expects them: links to another docs file
 or heading (`../../SPEC.md#6-errors`) become links inside the site, links to
 other files in the repository go to GitHub at the matching tag, and
 `#reference/...`, `#use`, `#sandbox`, `#examples` and `#build` open those views. The build
