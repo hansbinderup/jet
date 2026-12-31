@@ -125,9 +125,9 @@ const micro = {
           </div>
         </div>
         <div class="table-wrap">
-          <table class="ops">
+          <table class="ops stack" role="table">
             <thead><tr><th>Preset</th><th>Builds in</th>${presets.targets.map((t) => `<th class="kb">${esc(t)}</th>`).join("")}</tr></thead>
-            <tbody>${presets.rows.map((r) => `<tr><td><code>${esc(r.name)}</code></td><td>${esc(r.has)}</td>${r.kb.json.map((k, i) => `<td class="kb" data-json="${k}" data-bytecode="${r.kb.bytecode[i]}">${k} KB</td>`).join("")}</tr>`).join("")}</tbody>
+            <tbody>${presets.rows.map((r) => `<tr role="row"><td role="cell"><code>${esc(r.name)}</code></td><td role="cell" data-label="Builds in">${esc(r.has)}</td>${r.kb.json.map((k, i) => `<td class="kb" role="cell" data-label="${esc(presets.targets[i])}" data-json="${k}" data-bytecode="${r.kb.bytecode[i]}">${k} KB</td>`).join("")}</tr>`).join("")}</tbody>
           </table>
         </div>
         <p class="note" id="size-note">The parser and type checker are on the device: it checks every rule itself. A build that loads both costs about 7 KB more; that's the full preset's default.</p>

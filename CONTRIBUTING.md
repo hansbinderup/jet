@@ -17,9 +17,10 @@ conformance/cases/      test cases every runtime must pass
 - **Adding an operator** means one spec entry and one tagged function per language.
 - **Adding a language** means a new `langs/<lang>/` and a conformance runner.
 
-You always need Python 3.9+ and Node.js 20+, and for each runtime you work on:
+You always need Python 3.9+ and Node.js 20+, and for each runtime you work on
+what this table lists. The command generates the runtime and runs its suite:
 
-| Runtime | Needs | Generate it and run its suite |
+| Runtime | Needs | Command |
 |---|---|---|
 | JavaScript | | `npm run test:js` |
 | Python | Python 3.10+ | `npm run test:python` |

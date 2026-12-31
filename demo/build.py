@@ -107,6 +107,22 @@ def _split_h2(text: str) -> list[tuple[str, str]]:
     return chunks
 
 
+def _raise_headings(body: str) -> str:
+    """Moves headings up when a section starts below level 2, so its page has no gap after the h1."""
+    fence, levels, lines = False, [], body.split("\n")
+    marks = []
+    for k, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and (m := re.match(r"^(#{2,6})\s", line)):
+            marks.append(k)
+            levels.append(len(m.group(1)))
+    up = min(levels, default=2) - 2
+    for k in marks:
+        lines[k] = lines[k][up:]
+    return "\n".join(lines)
+
+
 def _take_title(body: str) -> tuple[str, str]:
     """Removes the first level-1 heading: (title, rest)."""
     m = re.search(r"^# +(.+?)\s*$", body, flags=re.M)
@@ -134,6 +150,7 @@ def load_docs(site_version: str) -> dict:
                     pid = markdown.slug(title)
                     anchors[(entry["file"], markdown.slug(markdown.strip_inline(raw)))] = (pid, "")
                     label = title
+                    body = _raise_headings(body)
                 else:
                     title, body = _take_title(body)
                     pid, label = entry["id"], entry.get("label", title)
