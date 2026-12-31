@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/hansbinderup/jet/compare/v1.0.0...v1.0.1) (2026-12-31)
+
+
+### Documentation
+
+* **dart:** move the Flutter demo to 1.0.0 ([d36ad60](https://github.com/hansbinderup/jet/commit/d36ad603f4e3f96067735da2b258b31d598e9325))
+
 ## [1.0.0](https://github.com/hansbinderup/jet/compare/v0.8.0...v1.0.0) (2026-12-31)
 
 

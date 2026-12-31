@@ -6,7 +6,7 @@ No dependencies. Android 5+ (API 21), JVM 8+, Kotlin 2.0+.
 
 ```kotlin
 dependencies {
-    implementation("io.github.hansbinderup:jet-lang-runtime:1.0.0") // x-release-please-version
+    implementation("io.github.hansbinderup:jet-lang-runtime:1.0.1") // x-release-please-version
 }
 ```
 

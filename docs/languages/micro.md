@@ -24,7 +24,7 @@ manifest:
   projects:
     - name: jet
       url: https://github.com/hansbinderup/jet
-      revision: v1.0.0  # x-release-please-version
+      revision: v1.0.1  # x-release-please-version
       path: modules/lib/jet
 ```
 
@@ -66,7 +66,7 @@ package, `jet-micro-X.Y.Z.tar.gz`, with one target: `microjet::microjet`.
 
 ```cmake
 include(FetchContent)
-set(JET_VERSION 1.0.0)  # x-release-please-version
+set(JET_VERSION 1.0.1)  # x-release-please-version
 FetchContent_Declare(microjet URL https://github.com/hansbinderup/jet/releases/download/v${JET_VERSION}/jet-micro-${JET_VERSION}.tar.gz)
 FetchContent_MakeAvailable(microjet)
 
