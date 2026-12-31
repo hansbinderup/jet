@@ -194,7 +194,7 @@ More list helpers:
 | `xs.sort()` | list<T> | ascending; for lists of int, double or string (strings by code point, NaN last) |
 | `xs.sort_by(x => key)` | list<T> | ascending by `key`, which must be int, double or string; stable, so equal keys keep their order. Sort descending with `-key` or `.reverse()` |
 | `xs.distinct()` | list<T> | drops repeats, keeping the first of each; for lists of bool, int, double or string |
-| `xs.min()`, `xs.max()` | int or double | smallest or largest element; error if empty |
+| `xs.min()`, `xs.max()` | int or double | smallest or largest element; of `0.0` and `-0.0`, which are equal, the first; error if empty |
 | `xs.avg()` | double | arithmetic mean; error if empty |
 | `xs.join(sep)` | string | joins a list of strings with `sep` between them |
 
@@ -243,7 +243,7 @@ argument: `max(a, b)` is `a.max(b)`, `size(xs)` is `xs.size()`, and
 |----------|--------|-------|
 | `abs(x)` | int or double | |
 | `min(a, b)`, `max(a, b)` | int or double | an int and a double give a double; of `0.0` and `-0.0`, which are equal, the first |
-| `clamp(x, lo, hi)` | int or double | error if `lo > hi` |
+| `clamp(x, lo, hi)` | int or double | `x` itself if it equals `lo` or `hi`, so `-0.0` stays `-0.0` with a `lo` of `0.0`; error if `lo > hi` |
 | `floor(x)`, `ceil(x)` | int | error if not finite or beyond 2^53 |
 | `round(x)` | int | halves away from zero: `round(2.5) = 3`, `round(-2.5) = -3` |
 | `round(x, n)` | double | `n` decimal places (-15..15), computed as `round(x * 10^n) / 10^n` |
