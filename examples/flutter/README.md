@@ -14,4 +14,4 @@ flutter run -d chrome
 
 For a phone, run `flutter create --platforms android,ios .` first.
 
-The demo uses [`jet_lang_runtime`](https://pub.dev/packages/jet_lang_runtime) 0.8 from pub.dev, whose rules still say `"jet": "0.1"`.
+The demo uses [`jet_lang_runtime`](https://pub.dev/packages/jet_lang_runtime) from pub.dev.

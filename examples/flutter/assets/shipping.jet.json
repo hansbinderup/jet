@@ -1,5 +1,5 @@
 {
-  "jet": "0.1",
+  "jet": "1",
   "inputs": { "total": "double" },
   "steps": {
     "free": "total >= 500",
