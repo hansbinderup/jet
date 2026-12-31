@@ -28,7 +28,7 @@ section shows how to catch them.
 
 - [JavaScript guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/javascript.md)
 - [Language reference](https://github.com/hansbinderup/jet/blob/main/SPEC.md)
-- [Try it in the browser](https://hansbinderup.github.io/jet/)
+- [Try it in the browser](https://hansbinderup.github.io/jet/#sandbox)
 
 This module is generated from the Jet repository; report issues and send
 changes there.
