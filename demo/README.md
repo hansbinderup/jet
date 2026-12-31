@@ -46,8 +46,8 @@ The page has six views, each with a link of its own:
 
 * **Docs** (the start page, `#docs/<page>`, `#docs/<page>/<heading>`): the
   guides, the language specification split into one page per section, the
-  runtime guides, the changelog and contributing notes. Every rule shown in
-  the docs has a **Try it** button that opens it in the sandbox.
+  runtime guides, and the changelog. Every rule shown in the docs has
+  a **Try it** button that opens it in the sandbox.
 * **Sandbox** (`#sandbox`, `#draft`, `#examples`, `#<example-id>`, `#s=...` for
   a shared rule): one rule at a time. The explorer on the left opens your draft
   (saved in this browser), a blank rule or an example. A Form / JSON switch

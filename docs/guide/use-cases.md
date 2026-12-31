@@ -137,7 +137,7 @@ playground reports it.
 }
 ```
 
-The [Jet sandbox](https://hansbinderup.github.io/jet/) is itself such an
+The [Jet sandbox](https://hansbinderup.github.io/jet/#sandbox) is itself such an
 editor, built on the JavaScript runtime. Its rule
 [builder](https://hansbinderup.github.io/jet/#build) shows how a form-based
 editor can produce Jet rules for people who don't want to write expressions.

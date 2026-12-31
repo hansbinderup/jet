@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Draws the benchmark overviews for the main README from a benchmark run.
+"""Draws the benchmark overviews for the docs and the main README from a benchmark run.
 
   python3 bench/readme.py build/bench --machine "a 4-core cloud container"
 
-Reads the result files that bench/run.sh writes (see report.py). The README
-has two overviews, because the Jet runtimes and micro-jet run the same rules
-for different jobs:
+Reads the result files that bench/run.sh writes (see report.py). The
+Performance page (docs/guide/performance.md) has two overviews, because the
+Jet runtimes and micro-jet run the same rules for different jobs:
 
 - the Jet runtimes (C++, Rust, C#, Kotlin, Swift, Dart, JavaScript, Python): writes
   docs/assets/benchmarks.svg, evaluate time per case, one bar per runtime,
   fastest first, each bar labelled with its runtime, time and how many times
-  slower than the fastest it is, and replaces the part of README.md between
+  slower than the fastest it is, and replaces the part of the page between
   <!-- bench:start --> and <!-- bench:end --> with the chart and the tables;
 - micro-jet: writes docs/assets/benchmarks-micro.svg, its time and memory per
   case, and replaces the part between <!-- bench-micro:start --> and
   <!-- bench-micro:end --> with the chart and a table.
 
-Run it after the runtimes change, then commit the SVG and README together.
+The main README shows only the first chart, from the same SVG.
+
+Run it after the runtimes change, then commit the SVGs and the page together.
 """
 import argparse
 import datetime
@@ -118,10 +120,11 @@ def panel_head(out, x, y, panel_w, panel_h, name, info):
         out.append(f'<text x="{x + 20}" y="{y + 52 + j * 16}" fill="{FAINT}" font-family="{SANS}" font-size="12.5">{escape(line)}</text>')
 
 
-def card(width, height, title, subtitle, badge, desc_title):
+def card(width, height, title, subtitle, badge, desc_title, ids):
+    # ids: a prefix of its own per chart, since the docs site inlines both in one page.
     return [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="t d">',
-        f"<title id=\"t\">{escape(desc_title)}</title>",
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" role="img" aria-labelledby="{ids}-t {ids}-d">',
+        f"<title id=\"{ids}-t\">{escape(desc_title)}</title>",
         None,  # <desc>, filled in by the caller
         f'<rect width="{width}" height="{height}" rx="16" fill="{BG}"/>',
         f'<text x="32" y="50" fill="{TEXT}" font-family="{SANS}" font-size="24" font-weight="700">{escape(title)}</text>',
@@ -146,7 +149,7 @@ def svg(evaluate, info, subtitle):
     height = top + rows_of_panels * (panel_h + gap) - gap + 52
 
     summary = []
-    out = card(width, height, "Evaluate time per run", subtitle, "lower is better ↓", "Jet benchmarks: evaluate time per runtime")
+    out = card(width, height, "Evaluate time per run", subtitle, "lower is better ↓", "Jet benchmarks: evaluate time per runtime", "bench")
     for i, name in enumerate(names):
         x = pad + (i % cols) * (panel_w + gap)
         y = top + (i // cols) * (panel_h + gap)
@@ -173,7 +176,7 @@ def svg(evaluate, info, subtitle):
         summary.append(f"{name}: " + ", ".join(parts) + ".")
     out.append(f'<text x="{pad}" y="{height - 22}" fill="{FAINT}" font-family="{SANS}" font-size="12">Median of repeated runs on inputs that are already parsed. Cases and harnesses: bench/ in the Jet repository.</text>')
     out.append("</svg>")
-    out[2] = f'<desc id="d">{escape(subtitle)}. Fastest first. ' + escape(" ".join(summary)) + "</desc>"
+    out[2] = f'<desc id="bench-d">{escape(subtitle)}. Fastest first. ' + escape(" ".join(summary)) + "</desc>"
     return "\n".join(out) + "\n"
 
 
@@ -204,7 +207,7 @@ def micro_svg(rows, info, subtitle):
         if note:
             out.append(f'<text x="{tx + tw - 12:.1f}" y="{ty + 47}" fill="{ACCENT}" font-family="{SANS}" font-size="12" font-weight="600" text-anchor="end">{escape(note)}</text>')
 
-    out = card(width, height, "micro-jet: time and memory per run", subtitle, "0 allocations", "micro-jet benchmarks: time and memory per case")
+    out = card(width, height, "micro-jet: time and memory per run", subtitle, "0 allocations", "micro-jet benchmarks: time and memory per case", "bench-micro")
     summary = []
     inner = panel_w - 40
     for i, name in enumerate(names):
@@ -239,7 +242,7 @@ def micro_svg(rows, info, subtitle):
     for j, line in enumerate(notes):
         out.append(f'<text x="{pad}" y="{height - 40 + j * 18}" fill="{FAINT}" font-family="{SANS}" font-size="12">{escape(line)}</text>')
     out.append("</svg>")
-    out[2] = f'<desc id="d">{escape(subtitle)}. ' + escape(" ".join(summary)) + "</desc>"
+    out[2] = f'<desc id="bench-micro-d">{escape(subtitle)}. ' + escape(" ".join(summary)) + "</desc>"
     return "\n".join(out) + "\n"
 
 
@@ -274,8 +277,9 @@ def memory_cell(r, _):
 
 
 def img(svg_path, alt):
-    rel = svg_path.resolve().relative_to(ROOT).as_posix()
-    return f'<img src="{rel}" alt="{alt}" width="100%">'
+    # The page is in docs/guide. Markdown rather than <img>, since the docs site inlines it.
+    rel = svg_path.resolve().relative_to(ROOT / "docs").as_posix()
+    return f"![{alt}](../{rel})"
 
 
 def section(rows, svg_path, subtitle):
@@ -290,9 +294,6 @@ def section(rows, svg_path, subtitle):
         "",
         img(svg_path, "Bar chart of evaluate time per Jet runtime for each benchmark case. The numbers are in the tables below."),
         "",
-        "<details>",
-        "<summary><b>All numbers</b>: evaluate, load and memory</summary>",
-        "",
         f"{subtitle}. Fastest in **bold**.",
         "",
         "**Evaluate**: run a loaded rule on parsed inputs (the hot path).",
@@ -306,7 +307,7 @@ def section(rows, svg_path, subtitle):
     if memory:
         parts += ["", "**Memory** per evaluate run, where the runtime can count it exactly (Python's peak is from tracemalloc).",
                   "", table(memory, info, memory_cell)]
-    parts += ["", "</details>", "", END]
+    parts += ["", END]
     return "\n".join(parts)
 
 
@@ -345,21 +346,16 @@ def micro_section(rows, svg_path, subtitle):
         "",
         img(svg_path, "micro-jet's evaluate, JSON round and load time (from JSON and from bytecode), and the arena a run needs, for each benchmark case. The numbers are in the table below."),
         "",
-        "<details>",
-        "<summary><b>All numbers</b>: time and buffers</summary>",
-        "",
         f"{subtitle}.",
         "",
         "**Evaluate**: a run whose inputs are already set (micro-jet has no JSON document type;"
-        " [what is measured](bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs"
+        " [what is measured](../../bench/README.md#what-is-measured)). **JSON round**: start a run, read the inputs"
         " from JSON text, evaluate and write the outputs as JSON. **Load**: parse the rule's JSON text and type"
-        " check it" + (", or load the same rule as [bytecode](docs/languages/bytecode.md) compiled ahead of time"
+        " check it" + (", or load the same rule as [bytecode](../languages/bytecode.md) compiled ahead of time"
                        if has_bytecode else "") + ". **Arena per run** and **load buffer**: the smallest buffers that work, found by trying sizes."
         " micro-jet makes no allocations.",
         "",
         "\n".join(lines),
-        "",
-        "</details>",
         "",
         MICRO_END,
     ])
@@ -377,7 +373,7 @@ def main():
     ap.add_argument("results", nargs="+", help="result files or directories from bench/run.sh")
     ap.add_argument("--machine", default="a 4-core cloud container", help="what the numbers were measured on")
     ap.add_argument("--date", default=datetime.date.today().isoformat())
-    ap.add_argument("--readme", type=Path, default=ROOT / "README.md")
+    ap.add_argument("--page", type=Path, default=ROOT / "docs" / "guide" / "performance.md")
     ap.add_argument("--svg", type=Path, default=ROOT / "docs" / "assets" / "benchmarks.svg")
     ap.add_argument("--micro-svg", type=Path, default=ROOT / "docs" / "assets" / "benchmarks-micro.svg")
     a = ap.parse_args()
@@ -386,18 +382,18 @@ def main():
     if not rows:
         sys.exit("no benchmark results found")
     subtitle = f"Median time per run on {a.machine}, {a.date}"
-    readme = a.readme.read_text()
+    page = a.page.read_text()
     wrote = []
     if by_case(rows, "evaluate"):
         a.svg.write_text(svg(by_case(rows, "evaluate"), cases(), subtitle))
-        readme = replace(readme, START, END, section(rows, a.svg, subtitle), a.readme)
+        page = replace(page, START, END, section(rows, a.svg, subtitle), a.page)
         wrote.append(a.svg)
     if by_case(rows, "evaluate", {MICRO: None}):
         a.micro_svg.write_text(micro_svg(rows, cases(), subtitle))
-        readme = replace(readme, MICRO_START, MICRO_END, micro_section(rows, a.micro_svg, subtitle), a.readme)
+        page = replace(page, MICRO_START, MICRO_END, micro_section(rows, a.micro_svg, subtitle), a.page)
         wrote.append(a.micro_svg)
-    a.readme.write_text(readme)
-    print("wrote " + " and ".join(str(p) for p in wrote) + f" and updated {a.readme}")
+    a.page.write_text(page)
+    print("wrote " + " and ".join(str(p) for p in wrote) + f" and updated {a.page}")
 
 
 if __name__ == "__main__":

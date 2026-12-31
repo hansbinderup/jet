@@ -242,12 +242,14 @@ const docs = {
     }
   },
 
-  /** A table with a column per language shows one language at a time, with a picker above it. */
+  /** A table with a column per language shows one language at a time, with a picker above it.
+   *  Columns of numbers (right-aligned, as on the Performance page) are there to compare, so they all stay. */
   enhanceLanguageTables(root) {
     const names = RUNTIMES.languages.map((l) => l.name);
     for (const table of root.querySelectorAll("table")) {
       const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
       if (heads.length < 4 || !heads.slice(1).every((h) => names.includes(h))) continue;
+      if ([...table.querySelectorAll("thead th")].slice(1).every((th) => th.style.textAlign === "right")) continue;
       for (const row of table.rows) [...row.cells].forEach((c, k) => { if (k) c.dataset.col = heads[k]; });
       const pick = document.createElement("div");
       pick.className = "seg lang-pick";

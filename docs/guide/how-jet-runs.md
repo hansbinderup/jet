@@ -39,7 +39,7 @@ evaluation.
 | **Typical time** | Tens to hundreds of microseconds | A few microseconds for a typical rule |
 | **Fails with** | A load error: the rule is wrong | A runtime error: the inputs are wrong, or division by zero |
 
-In the [benchmarks](../../README.md#performance), loading a rule costs about
+In the [benchmarks](performance.md), loading a rule costs about
 20 to 200 times as much as evaluating it once, depending on the runtime. So a
 rule that is loaded again for every call is still fast, but spends most of its
 time loading instead of evaluating.
