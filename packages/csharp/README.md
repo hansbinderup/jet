@@ -33,7 +33,7 @@ section shows how to catch them.
 
 - [.NET guide](https://github.com/hansbinderup/jet/blob/main/docs/languages/csharp.md)
 - [Language reference](https://github.com/hansbinderup/jet/blob/main/SPEC.md)
-- [Try it in the browser](https://hansbinderup.github.io/jet/)
+- [Try it in the browser](https://hansbinderup.github.io/jet/#sandbox)
 
 This package is generated from the Jet repository; report issues and send
 changes there.

@@ -2,7 +2,7 @@
 
 <a href="https://hansbinderup.github.io/jet/"><img src="docs/assets/banner.svg" alt="Jet: readable logic in JSON. Write it by hand, evaluate it anywhere." width="100%"></a>
 
-**[Try it in your browser](https://hansbinderup.github.io/jet/)** ·
+**[Try it in your browser](https://hansbinderup.github.io/jet/#sandbox)** ·
 [Install](#install) ·
 [Docs](https://hansbinderup.github.io/jet/#docs/introduction) ·
 [Language reference](SPEC.md) ·
@@ -37,7 +37,7 @@ no dependencies, and it's [blazingly fast](#performance).
 ```
 
 Two items at 120 and one at 45.5, sent to Denmark, give `{ "fee": 39, "total": 285.5 }`.
-[Change the rule and see what happens](https://hansbinderup.github.io/jet/).
+[Change the rule and see what happens](https://hansbinderup.github.io/jet/#shipping-fee).
 
 <a href="#tested-the-same-everywhere">
   <picture>
